@@ -8,6 +8,9 @@ import { PluginDetailDrawer } from './PluginDetailDrawer';
 
 const mocks = vi.hoisted(() => ({
   getMailSettings: vi.fn(),
+  setMailAccessPolicy: vi.fn(),
+  authorizeMailTask: vi.fn(),
+  revokeMailTask: vi.fn(),
   addMailAccount: vi.fn(),
   testMailConnection: vi.fn(),
   setMailAccountEnabled: vi.fn(),
@@ -26,6 +29,9 @@ vi.mock('@/config/services/mailAccountService', () => ({
   MAIL_PROVIDERS: ['gmail', 'netease163', 'qq'] as const,
   isMailCommandError: (err: unknown) => typeof err === 'object' && err !== null && 'code' in err,
   getMailSettings: (...args: unknown[]) => mocks.getMailSettings(...args),
+  setMailAccessPolicy: (...args: unknown[]) => mocks.setMailAccessPolicy(...args),
+  authorizeMailTask: (...args: unknown[]) => mocks.authorizeMailTask(...args),
+  revokeMailTask: (...args: unknown[]) => mocks.revokeMailTask(...args),
   addMailAccount: (...args: unknown[]) => mocks.addMailAccount(...args),
   testMailConnection: (...args: unknown[]) => mocks.testMailConnection(...args),
   setMailAccountEnabled: (...args: unknown[]) => mocks.setMailAccountEnabled(...args),
@@ -95,8 +101,76 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
         },
       ],
       gmailOAuthClientId: null,
+      accessPolicy: {
+        allowPrivateIm: false,
+        allowSameTeamDelegation: false,
+        allowSafeAttachmentsInAuthorizedContexts: false,
+      },
+      authorizedTaskViews: [
+        {
+          taskId: 'task-stale-1',
+          taskName: '每日发票汇总',
+          workspaceId: 'team-finance',
+          allowSafeAttachments: true,
+          authorizedAtMs: 1000,
+          status: 'stale',
+        },
+      ],
+      candidateTasks: [
+        {
+          taskId: 'task-new-1',
+          taskName: '每周账单抓取',
+          workspaceId: 'team-finance',
+          alreadyAuthorized: false,
+        },
+      ],
     };
     mocks.getMailSettings.mockImplementation(async () => state);
+    mocks.setMailAccessPolicy.mockImplementation(
+      async (
+        allowPrivateIm: boolean,
+        allowSameTeamDelegation: boolean,
+        allowSafeAttachmentsInAuthorizedContexts?: boolean,
+      ) => {
+        state = {
+          ...state,
+          accessPolicy: {
+            allowPrivateIm,
+            allowSameTeamDelegation,
+            allowSafeAttachmentsInAuthorizedContexts:
+              allowSafeAttachmentsInAuthorizedContexts ?? false,
+          },
+        };
+        return state;
+      },
+    );
+    mocks.authorizeMailTask.mockImplementation(async (taskId: string) => {
+      state = {
+        ...state,
+        authorizedTaskViews: [
+          ...(state.authorizedTaskViews ?? []).filter((t) => t.taskId !== taskId),
+          {
+            taskId,
+            taskName: taskId === 'task-new-1' ? '每周账单抓取' : '每日发票汇总',
+            workspaceId: 'team-finance',
+            allowSafeAttachments: true,
+            authorizedAtMs: 2000,
+            status: 'active',
+          },
+        ],
+        candidateTasks: (state.candidateTasks ?? []).map((t) =>
+          t.taskId === taskId ? { ...t, alreadyAuthorized: true } : t,
+        ),
+      };
+      return state;
+    });
+    mocks.revokeMailTask.mockImplementation(async (taskId: string) => {
+      state = {
+        ...state,
+        authorizedTaskViews: (state.authorizedTaskViews ?? []).filter((t) => t.taskId !== taskId),
+      };
+      return state;
+    });
     mocks.testMailConnection.mockResolvedValue(undefined);
     mocks.addMailAccount.mockImplementation(async (name, provider, address) => {
       const created = {
@@ -214,5 +288,82 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Gmail' }));
     expect(screen.getByText('Google OAuth 授权')).toBeInTheDocument();
     expect(document.querySelector('[data-mail-auth-code-guide]')).toBeNull();
+  });
+
+  it('renders both read-only access policy toggles defaulting to off, persists changes, and rolls back on failure', async () => {
+    render(
+      <PluginDetailDrawer
+        plugin={MAIL_PLUGIN}
+        workspaces={[]}
+        mcpServers={[]}
+        onClose={vi.fn()}
+        onToggleGlobal={vi.fn()}
+        onToggleFeature={vi.fn()}
+        onConfigureFeature={vi.fn()}
+        onSetWorkspaceOverride={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('work')).toBeInTheDocument();
+    const privateImSwitch = screen.getByRole('switch', { name: '允许本人 1v1 私聊 IM 访问（仅只读）' });
+    const sameTeamSwitch = screen.getByRole('switch', { name: '允许同团队受托跨会话访问（仅只读）' });
+    expect(privateImSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+
+    // Toggle allowPrivateIm on -> persists via cmd_mail_set_access_policy
+    fireEvent.click(privateImSwitch);
+    await waitFor(() => expect(mocks.setMailAccessPolicy).toHaveBeenCalledWith(true, false, false));
+    expect(privateImSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+
+    // Toggle allowSameTeamDelegation on when IPC fails -> rolls back and shows error toast
+    mocks.setMailAccessPolicy.mockRejectedValueOnce({ code: 'internal', detail: 'write failed' });
+    fireEvent.click(sameTeamSwitch);
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(privateImSwitch).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('renders safe attachment toggle defaulting to off and authorized scheduled tasks management', async () => {
+    render(
+      <PluginDetailDrawer
+        plugin={MAIL_PLUGIN}
+        workspaces={[]}
+        mcpServers={[]}
+        onClose={vi.fn()}
+        onToggleGlobal={vi.fn()}
+        onToggleFeature={vi.fn()}
+        onConfigureFeature={vi.fn()}
+        onSetWorkspaceOverride={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('work')).toBeInTheDocument();
+    const safeAttachmentSwitch = screen.getByRole('switch', {
+      name: '允许在已授权私聊/受托会话落盘安全附件（PDF/OFD/图片）',
+    });
+    expect(safeAttachmentSwitch).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(safeAttachmentSwitch);
+    await waitFor(() => expect(mocks.setMailAccessPolicy).toHaveBeenCalledWith(false, false, true));
+    expect(safeAttachmentSwitch).toHaveAttribute('aria-checked', 'true');
+
+    // Existing stale authorized task can be re-authorized or revoked
+    expect(screen.getByText('已授权定时任务')).toBeInTheDocument();
+    expect(screen.getByText('每日发票汇总')).toBeInTheDocument();
+    expect(screen.getByText('任务内容已变更，需重新授权')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重新授权' }));
+    await waitFor(() => expect(mocks.authorizeMailTask).toHaveBeenCalledWith('task-stale-1', true));
+    expect(await screen.findByText('生效中')).toBeInTheDocument();
+
+    // Add a new authorized scheduled task via picker + confirmation dialog
+    fireEvent.click(screen.getByRole('button', { name: '添加授权任务' }));
+    expect(screen.getByText('每周账单抓取')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '授权' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认授权' }));
+    await waitFor(() => expect(mocks.authorizeMailTask).toHaveBeenCalledWith('task-new-1', true));
+
+    // Revoke authorized task
+    fireEvent.click(screen.getAllByRole('button', { name: '撤销' })[0]);
+    await waitFor(() => expect(mocks.revokeMailTask).toHaveBeenCalled());
   });
 });

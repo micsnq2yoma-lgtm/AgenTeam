@@ -315,7 +315,7 @@
     }
   },
   "knowledge": {
-    "title": "知识库",
+    "title": "知识库管理",
     "create": "新建知识库",
     "createConfirm": "创建",
     "cancel": "取消",

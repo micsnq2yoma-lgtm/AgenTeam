@@ -68,9 +68,14 @@ export function validateCliRouting(port: string, sessionId: string | undefined):
 const rawArgs = process.argv.slice(2);
 // Parser provenance follows the parsed flags object, outside its wire fields.
 const flagSpellings = new WeakMap<Record<string, unknown>, Map<string, string>>();
+const duplicateFlagKeys = new WeakMap<Record<string, unknown>, Set<string>>();
 
 function flagSpelling(flags: Record<string, unknown>, key: string): string {
   return flagSpellings.get(flags)?.get(key) ?? `--${key}`;
+}
+
+function getDuplicateFlags(flags: Record<string, unknown>): Set<string> | undefined {
+  return duplicateFlagKeys.get(flags);
 }
 
 function isJsonInvocation(): boolean {
@@ -84,6 +89,8 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
   const flags: Record<string, unknown> = {};
   const spellings = new Map<string, string>();
   flagSpellings.set(flags, spellings);
+  const duplicates = new Set<string>();
+  duplicateFlagKeys.set(flags, duplicates);
   const repeatable = new Set(['args', 'env', 'headers', 'models', 'model-names', 'image', 'file']);
 
   // PRD 0.2.18 cross-review fix (Codex): added short-flag → long-flag mapping
@@ -141,7 +148,7 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         key === 'disable-nonessential' ||
         key === 'full' ||
         key === 'verbose' ||
-        key === 'no-reply' ||
+        key === 'no-reply' || key === 'no-wait' ||
         key === 'clear-provider-override' ||
         key === 'clear-runtime-override' ||
         key === 'clear-mcp-override' ||
@@ -164,6 +171,7 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         if (key === 'wait' && inlineValue !== undefined) {
           flags.waitInvalidValue = inlineValue;
         }
+        if (key === 'no-wait' && inlineValue !== undefined) flags.noWaitInvalidValue = inlineValue;
         flags[camelCase(key)] = true;
         i++;
         continue;
@@ -201,18 +209,22 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         continue;
       }
       // Key-value flags (non-repeatable)
+      const cKey = camelCase(key);
+      if (Object.prototype.hasOwnProperty.call(flags, cKey)) {
+        duplicates.add(cKey);
+      }
       if (inlineValue !== undefined) {
-        flags[camelCase(key)] = inlineValue;
+        flags[cKey] = inlineValue;
         i++;
         continue;
       }
       const value = args[i + 1];
       if (value === undefined || value.startsWith('--')) {
-        flags[camelCase(key)] = true;
+        flags[cKey] = true;
         i++;
         continue;
       }
-      flags[camelCase(key)] = value;
+      flags[cKey] = value;
       i += 2;
     } else if (arg.length === 2 && arg.startsWith('-') && shortFlagAliases[arg.slice(1)]) {
       // Short flag (e.g. -p) maps to long flag (--prompt). Always consumes the
@@ -413,7 +425,7 @@ Commands:
   model     Manage model providers
   agent     Discover local/network Agents; manage local settings and channels
   team      Manage Teams (top-level workspaces with shared Team Soul and channels)
-  employee  Manage persistent Agents under a Team (compatible CLI: list/show/hire/send/reset/remove)
+  employee  Manage persistent Agents under a Team (compatible CLI: list/show/hire/guardrails/send/reset/remove)
   runtime   Inspect Agent Runtimes (list installed + describe models/modes)
   skill     Manage skills (install from URL/local source, list, enable/disable, sync)
   cron      Legacy-compatible scheduled Task aliases
@@ -483,7 +495,7 @@ Examples:
   agenteam agent network-diagnose --json      # protocol/devices/connection state
   agenteam session list --agent <agentId>      # recent reusable contexts
   agenteam session start --agent <agentId> -p "review this" [--title <t>] [--model <m>] [--reasoning-effort <level>]
-  agenteam session update <sessionId> [--title <t>] [--model <m>] [--reasoning-effort <level>]
+  agenteam session update <sessionId> [--title <t>] [--runtime <r>] [--provider <p>] [--model <m>] [--reasoning-effort <level>] [--permission-mode <m>]
   agenteam session get <sessionId> --limit 5 --json
   agenteam agent archive <agent-id>
   agenteam agent unarchive <agent-id>
@@ -1264,6 +1276,11 @@ export function printResult(
     }
     return;
   }
+  if (group === 'employee' && action === 'guardrails') {
+    const data = result.data as { employeeId: string; coordinatorGuardrails: Record<string, boolean> };
+    console.log(`${data.employeeId}: forbidDirectCodeWrites=${!!data.coordinatorGuardrails.forbidDirectCodeWrites} noWaitDispatch=${!!data.coordinatorGuardrails.noWaitDispatch}`);
+    return;
+  }
   if (group === 'employee' && action === 'show') {
     const emp = (result.data as Record<string, unknown> | undefined) ?? {};
     console.log(`Agent: ${String(emp.name ?? '(unnamed)')}`);
@@ -1273,6 +1290,7 @@ export function printResult(
       console.log(`  role:     ${emp.roleTitle}`);
     }
     console.log(`  session:  ${String(emp.activeSessionId ?? '?')}`);
+    if (emp.coordinatorGuardrails) console.log('  guardrails:', JSON.stringify(emp.coordinatorGuardrails));
     const archived = Array.isArray(emp.archivedSessionIds) ? emp.archivedSessionIds.length : 0;
     console.log(`  archived: ${archived}`);
     if (typeof emp.permissionMode === 'string' && emp.permissionMode) {
@@ -1379,9 +1397,26 @@ export function printResult(
   }
   if (group === 'session' && action === 'update') {
     const session = (result.session as Record<string, unknown> | undefined) ?? {};
+    const previousSessionId = typeof result.previousSessionId === 'string' && result.previousSessionId
+      ? result.previousSessionId
+      : undefined;
+    const continued = Boolean(previousSessionId)
+      && (result.runtimeChanged === true || result.runtimeSourceChanged === true || result.continuationOf != null);
     console.log(`✓ session updated ${String(session.id ?? '')}`.trim());
+    if (continued) {
+      console.log(`  continued from: ${previousSessionId}`);
+    }
     if (typeof session.title === 'string' && session.title) {
       console.log(`  title:  ${session.title}`);
+    }
+    if (typeof session.runtime === 'string' && session.runtime) {
+      const runtimeSource = typeof session.runtimeSource === 'string' && session.runtimeSource
+        ? ` (${session.runtimeSource})`
+        : '';
+      console.log(`  runtime: ${session.runtime}${runtimeSource}`);
+    }
+    if (typeof session.providerId === 'string' && session.providerId) {
+      console.log(`  provider: ${session.providerId}`);
     }
     if (typeof session.model === 'string' && session.model) {
       console.log(`  model:  ${session.model}`);
@@ -1389,10 +1424,20 @@ export function printResult(
     if (typeof session.reasoningEffort === 'string' && session.reasoningEffort) {
       console.log(`  effort: ${session.reasoningEffort}`);
     }
+    if (typeof session.permissionMode === 'string' && session.permissionMode) {
+      console.log(`  permission: ${session.permissionMode}`);
+    }
     if (result.liveSynced === true) {
       console.log('  sync:   applied to running Session');
+    } else if (continued) {
+      console.log(`  sync:   continuation Session ${String(session.id ?? '')} is bound to ${typeof session.runtime === 'string' ? session.runtime : 'the target runtime'}; previous Session${previousSessionId ? ` ${previousSessionId}` : ''} was left unchanged.`);
+      console.log('  note:   the new Session uses the target runtime when reopened or sent; an already-open desktop Tab still holds the previous runtime.');
     } else {
-      console.log('  sync:   persisted; will apply on next turn or reopen');
+      console.log('  sync:   persisted; hot fields (title/model/effort) apply live, other changes apply on new Session start');
+    }
+    const employeeSync = result.employeeSync as { ok?: boolean; error?: string } | undefined;
+    if (employeeSync && employeeSync.ok === false) {
+      console.log(`  warning: bound employee sync failed${employeeSync.error ? `: ${employeeSync.error}` : ''}`);
     }
     return;
   }
@@ -3633,7 +3678,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'agent/list', 'agent/create', 'agent/current', 'agent/show', 'agent/enable', 'agent/disable', 'agent/archive', 'agent/unarchive',
   'team/list', 'team/show', 'team/create',
   'hub/team-bundle',
-  'employee/list', 'employee/show', 'employee/hire', 'employee/send', 'employee/reset', 'employee/rename', 'employee/remove',
+  'employee/list', 'employee/show', 'employee/hire', 'employee/guardrails', 'employee/send', 'employee/reset', 'employee/update', 'employee/rename', 'employee/remove',
   'agent/set', 'agent/channel/list', 'agent/channel/add', 'agent/channel/remove', 'agent/runtime-status',
   'runtime/list', 'runtime/describe', 'runtime/diagnose', 'diagnose/runtime',
   'cron/list', 'cron/add', 'cron/start', 'cron/run-now', 'cron/stop', 'cron/remove', 'cron/update', 'cron/runs',
@@ -3646,7 +3691,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'cc-plugin/list', 'cc-plugin/show', 'cc-plugin/install', 'cc-plugin/uninstall', 'cc-plugin/enable', 'cc-plugin/disable',
   'skill/list', 'skill/info', 'skill/add', 'skill/remove', 'skill/enable', 'skill/disable', 'skill/sync',
   'config/list', 'config/get', 'config/set', 'config/unset',
-  'task/list', 'task/get', 'task/notification', 'task/comments', 'task/comment', 'task/create-direct', 'task/run',
+  'task/worktree', 'task/list', 'task/get', 'task/notification', 'task/comments', 'task/comment', 'task/create-direct', 'task/run',
   'task/run-now', 'task/rerun', 'task/trigger/validate', 'task/trigger/test', 'task/check-now',
   'task/reset-checkpoint', 'task/update', 'task/update-status', 'task/start', 'task/stop', 'task/runs', 'task/append-session', 'task/archive', 'task/delete',
   'thought/list', 'thought/create', 'record/list', 'record/create', 'record/get', 'record/delete',
@@ -3751,6 +3796,21 @@ export function validateInternalCliInvocation(positional: string[], flags: Recor
   const groupHelp = flags.help === true && positional.length === 1;
   const action = positional[1] ?? 'list';
   const route = group ? buildRoute(group, action, positional.slice(2)) : '';
+  if (flags.resultMode !== undefined && (!['full', 'ref', 'receipt'].includes(String(flags.resultMode))
+    || flags.noReply || (route === 'employee/hire' && !flags.prompt && !flags.promptFile))) {
+    return { code: 'ARGUMENT_INVALID', error: '--result-mode requires full, ref or receipt and a reply-bearing request.' };
+  }
+  if ((route === 'employee/send' || route === 'session/send') && flags.noWait !== undefined
+    && (flags.noWait !== true || flags.noWaitInvalidValue !== undefined || positional.length > 3)) {
+    return { code: 'ARGUMENT_INVALID', error: '--no-wait is a presence-only flag. Results return asynchronously.' };
+  }
+  if (route === 'employee/guardrails' || route === 'employee/hire') {
+    for (const key of ['forbidDirectCodeWrites', 'noWaitDispatch']) {
+      if (flags[key] !== undefined && flags[key] !== 'true' && flags[key] !== 'false') {
+        return { code: 'ARGUMENT_INVALID', error: `${key} requires true or false` };
+      }
+    }
+  }
   const publicLeaf = findExternalCliPublicCapability(group && positional.length === 1 ? [group, action] : positional);
   const allowed = new Set(groupHelp ? [] : [...(INTERNAL_CLI_FLAGS[route] ?? []), ...(publicLeaf?.capability.flags ?? [])]);
   const unknown = Object.keys(flags).find(flag => !globals.has(flag) && !allowed.has(flag));
@@ -4578,7 +4638,7 @@ const SESSION_TITLE_MAX_LEN = 120;
 
 function resolveSessionOverrideFlags(
   flags: Record<string, unknown>,
-  commandLabel: 'session start' | 'session update' | 'employee hire',
+  commandLabel: 'session start' | 'session update' | 'employee hire' | 'employee update',
   requireAtLeastOne: boolean,
 ): {
   title?: string;
@@ -4653,9 +4713,12 @@ function resolveSessionOverrideFlags(
     out.runtime = normalizedRuntime;
   }
 
-  const rawProvider = flags.providerId !== undefined ? flags.providerId : flags.provider;
-  if (rawProvider !== undefined) {
-    if (typeof rawProvider !== 'string' || !rawProvider.trim()) {
+  const hasProviderId = flags.providerId !== undefined;
+  const hasProvider = flags.provider !== undefined;
+  if (hasProviderId || hasProvider) {
+    const primary = hasProviderId && typeof flags.providerId === 'string' ? flags.providerId.trim() : undefined;
+    const alias = hasProvider && typeof flags.provider === 'string' ? flags.provider.trim() : undefined;
+    if ((hasProviderId && !primary) || (hasProvider && !alias)) {
       return exitAgentCliError(
         flags,
         {
@@ -4666,7 +4729,18 @@ function resolveSessionOverrideFlags(
         3,
       );
     }
-    out.providerId = rawProvider.trim();
+    if (primary && alias && primary !== alias) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} received conflicting --provider and --provider-id values.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.providerId = primary ?? alias;
   }
 
   if (flags.model !== undefined) {
@@ -4764,11 +4838,14 @@ function resolveSessionOverrideFlags(
     && out.reasoningEffort === undefined
     && out.permissionMode === undefined
   ) {
+    const allowedOptions = commandLabel === 'employee update'
+      ? '--runtime, --provider, --model, --reasoning-effort, or --permission-mode'
+      : '--title, --runtime, --provider, --model, --reasoning-effort, or --permission-mode';
     return exitAgentCliError(
       flags,
       {
         code: 'ARGUMENT_INVALID',
-        error: `${commandLabel} requires at least one of --title, --runtime, --provider, --model, --reasoning-effort, or --permission-mode.`,
+        error: `${commandLabel} requires at least one of ${allowedOptions}.`,
         suggestedCommand: `agenteam ${commandLabel} --help`,
       },
       3,
@@ -5187,6 +5264,15 @@ export function buildRequestBody(
 
   // Employee commands (ISS-005 durable employee lifecycle)
   if (group === 'employee') {
+    const coordinatorGuardrails = {
+      ...(flags.forbidDirectCodeWrites !== undefined ? { forbidDirectCodeWrites: flags.forbidDirectCodeWrites === 'true' } : {}),
+      ...(flags.noWaitDispatch !== undefined ? { noWaitDispatch: flags.noWaitDispatch === 'true' } : {}),
+    };
+    if (action === 'guardrails') {
+      const employeeId = requirePositional(rest[0] ?? (flags.employeeId as string | undefined) ?? (flags.id as string | undefined),
+        'employeeId', 'employee guardrails', 'employeeId');
+      return { employeeId, coordinatorGuardrails };
+    }
     if (action === 'list') {
       const teamId =
         typeof flags.team === 'string' && flags.team.trim()
@@ -5288,7 +5374,9 @@ export function buildRequestBody(
         ...(overrides.reasoningEffort ? { reasoningEffort: overrides.reasoningEffort } : {}),
         ...(overrides.permissionMode ? { permissionMode: overrides.permissionMode } : {}),
         ...(overrides.employeeId ? { employeeId: overrides.employeeId } : {}),
+        ...(Object.keys(coordinatorGuardrails).length ? { coordinatorGuardrails } : {}),
         ...(persona ? { persona } : {}),
+        ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
         ...(prompt ? { prompt, replyBack: !flags.noReply } : {}),
       };
     }
@@ -5302,6 +5390,7 @@ export function buildRequestBody(
       return {
         employeeId,
         prompt: resolveSessionPromptText(flags, 'send'),
+        ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
         replyBack: !flags.noReply,
       };
     }
@@ -5313,6 +5402,117 @@ export function buildRequestBody(
         'employeeId',
       );
       return { employeeId };
+    }
+    if (action === 'update') {
+      const duplicates = getDuplicateFlags(flags);
+      const duplicateKey = duplicates
+        ? [
+            'employeeId',
+            'id',
+            'runtime',
+            'provider',
+            'providerId',
+            'model',
+            'reasoningEffort',
+            'effort',
+            'permissionMode',
+          ].find((key) => duplicates.has(key))
+        : undefined;
+      if (duplicateKey) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: `employee update received duplicate ${flagSpelling(flags, duplicateKey)} flag.`,
+            suggestedCommand: 'agenteam employee update --help',
+          },
+          3,
+        );
+      }
+      if (rest.length > 1) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: 'employee update requires exactly one <employeeId> argument.',
+            suggestedCommand: 'agenteam employee update --help',
+          },
+          3,
+        );
+      }
+      const idCandidates: string[] = [];
+      for (const rawCandidate of [rest[0], flags.employeeId, flags.id]) {
+        if (rawCandidate === undefined) continue;
+        if (typeof rawCandidate !== 'string' || !rawCandidate.trim()) {
+          return exitAgentCliError(
+            flags,
+            {
+              code: 'ARGUMENT_INVALID',
+              error: 'employee update requires a non-empty <employeeId>.',
+              suggestedCommand: 'agenteam employee update --help',
+            },
+            3,
+          );
+        }
+        idCandidates.push(rawCandidate.trim());
+      }
+      if (idCandidates.length === 0) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: 'employee update requires exactly one <employeeId> argument.',
+            suggestedCommand: 'agenteam employee update --help',
+          },
+          3,
+        );
+      }
+      if (new Set(idCandidates).size > 1) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: 'employee update received conflicting employeeId selectors.',
+            suggestedCommand: 'agenteam employee update --help',
+          },
+          3,
+        );
+      }
+      if (flags.provider !== undefined && flags.providerId !== undefined) {
+        const p1 = typeof flags.provider === 'string' ? flags.provider.trim() : '';
+        const p2 = typeof flags.providerId === 'string' ? flags.providerId.trim() : '';
+        if (!p1 || !p2) {
+          return exitAgentCliError(
+            flags,
+            {
+              code: 'ARGUMENT_INVALID',
+              error: 'employee update --provider must be a non-empty string.',
+              suggestedCommand: 'agenteam employee update --help',
+            },
+            3,
+          );
+        }
+        if (p1 !== p2) {
+          return exitAgentCliError(
+            flags,
+            {
+              code: 'ARGUMENT_INVALID',
+              error: 'employee update received conflicting --provider and --provider-id values.',
+              suggestedCommand: 'agenteam employee update --help',
+            },
+            3,
+          );
+        }
+      }
+      const overrides = resolveSessionOverrideFlags(flags, 'employee update', true);
+      return {
+        employeeId: idCandidates[0],
+        ...(overrides.runtime !== undefined ? { runtime: overrides.runtime } : {}),
+        ...(overrides.providerId !== undefined ? { providerId: overrides.providerId } : {}),
+        ...(overrides.model !== undefined ? { model: overrides.model } : {}),
+        ...(overrides.reasoningEffort !== undefined ? { reasoningEffort: overrides.reasoningEffort } : {}),
+        ...(overrides.permissionMode !== undefined ? { permissionMode: overrides.permissionMode } : {}),
+      };
     }
     if (action === 'rename') {
       const employeeId = requirePositional(
@@ -5819,6 +6019,21 @@ export function buildRequestBody(
       id: requirePositional(rest[0] ?? (flags.id as string | undefined), 'task-id', `task ${action}`, 'id'),
       ...taskCliCaller(),
     };
+    if (action === 'worktree') {
+      const op = rest[0];
+      if (rest.length !== 1 || !['list', 'reconcile', 'release', 'prune-stale'].includes(op ?? '')) {
+        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'Expected task worktree list|reconcile|release|prune-stale' });
+      }
+      const repoRoot = requireNonEmptyStringFlag(flags.repo, 'repo', 'task worktree');
+      if ((flags.leaseId !== undefined && op !== 'release' && op !== 'prune-stale')
+        || (flags.force !== undefined && (op !== 'release' || flags.force !== true))) {
+        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'Only release accepts --force. Only release and prune-stale accept --lease-id.' });
+      }
+      if (op === 'release' || op === 'prune-stale') {
+        return { op, repoRoot, ...(flags.force === true ? { force: true } : {}), leaseId: requireNonEmptyStringFlag(flags.leaseId, 'lease-id', 'task worktree') };
+      }
+      return { op, repoRoot };
+    }
     if (action === 'trigger') {
       const triggerAction = rest[0];
       if (triggerAction === 'validate') {
@@ -5888,6 +6103,13 @@ export function buildRequestBody(
       // text — avoids shell-escape hell for multi-line / backtick / quoted
       // markdown) takes precedence over `--taskMdContent` when both are
       // set. Mirrors the `cron add --prompt-file` pattern above.
+      const worktreeIsolation = flags.worktreeRepo !== undefined || flags.baseRef !== undefined || flags.branchPrefix !== undefined
+        ? {
+            repoRoot: requireNonEmptyStringFlag(flags.worktreeRepo, 'worktree-repo', 'task create-direct'),
+            baseRef: flags.baseRef === undefined ? undefined : requireNonEmptyStringFlag(flags.baseRef, 'base-ref', 'task create-direct'),
+            branchPrefix: flags.branchPrefix === undefined ? undefined : requireNonEmptyStringFlag(flags.branchPrefix, 'branch-prefix', 'task create-direct'),
+          }
+        : undefined;
       const taskMdContent = resolveTaskMdContent(flags);
       const taskMdFile = flags.taskMdFile ?? flags.taskMdContentFile;
       const executionMode = resolveTaskExecutionMode(flags, true);
@@ -5900,6 +6122,7 @@ export function buildRequestBody(
         : (executionMode === 'recurring' && cronExpression?.trim() ? resolveLocalTimezone() : undefined);
       const endConditions = buildTaskEndConditions(flags);
       return {
+        ...(worktreeIsolation ? { worktreeIsolation } : {}),
         name: rest[0] || flags.name,
         executor: flags.executor ?? 'agent',
         description: flags.description,
@@ -5976,6 +6199,13 @@ export function buildRequestBody(
       }
       if (flags.triggerFile !== undefined) body.trigger = resolveTaskTriggerFile(flags.triggerFile);
       if (flags.clearTrigger) body.clearTrigger = true;
+      if (flags.continuity !== undefined) {
+        const action: unknown = JSON.parse(String(flags.continuity));
+        if (!action || typeof action !== 'object' || !('op' in action)) {
+          throw new Error('--continuity requires a JSON object with op');
+        }
+        body.continuity = action;
+      }
       if (flags.intervalMinutes !== undefined) body.intervalMinutes = parseIntervalMinutesFlag(flags.intervalMinutes);
       if (flags.cronExpression !== undefined) body.cronExpression = flags.cronExpression;
       if (flags.cronTimezone !== undefined) body.cronTimezone = flags.cronTimezone;
@@ -5997,6 +6227,9 @@ export function buildRequestBody(
       // Rust merges this field-level patch under the authoritative Task lock.
       if (notification !== undefined) body.notificationPatch = notification;
       if (promptFromTaskMd !== undefined) body.prompt = promptFromTaskMd;
+      if (body.continuity && Object.keys(body).length !== 2) {
+        throw new Error('Use --continuity separately from other Task updates');
+      }
       return body;
     }
     if (action === 'run' || action === 'run-now' || action === 'rerun') {
@@ -6195,6 +6428,7 @@ export function buildRequestBody(
       return {
         agentId,
         prompt: resolveSessionPromptText(flags, 'start'),
+        ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
         replyBack: !flags.noReply,
         ...overrides,
       };
@@ -6231,6 +6465,7 @@ export function buildRequestBody(
       return {
         toSessionId,
         prompt: resolveSessionPromptText(flags, 'send'),
+        ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
         replyBack: !flags.noReply,
       };
     }
@@ -6294,7 +6529,7 @@ export function buildRequestBody(
       if (unsupportedFlag) {
         return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'session watch does not accept prompt/then flags. Use `agenteam session send` to ask the target session to do new work.' });
       }
-      return { targetSessionId: targetSessionId.trim() };
+      return { targetSessionId: targetSessionId.trim(), ...(flags.resultMode ? { resultMode: flags.resultMode } : {}) };
     }
     return {};
   }

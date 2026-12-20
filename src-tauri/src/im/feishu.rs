@@ -543,146 +543,268 @@ fn post_with_images(text: &str, image_keys: &[String]) -> Value {
 /// ```json
 /// { "title": "...", "content": [[{"tag":"text","text":"..."}, ...], ...] }
 /// ```
-/// Or wrapped in a locale key:
-/// ```json
-/// { "zh_cn": { "title": "...", "content": [[...]] } }
-/// ```
-fn feishu_post_to_text(content: &Value) -> String {
-    // Post content may be wrapped in a locale key (zh_cn / en_us / etc.)
-    // Direct structure: {"title": "...", "content": [[...]]}
-    // Locale-wrapped:  {"zh_cn": {"title": "...", "content": [[...]]}}
-    let post = if let Some(obj) = content.as_object() {
-        if obj.get("content").map_or(false, |v| v.is_array()) {
-            // Direct structure — "content" is the paragraph array
+/// Or wrapped in a locale key, and merged multi-file sends may carry an
+/// undocumented top-level `files: [{ file_key, file_name, is_folder }]` array
+/// while `content`/`content_v2` stay empty.
+fn unwrap_feishu_post(content: &Value) -> &Value {
+    if let Some(obj) = content.as_object() {
+        let has_direct_paragraphs = obj.get("content").map_or(false, |v| v.is_array());
+        let has_direct_v2 = obj.get("content_v2").map_or(false, |v| v.is_array());
+        if has_direct_paragraphs || (has_direct_v2 && !obj.keys().any(|k| k == "zh_cn" || k == "en_us")) {
             content
         } else {
-            // Locale-wrapped — prefer zh_cn, fallback to first available
             obj.get("zh_cn")
                 .or_else(|| obj.get("en_us"))
-                .or_else(|| obj.values().next())
+                .or_else(|| obj.get("ja_jp"))
+                .or_else(|| obj.values().find(|v| v.is_object()))
                 .unwrap_or(content)
         }
     } else {
         content
-    };
+    }
+}
 
+fn feishu_post_paragraphs(post: &Value) -> Option<&Vec<Value>> {
+    post.get("content_v2")
+        .and_then(|v| v.as_array())
+        .filter(|arr| !arr.is_empty())
+        .or_else(|| post.get("content").and_then(|v| v.as_array()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PostResourceKind {
+    Image,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PostResource {
+    kind: PostResourceKind,
+    file_key: String,
+    file_name: Option<String>,
+}
+
+struct ParsedFeishuPost {
+    text: String,
+    resources: Vec<PostResource>,
+}
+
+fn non_empty_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn parse_feishu_post(content: &Value) -> ParsedFeishuPost {
+    let post = unwrap_feishu_post(content);
     let mut lines: Vec<String> = Vec::new();
+    let mut resources: Vec<PostResource> = Vec::new();
+    let mut seen_file_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    // Optional title
     if let Some(title) = post["title"].as_str() {
         if !title.is_empty() {
             lines.push(title.to_string());
         }
     }
 
-    // Paragraphs: [[element, ...], ...]
-    if let Some(paragraphs) = post["content"].as_array() {
+    if let Some(paragraphs) = feishu_post_paragraphs(post) {
         for para in paragraphs {
-            if let Some(elements) = para.as_array() {
-                let mut line_parts: Vec<String> = Vec::new();
-                for elem in elements {
-                    let tag = elem["tag"].as_str().unwrap_or("");
-                    match tag {
-                        "text" => {
-                            if let Some(t) = elem["text"].as_str() {
-                                line_parts.push(t.to_string());
+            let Some(elements) = para.as_array() else {
+                continue;
+            };
+            let mut line_parts: Vec<String> = Vec::new();
+            for elem in elements {
+                let tag = elem["tag"].as_str().unwrap_or("");
+                match tag {
+                    "text" => {
+                        if let Some(t) = elem["text"].as_str() {
+                            line_parts.push(t.to_string());
+                        }
+                    }
+                    "a" => {
+                        let text = elem["text"].as_str().unwrap_or("");
+                        let href = elem["href"].as_str().unwrap_or("");
+                        if !href.is_empty() && text != href {
+                            line_parts.push(format!("{} ({})", text, href));
+                        } else if !text.is_empty() {
+                            line_parts.push(text.to_string());
+                        } else {
+                            line_parts.push(href.to_string());
+                        }
+                    }
+                    "at" => {
+                        let name = elem["user_name"].as_str().unwrap_or("@someone");
+                        line_parts.push(format!("@{}", name));
+                    }
+                    "img" => {
+                        let key = non_empty_str(elem, "image_key").map(str::to_string);
+                        let file_name = non_empty_str(elem, "file_name").map(str::to_string);
+                        if let Some(key) = key {
+                            if seen_file_keys.insert(key.clone()) {
+                                resources.push(PostResource {
+                                    kind: PostResourceKind::Image,
+                                    file_key: key,
+                                    file_name: file_name.clone(),
+                                });
                             }
                         }
-                        "a" => {
-                            // Hyperlink: show text + URL
-                            let text = elem["text"].as_str().unwrap_or("");
-                            let href = elem["href"].as_str().unwrap_or("");
-                            if !href.is_empty() && text != href {
-                                line_parts.push(format!("{} ({})", text, href));
-                            } else if !text.is_empty() {
-                                line_parts.push(text.to_string());
-                            } else {
-                                line_parts.push(href.to_string());
+                        line_parts.push(match file_name {
+                            Some(name) => format!("[图片: {}]", name),
+                            None => "[图片]".to_string(),
+                        });
+                    }
+                    "media" => {
+                        let key = non_empty_str(elem, "file_key")
+                            .or_else(|| non_empty_str(elem, "image_key"))
+                            .map(str::to_string);
+                        let file_name = non_empty_str(elem, "file_name").map(str::to_string);
+                        if let Some(key) = key {
+                            if seen_file_keys.insert(key.clone()) {
+                                resources.push(PostResource {
+                                    kind: PostResourceKind::File,
+                                    file_key: key,
+                                    file_name: file_name.clone(),
+                                });
                             }
                         }
-                        "at" => {
-                            let name = elem["user_name"].as_str().unwrap_or("@someone");
-                            line_parts.push(format!("@{}", name));
-                        }
-                        "img" => {
-                            line_parts.push("[图片]".to_string());
-                        }
-                        "media" => {
-                            line_parts.push("[附件]".to_string());
-                        }
-                        "code_block" => {
-                            // Undocumented but may appear; try to extract text/code
-                            if let Some(t) = elem["text"].as_str().or(elem["code"].as_str()) {
-                                line_parts.push(format!("```\n{}\n```", t));
-                            } else {
-                                ulog_debug!(
-                                    "[feishu] code_block element has no text/code: {}",
-                                    elem
-                                );
+                        line_parts.push(match file_name {
+                            Some(name) => format!("[附件: {}]", name),
+                            None => "[附件]".to_string(),
+                        });
+                    }
+                    "file" => {
+                        let key = non_empty_str(elem, "file_key").map(str::to_string);
+                        let file_name = non_empty_str(elem, "file_name").map(str::to_string);
+                        if let Some(key) = key {
+                            if seen_file_keys.insert(key.clone()) {
+                                resources.push(PostResource {
+                                    kind: PostResourceKind::File,
+                                    file_key: key,
+                                    file_name: file_name.clone(),
+                                });
                             }
+                            line_parts.push(format!(
+                                "[文件: {}]",
+                                file_name.as_deref().unwrap_or("附件")
+                            ));
+                        } else if let Some(name) = file_name {
+                            line_parts.push(format!("[文件: {}]", name));
+                        } else {
+                            line_parts.push("[文件]".to_string());
                         }
-                        "emotion" => {
-                            let emoji = elem["emoji_type"].as_str().unwrap_or("emoji");
-                            line_parts.push(format!("[{}]", emoji));
+                    }
+                    "folder" => {
+                        let name = non_empty_str(elem, "file_name")
+                            .or_else(|| non_empty_str(elem, "name"))
+                            .unwrap_or("未命名文件夹");
+                        line_parts.push(format!("[文件夹: {}，暂不支持下载]", name));
+                    }
+                    "md" => {
+                        if let Some(t) = elem["text"].as_str() {
+                            line_parts.push(t.to_string());
                         }
-                        other => {
-                            // Unknown tag — best effort: extract text field if present
+                    }
+                    "code_block" => {
+                        if let Some(t) = elem["text"].as_str().or(elem["code"].as_str()) {
+                            line_parts.push(format!("```\n{}\n```", t));
+                        } else {
                             ulog_debug!(
-                                "[feishu] Unknown post element tag: '{}', elem: {}",
-                                other,
+                                "[feishu] code_block element has no text/code: {}",
                                 elem
                             );
-                            if let Some(t) = elem["text"].as_str() {
-                                line_parts.push(t.to_string());
+                        }
+                    }
+                    "emotion" => {
+                        let emoji = elem["emoji_type"].as_str().unwrap_or("emoji");
+                        line_parts.push(format!("[{}]", emoji));
+                    }
+                    "hr" => {
+                        line_parts.push("---".to_string());
+                    }
+                    other => {
+                        // Unknown tag — keep an explicit readable notice and any
+                        // plain text fallback, never silently drop the element.
+                        ulog_debug!(
+                            "[feishu] Unknown post element tag: '{}', elem: {}",
+                            other,
+                            elem
+                        );
+                        let label = if other.is_empty() { "unknown" } else { other };
+                        match elem["text"].as_str() {
+                            Some(t) if !t.is_empty() => {
+                                line_parts.push(format!("[不支持的富文本元素: {}] {}", label, t))
                             }
+                            _ => line_parts.push(format!("[不支持的富文本元素: {}]", label)),
                         }
                     }
                 }
-                lines.push(line_parts.join(""));
             }
+            lines.push(line_parts.join(""));
         }
     }
 
-    lines.join("\n")
+    // Top-level merged-send files. Feishu emits these alongside an empty
+    // content_v2 when several files are sent as one post message.
+    let mut top_level_files: Vec<&Value> = Vec::new();
+    for source in [post, content] {
+        if let Some(files) = source.get("files").and_then(|v| v.as_array()) {
+            for file in files {
+                if !top_level_files.iter().any(|existing| std::ptr::eq(*existing, file)) {
+                    top_level_files.push(file);
+                }
+            }
+        }
+    }
+    for file in top_level_files {
+        if !file.is_object() {
+            continue;
+        }
+        let file_key = non_empty_str(file, "file_key").map(str::to_string);
+        let file_name = non_empty_str(file, "file_name").map(str::to_string);
+        let is_folder = file.get("is_folder").and_then(|v| v.as_bool()).unwrap_or(false);
+        if is_folder {
+            lines.push(format!(
+                "[文件夹: {}，暂不支持下载]",
+                file_name.as_deref().unwrap_or("未命名文件夹")
+            ));
+            continue;
+        }
+        let Some(file_key) = file_key else {
+            lines.push(format!(
+                "[附件: {}]",
+                file_name.as_deref().unwrap_or("未知附件")
+            ));
+            continue;
+        };
+        let should_add = seen_file_keys.insert(file_key.clone());
+        if should_add {
+            resources.push(PostResource {
+                kind: PostResourceKind::File,
+                file_key,
+                file_name: file_name.clone(),
+            });
+        }
+        lines.push(format!(
+            "[文件: {}]",
+            file_name.as_deref().unwrap_or("附件")
+        ));
+    }
+
+    ParsedFeishuPost {
+        text: lines.join("\n"),
+        resources,
+    }
 }
 
-/// Extract all image_key values from a Feishu Post rich-text content.
-/// Post structure: {"zh_cn": {"content": [[{"tag": "img", "image_key": "img_xxx"}, ...], ...]}}
-fn extract_post_image_keys(content: &Value) -> Vec<String> {
-    let mut keys = Vec::new();
-
-    // Navigate to paragraphs (same locale-unwrapping logic as feishu_post_to_text)
-    let post = if let Some(obj) = content.as_object() {
-        if obj.get("content").map_or(false, |v| v.is_array()) {
-            content
-        } else {
-            obj.get("zh_cn")
-                .or_else(|| obj.get("en_us"))
-                .or_else(|| obj.values().next())
-                .unwrap_or(content)
-        }
-    } else {
-        content
-    };
-
-    if let Some(paragraphs) = post["content"].as_array() {
-        for para in paragraphs {
-            if let Some(elements) = para.as_array() {
-                for elem in elements {
-                    let tag = elem["tag"].as_str().unwrap_or("");
-                    if tag == "img" {
-                        if let Some(key) = elem["image_key"].as_str() {
-                            if !key.is_empty() {
-                                keys.push(key.to_string());
-                            }
-                        }
-                    }
-                }
-            }
-        }
+fn ensure_feishu_extension(file_name: String, ext: &str) -> String {
+    if ext.is_empty() || file_name.to_ascii_lowercase().ends_with(&format!(".{}", ext.to_ascii_lowercase())) {
+        return file_name;
     }
-
-    keys
+    if file_name.contains('.') {
+        return file_name;
+    }
+    format!("{}.{}", file_name, ext)
 }
 
 /// Feishu Bot API adapter
@@ -1589,35 +1711,84 @@ impl FeishuAdapter {
         let text = match msg_type {
             "text" => content["text"].as_str().unwrap_or("").to_string(),
             "post" => {
-                let post_text = feishu_post_to_text(&content);
-                // Also extract and download images embedded in post content
-                let image_keys = extract_post_image_keys(&content);
-                if !image_keys.is_empty() {
+                let parsed_post = parse_feishu_post(&content);
+                if !parsed_post.resources.is_empty() {
                     self.notify_media_pending_with_count(
                         &source_type,
                         &chat_id,
                         &sender_id,
-                        image_keys.len(),
+                        parsed_post.resources.len(),
                     );
                 }
-                for (idx, key) in image_keys.iter().enumerate() {
+                let mut post_text = parsed_post.text;
+                for (idx, resource) in parsed_post.resources.iter().enumerate() {
                     if idx > 0 {
                         self.notify_media_pending(&source_type, &chat_id, &sender_id);
                     }
-                    match self.download_resource(&message_id, key, "image").await {
+                    let resource_type = match resource.kind {
+                        PostResourceKind::Image => "image",
+                        PostResourceKind::File => "file",
+                    };
+                    match self
+                        .download_resource(&message_id, &resource.file_key, resource_type)
+                        .await
+                    {
                         Ok((data, content_type)) => {
-                            let mime_type =
-                                super::types::normalize_image_mime(&content_type, &data);
-                            let ext = mime_to_ext(&mime_type);
-                            attachments.push(ImAttachment {
-                                file_name: format!("{}.{}", key, ext),
-                                mime_type,
-                                data,
-                                attachment_type: ImAttachmentType::Image,
-                            });
+                            let ext = mime_to_ext(&content_type);
+                            let display_name = resource
+                                .file_name
+                                .as_deref()
+                                .map(sanitize_filename)
+                                .filter(|name| !name.trim().is_empty() && name != "file")
+                                .map(|name| ensure_feishu_extension(name, ext))
+                                .unwrap_or_else(|| format!("{}.{}", resource.file_key, ext));
+                            match resource.kind {
+                                PostResourceKind::Image => {
+                                    let mime_type = super::types::normalize_image_mime(
+                                        &content_type,
+                                        &data,
+                                    );
+                                    let image_ext = mime_to_ext(&mime_type);
+                                    let file_name = if resource.file_name.is_some() {
+                                        ensure_feishu_extension(
+                                            resource
+                                                .file_name
+                                                .as_deref()
+                                                .map(sanitize_filename)
+                                                .unwrap_or_else(|| format!("{}.{}", resource.file_key, image_ext)),
+                                            image_ext,
+                                        )
+                                    } else {
+                                        format!("{}.{}", resource.file_key, image_ext)
+                                    };
+                                    attachments.push(ImAttachment {
+                                        file_name,
+                                        mime_type,
+                                        data,
+                                        attachment_type: ImAttachmentType::Image,
+                                    });
+                                }
+                                PostResourceKind::File => {
+                                    attachments.push(ImAttachment {
+                                        file_name: display_name,
+                                        mime_type: content_type,
+                                        data,
+                                        attachment_type: ImAttachmentType::File,
+                                    });
+                                }
+                            }
                         }
                         Err(e) => {
-                            ulog_warn!("[feishu] Failed to download post image {}: {}", key, e)
+                            ulog_warn!(
+                                "[feishu] Failed to download post resource {}: {}",
+                                resource.file_key,
+                                e
+                            );
+                            let label = resource
+                                .file_name
+                                .clone()
+                                .unwrap_or_else(|| resource.file_key.clone());
+                            post_text.push_str(&format!("\n[附件下载失败: {}]", label));
                         }
                     }
                 }
@@ -1714,9 +1885,22 @@ impl FeishuAdapter {
                 }
                 String::new()
             }
+            "merge_forward" => {
+                // Full sub-message expansion is handled by the OpenClaw Lark
+                // bridge. The native adapter has no sub-message fetch yet, so
+                // emit an explicit readable notice instead of silently dropping.
+                let container = content["message_id"]
+                    .as_str()
+                    .or_else(|| content["text"].as_str())
+                    .filter(|s| !s.is_empty());
+                match container {
+                    Some(id) => format!("[合并转发消息: {}]", id),
+                    None => "[合并转发消息]".to_string(),
+                }
+            }
             _ => {
                 ulog_debug!("[feishu] Ignoring unsupported message type: {}", msg_type);
-                return None;
+                format!("[不支持的消息类型: {}]", msg_type)
             }
         };
 
@@ -3055,5 +3239,124 @@ mod tests {
             tracker.take(&format!("om_{}", FEISHU_REACTION_MAX_ENTRIES + 7)),
             None
         );
+    }
+
+    #[test]
+    fn merged_post_with_top_level_files_keeps_all_attachments_in_order() {
+        // Real merged multi-file send: post message with empty content_v2 and
+        // an undocumented top-level `files` array (previously dropped as
+        // `[rich text message]` with zero files saved).
+        let content = json!({
+            "content_v2": [],
+            "content": "",
+            "files": [
+                { "file_key": "file_v3_pdf1", "file_name": "项目报告一.pdf", "is_folder": false },
+                { "file_key": "file_v3_pdf2", "file_name": "项目报告二.pdf", "is_folder": false },
+                { "file_key": "file_v3_pdf3", "file_name": "项目报告三.pdf", "is_folder": false }
+            ]
+        });
+        let parsed = parse_feishu_post(&content);
+        assert_eq!(parsed.resources.len(), 3);
+        assert!(parsed.resources.iter().all(|r| r.kind == PostResourceKind::File));
+        assert_eq!(
+            parsed
+                .resources
+                .iter()
+                .map(|r| (r.file_key.as_str(), r.file_name.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("file_v3_pdf1", Some("项目报告一.pdf")),
+                ("file_v3_pdf2", Some("项目报告二.pdf")),
+                ("file_v3_pdf3", Some("项目报告三.pdf")),
+            ]
+        );
+        assert!(parsed.text.contains("[文件: 项目报告一.pdf]"));
+        assert!(parsed.text.contains("[文件: 项目报告二.pdf]"));
+        assert!(parsed.text.contains("[文件: 项目报告三.pdf]"));
+        assert_ne!(parsed.text, "[rich text message]");
+        assert!(!parsed.text.is_empty());
+    }
+
+    #[test]
+    fn mixed_post_keeps_text_images_files_and_degrades_unknown_nested_tags() {
+        let content = json!({
+            "zh_cn": {
+                "title": "交付清单",
+                "content": [[
+                    { "tag": "text", "text": "请看附件" },
+                    { "tag": "img", "image_key": "img_v3_a", "file_name": "截图.png" },
+                    { "tag": "file", "file_key": "file_v3_a", "file_name": "报告.pdf" },
+                    { "tag": "folder", "file_key": "folder_v3_1", "file_name": "资料夹" },
+                    { "tag": "richmedia", "text": "嵌入卡片" }
+                ]]
+            }
+        });
+        let parsed = parse_feishu_post(&content);
+        assert_eq!(
+            parsed
+                .resources
+                .iter()
+                .map(|r| (r.kind.clone(), r.file_key.as_str(), r.file_name.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                (PostResourceKind::Image, "img_v3_a", Some("截图.png")),
+                (PostResourceKind::File, "file_v3_a", Some("报告.pdf")),
+            ]
+        );
+        assert!(parsed.text.contains("请看附件"));
+        assert!(parsed.text.contains("[图片: 截图.png]"));
+        assert!(parsed.text.contains("[文件: 报告.pdf]"));
+        assert!(parsed.text.contains("[文件夹: 资料夹"));
+        assert!(parsed.text.contains("[不支持的富文本元素: richmedia] 嵌入卡片"));
+    }
+
+    #[test]
+    fn post_top_level_folder_and_deduped_file_keys_never_silently_drop() {
+        let content = json!({
+            "content_v2": [[
+                { "tag": "file", "file_key": "file_v3_same", "file_name": "合同.pdf" }
+            ]],
+            "files": [
+                { "file_key": "file_v3_same", "file_name": "合同.pdf", "is_folder": false },
+                { "file_key": "folder_v3_docs", "file_name": "附件目录", "is_folder": true }
+            ]
+        });
+        let parsed = parse_feishu_post(&content);
+        // Same file_key appears twice (inline + top-level): download once.
+        assert_eq!(parsed.resources.len(), 1);
+        assert_eq!(parsed.resources[0].file_key, "file_v3_same");
+        assert_eq!(parsed.resources[0].file_name.as_deref(), Some("合同.pdf"));
+        // Folder keys are not downloadable; expose a readable notice.
+        assert!(parsed.text.contains("[文件夹: 附件目录"));
+    }
+
+    #[test]
+    fn post_image_inside_content_v2_is_detected_for_download() {
+        let content = json!({
+            "content_v2": [[
+                { "tag": "text", "text": "图在 v2 里" },
+                { "tag": "img", "image_key": "img_v3_v2" }
+            ]]
+        });
+        let parsed = parse_feishu_post(&content);
+        assert_eq!(parsed.resources.len(), 1);
+        assert_eq!(parsed.resources[0].kind, PostResourceKind::Image);
+        assert_eq!(parsed.resources[0].file_key, "img_v3_v2");
+        assert!(parsed.text.contains("图在 v2 里"));
+        assert!(parsed.text.contains("[图片]"));
+    }
+
+    #[test]
+    fn ensure_feishu_extension_appends_missing_extension_only() {
+        assert_eq!(ensure_feishu_extension("报告".to_string(), "pdf"), "报告.pdf");
+        assert_eq!(
+            ensure_feishu_extension("报告.PDF".to_string(), "pdf"),
+            "报告.PDF"
+        );
+        assert_eq!(
+            ensure_feishu_extension("报告.pdf".to_string(), "bin"),
+            "报告.pdf"
+        );
+        assert_eq!(ensure_feishu_extension("报告".to_string(), ""), "报告");
     }
 }

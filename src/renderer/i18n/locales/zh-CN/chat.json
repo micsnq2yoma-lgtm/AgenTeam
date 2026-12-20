@@ -186,79 +186,79 @@
     "antigravityPermissionModes": {
       "accept-edits": {
         "label": "请求批准",
-        "description": "自动批准工作区内的文件编辑，终端命令仍按权限规则处理"
+        "description": "文件直改，终端命令需确认"
       },
       "auto": {
         "label": "智能批准",
-        "description": "自动批准文件编辑和安全命令，仅遇到不可逆操作时询问"
+        "description": "常规放行，高危操作前询问"
       },
       "dangerously-skip-permissions": {
         "label": "完全自主",
-        "description": "无需审批即可访问文件和网络"
+        "description": "全程免审，自主读写与执行"
       },
       "default": {
         "label": "请求批准",
-        "description": "按 Antigravity 的权限设置审批"
+        "description": "每次工具调用均需确认"
       },
       "plan": {
         "label": "规划模式",
-        "description": "先规划再执行"
+        "description": "先出方案，确认后再执行"
       }
     },
     "claudeCodePermissionModes": {
       "plan": {
         "label": "规划模式",
-        "description": "规划模式，只读不执行"
+        "description": "先出方案，确认后再执行"
       },
       "acceptEdits": {
         "label": "请求批准",
-        "description": "自动接受文件编辑，其他需确认"
+        "description": "文件直改，终端命令需确认"
       },
       "auto": {
         "label": "智能批准",
-        "description": "由 Claude Code 自动判断工具权限"
+        "description": "常规放行，高危操作前询问"
       },
       "bypassPermissions": {
         "label": "完全自主",
-        "description": "跳过所有权限确认"
+        "description": "全程免审，自主读写与执行"
       },
       "manual": {
         "label": "请求批准",
-        "description": "每次工具调用都需要确认"
+        "description": "每次工具调用均需确认"
       },
       "dontAsk": {
         "label": "拒绝未授权",
-        "description": "不弹出权限确认，未授权操作直接拒绝"
+        "description": "未授权操作直接拒绝"
       }
     },
     "permissionModes": {
       "approval-required": {
         "label": "请求批准",
-        "description": "项目内行动，使用工具需审批"
+        "description": "文件直改，终端命令需确认"
       },
       "workspace-autonomous": {
         "label": "智能批准",
-        "description": "项目内无限制，无需审批"
+        "description": "常规放行，高危操作前询问"
       },
       "full-autonomous": {
         "label": "完全自主",
-        "description": "无限制使用电脑与互联网，无需审批"
+        "description": "全程免审，自主读写与执行"
       },
       "auto": {
         "label": "请求批准",
-        "description": "项目内行动，使用工具需审批"
+        "description": "文件直改，终端命令需确认"
       },
       "smartAuto": {
         "label": "智能批准",
-        "description": "自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认"
+        "description": "常规放行，高危操作前询问"
       },
       "plan": {
         "label": "规划模式",
-        "description": "规划模式，只读不执行"
+        "description": "先出方案，确认后再执行"
       },
       "fullAgency": {
         "label": "完全自主",
-        "description": "无限制使用电脑与互联网，无需审批"
+        "description": "全程免审，自主读写与执行"
       },
       "custom": {
         "label": "自定义",
@@ -266,39 +266,39 @@
       },
       "manual": {
         "label": "请求批准",
-        "description": "每次工具调用都需要确认"
+        "description": "每次工具调用均需确认"
       },
       "default": {
         "label": "请求批准",
-        "description": "每次工具调用都需要确认"
+        "description": "每次工具调用均需确认"
       },
       "acceptEdits": {
         "label": "请求批准",
-        "description": "自动接受文件编辑，其他需确认"
+        "description": "文件直改，终端命令需确认"
       },
       "bypassPermissions": {
         "label": "完全自主",
-        "description": "跳过所有权限确认"
+        "description": "全程免审，自主读写与执行"
       },
       "dontAsk": {
         "label": "拒绝未授权",
-        "description": "不弹出权限确认，未授权操作直接拒绝"
+        "description": "未授权操作直接拒绝"
       },
       "suggest": {
         "label": "规划模式",
-        "description": "只读模式；仅信任的命令自动执行，其他需确认"
+        "description": "先出方案，确认后再执行"
       },
       "auto-edit": {
         "label": "请求批准",
-        "description": "项目内自动执行；联网或修改外部文件时请求批准"
+        "description": "文件直改，终端命令需确认"
       },
       "full-auto": {
         "label": "智能批准",
-        "description": "由 Codex 自动审查审批请求，仅潜在不安全操作需确认"
+        "description": "常规放行，高危操作前询问"
       },
       "no-restrictions": {
         "label": "完全自主",
-        "description": "无需审批即可访问文件和网络"
+        "description": "全程免审，自主读写与执行"
       }
     },
     "slashCommands": {

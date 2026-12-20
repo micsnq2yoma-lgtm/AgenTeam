@@ -791,12 +791,14 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         : await findAvailablePath(parentDir, deriveWorkspaceFolderName(displayName));
       const assistant = ASSISTANT_TEMPLATE ?? null;
       let project: Project;
+      let prepared = false;
       try {
         await invoke('cmd_prepare_team_folder', {
           destPath,
           adoptExisting: adopt,
           assistantTemplateId: assistant?.id ?? null,
         });
+        prepared = true;
         project = await addProject(destPath, {
           displayName,
           icon: teamDraft.icon || undefined,
@@ -810,8 +812,12 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         });
       } catch (err) {
         // Never leave a freshly created folder behind when registration is
-        // rejected (duplicate name/path) — a retry would allocate `-2`.
-        if (!adopt) await removePreparedTeamFolder(destPath);
+        // rejected (duplicate name) — a retry would allocate `-2`. If prepare
+        // itself failed, or another project won the path race, the folder may
+        // belong to someone else and must not be removed.
+        if (!adopt && prepared && !(err instanceof ProjectAlreadyExistsError)) {
+          await removePreparedTeamFolder(destPath);
+        }
         throw err;
       }
       track('workspace_create', { source: 'team', location: teamDraft.location, assistant: true });

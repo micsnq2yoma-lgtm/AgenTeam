@@ -560,4 +560,229 @@ describe('plugin bridge compat runtime dispatch ownership', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('saveMediaBuffer preserves original filename, sanitizes traversal and disambiguates collisions for multi-file sends', async () => {
+    const { rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const mediaDir = join(tmpdir(), 'agenteam-media', 'multi-pdf-test');
+    rmSync(mediaDir, { recursive: true, force: true });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":true}', { status: 200 })));
+    try {
+      const runtime = createCompatRuntime(31_427, 'bot-pdf-name', 'feishu');
+      const pdfBytes = Buffer.from('%PDF-1.4 synthetic\n');
+      const first = await runtime.channel.media.saveMediaBuffer(
+        pdfBytes,
+        'application/pdf',
+        'multi-pdf-test',
+        undefined,
+        '报告 一.pdf',
+      );
+      expect(first.path.endsWith('报告 一.pdf')).toBe(true);
+      expect(first.contentType).toBe('application/pdf');
+
+      const second = await runtime.channel.media.saveMediaBuffer(
+        pdfBytes,
+        'application/pdf',
+        'multi-pdf-test',
+        undefined,
+        '../../报告 一.pdf',
+      );
+      expect(second.path.endsWith('报告 一 (1).pdf')).toBe(true);
+      expect(second.contentType).toBe('application/pdf');
+      expect(second.path).not.toBe(first.path);
+    } finally {
+      rmSync(mediaDir, { recursive: true, force: true });
+    }
+  });
+
+  it('forwards every MediaPaths/MediaTypes attachment in order with original filenames', async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-compat-multi-'));
+    try {
+      const names = ['报告一.pdf', '报告二.pdf', '报告三.pdf'];
+      const paths = names.map((name, index) => {
+        const filePath = join(dir, name);
+        writeFileSync(filePath, Buffer.from(`%PDF-1.4 synthetic ${index + 1}\n`));
+        return filePath;
+      });
+      const postedBodies: Array<Record<string, unknown>> = [];
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith('/api/im-bridge/message')) {
+          postedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        }
+        return new Response('{"ok":true}', { status: 200 });
+      }));
+
+      const runtime = createCompatRuntime(31_427, 'bot-multi-pdf', 'feishu');
+      const dispatchPromise = runtime.channel.reply.dispatchReplyFromConfig({
+        ctx: {
+          From: 'feishu-user',
+          To: 'feishu-user',
+          ChatType: 'direct',
+          Body: '请看附件',
+          MediaPaths: paths,
+          MediaTypes: ['application/pdf', 'application/pdf', 'application/pdf'],
+        },
+        dispatcher: {
+          sendFinalReply: () => true,
+          markComplete: () => {},
+          waitForIdle: async () => {},
+          getQueuedCounts: () => ({ final: 0 }),
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(postedBodies).toHaveLength(1);
+      });
+      const attachments = postedBodies[0]!.attachments as Array<{
+        fileName: string;
+        mimeType: string;
+        attachmentType: string;
+        data: string;
+      }>;
+      expect(attachments.map((item) => item.fileName)).toEqual(names);
+      expect(attachments.map((item) => item.mimeType)).toEqual([
+        'application/pdf',
+        'application/pdf',
+        'application/pdf',
+      ]);
+      expect(attachments.map((item) => item.attachmentType)).toEqual(['file', 'file', 'file']);
+      expect(attachments.every((item) => item.data.length > 0)).toBe(true);
+
+      completePendingDispatch(String(postedBodies[0]!.requestId), []);
+      await dispatchPromise;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('saveMediaBuffer normalizes MIME parameters and maps audio/ogg extensions', async () => {
+    const { rmSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const subdir = 'step0-mime-map';
+    const mediaDir = join(tmpdir(), 'agenteam-media', subdir);
+    rmSync(mediaDir, { recursive: true, force: true });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":true}', { status: 200 })));
+    try {
+      const runtime = createCompatRuntime(31_427, 'bot-step0-mime', 'openclaw-weixin');
+      const cases: Array<[string, string]> = [
+        ['application/ogg', '.ogg'],
+        ['audio/ogg; codecs=opus', '.ogg'],
+        ['  Audio/Opus ; codecs=opus ', '.opus'],
+        ['audio/mp4', '.m4a'],
+        ['audio/x-m4a', '.m4a'],
+        ['audio/aac', '.aac'],
+        ['audio/amr', '.amr'],
+        ['audio/silk', '.silk'],
+        ['audio/flac', '.flac'],
+      ];
+      for (const [mime, ext] of cases) {
+        const saved = await runtime.channel.media.saveMediaBuffer(
+          Buffer.from('synthetic-media'),
+          mime,
+          subdir,
+        );
+        expect(saved.path.endsWith(ext)).toBe(true);
+        expect(saved.contentType).toBe(mime.split(';')[0].trim().toLowerCase());
+        expect(existsSync(saved.path)).toBe(true);
+      }
+    } finally {
+      rmSync(mediaDir, { recursive: true, force: true });
+    }
+  });
+
+  it('saveMediaBuffer infers extensions from magic bytes when filename and MIME are absent', async () => {
+    const { rmSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const subdir = 'step0-magic';
+    const mediaDir = join(tmpdir(), 'agenteam-media', subdir);
+    rmSync(mediaDir, { recursive: true, force: true });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":true}', { status: 200 })));
+    try {
+      const runtime = createCompatRuntime(31_427, 'bot-step0-magic', 'openclaw-weixin');
+      const cases: Array<[string, Buffer, string, string]> = [
+        ['OggS', Buffer.from('OggS-synthetic'), '.ogg', 'audio/ogg'],
+        [
+          'RIFF/WAVE',
+          Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVEfmt ')]),
+          '.wav',
+          'audio/wav',
+        ],
+        ['ID3', Buffer.from('ID3-synthetic'), '.mp3', 'audio/mpeg'],
+        ['MPEG sync', Buffer.from([0xff, 0xfb, 0x90, 0x64]), '.mp3', 'audio/mpeg'],
+        [
+          'ftyp',
+          Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypM4A ')]),
+          '.m4a',
+          'audio/mp4',
+        ],
+        [
+          'ftyp video',
+          Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypmp42')]),
+          '.mp4',
+          'video/mp4',
+        ],
+        ['AMR', Buffer.from('#!AMR\n-synthetic'), '.amr', 'audio/amr'],
+        ['SILK', Buffer.from('#!SILK_V3-synthetic'), '.silk', 'audio/silk'],
+        [
+          'SILK 0x02',
+          Buffer.concat([Buffer.from([0x02]), Buffer.from('#!SILK_V3-synthetic')]),
+          '.silk',
+          'audio/silk',
+        ],
+        ['FLAC', Buffer.from('fLaC-synthetic'), '.flac', 'audio/flac'],
+        ['PDF', Buffer.from('%PDF-1.4 synthetic\n'), '.pdf', 'application/pdf'],
+      ];
+      for (const [label, bytes, ext, expectedMime] of cases) {
+        const saved = await runtime.channel.media.saveMediaBuffer(bytes, undefined, subdir);
+        expect(`${label}:${saved.path.endsWith(ext)}`).toBe(`${label}:true`);
+        expect(`${label}:${saved.contentType}`).toBe(`${label}:${expectedMime}`);
+        expect(existsSync(saved.path)).toBe(true);
+      }
+      for (const [label, bytes] of [
+        ['UTF-16LE BOM', Buffer.from([0xff, 0xfe, 0x68, 0x00])],
+        ['0xFF 0xFF', Buffer.from([0xff, 0xff, 0xfb, 0x90])],
+      ] as Array<[string, Buffer]>) {
+        const saved = await runtime.channel.media.saveMediaBuffer(bytes, undefined, subdir);
+        expect(`${label}:${saved.path.endsWith('.mp3')}`).toBe(`${label}:false`);
+        expect(`${label}:${saved.contentType}`).toBe(`${label}:application/octet-stream`);
+      }
+    } finally {
+      rmSync(mediaDir, { recursive: true, force: true });
+    }
+  });
+
+  it('saveMediaBuffer gives concurrent same-millisecond saves distinct random-suffixed names', async () => {
+    const { rmSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const subdir = 'step0-concurrent';
+    const mediaDir = join(tmpdir(), 'agenteam-media', subdir);
+    rmSync(mediaDir, { recursive: true, force: true });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"ok":true}', { status: 200 })));
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const runtime = createCompatRuntime(31_427, 'bot-step0-concurrent', 'openclaw-weixin');
+      const oggBytes = Buffer.from('OggS-concurrent');
+      const results = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          runtime.channel.media.saveMediaBuffer(oggBytes, undefined, subdir),
+        ),
+      );
+      const paths = results.map((result) => result.path);
+      expect(new Set(paths).size).toBe(4);
+      for (const filePath of paths) {
+        expect(filePath).toMatch(/[/\\]media-1700000000000-[0-9a-f]{8}\.ogg$/);
+        expect(existsSync(filePath)).toBe(true);
+      }
+    } finally {
+      nowSpy.mockRestore();
+      rmSync(mediaDir, { recursive: true, force: true });
+    }
+  });
 });

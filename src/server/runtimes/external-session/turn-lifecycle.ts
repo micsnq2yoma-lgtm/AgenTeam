@@ -282,10 +282,11 @@ export function getExternalCurrentTurnOrigin(): ActiveTurnOriginKind | null {
     return null;
   }
   const owner = currentTurnBinding?.owner ?? activeTurnPromotion?.owner;
+  const origin = currentTurnActivityFacts?.origin ?? null;
   return classifyActiveTurnOriginKind({
-    origin: currentTurnActivityFacts?.origin ?? null,
+    origin,
     turnOwner: owner,
-    sourceType: channelSnapshot?.scope.sourceType ?? null,
+    sourceType: origin?.kind === 'desktop' ? null : (channelSnapshot?.scope.sourceType ?? null),
   });
 }
 

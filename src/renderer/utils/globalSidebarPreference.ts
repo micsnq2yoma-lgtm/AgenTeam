@@ -5,6 +5,17 @@ export const GLOBAL_SIDEBAR_PREFERENCE_KEY = 'agenteam.globalSidebar.v1';
 export const SIDEBAR_WORKSPACE_MODE_KEY = 'agenteam:sidebar-workspace-mode:v1';
 export type SidebarWorkspaceMode = 'chat' | 'meeting';
 
+/**
+ * Derive the sidebar workspace mode from the currently active tab view so the
+ * top mode-switch button and lower sidebar list stay aligned with the canvas
+ * on app startup and tab switches.
+ */
+export function resolveSidebarWorkspaceModeForView(
+  view: string | null | undefined,
+): SidebarWorkspaceMode {
+  return view === 'meeting' ? 'meeting' : 'chat';
+}
+
 export function loadSidebarWorkspaceMode(
   storage?: Pick<Storage, 'getItem'>,
 ): SidebarWorkspaceMode {

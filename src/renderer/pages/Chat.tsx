@@ -100,9 +100,9 @@ import OverlayBackdrop from '@/components/OverlayBackdrop';
 import MessageList from '@/components/MessageList';
 import type { Message as MessageType } from '@/types/chat';
 import SessionHistoryDropdown from '@/components/SessionHistoryDropdown';
+import { uniqueActiveEmployee } from '../../shared/activeEmployee';
 import EmployeeTurnControls from '@/components/chat/EmployeeTurnControls';
 import {
-  resetEmployeeTurn,
   type EmployeeRecord,
 } from '@/config/services/employeeService';
 import {
@@ -841,6 +841,7 @@ export default function Chat({
     agentErrorUserMessageId,
     lastDispatchFailedDraft,
     clearLastDispatchFailedDraft,
+    deleteFailedMessage,
     systemStatus,
     systemNotice,
     lastTerminalReason,
@@ -1039,17 +1040,7 @@ export default function Chat({
   const availableProviderIdsForInput = useMemo(
     () =>
       providerUiProviders
-        .filter((provider) =>
-          isRuntimeBackedProvider(provider)
-            ? isProviderAvailable(provider, apiKeys, providerVerifyStatus)
-            : provider.type === 'subscription'
-              ? provider.enabled !== false &&
-                hasProviderRouteCredential(provider, {
-                  apiKeys,
-                  verifyStatus: providerVerifyStatus,
-                })
-              : isProviderAvailable(provider, apiKeys, providerVerifyStatus),
-        )
+        .filter(provider => isProviderAvailable(provider, apiKeys, providerVerifyStatus))
         .map((provider) => provider.id),
     [providerUiProviders, apiKeys, providerVerifyStatus],
   );
@@ -5731,10 +5722,18 @@ export default function Chat({
       fallbackTitle: string,
     ): Promise<string> => {
       const { createSession } = await import('@/api/sessionClient');
+      const boundEmployeeId = continuationSourceId || rebindSessionId
+        ? resolveOriginEmployeeIdForSession({
+            sessionId,
+            sessionMeta: sessionMetaRef.current,
+            activeEmployeeId: activeEmployeeIdRef.current,
+          })
+        : undefined;
       const session = await createSession(agentDir, runtime, {
         ...opts,
         origin: DESKTOP_SESSION_FORK_ORIGIN,
         ...(continuationSourceId ? { continuationOfSessionId: continuationSourceId } : {}),
+        ...(boundEmployeeId ? { employeeId: boundEmployeeId } : {}),
       });
       if (continuationSourceId) {
         const title = session.title && session.title !== 'New Chat' ? session.title : fallbackTitle;
@@ -6778,6 +6777,20 @@ export default function Chat({
     clearLastDispatchFailedDraft?.();
   }, [lastDispatchFailedDraft, clearLastDispatchFailedDraft]);
 
+  // Referentially stable: error-banner ownership cleanup happens atomically inside
+  // TabProvider.deleteFailedMessage so Message.areMessagesEqual never sees stale closures.
+  const handleDeleteFailedMessage = useCallback(
+    (messageId: string) => {
+      deleteFailedMessage?.(messageId);
+      setUnconfirmedRetry((current) => (current?.id === messageId ? null : current));
+      if (restoredFailedDraftRef.current?.failedMessageId === messageId) {
+        // Detach auto-clear marker while intentionally preserving the draft in ChatInput.
+        restoredFailedDraftRef.current = null;
+      }
+    },
+    [deleteFailedMessage],
+  );
+
   const resendFailedMessage = useCallback(async (userMsg: Message) => {
     if (!messagesRef.current.some(message => message.id === userMsg.id)) return;
     // A lost response can be repaired by replay while the confirmation is open.
@@ -6996,7 +7009,7 @@ export default function Chat({
   }, [sessionId]);
   const activeEmployee = useMemo<EmployeeRecord | null>(() => {
     if (!sessionId || isPendingSessionId(sessionId)) return null;
-    return employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
+    return uniqueActiveEmployee(employees, sessionId) ?? null;
   }, [employees, sessionId]);
   useLayoutEffect(() => {
     activeEmployeeNameRef.current = activeEmployee?.name;
@@ -7047,11 +7060,10 @@ export default function Chat({
   const handleResetEmployeeTurn = useCallback(
     async (employee: EmployeeRecord) => {
       try {
-        const created = await resetSession({ onNewSidecar: onNewSession });
+        if (employee.activeSessionId !== sessionIdRef.current) return;
+        const created = await resetSession({ employeeId: employee.id });
         if (!created) return;
-        const nextSessionId = sessionIdRef.current;
-        if (!nextSessionId || nextSessionId === employee.activeSessionId) return;
-        await resetEmployeeTurn(employee.id, nextSessionId);
+        await refreshEmployees({ force: true });
         taskCenterActions.refreshSessions();
         toastRef.current.success(t('shell.header.newTurnSuccess'));
       } catch (error) {
@@ -7059,7 +7071,7 @@ export default function Chat({
         toastRef.current.error(t('shell.header.newTurnFailed'));
       }
     },
-    [onNewSession, resetSession, t],
+    [resetSession, t],
   );
 
   // Continue in a fresh conversation (same workspace, provider and runtime
@@ -7640,6 +7652,7 @@ export default function Chat({
                   }
                   onQuote={handleQuoteMessage}
                   onJumpToMessage={handleJumpToQuotedMessage}
+                  onDeleteFailedMessage={handleDeleteFailedMessage}
                   conversationOperations={
                     currentRuntime === 'codex'
                       ? currentRuntime : 'builtin'

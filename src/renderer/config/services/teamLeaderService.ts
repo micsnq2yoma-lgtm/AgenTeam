@@ -24,6 +24,8 @@ export interface TeamLeaderMutationResult {
 
 export interface DemoteOtherTeamLeadersOptions {
   teamAgentId: string;
+  /** Additional live aliases (e.g. legacy `project.id` alongside `project.agentId`). */
+  teamAgentIds?: readonly string[];
   keepEmployeeId: string;
   memberRoleTitle: string;
   teamEmployees?: readonly EmployeeRecord[];
@@ -32,6 +34,8 @@ export interface DemoteOtherTeamLeadersOptions {
 
 export interface SetSessionAsTeamLeaderOptions {
   teamAgentId: string;
+  /** Additional live aliases (e.g. legacy `project.id` alongside `project.agentId`). */
+  teamAgentIds?: readonly string[];
   session: Pick<SessionMetadata, 'id' | 'title' | 'lastMessagePreview' | 'pinnedAt'>;
   existingEmployee?: EmployeeRecord | null;
   teamEmployees?: readonly EmployeeRecord[];
@@ -48,6 +52,8 @@ export interface UnsetTeamLeaderOptions {
 
 export interface SyncTeamLeaderAfterEmployeeSaveOptions {
   teamAgentId: string;
+  /** Additional live aliases (e.g. legacy `project.id` alongside `project.agentId`). */
+  teamAgentIds?: readonly string[];
   savedEmployee: EmployeeRecord;
   wasLeaderBefore: boolean;
   isLeaderNow: boolean;
@@ -73,14 +79,52 @@ async function unpinSessionBestEffort(
   }
 }
 
+function teamTargets(teamAgentId: string, teamAgentIds?: readonly string[]): Set<string> {
+  const targets = new Set<string>();
+  for (const candidate of [teamAgentId, ...(teamAgentIds ?? [])]) {
+    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+    if (trimmed) targets.add(trimmed);
+  }
+  return targets;
+}
+
+function employeeTeamIdOf(employee: Pick<EmployeeRecord, 'teamAgentId'>): string {
+  return typeof employee.teamAgentId === 'string' ? employee.teamAgentId.trim() : '';
+}
+
+async function resolveTeamEmployees(
+  teamAgentId: string,
+  teamAgentIds: readonly string[] | undefined,
+  teamEmployees: readonly EmployeeRecord[] | undefined,
+): Promise<{ targets: Set<string>; employees: EmployeeRecord[]; listAll: boolean }> {
+  const targets = teamTargets(teamAgentId, teamAgentIds);
+  if (teamEmployees) {
+    return {
+      targets,
+      employees: teamEmployees.filter((item) => targets.has(employeeTeamIdOf(item))),
+      listAll: false,
+    };
+  }
+  if (targets.size > 1) {
+    const all = await listEmployees();
+    return {
+      targets,
+      employees: all.filter((item) => targets.has(employeeTeamIdOf(item))),
+      listAll: true,
+    };
+  }
+  return { targets, employees: await listEmployees(teamAgentId), listAll: false };
+}
+
 /**
- * Enforces single-leader mode within `teamAgentId`:
+ * Enforces single-leader mode within `teamAgentId` (plus legacy live aliases):
  * demotes every other leader employee to a non-empty non-leader `roleTitle`
  * (preventing `isLeaderEmployee`'s name-fallback from bouncing back to true)
  * and unpins their active sessions.
  */
 export async function demoteOtherTeamLeaders({
   teamAgentId,
+  teamAgentIds,
   keepEmployeeId,
   memberRoleTitle,
   teamEmployees,
@@ -90,12 +134,14 @@ export async function demoteOtherTeamLeaders({
   updatedSessions: SessionMetadata[];
 }> {
   const resolvedMemberRole = memberRoleTitle.trim() || 'Executor';
-  const candidates = teamEmployees
-    ? teamEmployees.filter((item) => item.teamAgentId === teamAgentId)
-    : await listEmployees(teamAgentId);
+  const { targets, employees: candidates } = await resolveTeamEmployees(
+    teamAgentId,
+    teamAgentIds,
+    teamEmployees,
+  );
 
   const otherLeaders = candidates.filter(
-    (item) => item.teamAgentId === teamAgentId && item.id !== keepEmployeeId && isLeaderEmployee(item),
+    (item) => targets.has(employeeTeamIdOf(item)) && item.id !== keepEmployeeId && isLeaderEmployee(item),
   );
 
   const demotedEmployees: EmployeeRecord[] = [];
@@ -123,6 +169,7 @@ export async function demoteOtherTeamLeaders({
  */
 export async function setSessionAsTeamLeader({
   teamAgentId,
+  teamAgentIds,
   session,
   existingEmployee,
   teamEmployees,
@@ -131,9 +178,11 @@ export async function setSessionAsTeamLeader({
   memberRoleTitle,
 }: SetSessionAsTeamLeaderOptions): Promise<TeamLeaderMutationResult> {
   const resolvedLeaderRole = leaderRoleTitle.trim() || 'Lead';
-  const allTeamEmployees = teamEmployees
-    ? teamEmployees.filter((item) => item.teamAgentId === teamAgentId)
-    : await listEmployees(teamAgentId);
+  const { employees: allTeamEmployees } = await resolveTeamEmployees(
+    teamAgentId,
+    teamAgentIds,
+    teamEmployees,
+  );
 
   const boundEmployee =
     existingEmployee
@@ -167,6 +216,7 @@ export async function setSessionAsTeamLeader({
 
   const { demotedEmployees, updatedSessions: demotedSessions } = await demoteOtherTeamLeaders({
     teamAgentId,
+    teamAgentIds,
     keepEmployeeId: targetEmployee.id,
     memberRoleTitle,
     teamEmployees: allTeamEmployees,
@@ -218,6 +268,7 @@ export async function unsetTeamLeader({
  */
 export async function syncTeamLeaderAfterEmployeeSave({
   teamAgentId,
+  teamAgentIds,
   savedEmployee,
   wasLeaderBefore,
   isLeaderNow,
@@ -239,6 +290,7 @@ export async function syncTeamLeaderAfterEmployeeSave({
     }
     const { demotedEmployees, updatedSessions: demotedSessions } = await demoteOtherTeamLeaders({
       teamAgentId,
+      teamAgentIds,
       keepEmployeeId: savedEmployee.id,
       memberRoleTitle,
       teamEmployees,

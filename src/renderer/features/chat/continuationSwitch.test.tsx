@@ -89,6 +89,15 @@ describe('cross-runtime continuation employee rebind & dialog copy', () => {
       'tabWorkspaceController.update',
     ]);
 
+    const [original] = await listEmployeesFn();
+    const other = { ...original!, id: 'unrelated-desk' };
+    for (const records of [[original!, other], [other, original!]]) {
+      await expect(rebindEmployeeForContinuationSession('sess-1', 'sess-2', {
+        listEmployeesFn: async () => records, resetEmployeeTurnFn,
+      })).resolves.toBe(false);
+    }
+    expect(resetEmployeeTurnFn).toHaveBeenCalledTimes(1);
+
     // Non-fatal failure: employee IPC failure must not throw or block tab switch.
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const failedResult = await rebindEmployeeForContinuationSession('sess-1', 'sess-2', {

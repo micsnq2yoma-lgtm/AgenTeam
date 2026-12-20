@@ -8,7 +8,7 @@ Plaud 是**录音来源**，不是 Agent 工具。连接器把用户 Plaud 账�
 
 由此确定的边界：
 
-- Agent 没有 Plaud 工具，也没有 Plaud 技能。旧的 `agenteam-plaud` 技能在 `SYSTEM_SKILLS_VERSION` 96 退役，旧的 Plaud MCP 预设、Node 侧 OAuth 分支和回环网关的 Streamable HTTP 代理一并移除。
+- Agent 没有 Plaud 工具，也没有 Plaud 技能。旧的 `agenteam-plaud` 技能在 `SYSTEM_SKILLS_VERSION` 99 退役，旧的 Plaud MCP 预设、Node 侧 OAuth 分支和回环网关的 Streamable HTTP 代理一并移除。
 - 只同步文字。授权只申请 `files-all file-sources file-notes`，从不申请 `file-audio`、`files-write`、`share-write`。
 - 只用官方接口：Plaud MCP 授权（OAuth 2.1）和 MCP 只读工具。不抓网页登录态。
 

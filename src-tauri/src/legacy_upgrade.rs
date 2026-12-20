@@ -208,6 +208,7 @@ fn migration_input(
 
     (
         task::TaskCreateDirectInput {
+            worktree_isolation: None,
             name: task_name(cron),
             executor: task::TaskExecutor::Agent,
             description: None,

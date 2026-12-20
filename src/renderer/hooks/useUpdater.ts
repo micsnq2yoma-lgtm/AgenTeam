@@ -3,7 +3,7 @@
 // ISS-023 contract (specs/tech_docs/iss023-desktop-beta-channel.md §4-5):
 // - New hosts expose the coordinator snapshot via `updater_get_state` and push
 //   complete snapshots on `updater:state-changed`.
-// - Every snapshot is authoritative; the renderer only accepts strictly newer
+// - Stable snapshots are authoritative; the renderer only accepts strictly newer
 //   `sequence` values and gates Ready UI (topbar/startup/settings) on an exact
 //   Ready binding (channel, releaseId, generation, version strictly newer).
 // - Old hosts without the coordinator commands degrade to the legacy stable
@@ -11,10 +11,12 @@
 //   install_pending_update + legacy events).
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import { relaunch } from '@tauri-apps/plugin-process';
 
+import { getPlatform } from '@/identity/deviceIdentity';
 import { track } from '@/analytics';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { isDebugMode } from '@/utils/debug';
@@ -30,6 +32,7 @@ export type UpdateChannel = UpdaterChannel;
 export type UpdaterPhase =
     | 'idle'
     | 'checking'
+    | 'available'
     | 'downloading'
     | 'ready'
     | 'authorizing'
@@ -68,6 +71,9 @@ export interface UpdaterSnapshot {
     generation: number | null;
     errorCode: UpdaterErrorCode | null;
     progress: UpdaterProgress | null;
+    notes: string | null;
+    skippedVersion: string | null;
+    autoCheckEnabled: boolean;
     updatedAt: string;
 }
 
@@ -84,9 +90,11 @@ export interface UpdaterInstallReadyResult {
 export const UPDATER_STATE_CHANGED_EVENT = 'updater:state-changed';
 export const UPDATER_COMMANDS = {
     getState: 'updater_get_state',
-    checkEligibility: 'updater_check_eligibility',
-    setChannel: 'updater_set_channel',
     checkForUpdate: 'updater_check_for_update',
+    downloadAvailable: 'updater_download_available',
+    skipVersion: 'updater_skip_version',
+    clearSkippedVersion: 'updater_clear_skipped_version',
+    setAutoCheck: 'updater_set_auto_check',
     installReady: 'updater_install_ready',
 } as const;
 
@@ -96,11 +104,17 @@ export interface UpdateReadyInfo {
 
 /** Result of a manual update check, used by caller for user-facing feedback (toast) */
 export type CheckUpdateResult =
+    | 'ready'
     | 'up-to-date'
+    | 'available'
     | 'downloading'
     | 'error'
     | 'revoked'
     | 'integrity'
+    | 'offline'
+    | 'server-error'
+    | 'egress-blocked'
+    | 'version-mismatch'
     | 'transient'
     | 'silent'
     | 'ahead';
@@ -123,6 +137,7 @@ const UPDATER_CHANNELS: readonly UpdaterChannel[] = ['stable', 'beta'];
 const UPDATER_PHASES: readonly UpdaterPhase[] = [
     'idle',
     'checking',
+    'available',
     'downloading',
     'ready',
     'authorizing',
@@ -208,8 +223,23 @@ export function isUpdaterSnapshot(value: unknown): value is UpdaterSnapshot {
             return false;
         }
     }
+    if (value.notes !== undefined && !isNullableString(value.notes)) return false;
+    if (value.skippedVersion !== undefined && !isNullableString(value.skippedVersion)) return false;
+    if (value.autoCheckEnabled !== undefined && typeof value.autoCheckEnabled !== 'boolean') {
+        return false;
+    }
     if (typeof value.updatedAt !== 'string') return false;
     return true;
+}
+
+export function normalizeUpdaterSnapshot(snapshot: UpdaterSnapshot): UpdaterSnapshot {
+    const raw = snapshot as Partial<UpdaterSnapshot>;
+    return {
+        ...snapshot,
+        notes: raw.notes ?? null,
+        skippedVersion: raw.skippedVersion ?? null,
+        autoCheckEnabled: raw.autoCheckEnabled ?? true,
+    };
 }
 
 export function isUpdaterEligibilityResult(
@@ -226,7 +256,10 @@ export function isUpdaterEligibilityResult(
 export type UpdaterErrorCopyKey =
     | 'about.errorRevoked'
     | 'about.errorIntegrity'
-    | 'about.errorRetry';
+    | 'about.errorOffline'
+    | 'about.errorServer'
+    | 'about.errorEgressBlocked'
+    | 'about.errorVersionMismatch';
 
 export function updaterErrorCopyKey(
     code: UpdaterErrorCode | null | undefined,
@@ -237,15 +270,31 @@ export function updaterErrorCopyKey(
         case 'INTEGRITY_ERROR':
             return 'about.errorIntegrity';
         case 'OFFLINE':
+            return 'about.errorOffline';
         case 'SERVER_ERROR':
+            return 'about.errorServer';
         case 'EGRESS_BLOCKED':
+            return 'about.errorEgressBlocked';
         case 'VERSION_MISMATCH':
-            return 'about.errorRetry';
+            return 'about.errorVersionMismatch';
         case 'BETA_NOT_ELIGIBLE':
         case 'UNAUTHORIZED':
         default:
             return null;
     }
+}
+
+export type UpdaterErrorOrigin = 'manual' | 'background';
+
+// Security/policy failures always surface; recoverable failures only after a
+// manual user action and stay silent when discovered by background polling.
+export function isUpdaterErrorVisible(
+    code: UpdaterErrorCode | null | undefined,
+    origin: UpdaterErrorOrigin | null | undefined,
+): boolean {
+    if (updaterErrorCopyKey(code) === null) return false;
+    if (code === 'REVOKED' || code === 'INTEGRITY_ERROR') return true;
+    return origin === 'manual';
 }
 
 export function isSilentUpdaterErrorCode(
@@ -302,22 +351,35 @@ export interface UpdaterCoordinatorState {
     readyBinding: UpdaterReadyBinding | null;
     startupPromptKey: string | null;
     startupPromptDismissed: boolean;
+    sessionDismissedVersion: string | null;
     transientErrorCode: UpdaterErrorCode | null;
+    errorOrigin: UpdaterErrorOrigin | null;
+    /** Set while a manual action is in flight so stale red copy disappears immediately. */
+    errorCleared: boolean;
 }
 
 export interface UpdateSurfaceView {
     showChannelControl: boolean;
     selectedChannel: UpdaterChannel;
     channel: UpdaterChannel;
+    runningVersion: string;
+    updatePhase: UpdaterPhase;
+    availableVersion: string | null;
+    updateAvailable: boolean;
     readyVersion: string | null;
     readyChannel: UpdaterChannel;
     downloadingVersion: string | null;
     progressPercent: number | null;
+    updateNotes: string | null;
+    skippedVersion: string | null;
+    autoCheckEnabled: boolean;
+    sessionDismissedVersion: string | null;
     updateChecking: boolean;
     updateDownloading: boolean;
     updateInstalling: boolean;
     updatePreparing: boolean;
     topbarUpdateVisible: boolean;
+    topbarPillVisible: boolean;
     startupPromptVisible: boolean;
     errorCode: UpdaterErrorCode | null;
     errorCopyKey: UpdaterErrorCopyKey | null;
@@ -344,6 +406,9 @@ export function createInitialUpdaterSnapshot(
         generation: null,
         errorCode: null,
         progress: null,
+        notes: null,
+        skippedVersion: null,
+        autoCheckEnabled: true,
         updatedAt: '1970-01-01T00:00:00Z',
         ...overrides,
     };
@@ -357,7 +422,10 @@ export function createInitialUpdateCoordinatorState(): UpdaterCoordinatorState {
         readyBinding: null,
         startupPromptKey: null,
         startupPromptDismissed: false,
+        sessionDismissedVersion: null,
         transientErrorCode: null,
+        errorOrigin: null,
+        errorCleared: false,
     };
 }
 
@@ -376,8 +444,9 @@ function isStructurallyReady(snapshot: UpdaterSnapshot): boolean {
         snapshot.phase === 'ready' &&
         snapshot.channel === snapshot.selectedChannel &&
         typeof snapshot.releaseId === 'string' &&
-        snapshot.releaseId.length > 0 &&
-        snapshot.generation !== null &&
+        snapshot.releaseId.trim().length > 0 &&
+        snapshot.generation === 0 &&
+        (snapshot.errorCode === null || ['OFFLINE', 'SERVER_ERROR', 'EGRESS_BLOCKED'].includes(snapshot.errorCode)) &&
         snapshot.version !== null &&
         isStrictlyNewerVersion(snapshot.version, snapshot.runningVersion)
     );
@@ -385,10 +454,12 @@ function isStructurallyReady(snapshot: UpdaterSnapshot): boolean {
 
 export function applyUpdaterSnapshot(
     state: UpdaterCoordinatorState,
-    snapshot: UpdaterSnapshot,
-    options: { startup?: boolean } = {},
+    rawSnapshot: UpdaterSnapshot,
+    options: { startup?: boolean; errorOrigin?: UpdaterErrorOrigin } = {},
 ): UpdaterCoordinatorState {
-    if (!isUpdaterSnapshot(snapshot)) return state;
+    if (!isUpdaterSnapshot(rawSnapshot)) return state;
+    const snapshot = normalizeUpdaterSnapshot(rawSnapshot);
+    if (snapshot.channel !== 'stable' || snapshot.selectedChannel !== 'stable') return state;
     if (state.hasAuthoritative && snapshot.sequence <= state.snapshot.sequence) {
         return state;
     }
@@ -422,6 +493,15 @@ export function applyUpdaterSnapshot(
         startupPromptDismissed = false;
     }
 
+    let sessionDismissedVersion = state.sessionDismissedVersion;
+    if (
+        sessionDismissedVersion !== null &&
+        snapshot.version !== null &&
+        isStrictlyNewerVersion(snapshot.version, sessionDismissedVersion)
+    ) {
+        sessionDismissedVersion = null;
+    }
+
     let pendingChannel = state.pendingChannel;
     if (
         pendingChannel !== null &&
@@ -439,7 +519,10 @@ export function applyUpdaterSnapshot(
         readyBinding,
         startupPromptKey,
         startupPromptDismissed,
+        sessionDismissedVersion,
         transientErrorCode: null,
+        errorOrigin: snapshot.errorCode !== null ? (options.errorOrigin ?? 'background') : null,
+        errorCleared: false,
     };
 }
 
@@ -470,17 +553,25 @@ export function selectUpdaterSurface(
         state.startupPromptKey === bindingKey(binding) &&
         !state.startupPromptDismissed;
 
+    const availableVersion =
+        pending === null &&
+        snapshot.phase === 'available' &&
+        snapshot.channel === snapshot.selectedChannel &&
+        snapshot.version !== null &&
+        isStrictlyNewerVersion(snapshot.version, snapshot.runningVersion)
+            ? snapshot.version
+            : null;
+
     const downloadingVersion =
         pending === null &&
         snapshot.phase === 'downloading' &&
         snapshot.channel === snapshot.selectedChannel &&
-        snapshot.version !== null
+        snapshot.version !== null && isStrictlyNewerVersion(snapshot.version, snapshot.runningVersion)
             ? snapshot.version
             : null;
 
     const progressPercent =
-        pending === null &&
-        snapshot.phase === 'downloading' &&
+        downloadingVersion !== null &&
         snapshot.progress !== null &&
         snapshot.progress.totalBytes !== null &&
         snapshot.progress.totalBytes > 0
@@ -498,7 +589,7 @@ export function selectUpdaterSurface(
             : null;
 
     const errorCode =
-        pending !== null
+        pending !== null || state.errorCleared
             ? null
             : state.transientErrorCode ?? snapshot.errorCode;
     const aheadOfChannel =
@@ -506,21 +597,35 @@ export function selectUpdaterSurface(
         snapshot.channelHeadVersion !== null &&
         isStrictlyNewerVersion(snapshot.runningVersion, snapshot.channelHeadVersion);
 
-    const showChannelControl =
-        snapshot.eligible === true &&
-        snapshot.errorCode !== 'BETA_NOT_ELIGIBLE' &&
-        snapshot.errorCode !== 'UNAUTHORIZED';
+    const showChannelControl = false;
+
+    const readyVersion = topbarUpdateVisible && binding ? binding.version : null;
+    const activeVersion = readyVersion ?? downloadingVersion ?? availableVersion;
+    const updateNotes =
+        pending === null && activeVersion !== null ? snapshot.notes : null;
+    const topbarPillVisible =
+        pending === null &&
+        activeVersion !== null &&
+        state.sessionDismissedVersion !== activeVersion;
 
     return {
         showChannelControl,
         selectedChannel,
         channel,
-        readyVersion: topbarUpdateVisible && binding ? binding.version : null,
+        runningVersion: snapshot.runningVersion,
+        updatePhase: pending !== null ? 'checking' : snapshot.phase,
+        availableVersion,
+        updateAvailable: availableVersion !== null,
+        readyVersion,
         readyChannel: topbarUpdateVisible && binding ? binding.channel : channel,
         downloadingVersion,
         progressPercent,
-        updateChecking: pending === null && snapshot.phase === 'checking',
-        updateDownloading: pending === null && snapshot.phase === 'downloading',
+        updateNotes,
+        skippedVersion: snapshot.skippedVersion,
+        autoCheckEnabled: snapshot.autoCheckEnabled,
+        sessionDismissedVersion: state.sessionDismissedVersion,
+        updateChecking: pending === null && ['checking', 'authorizing'].includes(snapshot.phase),
+        updateDownloading: downloadingVersion !== null,
         updateInstalling:
             pending === null &&
             (snapshot.phase === 'installing' || snapshot.phase === 'authorizing'),
@@ -531,23 +636,31 @@ export function selectUpdaterSurface(
                   snapshot.phase === 'authorizing'
                 : true,
         topbarUpdateVisible,
+        topbarPillVisible,
         startupPromptVisible,
         errorCode,
-        errorCopyKey: updaterErrorCopyKey(errorCode),
+        errorCopyKey: isUpdaterErrorVisible(errorCode, state.errorOrigin)
+            ? updaterErrorCopyKey(errorCode)
+            : null,
         aheadOfChannel,
     };
 }
 
 export interface UpdaterCoordinatorPort {
     readSnapshot: () => Promise<UpdaterSnapshot>;
-    setChannel: (channel: UpdaterChannel) => Promise<UpdaterSnapshot>;
-    checkNow: () => Promise<UpdaterSnapshot>;
+    setChannel?: (channel: UpdaterChannel) => Promise<UpdaterSnapshot>;
+    checkNow: (options: { auto: boolean }) => Promise<UpdaterSnapshot>;
     installReady: () => Promise<UpdaterInstallReadyResult>;
+    downloadAvailable?: () => Promise<UpdaterSnapshot>;
+    skipVersion?: (version: string) => Promise<UpdaterSnapshot>;
+    clearSkippedVersion?: () => Promise<UpdaterSnapshot>;
+    setAutoCheck?: (enabled: boolean) => Promise<UpdaterSnapshot>;
 }
 
 export class UpdaterCoordinator {
     private state: UpdaterCoordinatorState;
-    private switchSeq = 0;
+    private pendingOperation: symbol | null = null;
+    private manualScopes = 0;
     private disposed = false;
 
     constructor(
@@ -562,8 +675,40 @@ export class UpdaterCoordinator {
         return this.state;
     }
 
+    /** Mark an explicit user action (check/download/install) so its errors surface. */
+    beginManualAction(): () => void {
+        this.manualScopes += 1;
+        let active = true;
+        return () => {
+            if (!active) return;
+            active = false;
+            this.manualScopes = Math.max(0, this.manualScopes - 1);
+        };
+    }
+
+    /** Clear any stale error as soon as a manual check begins. */
+    clearErrorForManualCheck(): void {
+        if (this.disposed) return;
+        if (this.isBusy() || selectUpdaterSurface(this.state).topbarUpdateVisible) return;
+        this.commit({
+            ...this.state,
+            transientErrorCode: null,
+            errorOrigin: null,
+            errorCleared: true,
+        });
+    }
+
+    private currentErrorOrigin(): UpdaterErrorOrigin {
+        return this.manualScopes > 0 ? 'manual' : 'background';
+    }
+
     private commit(next: UpdaterCoordinatorState): void {
         if (this.disposed || next === this.state) return;
+        if (next.snapshot.sequence > this.state.snapshot.sequence &&
+            ['idle', 'available', 'ready', 'error'].includes(next.snapshot.phase)) {
+            // Native terminal events can arrive before the original IPC promise settles.
+            this.pendingOperation = null;
+        }
         this.state = next;
         this.onChange?.(next);
     }
@@ -583,61 +728,107 @@ export class UpdaterCoordinator {
 
     handleSnapshot(snapshot: UpdaterSnapshot): UpdaterCoordinatorState {
         if (this.disposed || !isUpdaterSnapshot(snapshot)) return this.state;
-        this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
+        this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+            startup: false,
+            errorOrigin: this.currentErrorOrigin(),
+        }));
         return this.state;
     }
 
-    async switchChannel(channel: UpdaterChannel): Promise<void> {
-        if (this.disposed) return;
-        const current = this.state.snapshot;
-        if (this.state.pendingChannel === channel) return;
-        if (channel === 'beta' && current.eligible !== true) return;
-        if (channel === current.selectedChannel && this.state.pendingChannel === null) return;
+    // Retain compatibility with older callers without invoking a channel command.
+    async switchChannel(_channel: UpdaterChannel): Promise<void> {
+        return;
+    }
 
-        const seq = ++this.switchSeq;
-        this.commit({
-            ...this.state,
-            pendingChannel: channel,
-            transientErrorCode: null,
-        });
+    isBusy(): boolean {
+        return this.pendingOperation !== null || selectUpdaterSurface(this.state).updateDownloading ||
+            ['checking', 'authorizing', 'installing'].includes(this.state.snapshot.phase);
+    }
 
+    async checkNow(options: { manual?: boolean } = {}): Promise<UpdaterSnapshot> {
+        if (this.disposed) return this.state.snapshot;
+        const manual = options.manual === true;
+        if (manual && this.state.sessionDismissedVersion !== null) {
+            this.commit({ ...this.state, sessionDismissedVersion: null });
+        }
+        if (this.isBusy() || selectUpdaterSurface(this.state).topbarUpdateVisible) return this.state.snapshot;
+        if (manual) {
+            this.clearErrorForManualCheck();
+        }
+        const sequence = this.state.snapshot.sequence;
+        const operation = Symbol();
+        this.pendingOperation = operation;
+        const origin: UpdaterErrorOrigin = manual ? 'manual' : 'background';
+        const releaseManual = manual ? this.beginManualAction() : null;
         try {
-            const snapshot = await this.port.setChannel(channel);
-            if (this.disposed || seq !== this.switchSeq) return;
-            if (!isUpdaterSnapshot(snapshot)) {
+            const snapshot = await this.port.checkNow({ auto: !manual });
+            if (this.disposed) return this.state.snapshot;
+            if (isUpdaterSnapshot(snapshot)) {
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: origin,
+                }));
+            }
+            return this.state.snapshot;
+        } catch (error) {
+            if (!this.disposed && this.pendingOperation === operation && sequence === this.state.snapshot.sequence) {
                 this.commit({
                     ...this.state,
-                    pendingChannel: null,
-                    transientErrorCode: 'SERVER_ERROR',
+                    transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: origin,
+                    errorCleared: false,
                 });
-                return;
             }
-            const next = applyUpdaterSnapshot(this.state, snapshot, { startup: false });
-            const settled =
-                next.pendingChannel !== null &&
-                (snapshot.selectedChannel === channel ||
-                    snapshot.errorCode === 'BETA_NOT_ELIGIBLE' ||
-                    snapshot.errorCode === 'UNAUTHORIZED')
-                    ? { ...next, pendingChannel: null }
-                    : next;
-            this.commit(settled);
-        } catch {
-            if (this.disposed || seq !== this.switchSeq) return;
-            this.commit({
-                ...this.state,
-                pendingChannel: null,
-                transientErrorCode: 'SERVER_ERROR',
-            });
+            return this.state.snapshot;
+        } finally {
+            releaseManual?.();
+            if (this.pendingOperation === operation) this.pendingOperation = null;
         }
     }
 
-    async checkNow(): Promise<UpdaterSnapshot> {
-        if (this.disposed) return this.state.snapshot;
+    async downloadAvailable(): Promise<UpdaterSnapshot> {
+        if (this.disposed || !this.port.downloadAvailable) return this.state.snapshot;
+        if (this.isBusy() || !selectUpdaterSurface(this.state).updateAvailable) return this.state.snapshot;
+        const sequence = this.state.snapshot.sequence;
+        const operation = Symbol();
+        this.pendingOperation = operation;
+        const releaseManual = this.beginManualAction();
         try {
-            const snapshot = await this.port.checkNow();
+            const snapshot = await this.port.downloadAvailable();
             if (this.disposed) return this.state.snapshot;
             if (isUpdaterSnapshot(snapshot)) {
-                this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: 'manual',
+                }));
+            }
+            return this.state.snapshot;
+        } catch (error) {
+            if (!this.disposed && this.pendingOperation === operation && sequence === this.state.snapshot.sequence) {
+                this.commit({
+                    ...this.state,
+                    transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: 'manual',
+                    errorCleared: false,
+                });
+            }
+            return this.state.snapshot;
+        } finally {
+            releaseManual();
+            if (this.pendingOperation === operation) this.pendingOperation = null;
+        }
+    }
+
+    async skipVersion(version: string): Promise<UpdaterSnapshot> {
+        if (this.disposed || !this.port.skipVersion) return this.state.snapshot;
+        try {
+            const snapshot = await this.port.skipVersion(version);
+            if (this.disposed) return this.state.snapshot;
+            if (isUpdaterSnapshot(snapshot)) {
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: 'manual',
+                }));
             }
             return this.state.snapshot;
         } catch (error) {
@@ -645,10 +836,70 @@ export class UpdaterCoordinator {
                 this.commit({
                     ...this.state,
                     transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: 'manual',
+                    errorCleared: false,
                 });
             }
             return this.state.snapshot;
         }
+    }
+
+    async clearSkippedVersion(): Promise<UpdaterSnapshot> {
+        if (this.disposed || !this.port.clearSkippedVersion) return this.state.snapshot;
+        if (this.state.sessionDismissedVersion !== null) {
+            this.commit({ ...this.state, sessionDismissedVersion: null });
+        }
+        try {
+            const snapshot = await this.port.clearSkippedVersion();
+            if (this.disposed) return this.state.snapshot;
+            if (isUpdaterSnapshot(snapshot)) {
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: 'manual',
+                }));
+            }
+            return this.state.snapshot;
+        } catch (error) {
+            if (!this.disposed) {
+                this.commit({
+                    ...this.state,
+                    transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: 'manual',
+                    errorCleared: false,
+                });
+            }
+            return this.state.snapshot;
+        }
+    }
+
+    async setAutoCheck(enabled: boolean): Promise<UpdaterSnapshot> {
+        if (this.disposed || !this.port.setAutoCheck) return this.state.snapshot;
+        try {
+            const snapshot = await this.port.setAutoCheck(enabled);
+            if (this.disposed) return this.state.snapshot;
+            if (isUpdaterSnapshot(snapshot)) {
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: 'manual',
+                }));
+            }
+            return this.state.snapshot;
+        } catch (error) {
+            if (!this.disposed) {
+                this.commit({
+                    ...this.state,
+                    transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: 'manual',
+                    errorCleared: false,
+                });
+            }
+            return this.state.snapshot;
+        }
+    }
+
+    dismissForSession(version: string): void {
+        if (this.disposed || !version) return;
+        this.commit({ ...this.state, sessionDismissedVersion: version });
     }
 
     dismissStartupPrompt(): void {
@@ -666,9 +917,10 @@ export class UpdaterCoordinator {
 // ---------------------------------------------------------------------------
 
 // Windows and macOS defer installation until the user's explicit restart action.
-const isWindows = typeof navigator !== 'undefined' && navigator.platform?.includes('Win');
-const isMac = typeof navigator !== 'undefined' && navigator.platform?.includes('Mac');
-const usesDeferredInstall = isWindows || isMac;
+function usesDeferredInstall(): boolean {
+    const platform = getPlatform();
+    return platform.startsWith('windows-') || platform.startsWith('darwin-');
+}
 
 // Periodic check interval: 30 minutes
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
@@ -689,19 +941,37 @@ interface LegacyUpdaterState {
 function legacySurface(state: LegacyUpdaterState): UpdateSurfaceView {
     const topbarUpdateVisible =
         state.ready && !state.preparing && state.version !== null && state.version.length > 0;
+    const updatePhase: UpdaterPhase = state.installing
+        ? 'installing'
+        : topbarUpdateVisible
+          ? 'ready'
+          : state.downloading
+            ? 'downloading'
+            : state.checking
+              ? 'checking'
+              : 'idle';
     return {
         showChannelControl: false,
         selectedChannel: 'stable',
         channel: 'stable',
+        runningVersion: '',
+        updatePhase,
+        availableVersion: null,
+        updateAvailable: false,
         readyVersion: topbarUpdateVisible ? state.version : null,
         readyChannel: 'stable',
         downloadingVersion: state.downloading ? state.version : null,
         progressPercent: state.progress,
+        updateNotes: null,
+        skippedVersion: null,
+        autoCheckEnabled: true,
+        sessionDismissedVersion: null,
         updateChecking: state.checking,
         updateDownloading: state.downloading,
         updateInstalling: state.installing,
         updatePreparing: state.preparing,
         topbarUpdateVisible,
+        topbarPillVisible: topbarUpdateVisible,
         startupPromptVisible: state.pending !== null && !state.preparing,
         errorCode: null,
         errorCopyKey: null,
@@ -712,6 +982,10 @@ function legacySurface(state: LegacyUpdaterState): UpdateSurfaceView {
 function checkResultFromErrorCode(code: UpdaterErrorCode | null): CheckUpdateResult {
     if (code === 'REVOKED') return 'revoked';
     if (code === 'INTEGRITY_ERROR') return 'integrity';
+    if (code === 'OFFLINE') return 'offline';
+    if (code === 'SERVER_ERROR') return 'server-error';
+    if (code === 'EGRESS_BLOCKED') return 'egress-blocked';
+    if (code === 'VERSION_MISMATCH') return 'version-mismatch';
     if (isSilentUpdaterErrorCode(code)) return 'silent';
     return 'transient';
 }
@@ -736,13 +1010,27 @@ function legacyOutcomeFromError(error: unknown): RestartUpdateResult {
 export interface UseUpdaterResult {
     /** Whether an update has been downloaded and is ready to install */
     updateReady: boolean;
-    /** Version shown alongside the active download or ready package */
+    /** Whether an update has been discovered and is awaiting user download confirmation */
+    updateAvailable: boolean;
+    /** Authoritative updater phase */
+    updatePhase: UpdaterPhase;
+    /** Release notes markdown for the active candidate version (null if unavailable) */
+    updateNotes: string | null;
+    /** Version explicitly skipped by the user (persisted on host) */
+    skippedVersion: string | null;
+    /** Whether background periodic auto-check is enabled (persisted on host) */
+    autoCheckEnabled: boolean;
+    /** Version dismissed for the current session only (in-memory) */
+    sessionDismissedVersion: string | null;
+    /** Currently running app version reported by the coordinator */
+    runningVersion: string;
+    /** Version shown alongside the active available, downloading, or ready package */
     updateVersion: string | null;
     /** Effective channel that owns the active/ready package */
     updateChannel: UpdaterChannel;
-    /** Locally selected channel (optimistic while switching) */
+    /** Effective desktop selection, always stable. */
     updateSelectedChannel: UpdaterChannel;
-    /** Whether the beta channel capsule may render (eligible developer only) */
+    /** Compatibility field. Desktop no longer exposes a channel control. */
     updateBetaAllowed: boolean;
     /** Last authoritative short copy error code */
     updateErrorCode: UpdaterErrorCode | null;
@@ -774,6 +1062,16 @@ export interface UseUpdaterResult {
     pendingUpdateOnStartup: string | null;
     /** Dismiss the startup pending update dialog (keeps "Restart to Update" button visible) */
     dismissPendingUpdate: () => void;
+    /** Trigger download for a currently available update */
+    downloadAvailableUpdate: () => Promise<void>;
+    /** Persistently skip a specific version */
+    skipUpdateVersion: (version: string) => Promise<void>;
+    /** Clear the persisted skipped version and re-check */
+    clearSkippedVersion: () => Promise<void>;
+    /** Toggle persisted auto-check preference */
+    setAutoCheckEnabled: (enabled: boolean) => Promise<void>;
+    /** Hide titlebar pill for this version during the current session only */
+    dismissUpdateForSession: (version: string) => void;
     /** Switch update channel through the coordinator */
     setUpdateChannel: (channel: UpdaterChannel) => Promise<void>;
     /** Query eligibility on demand (About page / manual check) */
@@ -797,8 +1095,6 @@ export function useUpdater(): UseUpdaterResult {
     const [coordinatorState, setCoordinatorState] = useState<UpdaterCoordinatorState>(
         createInitialUpdateCoordinatorState,
     );
-    const coordinatorStateRef = useRef(coordinatorState);
-    coordinatorStateRef.current = coordinatorState;
 
     const [legacy, setLegacy] = useState<LegacyUpdaterState>({
         ready: false,
@@ -810,8 +1106,8 @@ export function useUpdater(): UseUpdaterResult {
         pending: null,
         progress: null,
     });
-    const legacyRef = useRef(legacy);
-    legacyRef.current = legacy;
+    const legacyRunning = useRef('');
+    const legacyRevision = useRef(0);
 
     const patchLegacy = useCallback((patch: Partial<LegacyUpdaterState>) => {
         setLegacy((current) => ({ ...current, ...patch }));
@@ -819,12 +1115,10 @@ export function useUpdater(): UseUpdaterResult {
 
     // Refs guards for legacy checkForUpdate / restartAndUpdate.
     const updateReadyRef = useRef(false);
-    updateReadyRef.current = legacy.ready;
     const checkingRef = useRef(false);
     const downloadingRef = useRef(false);
     const installingRef = useRef(false);
     const updateVersionRef = useRef<string | null>(null);
-    updateVersionRef.current = legacy.version;
 
     const waitForDetection = useCallback(async (): Promise<void> => {
         const pending = detectionPromiseRef.current;
@@ -852,13 +1146,28 @@ export function useUpdater(): UseUpdaterResult {
         const coordinator = new UpdaterCoordinator(
             {
                 readSnapshot: () => invoke<UpdaterSnapshot>(UPDATER_COMMANDS.getState),
-                setChannel: async (channel) => {
-                    const result = await invoke<unknown>(UPDATER_COMMANDS.setChannel, { channel });
+                checkNow: async ({ auto }) => {
+                    const result = await invoke<unknown>(UPDATER_COMMANDS.checkForUpdate, { auto });
                     if (!isUpdaterSnapshot(result)) throw new Error('SERVER_ERROR');
                     return result;
                 },
-                checkNow: async () => {
-                    const result = await invoke<unknown>(UPDATER_COMMANDS.checkForUpdate);
+                downloadAvailable: async () => {
+                    const result = await invoke<unknown>(UPDATER_COMMANDS.downloadAvailable);
+                    if (!isUpdaterSnapshot(result)) throw new Error('SERVER_ERROR');
+                    return result;
+                },
+                skipVersion: async (version) => {
+                    const result = await invoke<unknown>(UPDATER_COMMANDS.skipVersion, { version });
+                    if (!isUpdaterSnapshot(result)) throw new Error('SERVER_ERROR');
+                    return result;
+                },
+                clearSkippedVersion: async () => {
+                    const result = await invoke<unknown>(UPDATER_COMMANDS.clearSkippedVersion);
+                    if (!isUpdaterSnapshot(result)) throw new Error('SERVER_ERROR');
+                    return result;
+                },
+                setAutoCheck: async (enabled) => {
+                    const result = await invoke<unknown>(UPDATER_COMMANDS.setAutoCheck, { enabled });
                     if (!isUpdaterSnapshot(result)) throw new Error('SERVER_ERROR');
                     return result;
                 },
@@ -872,7 +1181,6 @@ export function useUpdater(): UseUpdaterResult {
             },
             (state) => {
                 if (disposed) return;
-                coordinatorStateRef.current = state;
                 setCoordinatorState(state);
             },
         );
@@ -892,15 +1200,43 @@ export function useUpdater(): UseUpdaterResult {
             ac.signal,
         );
 
+        let legacyTimeout: ReturnType<typeof setTimeout> | undefined;
+        const stopLegacyTransfer = () => {
+            clearTimeout(legacyTimeout);
+            legacyRevision.current++;
+            downloadingRef.current = checkingRef.current = false;
+            updateVersionRef.current = null;
+            patchLegacy({ version: null, preparing: false, checking: false, downloading: false, progress: null });
+        };
+        const watchLegacyProgress = () => {
+            clearTimeout(legacyTimeout);
+            legacyTimeout = setTimeout(() => {
+                if (!disposed && downloadingRef.current) stopLegacyTransfer();
+            }, 60_000);
+        };
+        let legacyProgress = 0;
+        let legacyBytes = 0;
         const setupLegacy = async () => {
             protocolRef.current = 'legacy';
             setUpdaterProtocol('legacy');
+            legacyRunning.current = await getVersion().catch(() => '');
+            if (disposed) return;
+            const accepted = (payload: UpdateReadyInfo) =>
+                !disposed && !updateReadyRef.current && typeof payload?.version === 'string' &&
+                (!('channel' in payload) || payload.channel === 'stable') &&
+                isStrictlyNewerVersion(payload.version, legacyRunning.current);
 
             await listenWithCleanup<UpdateReadyInfo>(
                 'updater:ready-to-restart',
                 (event) => {
-                    if (disposed) return;
+                    if (!accepted(event.payload) || (downloadingRef.current && event.payload.version !== updateVersionRef.current)) return;
+                    legacyRevision.current++;
+                    downloadingRef.current = checkingRef.current = false;
+                    clearTimeout(legacyTimeout);
+                    updateReadyRef.current = true;
+                    updateVersionRef.current = event.payload.version;
                     patchLegacy({
+                        checking: false,
                         version: event.payload.version,
                         ready: true,
                         downloading: false,
@@ -912,32 +1248,52 @@ export function useUpdater(): UseUpdaterResult {
             );
             await listenWithCleanup<UpdateReadyInfo>(
                 'updater:download-started',
-                () => {
-                    if (disposed) return;
-                    patchLegacy({ preparing: true });
+                (event) => {
+                    if (!accepted(event.payload) || downloadingRef.current) return;
+                    legacyRevision.current++;
+                    downloadingRef.current = true;
+                    legacyProgress = 0;
+                    legacyBytes = 0;
+                    watchLegacyProgress();
+                    checkingRef.current = false;
+                    updateVersionRef.current = event.payload.version;
+                    patchLegacy({ version: event.payload.version, checking: false, downloading: true, preparing: true, progress: null });
                 },
                 ac.signal,
             );
             await listenWithCleanup<UpdateReadyInfo>(
                 'updater:download-failed',
-                () => {
-                    if (disposed) return;
-                    patchLegacy({ preparing: false });
+                (event) => {
+                    if (disposed || updateReadyRef.current || !downloadingRef.current) return;
+                    if (isRecord(event.payload) && 'channel' in event.payload && event.payload.channel !== 'stable') return;
+                    if (event.payload?.version && (event.payload.version !== updateVersionRef.current || !accepted(event.payload))) return;
+                    stopLegacyTransfer();
                 },
                 ac.signal,
             );
-            await listenWithCleanup<{ percent?: number } | number>(
+            await listenWithCleanup<{ percent?: number | null; downloaded?: number } | number>(
                 'updater:download-progress',
                 (event) => {
-                    if (disposed) return;
+                    if (disposed || !downloadingRef.current) return;
                     const payload = event.payload;
+                    if (isRecord(payload) && (
+                        ('channel' in payload && payload.channel !== 'stable') ||
+                        ('version' in payload && payload.version !== updateVersionRef.current)
+                    )) return;
+                    if (typeof payload === 'object' && payload && typeof payload.downloaded === 'number' &&
+                        Number.isFinite(payload.downloaded) && payload.downloaded > legacyBytes) {
+                        legacyBytes = payload.downloaded;
+                        watchLegacyProgress();
+                    }
                     const raw =
                         typeof payload === 'number'
                             ? payload
                             : isRecord(payload) && typeof payload.percent === 'number'
                               ? payload.percent
                               : null;
-                    if (raw !== null && Number.isFinite(raw)) {
+                    if (raw !== null && Number.isFinite(raw) && raw > legacyProgress) {
+                        legacyProgress = raw;
+                        watchLegacyProgress();
                         patchLegacy({
                             progress: Math.min(100, Math.max(0, Math.round(raw))),
                         });
@@ -946,10 +1302,12 @@ export function useUpdater(): UseUpdaterResult {
                 ac.signal,
             );
 
-            if (usesDeferredInstall) {
+            if (usesDeferredInstall()) {
                 try {
                     const version = (await invoke('check_pending_update')) as string | null;
-                    if (version && !disposed) {
+                    if (version && !disposed && !legacyRevision.current && isStrictlyNewerVersion(version, legacyRunning.current)) {
+                        updateReadyRef.current = true;
+                        updateVersionRef.current = version;
                         if (isDebugMode()) {
                             console.log(`[useUpdater] Found pending update v${version} on disk`);
                         }
@@ -975,14 +1333,20 @@ export function useUpdater(): UseUpdaterResult {
                         coordinator.handleSnapshot(snapshot);
                     }
                     const latest = coordinator.getState();
-                    coordinatorStateRef.current = latest;
                     setCoordinatorState(latest);
                     return;
                 }
-                await setupLegacy();
-            } catch {
-                if (!disposed) await setupLegacy();
+                if (initial == null) await setupLegacy();
+            } catch (error) {
+                if (!disposed && /updater_get_state.*not found/i.test(String(error))) await setupLegacy();
             } finally {
+                // Unavailable or malformed snapshots do not imply a legacy host.
+                // Keep the modern listener and let a fresh manual check recover.
+                if (!disposed && protocolRef.current === 'detecting') {
+                    protocolRef.current = 'coordinator';
+                    setUpdaterProtocol('coordinator');
+                    for (const snapshot of buffered.splice(0)) coordinator.handleSnapshot(snapshot);
+                }
                 resolveDetection();
             }
         };
@@ -990,6 +1354,7 @@ export function useUpdater(): UseUpdaterResult {
 
         return () => {
             disposed = true;
+            clearTimeout(legacyTimeout);
             ac.abort();
             coordinator.dispose();
             if (coordinatorRef.current === coordinator) coordinatorRef.current = null;
@@ -1007,8 +1372,14 @@ export function useUpdater(): UseUpdaterResult {
                 const coordinator = coordinatorRef.current;
                 if (!coordinator) return;
                 const state = coordinator.getState();
-                // Terminal error snapshots must never trigger an automatic loop.
-                if (state.snapshot.errorCode !== null || state.snapshot.phase === 'error') {
+                // Terminal errors or user-disabled auto-check must never trigger a background check.
+                // Recoverable background failures stay silent and wait for the next interval.
+                if (
+                    !state.snapshot.autoCheckEnabled ||
+                    state.snapshot.errorCode === 'REVOKED' ||
+                    state.snapshot.errorCode === 'INTEGRITY_ERROR' ||
+                    state.errorOrigin === 'manual'
+                ) {
                     return;
                 }
                 await coordinator.checkNow();
@@ -1018,12 +1389,26 @@ export function useUpdater(): UseUpdaterResult {
                 }
                 return;
             }
+            if (protocolRef.current !== 'legacy' || checkingRef.current || downloadingRef.current || updateReadyRef.current) return;
+            checkingRef.current = true;
             try {
-                await invoke('check_and_download_update');
+                const ready = await invoke<boolean>('check_and_download_update');
+                if (ready === true && !updateReadyRef.current && !downloadingRef.current) {
+                    const revision = legacyRevision.current;
+                    const version = await invoke<string | null>('check_pending_update');
+                    if (revision === legacyRevision.current && typeof version === 'string' &&
+                        isStrictlyNewerVersion(version, legacyRunning.current)) {
+                        updateReadyRef.current = true;
+                        updateVersionRef.current = version;
+                        patchLegacy({ ready: true, version, progress: null });
+                    }
+                }
                 track('update_check');
             } catch (err) {
                 if (err === 'UPDATER_DISABLED_IN_DEVELOPMENT') return;
                 console.error('[useUpdater] Periodic check failed:', err);
+            } finally {
+                checkingRef.current = false;
             }
         };
 
@@ -1034,41 +1419,34 @@ export function useUpdater(): UseUpdaterResult {
         return () => {
             clearInterval(intervalId);
         };
-    }, [waitForDetection]);
+    }, [patchLegacy, waitForDetection]);
 
     // Legacy manual check path kept for hosts without coordinator commands.
     const runLegacyCheckForUpdate = useCallback(async (): Promise<CheckUpdateResult> => {
-        if (updateReadyRef.current) return 'downloading';
-        if (checkingRef.current || downloadingRef.current) return 'downloading';
-
+        if (updateReadyRef.current) return 'ready';
+        if (downloadingRef.current) return 'downloading';
+        if (checkingRef.current) return 'silent';
+        const revision = legacyRevision.current;
         checkingRef.current = true;
         patchLegacy({ checking: true });
-        let keepDownloadingState = false;
         try {
-            const remoteVer = await invoke<string | null>('check_available_update_version');
-            if (remoteVer === null) return 'up-to-date';
-
-            checkingRef.current = false;
-            patchLegacy({ checking: false });
-            downloadingRef.current = true;
-            patchLegacy({ downloading: true, version: remoteVer, progress: null });
-
-            const downloaded = (await invoke('check_and_download_update')) as boolean;
-            if (downloaded) {
-                patchLegacy({ ready: true });
-                return 'downloading';
+            // The compatibility command returns a version only after native verification.
+            const version = await invoke<string | null>('check_available_update_version');
+            if (revision !== legacyRevision.current) {
+                return updateReadyRef.current ? 'ready' : downloadingRef.current ? 'downloading' : 'silent';
             }
-            keepDownloadingState = true;
-            return 'downloading';
-        } catch (err) {
-            console.error('[useUpdater] Manual check failed:', err);
+            if (version === null) return 'up-to-date';
+            if (typeof version !== 'string' || !isStrictlyNewerVersion(version, legacyRunning.current)) return 'error';
+            updateReadyRef.current = true;
+            updateVersionRef.current = version;
+            patchLegacy({ version, ready: true, progress: null });
+            return 'ready';
+        } catch {
             return 'error';
         } finally {
-            checkingRef.current = false;
-            patchLegacy({ checking: false });
-            if (!keepDownloadingState) {
-                downloadingRef.current = false;
-                patchLegacy({ downloading: false });
+            if (revision === legacyRevision.current) {
+                checkingRef.current = false;
+                patchLegacy({ checking: false });
             }
         }
     }, [patchLegacy]);
@@ -1079,51 +1457,26 @@ export function useUpdater(): UseUpdaterResult {
             console.warn('[useUpdater] Manual check not available outside Tauri');
             return 'error';
         }
-        await waitForDetection();
-        if (protocolRef.current !== 'coordinator') {
-            return runLegacyCheckForUpdate();
+        if (protocolRef.current !== 'legacy') {
+            coordinatorRef.current?.clearErrorForManualCheck();
         }
+        await waitForDetection();
+        if (protocolRef.current === 'legacy') return runLegacyCheckForUpdate();
+        if (protocolRef.current !== 'coordinator') return 'error';
         const coordinator = coordinatorRef.current;
         if (!coordinator) return 'error';
         const state = coordinator.getState();
         const surface = selectUpdaterSurface(state);
-        if (
-            surface.topbarUpdateVisible ||
-            surface.downloadingVersion !== null ||
-            surface.updateChecking ||
-            state.snapshot.phase === 'checking' ||
-            state.snapshot.phase === 'downloading' ||
-            state.snapshot.phase === 'ready'
-        ) {
-            return 'downloading';
-        }
-
-        await coordinator.checkNow();
-        const afterState = coordinator.getState();
-        const afterSurface = selectUpdaterSurface(afterState);
-        if (afterSurface.errorCode !== null) {
-            return checkResultFromErrorCode(afterSurface.errorCode);
-        }
-        if (afterState.transientErrorCode !== null) {
-            return checkResultFromErrorCode(afterState.transientErrorCode);
-        }
-        const snap = afterState.snapshot;
-        if (
-            afterSurface.topbarUpdateVisible ||
-            afterSurface.downloadingVersion !== null ||
-            snap.phase === 'ready' ||
-            snap.phase === 'downloading' ||
-            snap.phase === 'checking' ||
-            snap.phase === 'authorizing'
-        ) {
-            return 'downloading';
-        }
-        if (
-            snap.version !== null &&
-            isStrictlyNewerVersion(snap.version, snap.runningVersion)
-        ) {
-            return 'downloading';
-        }
+        if (surface.topbarUpdateVisible) return 'ready';
+        if (surface.updateDownloading) return 'downloading';
+        if (coordinator.isBusy()) return 'silent';
+        await coordinator.checkNow({ manual: true });
+        const afterSurface = selectUpdaterSurface(coordinator.getState());
+        if (afterSurface.topbarUpdateVisible) return 'ready';
+        if (afterSurface.errorCode !== null) return checkResultFromErrorCode(afterSurface.errorCode);
+        if (afterSurface.updateAvailable) return 'available';
+        if (afterSurface.updateDownloading) return 'downloading';
+        if (coordinator.isBusy()) return 'silent';
         if (afterSurface.aheadOfChannel) return 'ahead';
         return 'up-to-date';
     }, [runLegacyCheckForUpdate, waitForDetection]);
@@ -1139,9 +1492,11 @@ export function useUpdater(): UseUpdaterResult {
         if (installingRef.current) return 'ok';
 
         await waitForDetection();
+        if (installingRef.current) return 'ok';
         if (protocolRef.current === 'coordinator') {
             const coordinator = coordinatorRef.current;
             if (!coordinator) return 'error';
+            if (!selectUpdaterSurface(coordinator.getState()).topbarUpdateVisible) return 'blocked';
             const reportVersion = coordinator.getState().snapshot.version ?? undefined;
             installingRef.current = true;
             patchLegacy({ installing: true });
@@ -1150,6 +1505,7 @@ export function useUpdater(): UseUpdaterResult {
             } else {
                 track('update_install');
             }
+            const releaseManual = coordinator.beginManualAction();
             try {
                 const result = await invoke<unknown>(UPDATER_COMMANDS.installReady);
                 if (isRecord(result) && result.started === true) {
@@ -1195,12 +1551,14 @@ export function useUpdater(): UseUpdaterResult {
                 console.error('[useUpdater] updater_install_ready failed:', err);
                 return 'error';
             } finally {
+                releaseManual();
                 installingRef.current = false;
                 patchLegacy({ installing: false });
             }
         }
 
         // Legacy protocol path.
+        if (!updateReadyRef.current) return 'blocked';
         if (updateVersionRef.current) {
             track('update_install', { version: updateVersionRef.current });
         } else {
@@ -1210,7 +1568,7 @@ export function useUpdater(): UseUpdaterResult {
         installingRef.current = true;
         patchLegacy({ installing: true });
 
-        if (usesDeferredInstall) {
+        if (usesDeferredInstall()) {
             try {
                 await invoke('install_pending_update');
                 return 'ok';
@@ -1221,6 +1579,8 @@ export function useUpdater(): UseUpdaterResult {
                 if (outcome === 'version-mismatch') {
                     // Terminal mismatch: clear pending state and do NOT auto
                     // re-download (no retry loop).
+                    updateReadyRef.current = false;
+                    updateVersionRef.current = null;
                     console.warn('[useUpdater] Pending update version mismatch');
                     patchLegacy({
                         ready: false,
@@ -1267,6 +1627,39 @@ export function useUpdater(): UseUpdaterResult {
         }
     }, [patchLegacy, waitForDetection]);
 
+    const downloadAvailableUpdate = useCallback(async () => {
+        if (isLinuxDesktop() || !isTauriEnvironment()) return;
+        await waitForDetection();
+        if (protocolRef.current !== 'coordinator') return;
+        await coordinatorRef.current?.downloadAvailable();
+    }, [waitForDetection]);
+
+    const skipUpdateVersion = useCallback(async (version: string) => {
+        if (isLinuxDesktop() || !isTauriEnvironment() || !version) return;
+        await waitForDetection();
+        if (protocolRef.current !== 'coordinator') return;
+        await coordinatorRef.current?.skipVersion(version);
+    }, [waitForDetection]);
+
+    const clearSkippedVersion = useCallback(async () => {
+        if (isLinuxDesktop() || !isTauriEnvironment()) return;
+        await waitForDetection();
+        if (protocolRef.current !== 'coordinator') return;
+        await coordinatorRef.current?.clearSkippedVersion();
+    }, [waitForDetection]);
+
+    const setAutoCheckEnabled = useCallback(async (enabled: boolean) => {
+        if (isLinuxDesktop() || !isTauriEnvironment()) return;
+        await waitForDetection();
+        if (protocolRef.current !== 'coordinator') return;
+        await coordinatorRef.current?.setAutoCheck(enabled);
+    }, [waitForDetection]);
+
+    const dismissUpdateForSession = useCallback((version: string) => {
+        if (!version) return;
+        coordinatorRef.current?.dismissForSession(version);
+    }, []);
+
     const setUpdateChannel = useCallback(async (channel: UpdaterChannel) => {
         if (isLinuxDesktop() || !isTauriEnvironment()) return;
         await waitForDetection();
@@ -1274,49 +1667,40 @@ export function useUpdater(): UseUpdaterResult {
         await coordinatorRef.current?.switchChannel(channel);
     }, [waitForDetection]);
 
-    const checkEligibility = useCallback(async (): Promise<UpdaterEligibilityResult | null> => {
-        if (isLinuxDesktop() || !isTauriEnvironment()) return null;
-        await waitForDetection();
-        if (protocolRef.current !== 'coordinator') return null;
-        const coordinator = coordinatorRef.current;
-        if (!coordinator) return null;
-        try {
-            const result = await invoke<unknown>(UPDATER_COMMANDS.checkEligibility);
-            if (!isUpdaterEligibilityResult(result)) return null;
-            try {
-                const refreshed = await invoke<unknown>(UPDATER_COMMANDS.getState);
-                if (isUpdaterSnapshot(refreshed)) coordinator.handleSnapshot(refreshed);
-            } catch {
-                // The eligibility command also broadcasts updater:state-changed.
-            }
-            return result;
-        } catch (err) {
-            if (isDebugMode()) {
-                console.log('[useUpdater] Eligibility query unavailable:', err);
-            }
-            return null;
-        }
-    }, [waitForDetection]);
+    const checkEligibility = useCallback(async (): Promise<UpdaterEligibilityResult | null> => null, []);
 
     const coordinatorSurface = selectUpdaterSurface(coordinatorState);
     const legacyView = legacySurface(legacy);
     const surface = protocolRef.current === 'coordinator' ? coordinatorSurface : legacyView;
 
     const updateReady = surface.topbarUpdateVisible;
-    const updateVersion = surface.readyVersion ?? surface.downloadingVersion;
+    const updateVersion =
+        surface.readyVersion ?? surface.downloadingVersion ?? surface.availableVersion;
     const pendingUpdateOnStartup = surface.startupPromptVisible
         ? surface.readyVersion
         : null;
 
     return {
         updateReady,
+        updateAvailable: surface.updateAvailable,
+        updatePhase: surface.updatePhase,
+        updateNotes: surface.updateNotes,
+        skippedVersion: surface.skippedVersion,
+        autoCheckEnabled: surface.autoCheckEnabled,
+        sessionDismissedVersion: surface.sessionDismissedVersion,
+        runningVersion: surface.runningVersion,
         updateVersion,
         updateChannel: surface.channel,
         updateSelectedChannel: surface.selectedChannel,
         updateBetaAllowed: surface.showChannelControl,
-        updateErrorCode: surface.errorCode,
+        updateErrorCode: surface.errorCopyKey !== null ? surface.errorCode : null,
         updateProgress: surface.progressPercent,
         restartAndUpdate,
+        downloadAvailableUpdate,
+        skipUpdateVersion,
+        clearSkippedVersion,
+        setAutoCheckEnabled,
+        dismissUpdateForSession,
         updateChecking: surface.updateChecking,
         updateDownloading: surface.updateDownloading,
         updateInstalling: surface.updateInstalling || legacy.installing,

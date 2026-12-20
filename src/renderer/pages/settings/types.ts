@@ -3,9 +3,8 @@ import type { OfficialToolId } from '../../../shared/official-tools';
 import type { SubscriptionStatusWithVerify } from '@/types/subscription';
 import type {
   CheckUpdateResult,
-  UpdaterChannel,
-  UpdaterEligibilityResult,
   UpdaterErrorCode,
+  UpdaterPhase,
 } from '@/hooks/useUpdater';
 
 export type SubscriptionStatus = SubscriptionStatusWithVerify;
@@ -42,18 +41,22 @@ export interface SettingsProps {
   onSectionChange?: () => void;
   isActive?: boolean;
   updateReady?: boolean;
+  updateAvailable?: boolean;
+  updatePhase?: UpdaterPhase;
   updateVersion?: string | null;
-  updateChannel?: UpdaterChannel;
-  updateSelectedChannel?: UpdaterChannel;
-  updateBetaAllowed?: boolean;
+  updateNotes?: string | null;
+  skippedVersion?: string | null;
+  autoCheckEnabled?: boolean;
   updateErrorCode?: UpdaterErrorCode | null;
   updateProgress?: number | null;
   updateChecking?: boolean;
   updateDownloading?: boolean;
   updateInstalling?: boolean;
   updatePreparing?: boolean;
-  onUpdateChannelChange?: (channel: UpdaterChannel) => void | Promise<void>;
-  onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
   onCheckForUpdate?: () => Promise<CheckUpdateResult>;
+  onDownloadAvailable?: () => void | Promise<void>;
+  onSkipVersion?: (version: string) => void | Promise<void>;
+  onClearSkippedVersion?: () => void | Promise<void>;
+  onSetAutoCheck?: (enabled: boolean) => void | Promise<void>;
   onRestartAndUpdate?: () => void;
 }

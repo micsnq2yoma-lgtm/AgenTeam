@@ -46,7 +46,7 @@ CLI 通过 `~/.agenteam/bin/agenteam` 暴露，App 内 Agent 的 PATH 和调用�
 ## 生效时机
 
 - 配置写入与当前 Session 实际生效是不同事实。Agent 默认值不改写已有 Session identity；Provider、权限、MCP、Skill 与 Plugin 由对应 Runtime 在自己的边界应用。
-- builtin MCP/扩展通常在后续对话边界更新；DSH 与 Managed Codex 按支持的 extension admission 更新，不能承诺全部 Plugin 组件通用。查看 `status`、`skill list --verbose` 与实际工具状态，再说明下轮、新 Session 或重启要求。
+- builtin MCP/扩展通常在后续对话边界更新；Managed Codex 按支持的 extension admission 更新，不能承诺全部 Plugin 组件通用。查看 `status`、`skill list --verbose` 与实际工具状态，再说明下轮、新 Session 或重启要求。
 - `reload` 请求产品重新读取配置，不能保证当前执行轮立即更换工具，也不能把另一 Session 的状态当验证。
 
 ---
@@ -228,12 +228,11 @@ agenteam agent runtime-status                           # 看本机 Channel 运�
 ### Agent Runtime 发现（runtime）
 
 ```bash
-agenteam runtime list                                   # builtin/dsh/claude-code/codex 的装机情况 + 版本
+agenteam runtime list                                   # builtin/claude-code/codex/antigravity 的装机情况 + 版本
 agenteam runtime list --json                            # 机读：installed/version/path
 agenteam runtime describe <runtime>                     # 某 runtime 的 model 清单 + permissionMode 枚举
 agenteam runtime diagnose codex [--workspacePath PATH]  # Codex 的 auth/features/MCP/apps/effective-env 快照（issue #194）
 agenteam diagnose runtime codex                         # 同上的 sugar 写法
-agenteam diagnose runtime dsh                           # 资源校验、当前进程/模型/权限/代理/扩展，不启动新 Session
 ```
 
 **何时用：**
@@ -242,7 +241,7 @@ agenteam diagnose runtime dsh                           # 资源校验、当前�
 - 用户问"codex 支持什么 model" → `runtime describe codex`
 - 「@oai/artifact-tool 我从终端能调用、AgenTeam 里就不行」/「Codex MCP 在 AgenTeam 里看不到」/「Codex 是不是用错代理了」→ `runtime diagnose codex`。它 spawn 一个临时 codex app-server，跑 `getAuthStatus` / `experimentalFeature/list` / `mcpServerStatus/list` / `app/list` 四个 RPC，把 Codex 自己看到的状态原样吐出来，省得猜。effectiveEnv 节里能看到 AgenTeam 注入的代理是不是真到了子进程，feature flag 是不是真生效。
 
-每个 Runtime 有自己的 model 清单、权限模式和计划状态。DSH 模型目录查 `model list`；Codex 模型通过当前 Runtime 查询。不要把旧 CLI 名称、产品权限与 Runtime 原生策略混用；Codex system-cli probe 不能代替 `codex-sub` 的 Managed Codex 诊断。
+每个 Runtime 有自己的 model 清单、权限模式和计划状态。Codex 模型通过当前 Runtime 查询。不要把旧 CLI 名称、产品权限与 Runtime 原生策略混用；Codex system-cli probe 不能代替 `codex-sub` 的 Managed Codex 诊断。
 
 ### Skills（skill）
 
@@ -367,7 +366,7 @@ agenteam task delete <taskId>                           # 不可恢复地移出�
 
 | Flag | 语义 |
 |------|------|
-| `--runtime` | `builtin` / `dsh` / `claude-code` / `codex`，不传则继承 |
+| `--runtime` | `builtin` / `claude-code` / `codex` / `antigravity`，不传则继承 |
 | `--providerId` | 目标 Runtime 支持的 Provider id；必须与 `--model` 成对设置，不传则继承 |
 | `--model` | 值取决于 runtime，**先 `runtime describe <runtime>` 查** |
 | `--permissionMode` | 值取决于 runtime，**同样先 `runtime describe`** |
@@ -475,9 +474,8 @@ agenteam reload [--workspacePath <abs>]                 # 请求重读配置，�
 - "应用版本" → `version`
 - "改完手动让它生效" → `reload`（多数命令已经自动 broadcast，这个是兜底）
 
-`status` 分别显示全局 MCP 配置、工作区选择和当前 Session 实际观测；unknown 表示没有可信的当前观测，不表示 0 个服务器。`skill list` 默认收起正常 admission 详情，异常和不可用原因仍显示；`--verbose` 展开，`--json` 保留完整结构。DSH 的模型目录由所选 Provider 提供，使用 `model list` 查询。
+`status` 分别显示全局 MCP 配置、工作区选择和当前 Session 实际观测；unknown 表示没有可信的当前观测，不表示 0 个服务器。`skill list` 默认收起正常 admission 详情，异常和不可用原因仍显示；`--verbose` 展开，`--json` 保留完整结构。
 
-DSH 会话的 MCP 排查先用 `agenteam diagnose runtime dsh --json` 查看 `extensions` 的 admission / prepare 状态，再用 `agenteam mcp show <id>` 核对配置。全局 `enabled` 只是开关，不证明当前会话已连接；`prepare_failed` 表示扩展准备失败。当前 DSH 尚未发布统一 `sessionMcp` effective snapshot，因此 `status` 的 unavailable / not observed 不能当作无服务器，也不能用配置或扁平工具名猜工具数量。诊断若只给泛化 reason，需保留该会话与对应时间的日志继续定位，不能宣称原始根因已经确定。
 
 ### IM 媒体下发（im）
 
@@ -593,7 +591,7 @@ agenteam widget readme <module1> [<module2> ...]        # 拉具体模块的完�
 
 #### 按 Runtime 与模型声明选择协议
 
-Claude Agent SDK 的原生协议是 Anthropic Messages API；DSH 可使用 Provider 声明的原生协议。先确认目标 Runtime 与模型元数据。对 SDK 路径接入第三方 API 时：
+Claude Agent SDK 的原生协议是 Anthropic Messages API。先确认目标 Runtime 与模型元数据。对 SDK 路径接入第三方 API 时：
 
 1. **Anthropic 协议**：SDK 原生路径，优先使用服务商明确支持的接口；工具、流式和 Thinking 仍受具体模型能力限制。
 2. **OpenAI 兼容**：按服务商声明选择 Chat Completions 或 Responses，SDK 路径经过兼容桥；不以模型名称猜协议。

@@ -57,7 +57,7 @@ Subscription 是产品/计费类型，不决定执行 Runtime 或 auth owner。�
 
 ### 已下线的 Provider
 
-TokenDance 已整体删除（预设、PKCE 授权、余额与充值、归因请求头）。OpenCode Go 也已删除（预设、官方协议映射表、`x-opencode-session` 与客户端身份请求头、公开目录免凭据发现、协议冲突提示）。下线 Provider 的 id 登记在 `src/shared/retired-providers.ts::RETIRED_PROVIDER_IDS`；启动时 `purgeRetiredProviderConfig` 在配置锁内从 `config.json` 移除其 API Key、校验状态、模型增删、首选模型、排序 / 禁用列表，以及指向它的默认模型和向量模型选择，只有确有残留时才写盘。仍引用它的 Agent / Session 与引用已删除自定义 Provider 时的回落相同。
+TokenDance 已整体删除（预设、PKCE 授权、余额与充值、归因请求头）。OpenCode Go 也已删除（预设、官方协议映射表、`x-opencode-session` 与客户端身份请求头、公开目录免凭据发现、协议冲突提示）。ZenMux 已删除（预设、models.dev 目录绑定、Rust IM 预设元数据）。下线 Provider 的 id 登记在 `src/shared/retired-providers.ts::RETIRED_PROVIDER_IDS`；启动时 `purgeRetiredProviderConfig` 在配置锁内从 `config.json` 移除其 API Key、校验状态、模型增删、首选模型、默认推理强度与模型别名、排序 / 禁用列表、默认 Provider、启动页上次使用选择、旧版 `customProviders` 条目与包含它的派生缓存，以及指向它的默认模型和向量模型选择，只有确有残留时才写盘。仍引用它的 Agent / Session 与引用已删除自定义 Provider 时的回落相同。
 
 逐模型路由（`modelRouting: 'per-model'`、`modelProtocolBaseUrls`、`ModelEntity.executionProtocol`）作为通用能力保留，当前没有预设使用：模型的执行协议取用户在 `ModelSettingsEditor` 中的显式选择，否则取目录声明的唯一协议，两者都没有时不能保存或执行。三协议不互相试错；同一 SDK Query 中显式跨协议子代理仍不支持（`assertQueryModelRoutesCompatible`）。
 
@@ -102,7 +102,7 @@ Claude Agent SDK 执行路径：
 5. 403 表示 entitlement / region / model 问题，429 表示 rate/quota，不能触发 auth refresh；
 6. completion 只上报 status 与 generation，不记录 bearer。
 
-DSH 用 OpenAI Responses profile 发起模型请求，每次经现有 Host credential port 向同一 Rust owner 取当前 bearer，不在 DSH profile、配置或环境变量中持久化 bearer。DSH 的通用 pi-ai adapter 没有 Bridge 的 upstream 401 回调，因此首次 401 的同轮强制刷新/重放仅属于 SDK Bridge 路径；DSH 目前让该轮按真实失败结算。不能把 403 或 429 推断为过期 credential，也不能声称两条路径有同轮恢复能力。
+首次 401 的同轮强制刷新与重放由 SDK Bridge 处理。不能把 403 或 429 推断为凭据过期。
 
 One-shot verification 必须在完整 SDK / translator terminal success 后才提交 verified state。收到 2xx headers 不等于 turn 成功；旧 generation 的 late failure 不能污染新登录 lineage。
 

@@ -23,22 +23,32 @@ function presetTokens(
   scheme: 'light' | 'dark',
 ): ReadonlyMap<string, string> {
   const stylesheet = parseThemeStylesheet(definition.stylesheetText);
-  const collect = (selector: string) => {
+  const collect = (selector: string, fallback: string) => {
     const blocks = collectContractBlocks(
       stylesheet.topLevelBlocks,
       selector,
-      [[selector]],
+      definition.id === 'agenteam-default' ? [[fallback, selector]] : [[selector]],
       `test selector ${selector}`,
     );
     return collectDeclaredTokens(blocks);
   };
   return new Map([
-    ...collect(`html[data-theme-id='${definition.id}']`).entries(),
-    ...collect(`html[data-theme-id='${definition.id}'][data-color-scheme='${scheme}']`).entries(),
+    ...collect(`html[data-theme-id='${definition.id}']`, ':root').entries(),
+    ...collect(`html[data-theme-id='${definition.id}'][data-color-scheme='${scheme}']`, `html[data-color-scheme='${scheme}']`).entries(),
   ]);
 }
 
 describe('ThemeRegistry', () => {
+  it.each(['light','dark'] as const)('uses the shared radius scale and plain paper in %s', scheme => {
+    for (const theme of themeRegistry.getAcceptedDefinitions()) {
+      const tokens = presetTokens(theme, scheme);
+      expect(['md','lg','xl','2xl'].map(size => tokens.get('--theme-radius-' + size)), theme.id)
+        .toEqual(['8px','12px','16px','20px']);
+      expect(tokens.get('--theme-body-background')).toBe('var(--paper)');
+      expect(tokens.get('--theme-body-texture')).toBe('none');
+      expect(tokens.get('--theme-body-texture-opacity')).toBe('0');
+    }
+  });
   const productionThemeIds = [
     'agenteam-light',
     'agenteam-default',

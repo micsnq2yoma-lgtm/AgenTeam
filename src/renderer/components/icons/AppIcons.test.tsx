@@ -3,7 +3,24 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import * as Icons from './AppIcons';
-import { CheckIcon, ListFilterIcon, PinIcon, QuoteIcon, SettingsIcon, StarIcon, TasksIcon } from './AppIcons';
+import {
+  CheckIcon,
+  ChevronUpIcon,
+  ClipboardListIcon,
+  EditIcon,
+  HandIcon,
+  ListFilterIcon,
+  PinIcon,
+  PluginIcon,
+  PlusIcon,
+  QuoteIcon,
+  SettingsIcon,
+  ShieldCheckIcon,
+  StarIcon,
+  SquarePenIcon,
+  TasksIcon,
+  ZapIcon,
+} from './AppIcons';
 
 const iconEntries = Object.entries(Icons).filter(([name]) => name.endsWith('Icon'));
 
@@ -14,7 +31,8 @@ describe('AppIcons', () => {
       const Component = Icon as Icons.AppIconComponent;
       const { container, unmount } = render(<Component />);
       const svg = container.querySelector('svg')!;
-      expect(svg, name).toHaveAttribute('viewBox', '1.75 1.75 16.5 16.5');
+      const expectedViewBox = name === 'SettingsIcon' ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
+      expect(svg, name).toHaveAttribute('viewBox', expectedViewBox);
       expect(svg.getAttribute('class'), name).toMatch(/^app-icon app-icon-[a-z0-9-]+$/);
       expect(svg.children.length, name).toBeGreaterThan(0);
       unmount();
@@ -49,23 +67,43 @@ describe('AppIcons', () => {
     expect(tint.style.opacity).toBe('var(--app-icon-tint, 0)');
   });
 
-  it('draws SettingsIcon as a straight, centered 8-tooth precision gear', () => {
+  it('draws SettingsIcon as a full 6-tooth straight-segment gear on a 24x24 grid', () => {
     const { container } = render(<SettingsIcon />);
     const svg = container.querySelector('svg')!;
     const tint = svg.querySelector('.app-icon-tint') as SVGPathElement;
     const outline = svg.querySelector('path:not(.app-icon-tint)') as SVGPathElement;
     const centerHole = svg.querySelector('circle') as SVGCircleElement;
+    const expectedPath =
+      'M9.56 5.65 L10.07 2.90 L13.93 2.90 L14.44 5.65 L16.28 6.72 L18.91 5.78 L20.84 9.13 L18.72 10.94 L18.72 13.06 L20.84 14.87 L18.91 18.22 L16.28 17.28 L14.44 18.35 L13.93 21.10 L10.07 21.10 L9.56 18.35 L7.72 17.28 L5.09 18.22 L3.16 14.87 L5.28 13.06 L5.28 10.94 L3.16 9.13 L5.09 5.78 L7.72 6.72 Z';
 
+    expect(svg).toHaveAttribute('viewBox', '0 0 24 24');
+    expect(svg).toHaveAttribute('stroke-width', '1.75');
+    expect(svg).toHaveAttribute('stroke-linecap', 'round');
+    expect(svg).toHaveAttribute('stroke-linejoin', 'round');
     expect(tint).not.toBeNull();
     expect(outline).not.toBeNull();
-    expect(outline.getAttribute('d')).toBe(tint.getAttribute('d'));
-    // Cardinal teeth use straight horizontal/vertical tops aligned symmetrically around (10, 10).
-    expect(outline.getAttribute('d')).toContain('L8.95 2.75 L11.05 2.75');
-    expect(outline.getAttribute('d')).toContain('L17.25 8.95 L17.25 11.05');
-    expect(outline.getAttribute('d')).toContain('L11.05 17.25 L8.95 17.25');
-    expect(outline.getAttribute('d')).toContain('L2.75 11.05 L2.75 8.95');
-    expect(centerHole).toHaveAttribute('cx', '10');
-    expect(centerHole).toHaveAttribute('cy', '10');
+    expect(outline.getAttribute('d')).toBe(expectedPath);
+    expect(tint.getAttribute('d')).toBe(expectedPath);
+    expect(centerHole).toHaveAttribute('cx', '12');
+    expect(centerHole).toHaveAttribute('cy', '12');
+    expect(centerHole).toHaveAttribute('r', '3.2');
+  });
+
+  it('draws SquarePenIcon as the 1-square-pen outline without altering EditIcon', () => {
+    const { container } = render(<SquarePenIcon />);
+    const svg = container.querySelector('svg')!;
+    const paths = [...svg.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+
+    expect(svg).toHaveClass('app-icon', 'app-icon-square-pen');
+    expect(Number(svg.getAttribute('stroke-width'))).toBeCloseTo(1.35);
+    expect(svg).toHaveAttribute('viewBox', '1.75 1.75 16.5 16.5');
+    expect(paths).toEqual([
+      'M10.25 4H6.5A2.75 2.75 0 0 0 3.75 6.75v6.75A2.75 2.75 0 0 0 6.5 16.25h6.75A2.75 2.75 0 0 0 16 13.5V9.75',
+      'M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z',
+    ]);
+
+    const { container: editContainer } = render(<EditIcon />);
+    expect(editContainer.querySelector('svg')).toHaveClass('app-icon', 'app-icon-edit');
   });
 
   it('draws ListFilterIcon as centered 3-bar descending Lucide list-filter geometry', () => {
@@ -87,5 +125,45 @@ describe('AppIcons', () => {
       'M8.75 10.25H4.85a1.6 1.6 0 0 1-1.6-1.6V5.85a1.6 1.6 0 0 1 1.6-1.6h2.3a1.6 1.6 0 0 1 1.6 1.6v4.4c0 2.75-1.35 4.5-4.35 5.35',
       'M16.75 10.25h-3.9a1.6 1.6 0 0 1-1.6-1.6V5.85a1.6 1.6 0 0 1 1.6-1.6h2.3a1.6 1.6 0 0 1 1.6 1.6v4.4c0 2.75-1.35 4.5-4.35 5.35',
     ]);
+  });
+
+  it('draws composer toolbar icons in unified rounded-full geometry on default 1.35 stroke', () => {
+    const tintedIcons = [
+      ['zap', ZapIcon, 'c.45-.58 1.38-.18 1.24.54'],
+      ['plugin', PluginIcon, 'A2.4 2.4 0 0 1 6.25 5.5'],
+      ['shield-check', ShieldCheckIcon, 'A1.75 1.75 0 0 1 15.85 6.26'],
+    ] as const;
+
+    for (const [name, Icon, expectedArc] of tintedIcons) {
+      const { container, unmount } = render(<Icon />);
+      const svg = container.querySelector('svg')!;
+      const tint = svg.querySelector('.app-icon-tint') as SVGPathElement;
+      const outline = svg.querySelector('path:not(.app-icon-tint)') as SVGPathElement;
+
+      expect(svg, name).toHaveClass('app-icon', `app-icon-${name}`);
+      expect(Number(svg.getAttribute('stroke-width')), name).toBeCloseTo(1.35);
+      expect(tint, name).not.toBeNull();
+      expect(outline, name).not.toBeNull();
+      expect(outline.getAttribute('d'), name).toBe(tint.getAttribute('d'));
+      expect(outline.getAttribute('d'), name).toContain(expectedArc);
+      unmount();
+    }
+
+    const { container: clipboardContainer } = render(<ClipboardListIcon />);
+    const clipRect = clipboardContainer.querySelector('rect')!;
+    expect(clipRect).toHaveAttribute('rx', '1.55');
+    expect(clipboardContainer.querySelector('path')?.getAttribute('d')).toContain('a2.45 2.45 0 0 1 2.45 2.45');
+
+    const { container: handContainer } = render(<HandIcon />);
+    const handPaths = [...handContainer.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+    expect(handPaths[3]).toContain('a5.8 5.8 0 0 1-5.8 5.8');
+
+    const { container: plusContainer } = render(<PlusIcon />);
+    expect(plusContainer.querySelector('path')?.getAttribute('d')).toBe('M10 5.4v9.2M5.4 10h9.2');
+
+    const { container: chevronContainer } = render(<ChevronUpIcon />);
+    expect(chevronContainer.querySelector('path')?.getAttribute('d')).toBe(
+      'M5.75 11.75l3.72-3.65a.75.75 0 0 1 1.06 0l3.72 3.65',
+    );
   });
 });

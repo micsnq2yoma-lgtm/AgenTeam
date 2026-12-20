@@ -74,7 +74,7 @@ struct PendingBatch {
     sender_name: Option<String>,
     source_type: ImSourceType,
     platform: ImPlatform,
-    // OR'd across all fragments — true if ANY fragment had mention/reply-to-bot
+    // Only fragments with matching activation facts can join the batch.
     is_mention: bool,
     reply_to_bot: bool,
     hint_group_name: Option<String>,
@@ -111,7 +111,12 @@ impl MessageCoalescer {
     /// buffered (fragment) or returned immediately (non-fragment).
     pub fn push(&mut self, msg: &ImMessage) -> Vec<ImMessage> {
         let now = Instant::now();
-        let is_fragment = msg.text.len() >= FRAGMENT_MIN_LENGTH;
+        // Only pure oversized text pastes are buffered. Messages carrying
+        // attachments or album membership must never be swallowed into a
+        // fragment batch (flush_batch_to_msg drops attachments by design).
+        let is_fragment = msg.text.len() >= FRAGMENT_MIN_LENGTH
+            && msg.attachments.is_empty()
+            && msg.media_group_id.is_none();
         let chat_id = &msg.chat_id;
         let msg_id_i64 = msg.message_id.parse::<i64>().unwrap_or(0);
         let mut ready = Vec::new();
@@ -122,6 +127,15 @@ impl MessageCoalescer {
             // Check if this is a continuation fragment
             let is_continuation = is_fragment
                 && msg.sender_id == batch.sender_id
+                && msg.source_type == batch.source_type
+                && msg.source_metadata.thread_id == batch.source_metadata.thread_id
+                && msg.source_metadata.parent_id == batch.source_metadata.parent_id
+                && super::inbound_coalesce::reply_anchor(&msg.source_metadata)
+                    == super::inbound_coalesce::reply_anchor(&batch.source_metadata)
+                // Telegram can omit trigger flags on subsequent fragments.
+                // Only the first fragment may grant a trigger.
+                && ((!msg.is_mention && !msg.reply_to_bot)
+                    || (msg.is_mention == batch.is_mention && msg.reply_to_bot == batch.reply_to_bot))
                 && msg_id_i64 == batch.last_msg_id + 1
                 && time_since_last < self.fragment_merge_ms;
 
@@ -140,9 +154,6 @@ impl MessageCoalescer {
                 batch.source_metadata.platform_message_id = None;
                 batch.last_msg_id = msg_id_i64;
                 batch.last_received = now;
-                // OR mention flags: if any fragment has mention, the merged msg does too
-                batch.is_mention = batch.is_mention || msg.is_mention;
-                batch.reply_to_bot = batch.reply_to_bot || msg.reply_to_bot;
                 if batch.hint_group_name.is_none() {
                     batch.hint_group_name = msg.hint_group_name.clone();
                 }
@@ -2168,6 +2179,41 @@ mod tests {
     }
 
     #[test]
+    fn fragments_in_different_topics_or_replies_stay_separate() {
+        let mut c = MessageCoalescer::new();
+        for (id, thread, reply) in [(1, 10, 1), (2, 20, 1), (3, 20, 2)] {
+            let mut msg = make_test_msg("chat", id, &"a".repeat(4100));
+            msg.source_metadata = crate::im::inbound_metadata::telegram(
+                &serde_json::json!({"message_thread_id":thread,"reply_to_message":{"message_id":reply}}),
+                None, None, false, false,
+            );
+            assert_eq!(c.push(&msg).len(), usize::from(id != 1));
+        }
+    }
+
+    #[test]
+    fn fragment_trigger_only_flows_from_first_to_tail() {
+        for (mention, reply) in [(true, false), (false, true)] {
+            let mut c = MessageCoalescer::new();
+            let mut first = make_test_msg("room", 1, &"a".repeat(FRAGMENT_MIN_LENGTH));
+            first.is_mention = mention;
+            first.reply_to_bot = reply;
+            assert!(c.push(&first).is_empty());
+            assert!(c
+                .push(&make_test_msg("room", 2, &"b".repeat(FRAGMENT_MIN_LENGTH)))
+                .is_empty());
+            let merged = c.flush_batch_to_msg("room").unwrap();
+            assert_eq!((merged.is_mention, merged.reply_to_bot), (mention, reply));
+            assert_eq!(merged.source_metadata.parts.len(), 2);
+            let mut c = MessageCoalescer::new();
+            c.push(&make_test_msg("room", 0, &"b".repeat(FRAGMENT_MIN_LENGTH)));
+            let separate = c.push(&first);
+            assert_eq!(separate.len(), 1);
+            assert!(!separate[0].is_mention && !separate[0].reply_to_bot);
+        }
+    }
+
+    #[test]
     fn test_coalescer_fragment_merge() {
         let mut c = MessageCoalescer::new();
         let long_text = "a".repeat(4100);
@@ -2190,6 +2236,44 @@ mod tests {
         assert!(result[0].text.contains("bbb"));
         assert_eq!(result[0].sender_id, "42"); // sender metadata preserved
         assert_eq!(result[1].text, "new message");
+    }
+
+    #[test]
+    fn long_caption_with_attachments_bypasses_fragment_buffer() {
+        let mut c = MessageCoalescer::new();
+        let mut msg = make_test_msg("chat-album", 10, &"x".repeat(FRAGMENT_MIN_LENGTH));
+        msg.attachments.push(ImAttachment {
+            file_name: "报告一.pdf".to_string(),
+            mime_type: "application/pdf".to_string(),
+            data: vec![1, 2, 3],
+            attachment_type: ImAttachmentType::File,
+        });
+        msg.media_group_id = Some("album-1".to_string());
+        let ready = c.push(&msg);
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].attachments.len(), 1);
+        assert_eq!(ready[0].attachments[0].file_name, "报告一.pdf");
+        assert_eq!(ready[0].media_group_id.as_deref(), Some("album-1"));
+    }
+
+    #[test]
+    fn media_group_album_messages_never_enter_fragment_batch() {
+        let mut c = MessageCoalescer::new();
+        for id in 1..=3 {
+            let mut msg = make_test_msg("chat-album2", id, &"y".repeat(FRAGMENT_MIN_LENGTH));
+            msg.media_group_id = Some("album-2".to_string());
+            msg.attachments.push(ImAttachment {
+                file_name: format!("文件{}.pdf", id),
+                mime_type: "application/pdf".to_string(),
+                data: vec![id as u8],
+                attachment_type: ImAttachmentType::File,
+            });
+            let ready = c.push(&msg);
+            assert_eq!(ready.len(), 1);
+            assert_eq!(ready[0].attachments.len(), 1);
+            assert_eq!(ready[0].media_group_id.as_deref(), Some("album-2"));
+        }
+        assert!(c.flush_expired().is_empty());
     }
 }
 

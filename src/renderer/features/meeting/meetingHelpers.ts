@@ -11,15 +11,6 @@ export interface MeetingEmployeeWithMeta extends MeetingRosterEmployee {
   defaultTarget?: EmployeeDefaultTarget;
 }
 
-export interface MeetingModelOption {
-  id: string;
-  label: string;
-  sub: string;
-  isGlobal?: boolean;
-  providerId?: string;
-  model?: string;
-}
-
 /** High-distinction 10-color warm-editorial palette for team dots (zero collisions for first 10 teams). */
 export const MEETING_TEAM_DOT_PALETTE = [
   '#c46644', // terracotta
@@ -54,11 +45,13 @@ export function getDeterministicTeamColor(
   teamId: string,
   teamColorMap?: ReadonlyMap<string, string>,
 ): string {
-  const mapped = teamColorMap?.get(teamId);
+  // Legacy EmployeeRecords may have no teamAgentId; never crash on undefined.
+  const safeTeamId = typeof teamId === 'string' ? teamId : '';
+  const mapped = teamColorMap?.get(safeTeamId);
   if (mapped) return mapped;
   let hash = 0;
-  for (let i = 0; i < teamId.length; i++) {
-    hash = ((hash << 5) - hash + teamId.charCodeAt(i)) | 0;
+  for (let i = 0; i < safeTeamId.length; i++) {
+    hash = ((hash << 5) - hash + safeTeamId.charCodeAt(i)) | 0;
   }
   const index = Math.abs(hash) % MEETING_TEAM_DOT_PALETTE.length;
   return MEETING_TEAM_DOT_PALETTE[index] ?? MEETING_TEAM_DOT_PALETTE[0];

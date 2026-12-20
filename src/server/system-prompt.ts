@@ -236,6 +236,7 @@ export function buildSystemPromptAppend(scenario: InteractionScenario, options?:
   const employeePersonaBlock =
     options?.employeePersona || options?.employeeId || options?.sessionId || options?.workspacePath
       ? formatEmployeePersonaBlock({
+          runtime: options.runtime,
           workspacePath: options.workspacePath,
           sessionId: options.sessionId,
           employeeId: options.employeeId,

@@ -1185,6 +1185,9 @@ describe('agenteam CLI Task Detector contracts', () => {
       expect(buildRequestBody('task', 'update', ['task-1'], {
         clearTrigger: true,
       })).toEqual({ id: 'task-1', clearTrigger: true });
+      const continuity = { op: 'satisfy', id: 'live', proof: 'run/1' };
+      expect(buildRequestBody('task', 'update', ['task-1'], { continuity: JSON.stringify(continuity) }))
+        .toEqual({ id: 'task-1', continuity });
       expect(buildRequestBody('task', 'check-now', ['task-1'], {})).toEqual({ id: 'task-1' });
       expect(buildRequestBody('task', 'run-now', ['task-1'], {})).toEqual({
         id: 'task-1',
@@ -1612,6 +1615,19 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
     expect(validateInternalCliInvocation(['session', 'update', 'session-1'], {
       workspacePath: '/etc',
     })).toMatchObject({ code: 'UNKNOWN_FLAG' });
+    expect(validateInternalCliInvocation([
+      'session', 'update', 'session-1',
+      '--runtime', 'antigravity',
+      '--permission-mode', 'no-restrictions',
+    ], {})).toBeUndefined();
+    expect(buildRequestBody('session', 'update', ['session-1'], {
+      runtime: 'antigravity',
+      permissionMode: 'no-restrictions',
+    })).toEqual({
+      sessionId: 'session-1',
+      runtime: 'antigravity',
+      permissionMode: 'no-restrictions',
+    });
     expect(buildRequestBody('session', 'update', ['session-1'], {
       title: '  重命名会话  ',
       model: 'gemini-4-neon-high',
@@ -1646,6 +1662,7 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
         session: {
           id: 'session-1',
           title: 'Gemini 员工四号',
+          runtime: 'antigravity',
           model: 'gemini-4-neon-high',
           reasoningEffort: 'high',
         },
@@ -1654,10 +1671,89 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
       const updateOut = log.mock.calls.map(c => c.join(' ')).join('\n');
       expect(updateOut).toContain('session updated session-1');
       expect(updateOut).toContain('title:  Gemini 员工四号');
+      expect(updateOut).toContain('runtime: antigravity');
       expect(updateOut).toContain('applied to running Session');
+
+      log.mockClear();
+      printResult('session', 'update', {
+        success: true,
+        session: {
+          id: 'session-2-new',
+          runtime: 'codex',
+          runtimeSource: 'managed-provider',
+          providerId: 'codex-sub',
+          model: 'gpt-6.3-astra',
+          reasoningEffort: 'medium',
+          permissionMode: 'no-restrictions',
+        },
+        liveSynced: false,
+        runtimeChanged: true,
+        runtimeSourceChanged: true,
+        previousSessionId: 'session-2-old',
+        continuationOf: { sessionId: 'session-2-old', at: '2026-12-18T00:00:00.000Z' },
+        employeeSync: { ok: true, matched: 1, updatedIds: ['emp-1'] },
+      }, false);
+      const crossRuntimeOut = log.mock.calls.map(c => c.join(' ')).join('\n');
+      expect(crossRuntimeOut).toContain('session updated session-2-new');
+      expect(crossRuntimeOut).toContain('continued from: session-2-old');
+      expect(crossRuntimeOut).toContain('runtime: codex (managed-provider)');
+      expect(crossRuntimeOut).toContain('provider: codex-sub');
+      expect(crossRuntimeOut).toContain('model:  gpt-6.3-astra');
+      expect(crossRuntimeOut).toContain('permission: no-restrictions');
+      expect(crossRuntimeOut).toContain('continuation Session session-2-new is bound to codex');
+      expect(crossRuntimeOut).toContain('previous Session session-2-old was left unchanged');
+      expect(crossRuntimeOut).toContain('an already-open desktop Tab still holds the previous runtime');
+
+      log.mockClear();
+      printResult('session', 'update', {
+        success: true,
+        session: {
+          id: 'session-3',
+          runtime: 'antigravity',
+          model: 'gemini-4-neon',
+          permissionMode: 'accept-edits',
+        },
+        liveSynced: false,
+        runtimeChanged: true,
+        previousSessionId: 'session-3-old',
+        employeeSync: { ok: false, matched: 0, updatedIds: [], error: 'store locked' },
+      }, false);
+      const rebindFailedOut = log.mock.calls.map(c => c.join(' ')).join('\n');
+      expect(rebindFailedOut).toContain('warning: bound employee sync failed: store locked');
+
+      log.mockClear();
+      printResult('session', 'update', {
+        success: true,
+        session: {
+          id: 'session-4',
+          runtime: 'builtin',
+          providerId: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          permissionMode: 'smartAuto',
+        },
+        liveSynced: false,
+        runtimeChanged: false,
+      }, false);
+      const persistedOut = log.mock.calls.map(c => c.join(' ')).join('\n');
+      expect(persistedOut).toContain('persisted; hot fields (title/model/effort) apply live');
     } finally {
       log.mockRestore();
     }
+
+    expect(buildRequestBody('session', 'update', ['session-1'], {
+      runtime: 'codex',
+      provider: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'medium',
+      permissionMode: 'full_access',
+    })).toEqual({
+      sessionId: 'session-1',
+      runtime: 'codex',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'medium',
+      permissionMode: 'full_access',
+    });
   });
 
   it('rejects invalid Session discovery/start/update inputs with exit 3', () => {
@@ -2487,6 +2583,11 @@ describe('ISS-003 PR-4: unified agenteam plugin CLI, im-driver split & legacy co
     }
   });
 
+  it.each(['show', 'check', 'install'])('routes Freefall capability %s by id only', action => {
+    expect(validateCliCommand(['capability', action, 'freefall'])).toBeUndefined();
+    expect(buildRequestBody('capability', action, ['freefall'], { json: true })).toEqual({ id: 'freefall' });
+  });
+
   it('builds structured request payloads for plugin list/show/enable/disable/add/remove/doctor', () => {
     const parsedList = parseArgs(['plugin', 'list', '--agent', 'agent-1', '--scope', 'project', '--include-unsupported', '--json']);
     expect(parsedList.positional).toEqual(['plugin', 'list']);
@@ -2742,5 +2843,51 @@ describe('ISS-005 team and employee CLI contracts (with 100% agent/session backw
       reasoningEffort: 'xhigh',
       permissionMode: 'full_access',
     });
+  });
+});
+
+it('coordinator dispatch is async without dropping replyBack', () => {
+  for (const group of ['employee', 'session']) {
+    const { positional, flags } = parseArgs([group, 'send', 'id', '--no-wait', '-p', 'work']);
+    expect(validateInternalCliInvocation(positional, flags)).toBeUndefined();
+    expect(buildRequestBody(group, 'send', ['id'], flags)).toMatchObject({ prompt: 'work', replyBack: true });
+    expect(buildRequestBody(group, 'send', ['id'], { ...flags, noReply: true }).replyBack).toBe(false);
+    const extra = parseArgs([group, 'send', 'id', '--no-wait', 'false', '-p', 'work']);
+    expect(validateInternalCliInvocation(extra.positional, extra.flags)).toBeDefined();
+    const bad = parseArgs([group, 'send', 'id', '--no-wait=false', '-p', 'work']);
+    expect(validateInternalCliInvocation(bad.positional, bad.flags)).toBeDefined();
+  }
+  expect(validateInternalCliInvocation(['employee', 'guardrails', 'id'], { noWaitDispatch: 'maybe' })).toBeDefined();
+  expect(buildRequestBody('employee', 'hire', [], {
+    team: 'team-1', name: 'Lead', forbidDirectCodeWrites: 'true',
+  })).toMatchObject({ coordinatorGuardrails: { forbidDirectCodeWrites: true } });
+  const parsed = parseArgs(['employee', 'guardrails', 'id', '--forbid-direct-code-writes', 'true', '--no-wait-dispatch', 'false']);
+  expect(validateCliCommand(parsed.positional)).toBeUndefined();
+  expect(validateInternalCliInvocation(parsed.positional, parsed.flags)).toBeUndefined();
+  expect(buildRequestBody('employee', 'guardrails', ['id'], parsed.flags)).toEqual({
+    employeeId: 'id', coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: false },
+  });
+});
+
+describe('internal result modes', () => {
+  it('passes the requested mode through all result-bearing commands', () => {
+    for (const argv of [
+      ['session', 'start', '--agent', 'team', '-p', 'work'],
+      ['session', 'send', 'target', '-p', 'work'],
+      ['session', 'watch', 'target'],
+      ['employee', 'hire', '--team', 'team', '--name', 'test', '-p', 'work'],
+      ['employee', 'send', 'emp-123', '-p', 'work'],
+    ]) {
+      const { positional, flags } = parseArgs([...argv, '--result-mode', 'receipt']);
+      expect(validateInternalCliInvocation(positional, flags)).toBeUndefined();
+      expect(buildRequestBody(positional[0], positional[1], positional.slice(2), flags))
+        .toMatchObject({ resultMode: 'receipt' });
+    }
+  });
+  it('rejects invalid modes and one-way sends', () => {
+    for (const args of [[], ['bad'], ['ref', '--no-reply']]) {
+      const { positional, flags } = parseArgs(['session', 'send', 'target', '-p', 'work', '--result-mode', ...args]);
+      expect(validateInternalCliInvocation(positional, flags)?.code).toBe('ARGUMENT_INVALID');
+    }
   });
 });

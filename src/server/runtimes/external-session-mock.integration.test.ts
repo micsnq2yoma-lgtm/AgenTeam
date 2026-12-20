@@ -6172,6 +6172,37 @@ describe('external SessionEngine with fake runtime', () => {
     unsubscribe();
   });
 
+  it.each([
+    ['codex', 'group', false],
+    ['codex', 'private', false],
+    ['claude-code', 'group', true],
+    ['antigravity', 'private', true],
+  ] as const)('persists IM birth %s %s with Goal dispatch guard=%s', async (runtimeType, sourceType, guarded) => {
+    const harness = await createHarness([{ kind: 'success', text: 'answer' }], { runtimeType });
+    const { engine, sessionStore: store } = harness;
+    const workspacePath = join(harness.home, 'workspace');
+    const sessionId = 'synthetic-im-birth';
+    const origin = { kind: 'agent-channel', surface: 'channel_message', imGroup: sourceType === 'group' } as const;
+    const beforeDispatch = vi.fn(async () => ({ accepted: true }));
+    const request: import('../session-engine/types').ImMessageRequest = {
+      sessionId, workspacePath, message: 'IM', requestId: 'synthetic-first-im',
+      scenario: { type: 'agent-channel', platform: 'feishu', sourceType },
+      // A resolved snapshot supplies the model in production. Avoid unrelated ACP catalog discovery.
+      model: runtimeType === 'antigravity' ? 'agy-test-model' : undefined,
+      metadata: { source: sourceType === 'group' ? 'feishu_group' : 'feishu_private' },
+      metadataBirthPending: true, analyticsOrigin: origin,
+    };
+    const result = await engine.enqueueImMessage(guarded ? {
+      ...request, queueId: 'synthetic-queue', turnOwner: { kind: 'goal', id: 'synthetic-goal' },
+      turnBoundaryOnly: true, beforeDispatch,
+    } : request);
+    expect(result.success).toBe(true);
+    await expect(engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    expect(beforeDispatch).toHaveBeenCalledTimes(guarded ? 1 : 0);
+    expect(await store.getActiveSessionTranscript(sessionId)?.writer.flush()).toBe(true);
+    expect(store.getPersistedSessionMetadata(sessionId)).toMatchObject({ origin, source: `feishu_${sourceType}` });
+  });
+
   it('admits consecutive IM follow-ups immediately and drains them FIFO at turn boundaries', async () => {
     const harness = await createHarness([
       { kind: 'success', text: 'first IM answer', completeDelayMs: 300 },
@@ -9543,36 +9574,152 @@ describe('external watchdog terminal ownership', () => {
     expect(onTerminal.mock.calls[0]?.[0]?.error).not.toContain('scheduled timer');
   });
 
-  it('kills a wedged declared timer once its duration plus grace expires', async () => {
+  it('does not time out an in-flight Bash tool past 30m/60m/2h, reverts to 10m after tool_result, and still honors explicit abort', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     const harness = await createHarness([{ kind: 'silent' }], {
-      runtimeType: 'antigravity',
+      runtimeType: 'claude-code',
     });
-    const sessionId = 'watchdog-declared-timer-wedged';
+    const sessionId = 'watchdog-bash-unlimited';
     const onTerminal = vi.fn();
     try {
       const receipt = await harness.engine.sendDesktopMessage({
-        ...desktopRequest(sessionId, join(harness.home, 'workspace'), 'wait 20 minutes for CI'),
-        queueId: 'watchdog-timer-wedged-op', onTerminal, turnBoundaryOnly: true, permissionMode: 'auto',
+        ...desktopRequest(sessionId, join(harness.home, 'workspace'), 'watch release workflow'),
+        queueId: 'watchdog-bash-op', onTerminal, turnBoundaryOnly: true, permissionMode: 'auto',
       });
       await receipt.dispatchAcceptance;
       harness.runtime.emitForTest({
         kind: 'tool_use_start',
-        toolUseId: 'sched-wedged',
-        toolName: 'Tool',
-        input: { DurationSeconds: 1200, native_name: 'schedule' },
-        watchdogHint: { kind: 'timer', durationMs: 20 * 60_000 },
+        toolUseId: 'bash-release',
+        toolName: 'Bash',
+        input: { command: 'gh run watch' },
       });
-      // 20m declared + 5m grace = 25m ceiling.
-      await vi.advanceTimersByTimeAsync(25 * 60_000 + 31_000);
+
+      // Past 30 minutes, 60 minutes, and 2 hours with zero runtime events: must NOT be killed.
+      for (const deltaMs of [35 * 60_000, 30 * 60_000, 65 * 60_000]) {
+        await vi.advanceTimersByTimeAsync(deltaMs);
+        expect(harness.engine.getLiveSessionState().isBusy).toBe(true);
+        expect(onTerminal).not.toHaveBeenCalled();
+      }
+
+      // Tool finishes -> budget immediately reverts to the 10-minute pure LLM baseline.
+      harness.runtime.emitForTest({ kind: 'tool_result', toolUseId: 'bash-release', content: 'run passed' });
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 31_000);
     } finally {
       vi.useRealTimers();
     }
     await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    await waitFor(() => onTerminal.mock.calls.length > 0, 'wedged timer watchdog settlement');
+    await waitFor(() => onTerminal.mock.calls.length > 0, 'post-bash reverted watchdog settlement');
     expect(onTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       status: 'error',
-      error: expect.stringContaining('scheduled timer "Tool" (no activity for 25 minutes)'),
+      error: expect.stringContaining('no activity for 10 minutes'),
+    }));
+    expect(onTerminal.mock.calls[0]?.[0]?.error).not.toContain('running tool');
+  });
+
+  it('still honors explicit user stop while a Bash tool is running past 30 minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const stopHarness = await createHarness([{ kind: 'silent' }], {
+      emitInterruptedOnStop: true,
+      emitSessionCompleteOnStop: true,
+    });
+    const onAbortTerminal = vi.fn();
+    try {
+      const abortReceipt = await stopHarness.engine.sendDesktopMessage({
+        ...desktopRequest('watchdog-bash-abort', join(stopHarness.home, 'workspace'), 'long bash abort'),
+        queueId: 'watchdog-bash-abort-op', onTerminal: onAbortTerminal, turnBoundaryOnly: true,
+      });
+      await abortReceipt.dispatchAcceptance;
+      stopHarness.runtime.emitForTest({
+        kind: 'tool_use_start',
+        toolUseId: 'bash-abort',
+        toolName: 'Bash',
+        input: { command: 'sleep 3600' },
+      });
+      await vi.advanceTimersByTimeAsync(45 * 60_000);
+      expect(onAbortTerminal).not.toHaveBeenCalled();
+
+      // Explicit stop must still interrupt immediately and disarm watchdog.
+      await expect(stopHarness.externalSession.stopExternalSession({ reason: 'user' })).resolves.toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => onAbortTerminal.mock.calls.length > 0, 'explicit abort settlement');
+    expect(onAbortTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'stopped' }));
+    expect(stopHarness.externalSession.__isExternalWatchdogArmedForTests()).toBe(false);
+  });
+
+  it('still terminates cleanly on runtime crash while a Bash tool is running past 30 minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const crashHarness = await createHarness([{ kind: 'silent' }]);
+    const onCrashTerminal = vi.fn();
+    try {
+      const crashReceipt = await crashHarness.engine.sendDesktopMessage({
+        ...desktopRequest('watchdog-bash-crash', join(crashHarness.home, 'workspace'), 'long bash crash'),
+        queueId: 'watchdog-bash-crash-op', onTerminal: onCrashTerminal, turnBoundaryOnly: true,
+      });
+      await crashReceipt.dispatchAcceptance;
+      crashHarness.runtime.emitForTest({
+        kind: 'tool_use_start',
+        toolUseId: 'bash-crash',
+        toolName: 'Bash',
+        input: { command: 'sleep 3600' },
+      });
+      await vi.advanceTimersByTimeAsync(45 * 60_000);
+      expect(onCrashTerminal).not.toHaveBeenCalled();
+
+      // Real subprocess crash/exit must still terminate the turn cleanly.
+      crashHarness.runtime.emitForTest({
+        kind: 'session_complete',
+        subtype: 'error',
+        result: 'Codex process exited with code 137',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(crashHarness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    await waitFor(() => onCrashTerminal.mock.calls.length > 0, 'crash settlement');
+    expect(onCrashTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      status: 'error',
+      error: expect.stringContaining('code 137'),
+    }));
+    expect(crashHarness.engine.getLiveSessionState().isBusy).toBe(false);
+  });
+
+  it('does not kill a declared timer past its duration plus grace and reverts to 10 minutes after tool_result', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const harness = await createHarness([{ kind: 'silent' }], {
+      runtimeType: 'antigravity',
+    });
+    const sessionId = 'watchdog-declared-timer-unlimited';
+    const onTerminal = vi.fn();
+    try {
+      const receipt = await harness.engine.sendDesktopMessage({
+        ...desktopRequest(sessionId, join(harness.home, 'workspace'), 'wait 20 minutes for CI'),
+        queueId: 'watchdog-timer-unlimited-op', onTerminal, turnBoundaryOnly: true, permissionMode: 'auto',
+      });
+      await receipt.dispatchAcceptance;
+      harness.runtime.emitForTest({
+        kind: 'tool_use_start',
+        toolUseId: 'sched-long',
+        toolName: 'Tool',
+        input: { DurationSeconds: 1200, native_name: 'schedule' },
+        watchdogHint: { kind: 'timer', durationMs: 20 * 60_000 },
+      });
+      // Past 25m (20m + 5m grace) and past 2h: must not be killed while the tool is still in flight.
+      await vi.advanceTimersByTimeAsync(130 * 60_000);
+      expect(harness.engine.getLiveSessionState().isBusy).toBe(true);
+      expect(onTerminal).not.toHaveBeenCalled();
+
+      harness.runtime.emitForTest({ kind: 'tool_result', toolUseId: 'sched-long', content: 'done' });
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 31_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    await waitFor(() => onTerminal.mock.calls.length > 0, 'reverted timer watchdog settlement');
+    expect(onTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      status: 'error',
+      error: expect.stringContaining('no activity for 10 minutes'),
     }));
   });
 

@@ -441,6 +441,21 @@ describe('NewAgentPanel new team', () => {
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(tl('newAgentPanel.errors.exists')));
     expect(onCreated).not.toHaveBeenCalled();
     expect(createButton()).toBeInTheDocument();
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
+  });
+
+  it('never cleans up an existing folder when preparing the team folder fails', async () => {
+    await openTeam('alpha');
+    await waitFor(() => expect(pathText()).toContain('.agenteam/projects/alpha'));
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_prepare_team_folder') throw new Error('destination already exists');
+    });
+
+    fireEvent.click(createButton());
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('destination already exists'));
+    expect(mocks.addProject).not.toHaveBeenCalled();
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
   });
 
   it('removes the freshly created folder when registration is rejected', async () => {
@@ -456,6 +471,7 @@ describe('NewAgentPanel new team', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(tl('newAgentPanel.errors.duplicateName')));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', {
       workspacePath: '/Users/me/.agenteam/projects/alpha',
+      teamAgentId: null,
     });
   });
 
@@ -1048,7 +1064,7 @@ describe('NewAgentPanel AgenTeam templates', () => {
     });
   });
 
-  it('renders Antigravity auth_required notice and Codex CLI error retry action in Step 2 model picker', async () => {
+  it('hides signed-out Antigravity and shows Codex CLI error retry action in Step 2 model picker', async () => {
     mocks.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'cmd_detect_runtimes') {
         return {
@@ -1098,10 +1114,7 @@ describe('NewAgentPanel AgenTeam templates', () => {
     await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
 
     fireEvent.click(document.querySelector('[data-template-member-model-trigger="project-lead"]')!);
-    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
-    expect(await screen.findByText(String(i18n.t('chat:input.antigravityStatus.notLoggedIn')))).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: String(i18n.t('chat:input.antigravityStatus.loginAction')) })).toBeInTheDocument();
-
+    expect(screen.queryByRole('button', { name: 'Antigravity' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Codex CLI' }));
     const retryBtn = await screen.findByRole('button', { name: String(i18n.t('chat:input.refreshModelCatalog')) });
     fireEvent.click(retryBtn);

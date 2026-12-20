@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -660,6 +660,61 @@ describe('external CLI private config envelope', () => {
       enabled: true,
       token: 'mae_private',
     });
+  });
+});
+
+describe('Freefall capability installation', () => {
+  beforeEach(() => {
+    for (const tool of ['git', 'uv']) writeFileSync(join(scratch, process.platform === 'win32' ? tool + '.EXE' : tool), '');
+    vi.stubEnv('PATH', scratch);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('registers only pinned Git stdio arguments and installs the guide idempotently', async () => {
+    const { handleCapabilityInstall } = await import('./admin-api');
+    const cancellation = await import('./utils/cancellation');
+    agentSessionMocks.getSidecarPort.mockReturnValue(32123);
+    // Only replace the Skill HTTP boundary. Exercise real staging, config writes and enablement.
+    const phases: string[] = [];
+    cancellation._setGeneralFetchTransportForTests(async (url, init) => {
+      expect(String(url)).toContain('/api/skill/install-from-url');
+      const body = JSON.parse(String(init?.body));
+      expect(body.scope).toBe('user');
+      if (body.previewOnly) {
+        phases.push('preview');
+        return Response.json({ success: true, mode: 'single', preview: { skill: { suggestedFolderName: 'freefall' } } });
+      }
+      expect(body.confirmedSelection.folderNames).toEqual(['freefall']);
+      phases.push('commit');
+      cpSync(body.url, join(scratch, '.agenteam', 'skills', 'freefall'), { recursive: true });
+      return Response.json({ success: true, mode: 'installed', installed: [{ folderName: 'freefall' }] });
+    });
+    try {
+      for (let n = 0; n < 2; n++) {
+        const result = await handleCapabilityInstall({ id: 'freefall' });
+        expect(result.success, result.error).toBe(true);
+      }
+    } finally {
+      cancellation._setGeneralFetchTransportForTests();
+    }
+    expect(phases).toEqual(['preview', 'commit']);
+    expect(readConfig().mcpServers).toEqual([expect.objectContaining({
+      id: 'freefall', type: 'stdio', command: 'uv',
+      args: ['tool', 'run', '--isolated', '--no-config', '--managed-python', '--python', '3.12', '--from',
+        'git+https://github.com/walidboulanouar/freefall@e92774592e0f7502c630040acdf3fe2df6da1872', 'freefall', 'mcp'],
+    })]);
+    expect(readConfig().mcpEnabledServers).toContain('freefall');
+    for (const file of ['SKILL.md', 'LICENSE', 'SOURCE.md']) {
+      expect(existsSync(join(scratch, '.agenteam', 'skills', 'freefall', file))).toBe(true);
+    }
+  });
+
+  it('does not enable a pre-existing MCP with a different source', async () => {
+    const { handleCapabilityInstall } = await import('./admin-api');
+    const config = { mcpServers: [{ id: 'freefall', type: 'stdio', command: 'other' }] };
+    writeJson(join(scratch, '.agenteam', 'config.json'), config);
+    expect(await handleCapabilityInstall({ id: 'freefall' })).toMatchObject({ success: false, error: expect.stringContaining('conflict') });
+    expect(readConfig()).toEqual(config);
   });
 });
 
@@ -4954,5 +5009,13 @@ describe('Record details and deletion owner routing', () => {
     const { handleTaskGet } = await import('./admin-api');
     managementApiMocks.managementApi.mockResolvedValueOnce({ ok: false, error: JSON.stringify({ code: 'not_found', message: 'Task not found: missing' }) });
     await expect(handleTaskGet({ id: 'missing' })).resolves.toMatchObject({ success: false, code: 'not_found', error: 'Task not found: missing' });
+  });
+});
+
+it('preserves the worktree release failure from management', async () => {
+  const { handleTaskWorktree } = await import('./admin-api');
+  managementApiMocks.managementApi.mockResolvedValueOnce({ok:false,code:'task_worktree_error',error:'Dirty'});
+  expect(await handleTaskWorktree({op:'release',repoRoot:'/repo',leaseId:'id'})).toMatchObject({
+    success:false,code:'task_worktree_error',error:'Dirty',
   });
 });

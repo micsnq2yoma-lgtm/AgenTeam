@@ -329,11 +329,16 @@ export async function handleImModelRoute(path: string, request: Request): Promis
       });
     }
     if (path === '/api/im/model-options' && request.method === 'POST') {
-      const body = await request.json() as { agentId: string; selection: ImModelSelection };
+      const body = await request.json() as { agentId: string; selection: ImModelSelection; imGroup?: boolean };
       const context = await modelContext(body.agentId);
       const option = context.options.find(o => sameSelection(o.selection, body.selection));
       if (!option) return json({ success: false, error: 'Model is unavailable' }, 409);
-      return json({ success: true, birth: birthForSelection(context, option.selection) });
+      const birth = birthForSelection(context, option.selection);
+      // Legacy callers supplied no peer kind. Never infer private from absence.
+      if (typeof body.imGroup === 'boolean') {
+        return json({ success: true, birth: { ...birth, origin: { ...birth.origin, imGroup: body.imGroup } } });
+      }
+      return json({ success: true, birth });
     }
     if (path === '/api/im/model-selection' && request.method === 'POST') {
       const body = await request.json() as { agentId: string; sessionId: string; configSnapshotAt: string; snapshotObservation: string; selection: ImModelSelection; allowNewSession?: boolean };

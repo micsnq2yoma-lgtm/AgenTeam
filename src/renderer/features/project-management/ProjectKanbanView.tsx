@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { memo } from 'react';
 import {
   isProjectItemOverdue,
@@ -20,71 +21,77 @@ interface KanbanColumnDef {
   match: (item: ProjectItem) => boolean;
 }
 
-const KANBAN_COLUMNS: readonly KanbanColumnDef[] = [
-  {
-    id: 'waiting',
-    title: '⏳ 待我处理',
-    targetStatus: 'waiting_user',
-    match: (item) =>
-      item.status === 'waiting_user'
-      || item.status === 'due_soon'
-      || (item.status !== 'done' && isProjectItemOverdue(item)),
-  },
-  {
-    id: 'in_progress',
-    title: '🔥 进行中',
-    targetStatus: 'in_progress',
-    match: (item) => item.status === 'in_progress' && !isProjectItemOverdue(item),
-  },
-  {
-    id: 'paused',
-    title: '⏸ 暂缓',
-    targetStatus: 'paused',
-    match: (item) => item.status === 'paused' && !isProjectItemOverdue(item),
-  },
-  {
-    id: 'done',
-    title: '✅ 已完成',
-    targetStatus: 'done',
-    match: (item) => item.status === 'done',
-  },
-];
-
 export const ProjectKanbanView = memo(function ProjectKanbanView({
   items,
   selectedItemId,
   onSelectItem,
   onChangeStatus,
 }: ProjectKanbanViewProps) {
+  const { t } = useTranslation('task');
+  const KANBAN_COLUMNS: readonly KanbanColumnDef[] = [
+    {
+      id: 'waiting',
+      title: '⏳ ' + t('projectManagement.waiting'),
+      targetStatus: 'waiting_user',
+      match: (item) =>
+        item.status === 'waiting_user'
+        || item.status === 'due_soon'
+        || (item.status !== 'done' && isProjectItemOverdue(item)),
+    },
+    {
+      id: 'in_progress',
+      title: '🔥 ' + t('projectManagement.progress'),
+      targetStatus: 'in_progress',
+      match: (item) => item.status === 'in_progress' && !isProjectItemOverdue(item),
+    },
+    {
+      id: 'paused',
+      title: '⏸ ' + t('projectManagement.paused'),
+      targetStatus: 'paused',
+      match: (item) => item.status === 'paused' && !isProjectItemOverdue(item),
+    },
+    {
+      id: 'done',
+      title: '✅ ' + t('projectManagement.done'),
+      targetStatus: 'done',
+      match: (item) => item.status === 'done',
+    },
+  ];
   return (
     <div
-      className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-auto p-5 md:grid-cols-2 xl:grid-cols-4"
+      className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-auto md:grid-cols-2 xl:grid-cols-4"
       data-project-kanban-view
     >
       {KANBAN_COLUMNS.map((column) => {
         const colItems = items.filter(column.match);
         return (
+          // No definite min-height on the grid item: it would replace the automatic
+          // content-based minimum size and let the grid row shrink below the cards,
+          // painting over the next row (DEF-015). Keep the height floor on the body,
+          // and use flex-auto (basis: auto) rather than flex-1 (basis: 0%) so the
+          // body still contributes its card content to the column's intrinsic height
+          // while growing to fill the column when the grid row stretches.
           <section
             key={column.id}
             data-kanban-column={column.id}
-            className="flex min-h-[240px] flex-col rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-inset)]/50 p-3"
+            className="flex flex-col rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-inset)]/50 p-3"
           >
             <header className="mb-2.5 flex items-center justify-between px-1">
-              <h3 className="text-xs font-bold text-[var(--ink)]">{column.title}</h3>
-              <span className="rounded-full bg-[var(--paper-elevated)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-muted)]">
+              <h3 className="text-xs font-medium text-[var(--ink)]">{column.title}</h3>
+              <span className="rounded-full bg-[var(--paper-elevated)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
                 {colItems.length}
               </span>
             </header>
 
-            <div className="flex flex-1 flex-col gap-2">
+            <div data-kanban-column-body className="flex min-h-[240px] flex-auto flex-col gap-2">
               {colItems.length === 0 ? (
                 <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-[var(--line)] p-4 text-xs text-[var(--ink-muted)]">
-                  暂无事项
+                  {t('projectManagement.empty')}
                 </div>
               ) : (
                 colItems.map((item) => {
                   const overdue = isProjectItemOverdue(item);
-                  const meta = getStatusMeta(item.status, overdue);
+                  const meta = getStatusMeta(item.status, overdue, t);
                   const isSelected = selectedItemId === item.id;
                   return (
                     <article
@@ -106,12 +113,12 @@ export const ProjectKanbanView = memo(function ProjectKanbanView({
                             {item.teamName}
                           </span>
                           <span
-                            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+                            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium ${meta.badgeClass}`}
                           >
                             {meta.label}
                           </span>
                         </div>
-                        <div className="text-xs font-semibold leading-snug text-[var(--ink)]">
+                        <div className="text-xs font-medium leading-snug text-[var(--ink)]">
                           {item.title}
                         </div>
                         {item.blockerNote && (
@@ -122,8 +129,8 @@ export const ProjectKanbanView = memo(function ProjectKanbanView({
                       </button>
 
                       <div className="flex items-center justify-between gap-2 border-t border-[var(--line-subtle)] pt-2 text-xs text-[var(--ink-muted)]">
-                        <span className={overdue ? 'font-semibold text-[var(--accent)]' : ''}>
-                          截止 {item.dueDate}
+                        <span className={overdue ? 'font-medium text-[var(--accent)]' : ''}>
+                          {t('projectManagement.due', { date: item.dueDate })}
                         </span>
                         <div className="flex items-center gap-1">
                           {item.status !== 'in_progress' && item.status !== 'done' && (
@@ -132,7 +139,7 @@ export const ProjectKanbanView = memo(function ProjectKanbanView({
                               onClick={() => onChangeStatus(item, 'in_progress')}
                               className="rounded-md border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
                             >
-                              推进
+                              {t('projectManagement.advance')}
                             </button>
                           )}
                           {item.status !== 'done' && (
@@ -141,7 +148,7 @@ export const ProjectKanbanView = memo(function ProjectKanbanView({
                               onClick={() => onChangeStatus(item, 'done')}
                               className="rounded-md border border-[var(--line)] bg-[var(--paper)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] hover:border-[var(--success)] hover:text-[var(--success)]"
                             >
-                              完成
+                              {t('projectManagement.finish')}
                             </button>
                           )}
                         </div>

@@ -415,42 +415,60 @@ pub(crate) fn read_channel_bound_employee_id(agent_id: &str, channel_id: &str) -
         .filter(|id| !id.is_empty())
 }
 
+fn checked_channel_target(
+    data_dir: &Path,
+    bound_employee_id: Option<&str>,
+    default_session_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    if let Some(id) = bound_employee_id {
+        if let Some(active) = crate::employee_store::checked_employee_session(data_dir, id)? {
+            return Ok(Some(active));
+        }
+    }
+    Ok(default_session_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned))
+}
+
+#[cfg(test)]
 pub(crate) fn resolve_channel_target_session_id_with_store(
     data_dir: &Path,
     bound_employee_id: Option<&str>,
     default_session_id: Option<&str>,
 ) -> Option<String> {
-    if let Some(employee_id) = bound_employee_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(active_session_id) =
-            crate::employee_store::resolve_employee_active_session_in_dir(data_dir, employee_id)
-        {
-            return Some(active_session_id);
-        }
-    }
-    default_session_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    checked_channel_target(data_dir, bound_employee_id, default_session_id)
+        .ok()
+        .flatten()
 }
 
+// ChannelStatus is display-only. Never substitute a stale default for a conflict.
 pub(crate) fn resolve_channel_default_session_with_employees(
     employee_active_sessions: &HashMap<String, String>,
     bound_employee_id: Option<&str>,
     default_session_id: Option<&str>,
 ) -> Option<String> {
-    if let Some(active_session_id) = bound_employee_id
+    if let Some(sid) = bound_employee_id
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|employee_id| employee_active_sessions.get(employee_id))
+        .filter(|id| !id.is_empty())
+        .and_then(|id| employee_active_sessions.get(id))
         .map(|id| id.trim())
         .filter(|id| !id.is_empty())
     {
-        return Some(active_session_id.to_string());
+        if employee_active_sessions
+            .values()
+            .filter(|value| value.trim() == sid)
+            .nth(1)
+            .is_some()
+        {
+            return None;
+        }
+        return Some(sid.to_owned());
     }
     default_session_id
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
 }
 
 pub(crate) fn load_employee_active_session_map_in_dir(data_dir: &Path) -> HashMap<String, String> {
@@ -470,26 +488,81 @@ pub(crate) fn load_employee_active_session_map() -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-pub(crate) fn read_channel_effective_default_session_id(
+pub(super) fn model_argument<'a>(
+    text: &'a str,
+    key: &str,
+    lookup: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<&'a str, String> {
+    // Admission precedes even a peerless query or a cache miss.
+    if router::parse_session_key(key).0 == ImSourceType::Private {
+        lookup()?;
+    }
+    Ok(text
+        .split_once(char::is_whitespace)
+        .map(|(_, arg)| arg.trim())
+        .unwrap_or(""))
+}
+
+/// Model commands also need to check a raw fallback with no employee binding.
+/// Resolve the effective default first: a shadowed default is not a target.
+pub(super) fn check_private_model_turn(
+    key: &str,
+    agent: &str,
+    channel: &str,
+    peer: Option<&str>,
+) -> Result<Option<String>, String> {
+    if router::parse_session_key(key).0 != ImSourceType::Private {
+        return Ok(None);
+    }
+    let target = checked_channel_default(agent, channel)?;
+    if let Some(dir) = crate::app_dirs::agenteam_data_dir() {
+        let fallback = target.as_deref().filter(|sid| Some(*sid) != peer);
+        if peer.into_iter().chain(fallback).any(|sid| {
+            crate::employee_store::has_multiple_active_owners(&dir, sid)
+        }) {
+            return Err(crate::employee_store::AMBIGUOUS_SESSION.into());
+        }
+    }
+    Ok(target)
+}
+
+pub(super) fn check_private_turn(key: &str, agent: &str, channel: &str) -> Result<(), String> {
+    if router::parse_session_key(key).0 == ImSourceType::Private {
+        checked_channel_default(agent, channel)?;
+    }
+    Ok(())
+}
+
+pub(super) fn checked_channel_default(
     agent_id: &str,
     channel_id: &str,
-) -> Option<String> {
-    let channel = read_agent_configs_from_disk()
+) -> Result<Option<String>, String> {
+    let Some(channel) = read_agent_configs_from_disk()
         .into_iter()
         .find(|agent| agent.id == agent_id)
-        .and_then(|agent| agent.channels.into_iter().find(|ch| ch.id == channel_id))?;
-    if let Some(data_dir) = crate::app_dirs::agenteam_data_dir() {
-        resolve_channel_target_session_id_with_store(
-            &data_dir,
+        .and_then(|agent| agent.channels.into_iter().find(|ch| ch.id == channel_id))
+    else {
+        return Ok(None);
+    };
+    if let Some(dir) = crate::app_dirs::agenteam_data_dir() {
+        checked_channel_target(
+            &dir,
             channel.bound_employee_id.as_deref(),
             channel.default_session_id.as_deref(),
         )
     } else {
-        channel
+        Ok(channel
             .default_session_id
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty())
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty()))
     }
+}
+
+pub(crate) fn read_channel_effective_default_session_id(
+    agent_id: &str,
+    channel_id: &str,
+) -> Option<String> {
+    checked_channel_default(agent_id, channel_id).ok().flatten()
 }
 
 pub(crate) fn set_channel_default_session_id_in_value(
@@ -1000,7 +1073,7 @@ pub(crate) fn agent_id_for_project(project_id: &str) -> Option<String> {
 
 /// Resolve an unbound Session through the Project's explicit Agent identity.
 /// Resolved workspace paths also include legacy extras and are not authority.
-pub(super) fn project_agent_for_workspace(
+pub(crate) fn project_agent_for_workspace(
     workspace: &std::path::Path,
 ) -> Result<Option<String>, String> {
     project_agent_for_workspace_with(
@@ -1664,6 +1737,127 @@ mod workspace_projection_tests {
     use super::*;
     use crate::mcp_selection::normalize_mcp_selection_field;
 
+    fn shared_turn_dir() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        let rows = serde_json::json!({"version":1,"employees":[
+            {"id":"a","name":"A","teamAgentId":"team","activeSessionId":"shared","createdAt":"x","updatedAt":"x"},
+            {"id":"b","name":"B","teamAgentId":"team","activeSessionId":"shared","createdAt":"x","updatedAt":"x"},
+            {"id":"c","name":"C","teamAgentId":"team","activeSessionId":"unique","archivedSessionIds":["shared"],"createdAt":"x","updatedAt":"x"},
+            {"id":"d","name":"D","teamAgentId":"team","activeSessionId":"solo","archivedSessionIds":["unique"],"createdAt":"x","updatedAt":"x"}
+        ]});
+        std::fs::write(root.path().join("employees.json"), rows.to_string()).unwrap();
+        root
+    }
+
+    fn check_model_entry(text: &str, expected: &str) {
+        for reverse in [false, true] {
+            let tmp = shared_turn_dir();
+            let file = tmp.path().join("employees.json");
+            if reverse {
+                let mut rows: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                rows["employees"].as_array_mut().unwrap().reverse();
+                std::fs::write(&file, rows.to_string()).unwrap();
+            }
+            let before = std::fs::read(&file).unwrap();
+            for default in [None, Some("legacy-private")] {
+                for id in ["c", "absent", "a", "b"] {
+                    let lookup = || checked_channel_target(tmp.path(), Some(id), default);
+                    let group = model_argument(text, "im:telegram:group:g", || panic!("group lookup"));
+                    assert_eq!(group.unwrap(), expected);
+                    let result = model_argument(text, "im:telegram:private:p", lookup);
+                    if matches!(id, "a" | "b") {
+                        assert_eq!(result, Err("SESSION_OWNERSHIP_AMBIGUOUS".to_owned()));
+                    } else {
+                        assert_eq!(result.unwrap(), expected);
+                    }
+                }
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn model_before_peer_lookup_rejects_ambiguous_menu() {
+        check_model_entry("/model", "");
+    }
+
+    #[test]
+    fn model_before_cache_lookup_rejects_ambiguous_number() {
+        check_model_entry("/model 2", "2");
+    }
+
+    fn check_shared_turn(resolve: impl Fn(&str) -> Option<String>) {
+        assert_eq!(resolve("absent").as_deref(), Some("legacy-private"));
+        assert_eq!(resolve("d").as_deref(), Some("solo"));
+        assert_eq!(resolve("c").as_deref(), Some("unique"));
+        assert_eq!(resolve("a"), None);
+        assert_eq!(resolve("b"), None);
+    }
+
+    #[test]
+    fn private_target_conflict_stops_before_fallback_in_both_orders() {
+        for reverse in [false, true] {
+            let tmp = shared_turn_dir();
+            let file = tmp.path().join("employees.json");
+            let mut value: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            if reverse {
+                value["employees"].as_array_mut().unwrap().reverse();
+            }
+            std::fs::write(&file, value.to_string()).unwrap();
+            let before = std::fs::read(&file).unwrap();
+            let map = load_employee_active_session_map_in_dir(tmp.path());
+            for default in [None, Some("legacy-private")] {
+                for id in ["a", "b"] {
+                    assert_eq!(
+                        checked_channel_target(tmp.path(), Some(id), default),
+                        Err("SESSION_OWNERSHIP_AMBIGUOUS".to_owned())
+                    );
+                    assert_eq!(
+                        resolve_channel_default_session_with_employees(&map, Some(id), default),
+                        None
+                    );
+                }
+                assert_eq!(
+                    checked_channel_target(tmp.path(), Some("absent"), default)
+                        .unwrap()
+                        .as_deref(),
+                    default
+                );
+                assert_eq!(
+                    checked_channel_target(tmp.path(), Some("c"), default)
+                        .unwrap()
+                        .as_deref(),
+                    Some("unique")
+                );
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn ambiguous_binding_cannot_fall_back_to_previous_private_session() {
+        let root = shared_turn_dir();
+        check_shared_turn(|id| {
+            resolve_channel_target_session_id_with_store(
+                root.path(),
+                Some(id),
+                Some("legacy-private"),
+            )
+        });
+    }
+
+    #[test]
+    fn ambiguous_binding_map_cannot_fall_back_to_previous_private_session() {
+        let root = shared_turn_dir();
+        let map = load_employee_active_session_map_in_dir(root.path());
+        check_shared_turn(|id| {
+            resolve_channel_default_session_with_employees(&map, Some(id), Some("legacy-private"))
+        });
+    }
+
     #[test]
     fn unbound_channel_scope_uses_project_agent_not_legacy_workspace_aliases() {
         let projects: Vec<PartialProjectEntry> = serde_json::from_value(serde_json::json!([
@@ -2210,12 +2404,12 @@ mod agent_monitor_tests {
     fn agent_provider_env_value_migration_is_idempotent() {
         let keys = std::collections::HashMap::from([
             ("siliconflow".to_string(), "sk-sf-test".to_string()),
-            ("zenmux".to_string(), "sk-zen-test".to_string()),
+            ("openrouter".to_string(), "sk-or-test".to_string()),
         ]);
         let mut value = serde_json::json!({
             "providerApiKeys": {
                 "siliconflow": "sk-sf-test",
-                "zenmux": "sk-zen-test"
+                "openrouter": "sk-or-test"
             },
             "agents": [{
                 "id": "agent-1",
@@ -2229,7 +2423,7 @@ mod agent_monitor_tests {
                     "enabled": true,
                     "botToken": "bot-token",
                     "overrides": {
-                        "providerId": "zenmux"
+                        "providerId": "openrouter"
                     }
                 }]
             }]
@@ -2248,6 +2442,56 @@ mod agent_monitor_tests {
             .is_some());
 
         assert!(!migrate_agent_provider_env_value(&mut value, &keys, false));
+    }
+
+    #[test]
+    fn retired_zenmux_provider_does_not_rebuild_env_or_drop_persisted_env() {
+        let keys = std::collections::HashMap::from([
+            ("zenmux".to_string(), "sk-zen-legacy".to_string()),
+        ]);
+        let persisted_env = r#"{"baseUrl":"https://zenmux.ai/api/anthropic","apiKey":"sk-zen-legacy","authType":"auth_token"}"#;
+        let mut value = serde_json::json!({
+            "providerApiKeys": { "zenmux": "sk-zen-legacy" },
+            "agents": [
+                {
+                    "id": "agent-missing-env",
+                    "name": "Missing Env",
+                    "enabled": true,
+                    "workspacePath": "/tmp/project",
+                    "providerId": "zenmux",
+                    "channels": []
+                },
+                {
+                    "id": "agent-persisted-env",
+                    "name": "Persisted Env",
+                    "enabled": true,
+                    "workspacePath": "/tmp/project",
+                    "providerId": "zenmux",
+                    "providerEnvJson": persisted_env,
+                    "channels": [{
+                        "id": "ch-1",
+                        "type": "telegram",
+                        "enabled": true,
+                        "botToken": "bot-token",
+                        "overrides": {
+                            "providerId": "zenmux"
+                        }
+                    }]
+                }
+            ]
+        });
+
+        assert!(!migrate_agent_provider_env_value(&mut value, &keys, false));
+        assert!(value["agents"][0].get("providerEnvJson").is_none());
+        assert_eq!(value["agents"][1]["providerEnvJson"], persisted_env);
+        assert!(value["agents"][1]["channels"][0]["overrides"]
+            .get("providerEnvJson")
+            .is_none());
+
+        let agents = salvage_agents_from_value(&value, &keys).expect("legacy agents should parse");
+        assert_eq!(agents.len(), 2);
+        assert!(agents[0].provider_env_json.is_none());
+        assert_eq!(agents[1].provider_env_json.as_deref(), Some(persisted_env));
     }
 
     fn temp_config_path(name: &str) -> PathBuf {
@@ -3495,11 +3739,6 @@ fn preset_provider_meta(provider_id: &str) -> Option<PresetProviderMeta> {
         "siliconflow" => Some(PresetProviderMeta {
             base_url: "https://api.siliconflow.cn/",
             auth_type: "api_key",
-            api_protocol: None,
-        }),
-        "zenmux" => Some(PresetProviderMeta {
-            base_url: "https://zenmux.ai/api/anthropic",
-            auth_type: "auth_token",
             api_protocol: None,
         }),
         "aliyun-bailian-coding" => Some(PresetProviderMeta {

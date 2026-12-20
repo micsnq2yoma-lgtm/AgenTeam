@@ -1,3 +1,4 @@
+import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
@@ -192,6 +193,10 @@ import {
   shouldRecordAdmissionActivity,
   type SessionActivityTurnFacts,
 } from './session-core/session-activity-policy';
+import {
+  mailAuthorizedTaskToolDenied,
+} from './session-core/mail-task-guard';
+import { evaluateMailTaskGuardActivation } from './utils/mail-task-guard-activation';
 import { extractAssistantTextFromStoredContent } from './inbox/latest-result';
 import { resolveVisibleUserTurnText } from './utils/session-message-preview';
 import {
@@ -199,7 +204,7 @@ import {
   type SessionMaterializationScenario,
 } from './utils/session-materialization';
 import { isManagedCodexProviderReady } from './utils/managed-codex-readiness';
-import { canonicalizeManagedProviderEnv, findEffectiveProvider, findProjectAgentByWorkspacePath, getDefaultEnabledOfficialToolIdsForWorkspace, getEffectiveMcpServers, getEffectiveOfficialToolIdsForSession, isCliToolRegistryEnabled, loadConfig as loadAdminConfig, resolveSessionBirthPermissionPolicy, resolveWorkspaceConfig } from './utils/admin-config';
+import { canonicalizeManagedProviderEnv, findEffectiveProvider, findProjectAgentByWorkspacePath, getConfigPath, getDefaultEnabledOfficialToolIdsForWorkspace, getEffectiveMcpServers, getEffectiveOfficialToolIdsForSession, isCliToolRegistryEnabled, loadConfig as loadAdminConfig, resolveSessionBirthPermissionPolicy, resolveWorkspaceConfig } from './utils/admin-config';
 import type { AgentConfig } from '../shared/types/agent';
 import {
   invalidateMcpEffectiveSnapshot,
@@ -1593,8 +1598,6 @@ function failCurrentImRequest(data?: unknown): void {
 function clearPendingRequests(): string[] {
   return turnClearPendingOutputOwners();
 }
-// Group chat tool deny list (v0.1.28): set per IM message, cleared on next non-group request
-let currentGroupToolsDeny: string[] = [];
 // Track text block indices for detecting text-type content_block_stop
 const imTextBlockIndices = new Set<number>();
 
@@ -2395,6 +2398,7 @@ import {
   resolveTeamWorkspacePathsForSession,
 } from './utils/team-workspace-paths';
 import {
+  denyGroupTool,
   channelInteractionDenyReason,
   getChannelInteractionDisallowedTools,
   shouldDisallowAskUserQuestion,
@@ -2404,6 +2408,28 @@ import {
 } from './host-interaction';
 
 let currentScenario: InteractionScenario = { type: 'desktop' };
+// Turn-latched unattended mail-task guard state (Plan AAA, P1-1): once a cron
+// turn enters narrowed mode, revocation or transient config corruption MUST NOT
+// drop the guard back to null mid-turn.
+let mailTaskGuardLatchedForTurn: { taskId: string; active: boolean } | null = null;
+
+function latchMailTaskGuardForScenario(scenario: InteractionScenario): void {
+  if (scenario.type !== 'cron') {
+    mailTaskGuardLatchedForTurn = null;
+    return;
+  }
+  const taskId = scenario.taskId?.trim() ?? '';
+  if (!taskId) {
+    mailTaskGuardLatchedForTurn = null;
+    return;
+  }
+  if (mailTaskGuardLatchedForTurn?.taskId === taskId && mailTaskGuardLatchedForTurn.active) {
+    // Monotonic within a turn: never downgrade from active=true to false.
+    return;
+  }
+  const activation = evaluateMailTaskGuardActivation(taskId, getConfigPath());
+  mailTaskGuardLatchedForTurn = { taskId, active: activation.active };
+}
 
 /**
  * Set the interaction scenario for the current session.
@@ -2411,6 +2437,7 @@ let currentScenario: InteractionScenario = { type: 'desktop' };
  */
 export async function setInteractionScenario(scenario: InteractionScenario): Promise<void> {
   currentScenario = scenario;
+  latchMailTaskGuardForScenario(scenario);
   if (shouldUseNonBypassForHostAskUserQuestion(configState.currentPermissionMode, scenario)) {
     await lifecycleState.query?.setPermissionMode('acceptEdits').catch(err => {
       console.warn('[agent] failed to switch native-card channel session out of bypassPermissions:', err);
@@ -2426,6 +2453,7 @@ export async function setInteractionScenario(scenario: InteractionScenario): Pro
  */
 export function resetInteractionScenario(): void {
   currentScenario = { type: 'desktop' };
+  mailTaskGuardLatchedForTurn = null;
   if (isDebugMode) {
     console.log('[agent] Interaction scenario reset to desktop');
   }
@@ -3767,6 +3795,11 @@ export async function setSessionModel(model: string, opts?: { imConfigSync?: boo
  */
 export async function setSessionReasoningEffort(value: string | null | undefined): Promise<void> {
   const normalized = normalizeReasoningEffort(value);
+  if (normalized !== undefined) {
+    sessionReasoningEffortExplicitDefault = false;
+  } else if (isExplicitDefaultReasoningEffort(value)) {
+    sessionReasoningEffortExplicitDefault = true;
+  }
   const effortUpdate = configApplyReasoningEffortUpdate(normalized);
   if (effortUpdate.changed) {
     console.log(`[agent] session reasoning effort set: ${effortUpdate.oldValue ?? 'default'} -> ${normalized ?? 'default'}`);
@@ -4075,6 +4108,64 @@ const CONTEXT_INJECTED_BUILTIN_PREDICATES: Record<
     .split(',')
     .includes('im-bridge-tools'),
 };
+
+function currentGroupToolDenied(tool: string, server?: unknown): boolean {
+  const owner = peekPendingOutputOwner();
+  const request = owner?.requestId ? imRequestRegistry.get(owner.requestId) : undefined;
+  if (request?.groupPolicy) return denyGroupTool(request.groupPolicy, tool, server);
+  // Missing request facts must not silently authorize a group tool call.
+  return owner?.sourceItem?.groupGoal === true
+    || !!owner?.sourceItem?.metadata?.source?.endsWith('_group')
+    || !!request?.source?.endsWith('_group')
+    || (!owner && (currentScenario.type === 'im' || currentScenario.type === 'agent-channel')
+      && currentScenario.sourceType === 'group');
+}
+
+function currentMailTaskToolDenial(tool: string, input: unknown, server?: unknown): string | null {
+  if (currentScenario.type !== 'cron') return null;
+  const taskId = currentScenario.taskId?.trim() ?? '';
+  if (!taskId) return null;
+  // Once latched active for this cron turn, never re-read config to reopen
+  // the tool surface (prevents mid-turn revocation or config-corruption fail-open).
+  if (!mailTaskGuardLatchedForTurn || mailTaskGuardLatchedForTurn.taskId !== taskId) {
+    latchMailTaskGuardForScenario(currentScenario);
+  } else if (!mailTaskGuardLatchedForTurn.active) {
+    // One-way escalation only: if authorization was granted or config became
+    // unreadable mid-turn, tighten the guard; never relax it.
+    const recheck = evaluateMailTaskGuardActivation(taskId, getConfigPath());
+    if (recheck.active) {
+      mailTaskGuardLatchedForTurn = { taskId, active: true };
+    }
+  }
+  if (!mailTaskGuardLatchedForTurn?.active) {
+    return null;
+  }
+  return mailAuthorizedTaskToolDenied({
+    toolName: tool,
+    input,
+    workspacePath: agentDir,
+    mcpServer: server,
+  });
+}
+
+/** Test-only accessor exercising the real turn-latched guard wiring in agent-session. */
+export function _evaluateCurrentMailTaskToolDenialForTest(
+  tool: string,
+  input: unknown,
+  server?: unknown,
+  workspaceOverride?: string,
+): string | null {
+  if (workspaceOverride !== undefined) {
+    const prev = agentDir;
+    agentDir = workspaceOverride;
+    try {
+      return currentMailTaskToolDenial(tool, input, server);
+    } finally {
+      agentDir = prev;
+    }
+  }
+  return currentMailTaskToolDenial(tool, input, server);
+}
 
 /** Resolve Bridge caller identity from the request currently owning SDK output. */
 export function getCurrentImBridgeTurnContext(): import('./session-core/im-bridge-types').ImBridgeTurnContext | null {
@@ -5752,6 +5843,7 @@ async function persistSessionMetadataForAdmittedMessage(
   params: {
     scenario: SessionMaterializationScenario;
     origin?: SessionOrigin;
+    source?: SessionSource;
     allowLazyMaterialization: boolean;
   },
 ): Promise<void> {
@@ -5787,6 +5879,7 @@ async function persistSessionMetadataForAdmittedMessage(
       params.scenario,
       params.origin,
     );
+    if (params.source) sessionMeta.source = params.source;
     Object.assign(sessionMeta, buildOwnedFreezeSnapshotPatch());
     try {
       await saveSessionMetadata(sessionMeta);
@@ -5934,7 +6027,10 @@ async function restoreBuiltinConfigFromOwnedMetadata(meta: SessionMetadata): Pro
   await repairOwnedProviderRouteIfNeeded(meta, resolved.providerRoute);
   configSetModel(resolved.model);
   configSetProviderEnv(resolved.providerEnv);
-  configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
+  const normalizedEffort = normalizeReasoningEffort(resolved.reasoningEffort);
+  configSetReasoningEffort(normalizedEffort);
+  sessionReasoningEffortExplicitDefault =
+    normalizedEffort === undefined && isExplicitDefaultReasoningEffort(meta.reasoningEffort);
   configSetSessionEnabledPluginIds(null);
   configSetSessionEnabledOfficialToolIds(null);
   if (resolved.permissionMode) {
@@ -6152,7 +6248,20 @@ export async function materializePendingDesktopSession(
   });
 }
 
+let sessionReasoningEffortExplicitDefault = false;
+
+function isExplicitDefaultReasoningEffort(value: string | null | undefined): boolean {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'default';
+}
+
+let pendingPublishedResetSourceEffort: {
+  targetSessionId: string;
+  explicitDefault: boolean;
+} | null = null;
+
 export async function materializeCurrentSessionMetadataForPublishedReset(scenario: SessionMaterializationScenario = 'agent-channel'): Promise<void> {
+  const resetSourceEffort = pendingPublishedResetSourceEffort;
+  pendingPublishedResetSourceEffort = null;
   const result = await publishCurrentProductSessionMetadata((targetSessionId) => {
     const { meta, snapshotKind } = createMetadataForSessionId(
       targetSessionId,
@@ -6160,6 +6269,18 @@ export async function materializeCurrentSessionMetadataForPublishedReset(scenari
       scenario,
     );
     Object.assign(meta, buildOwnedFreezeSnapshotPatch());
+    if (
+      scenario === 'desktop'
+      && !isExternalRuntime(getCurrentRuntimeType())
+      && configState.currentReasoningEffort === undefined
+      && resetSourceEffort?.targetSessionId === targetSessionId
+    ) {
+      if (resetSourceEffort.explicitDefault) {
+        meta.reasoningEffort = 'default';
+      } else {
+        delete meta.reasoningEffort;
+      }
+    }
     return { metadata: meta, snapshotKind };
   });
   console.log(`[agent] session ${result.sessionId} persisted to SessionStore (published reset, snapshot=${result.snapshotKind})`);
@@ -6225,11 +6346,6 @@ function localizeImError(rawError: string): string {
     return rawError.substring(0, 100) + '...';
   }
   return rawError;
-}
-
-/** Set group tool deny list for current IM request (v0.1.28) */
-export function setGroupToolsDeny(tools: string[]): void {
-  currentGroupToolsDeny = tools;
 }
 
 // Pattern B — `setImStreamCallback` removed. Callers in /api/im/chat now
@@ -8450,7 +8566,18 @@ export async function resetSession(options?: { sessionId?: string }): Promise<vo
   // 2. Bind before clearing the old presentation and interaction state. A
   // writer that is still doing physical IO keeps its original usable binding.
   // Surface migration supplies the Rust-generated target identity.
-  await setCurrentSessionId(options?.sessionId ?? randomUUID());
+  const sourceMeta = getCurrentProductSessionMetadata();
+  const nextSessionId = options?.sessionId ?? randomUUID();
+  const sourceHadExplicitEffort =
+    typeof sourceMeta?.reasoningEffort === 'string'
+    && sourceMeta.reasoningEffort.trim().length > 0;
+  pendingPublishedResetSourceEffort = sourceMeta?.configSnapshotAt
+    ? {
+        targetSessionId: nextSessionId,
+        explicitDefault: sessionReasoningEffortExplicitDefault || sourceHadExplicitEffort,
+      }
+    : null;
+  await setCurrentSessionId(nextSessionId);
   clearMessageState();
   clearImBridgeToolsContext();
   hasInitialPrompt = false; // Reset so first message creates a new session in SessionStore
@@ -8640,6 +8767,8 @@ export async function initializeAgent(
   initialSessionId?: string,
   options?: { preWarmDisabled?: boolean; deferTranscriptLoad?: boolean },
 ): Promise<void> {
+  pendingPublishedResetSourceEffort = null;
+  sessionReasoningEffortExplicitDefault = false;
   if (options?.preWarmDisabled) {
     setPreWarmDisabled(true);
     console.log('[agent] pre-warm disabled via --no-pre-warm');
@@ -8809,7 +8938,10 @@ export async function initializeAgent(
         // provider/model/effort until the renderer pushes config.
         configSetProviderEnv(resolved.providerEnv);
         configSetModel(resolved.model);
-        configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
+        const normalizedEffort = normalizeReasoningEffort(resolved.reasoningEffort);
+        configSetReasoningEffort(normalizedEffort);
+        sessionReasoningEffortExplicitDefault =
+          normalizedEffort === undefined && isExplicitDefaultReasoningEffort(initMeta?.reasoningEffort);
         console.log(`[agent] restored owned session config: model=${resolved.model ?? 'default'}, provider=${resolved.providerEnv?.baseUrl ?? 'subscription/none'}, effort=${configState.currentReasoningEffort ?? 'default'}`);
         if (resolved.providerEnv) ensureActiveSessionBridgeRegistered();
       } else if (!configState.currentProviderEnv && resolved.providerEnv) {
@@ -8831,6 +8963,7 @@ export async function initializeAgent(
       // runtimes resolve effort from runtimeConfig in their own start paths.
       if (!restoreOwnedBuiltinConfig && !configState.currentReasoningEffort && resolved.reasoningEffort && !isExternalRuntime(getCurrentRuntimeType())) {
         configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
+        sessionReasoningEffortExplicitDefault = false;
         if (configState.currentReasoningEffort) {
           console.log(`[agent] self-resolved reasoning effort: ${configState.currentReasoningEffort}`);
         }
@@ -8954,6 +9087,8 @@ export async function switchToSession(targetSessionId: string): Promise<boolean>
   }
 
   // Settle the old writer before clearing state needed by the retained binding.
+  pendingPublishedResetSourceEffort = null;
+  sessionReasoningEffortExplicitDefault = false;
   await setCurrentSessionId(targetSessionId);
 
   // Reset message/queue/streaming state (shared with initializeAgent, resetSession)
@@ -9041,7 +9176,10 @@ export async function switchToSession(targetSessionId: string): Promise<boolean>
       // #324: restore reasoning effort with the same unconditional-replace
       // rationale as model/env — otherwise the prior session's effort leaks
       // into this session's next query() spawn.
-      configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
+      const normalizedEffort = normalizeReasoningEffort(resolved.reasoningEffort);
+      configSetReasoningEffort(normalizedEffort);
+      sessionReasoningEffortExplicitDefault =
+        normalizedEffort === undefined && isExplicitDefaultReasoningEffort(sessionMeta.reasoningEffort);
       console.log(`[agent] switchToSession: restored model=${resolved.model ?? 'default'}, provider=${resolved.providerEnv?.baseUrl ?? 'subscription/none'}, effort=${configState.currentReasoningEffort ?? 'default'}`);
     } catch (error) {
       console.warn('[agent] switchToSession: config self-resolution failed:', error);
@@ -9110,7 +9248,10 @@ async function applySessionConfig(newModel?: string, newPermissionMode?: Permiss
   // Omitted send intent keeps the current choice. The native write follows
   // model selection below; the generator rechecks it at final admission.
   if (newReasoningEffort !== undefined) {
-    configSetReasoningEffort(normalizeReasoningEffort(newReasoningEffort));
+    const normalizedEffort = normalizeReasoningEffort(newReasoningEffort);
+    configSetReasoningEffort(normalizedEffort);
+    sessionReasoningEffortExplicitDefault =
+      normalizedEffort === undefined && isExplicitDefaultReasoningEffort(newReasoningEffort);
   }
 
   // Apply model change if different. Same wrap rationale as setSessionModel():
@@ -9423,6 +9564,7 @@ export async function enqueueUserMessage(
     onTerminal?: TurnTerminalObserver;
     allowLazySessionMaterialization?: boolean;
     sessionBirthOrigin?: SessionOrigin;
+    groupGoal?: boolean;
     queueResponseModeOverride?: 'realtime' | 'turn';
     inputSource?: 'inbox';
     /** Infrastructure-only gate after Query-changing config, before user/session persistence. */
@@ -9809,6 +9951,8 @@ export async function enqueueUserMessage(
     }
     if (reasoningEffort !== undefined) {
       const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
+      sessionReasoningEffortExplicitDefault =
+        normalizedEffort === undefined && isExplicitDefaultReasoningEffort(reasoningEffort);
       if (normalizedEffort !== configState.currentReasoningEffort) {
         configSetReasoningEffort(normalizedEffort);
         if (isDebugMode) console.log(`[agent] reasoning effort set to: ${normalizedEffort ?? 'default'}`);
@@ -9832,6 +9976,8 @@ export async function enqueueUserMessage(
     }
     if (reasoningEffort !== undefined) {
       const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
+      sessionReasoningEffortExplicitDefault =
+        normalizedEffort === undefined && isExplicitDefaultReasoningEffort(reasoningEffort);
       if (normalizedEffort !== configState.currentReasoningEffort) {
         configSetReasoningEffort(normalizedEffort);
         if (isDebugMode) console.log(`[agent] reasoning effort staged for restart: ${normalizedEffort ?? 'default'}`);
@@ -9864,19 +10010,17 @@ export async function enqueueUserMessage(
     }
   }
 
-  const deferredSessionMetadata = options?.beforeDispatch
-    ? {
-        scenario: currentScenario.type,
-        origin: options.sessionBirthOrigin,
-        allowLazyMaterialization: canLazyMaterializeForThisMessage(),
-      }
-    : undefined;
+  // Capture peer facts before a Goal guard defers the first metadata write.
+  const birth = {
+    scenario: currentScenario.type,
+    origin: options?.sessionBirthOrigin,
+    source: options?.sessionBirthOrigin?.kind === 'agent-channel'
+      && options.sessionBirthOrigin.imGroup !== undefined ? metadata?.source : undefined,
+    allowLazyMaterialization: canLazyMaterializeForThisMessage(),
+  };
+  const deferredSessionMetadata = options?.beforeDispatch ? birth : undefined;
   if (!deferredSessionMetadata) {
-    await persistSessionMetadataForAdmittedMessage(trimmed, {
-      scenario: currentScenario.type,
-      origin: options?.sessionBirthOrigin,
-      allowLazyMaterialization: canLazyMaterializeForThisMessage(),
-    });
+    await persistSessionMetadataForAdmittedMessage(trimmed, birth);
   }
 
   if (admissionTicket?.canceled) {
@@ -10178,6 +10322,7 @@ export async function enqueueUserMessage(
       providerAnalytics: turnProviderAnalytics,
       inboxMeta,
       inputSource: options?.inputSource,
+      groupGoal: options?.groupGoal,
       turnOwner: options?.turnOwner,
       onTerminal: admissionCallbacks.onTerminal,
       beforeDispatch: options?.beforeDispatch,
@@ -10382,6 +10527,7 @@ export async function enqueueUserMessage(
     providerAnalytics: turnProviderAnalytics,
     inboxMeta,
     inputSource: options?.inputSource,
+    groupGoal: options?.groupGoal,
     turnOwner: options?.turnOwner,
     onTerminal: admissionCallbacks.onTerminal,
     beforeDispatch: options?.beforeDispatch,
@@ -11813,9 +11959,8 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       });
     }
 
-    // Build disallowed tools list: group deny + channel-incompatible UI tools
-    const disallowedToolsList = [...currentGroupToolsDeny];
-    disallowedToolsList.push(...getChannelInteractionDisallowedTools(currentScenario));
+    // A Query can outlive a sender. Per-request restrictions run in PreToolUse.
+    const disallowedToolsList = [...getChannelInteractionDisallowedTools(currentScenario)];
 
     // SDK 0.2.84 bug: NA() returns "firstParty" for ANY non-bedrock/vertex/foundry provider,
     // causing xd7() to enable thinking for all non-claude-3 models on third-party APIs.
@@ -11879,6 +12024,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       : undefined;
     const soulHomeDir = teamPaths?.soulHomeDir || agentDir || undefined;
     const executionCwd = teamPaths?.executionCwd || agentDir;
+    const guardContext = () => ({
+      sessionId, employeeId: currentProductSessionMeta?.employeeId, workspacePath: soulHomeDir, cwd: executionCwd,
+    });
     const additionalReadWriteDirs = teamPaths?.additionalReadWriteDirs ?? [];
     const sdkAdditionalDirectories = buildClaudeAdditionalDirectories(
       additionalReadWriteDirs,
@@ -12094,7 +12242,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       ...(launchAgentDefinitions && Object.keys(launchAgentDefinitions).length > 0
         ? { agents: launchAgentDefinitions }
         : {}),
-      // disallowedTools: group chat deny list + IM-incompatible UI-interaction tools
+      // Query-wide IM-incompatible UI tools; group policy is request scoped.
       // Uses SDK disallowedTools because canUseTool is skipped in bypassPermissions mode
       ...(disallowedToolsList.length > 0 ? { disallowedTools: disallowedToolsList } : {}),
       // Custom permission handling - check rules and prompt user for unknown tools
@@ -12108,6 +12256,15 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       canUseTool: async (toolName: string, input: unknown, options: Parameters<CanUseTool>[2]) => {
         console.debug(`[permission] canUseTool checking: ${toolName}, mode=${configState.currentPermissionMode}`);
 
+        const denial = coordinatorToolDenial(guardContext(), toolName, input);
+        if (denial) return { behavior: 'deny' as const, message: denial };
+        if (currentGroupToolDenied(toolName, options.mcpServer)) {
+          return { behavior: 'deny' as const, message: 'Tool unavailable for this group request' };
+        }
+        const mailTaskDenial = currentMailTaskToolDenial(toolName, input, options.mcpServer);
+        if (mailTaskDenial) {
+          return { behavior: 'deny' as const, message: mailTaskDenial };
+        }
         // First check MCP tool permission based on user's enabled MCP servers
         const mcpCheck = checkMcpToolPermission(toolName, options.mcpServer);
         if (!mcpCheck.allowed) {
@@ -12489,6 +12646,17 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           hooks: [
             async (input: HookInput): Promise<HookJSONOutput> => {
               const pre = input as PreToolUseHookInput;
+              const denial = coordinatorPreToolUse(guardContext(), pre.tool_name, pre.tool_input);
+              if (denial) return denial;
+              if (currentGroupToolDenied(pre.tool_name, pre.mcp_server)) return {
+                hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
+                  permissionDecision: 'deny' as const, permissionDecisionReason: 'Tool unavailable for this group request' },
+              };
+              const mailTaskDenial = currentMailTaskToolDenial(pre.tool_name, pre.tool_input, pre.mcp_server);
+              if (mailTaskDenial) return {
+                hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
+                  permissionDecision: 'deny' as const, permissionDecisionReason: mailTaskDenial },
+              };
               const mcpCheck = checkMcpToolPermission(pre.tool_name, pre.mcp_server);
               if (!mcpCheck.allowed) return {
                 hookSpecificOutput: { hookEventName: 'PreToolUse' as const,

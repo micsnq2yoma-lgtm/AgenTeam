@@ -8,6 +8,7 @@ import {
   LoaderIcon,
   QuoteIcon,
   SuccessIcon,
+  TrashIcon,
   WarningIcon,
 } from '@/components/icons';
 import type { AttachmentPreviewItem } from '@/components/AttachmentPreviewList';
@@ -71,6 +72,7 @@ export interface MeetingMessageListProps {
   bottomPaddingPx?: number | null;
   onOpenSession?: (sessionId: string) => void;
   onQuoteMessage?: (quote: MeetingQuoteTarget) => void;
+  onDeleteFailedMessage?: (messageId: string) => void;
   onMentionSpeaker?: (speaker: MeetingMentionSpeakerInfo) => void;
   /** Optional reference clock for deterministic time-divider formatting in tests. */
   now?: Date;
@@ -324,6 +326,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
   bottomPaddingPx = null,
   onOpenSession,
   onQuoteMessage,
+  onDeleteFailedMessage,
   onMentionSpeaker,
   now,
 }: MeetingMessageListProps) {
@@ -388,11 +391,12 @@ export const MeetingMessageList = memo(function MeetingMessageList({
     return (
       <div
         className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center text-sm text-[var(--ink-muted)]"
+        style={{ paddingBottom: bottomPadding }}
         data-testid="meeting-empty-state"
       >
         <span className="font-medium text-[var(--ink-secondary)]">智能体会议</span>
         <span className="text-xs text-[var(--ink-muted)]">
-          点击大殿大臣或右侧成员即可 @，或使用下方快捷按钮发起议事
+          输入 @ 或点击大臣、公公选人
         </span>
       </div>
     );
@@ -445,7 +449,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                     <div className="flex min-w-0 flex-col items-end">
                       <div
                         className={`user-message-bubble meeting-bubble-right ${isGrouped ? '' : 'has-tail'} px-4 py-2.5 text-sm leading-relaxed ${
-                          optimisticStatus === 'failed' ? 'ring-1 ring-red-500/40' : ''
+                          optimisticStatus === 'failed' ? 'ring-1 ring-[var(--error)]/40' : ''
                         }`}
                       >
                         {!!msg.attachments?.length && <MeetingImages attachments={msg.attachments} />}
@@ -456,6 +460,31 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                         className="mt-1 flex flex-wrap items-center justify-end gap-1.5 text-xs text-[var(--ink-subtle)]"
                         data-testid="meeting-user-footer"
                       >
+                        {optimisticStatus === 'failed' && (
+                          <div className="inline-flex items-center gap-1.5" data-failed-message-controls={msg.id}>
+                            <span
+                              className="inline-flex items-center gap-1 font-medium text-[var(--error)]"
+                              data-testid="meeting-user-send-failed"
+                            >
+                              <AlertIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>发送失败</span>
+                            </span>
+                            {onDeleteFailedMessage && (
+                              <button
+                                type="button"
+                                data-delete-failed-message={msg.id}
+                                data-testid="meeting-delete-failed-message"
+                                aria-label="删除发送失败的消息"
+                                title="删除发送失败的消息"
+                                onClick={() => onDeleteFailedMessage(msg.id)}
+                                className="failed-message-delete-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
+                              >
+                                <TrashIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span>删除</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
                         {inlineTime && (
                           <span
                             className="tabular-nums"
@@ -474,16 +503,13 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                             <span>发送中…</span>
                           </span>
                         )}
-                        {optimisticStatus === 'failed' && (
-                          <span
-                            className="inline-flex items-center gap-1 text-red-600 dark:text-red-400"
-                            data-testid="meeting-user-send-failed"
-                          >
-                            <AlertIcon className="h-3 w-3" />
-                            <span>发送失败</span>
-                          </span>
-                        )}
-                        <div className="inline-flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                        <div
+                          className={`inline-flex items-center gap-0.5 transition-opacity duration-150 ${
+                            optimisticStatus === 'failed'
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                          }`}
+                        >
                           <MeetingMessageActionButtons
                             messageId={msg.id}
                             senderName="我"

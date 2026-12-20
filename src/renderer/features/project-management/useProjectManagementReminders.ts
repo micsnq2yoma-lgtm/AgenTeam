@@ -1,3 +1,4 @@
+import { i18n } from '@/i18n';
 /**
  * App-level resident Project Management state + anti-forgetting desktop reminder scheduler.
  *
@@ -25,8 +26,9 @@ import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import type { CronTask } from '@/types/cronTask';
 import { isTauriEnvironment } from '@/utils/browserMock';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import {
-  countProjectManagementAlerts,
+  countProjectManagementActiveCoreItems,
   isProjectItemOverdue,
   isProjectItemReminderDue,
   type ProjectAutoOverride,
@@ -37,6 +39,8 @@ import { aggregateProjectManagementItems } from './autoSyncAggregator';
 
 const REMINDER_POLL_INTERVAL_MS = 60_000;
 const LOCAL_DEDUP_COOLDOWN_MS = 30 * 60 * 1000;
+
+const t = i18n.getFixedT(null, 'task');
 
 export interface DispatchProjectRemindersOptions {
   items: readonly ProjectItem[];
@@ -98,13 +102,13 @@ export async function dispatchProjectManagementReminders({
 
     const overdue = isProjectItemOverdue(item, new Date(nowMs));
     const title = overdue
-      ? `项目管理 · 已超期：${item.title}`
+      ? t('projectManagement.lateTitle', { title: item.title })
       : item.status === 'waiting_user'
-        ? `项目管理 · 待你确认：${item.title}`
-        : `项目管理 · 临期提醒：${item.title}`;
+        ? t('projectManagement.waitTitle', { title: item.title })
+        : t('projectManagement.soonTitle', { title: item.title });
     const body = item.blockerNote?.trim()
       ? `${item.teamName}｜${item.blockerNote.trim()}`
-      : `${item.teamName}｜截止日期 ${item.dueDate}，点击前往处理`;
+      : t('projectManagement.notify', { team: item.teamName, date: item.dueDate });
 
     // Record local dedup before awaiting IPC to prevent overlapping poll sweeps.
     inMemoryLastFired?.set(item.id, nowMs);
@@ -146,7 +150,8 @@ export function useProjectManagementReminders({
   alertCount: number;
   refresh: () => Promise<void>;
 } {
-  const { projects } = useConfig();
+  const { projects, config } = useConfig();
+  const agents = config?.agents;
   const employees = useEmployees();
   const visibleWorkspacePaths = useMemo(
     () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
@@ -225,8 +230,19 @@ export function useProjectManagementReminders({
     const timer = window.setInterval(() => {
       void refresh();
     }, REMINDER_POLL_INTERVAL_MS);
+    // Mirror ProjectManagementPage's real-time Task Center refresh so the sidebar badge
+    // updates immediately when a core task completes or background automation flips to waiting_user,
+    // instead of lagging up to one 60s poll interval. Guard on the shared Tauri env check
+    // (same semantics as taskCenterAvailable) rather than calling the taskCenter mock surface.
+    const taskListenerController = new AbortController();
+    if (isTauriEnvironment()) {
+      void listenWithCleanup('task:status-changed', () => {
+        void refresh();
+      }, taskListenerController.signal);
+    }
 
     return () => {
+      taskListenerController.abort();
       unsubscribe();
       window.removeEventListener('focus', handleFocus);
       window.clearInterval(timer);
@@ -237,6 +253,7 @@ export function useProjectManagementReminders({
     () =>
       aggregateProjectManagementItems({
         projects,
+        agents,
         employees,
         sessions,
         sessionActivity,
@@ -246,7 +263,7 @@ export function useProjectManagementReminders({
         autoOverrides,
         hiddenAutoKeys,
       }),
-    [autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
+    [agents, autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
   );
 
   useEffect(() => {
@@ -259,7 +276,9 @@ export function useProjectManagementReminders({
     });
   }, [items]);
 
-  const alertCount = useMemo(() => countProjectManagementAlerts(items), [items]);
+  // Sidebar badge mirrors the default Project Management view's active core items
+  // (hidden background automation and completed items are excluded via the shared helper).
+  const alertCount = useMemo(() => countProjectManagementActiveCoreItems(items), [items]);
 
   return { items, alertCount, refresh };
 }

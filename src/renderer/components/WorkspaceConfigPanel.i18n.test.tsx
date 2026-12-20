@@ -183,7 +183,10 @@ describe('WorkspaceConfigPanel i18n', () => {
     expect(screen.getByRole('button', { name: 'Team Plugins' })).toBeInTheDocument();
 
     expect(screen.getByRole('heading', { name: 'Overview & Directory' })).toBeInTheDocument();
-    expect(screen.getByText('Runtime')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Default configuration' })).toBeVisible();
+    expect(screen.getByText('Model')).toBeVisible();
+    expect(screen.getByRole('button', { name: /Codex CLI/ })).toBeVisible();
+    expect(screen.queryByText('Runtime')).not.toBeInTheDocument();
     expect(screen.getByText('Network proxy')).toBeInTheDocument();
     expect(screen.getByText('AgenTeam proxy')).toBeInTheDocument();
     expect(screen.getByText('Follow terminal')).toBeInTheDocument();
@@ -208,7 +211,7 @@ describe('WorkspaceConfigPanel i18n', () => {
     expect(document.querySelector('.app-icon-shield-check')).toBeInTheDocument();
     expect(document.querySelector('.app-icon-zap')).toBeInTheDocument();
     expect(screen.queryByText(/⚡|📋|🚀/u)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /PlanAgent only researches information/ })).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('button', { name: /Plan.*Plan first, then execute/ })).toHaveAttribute('aria-current', 'true');
   });
 
   it('routes the close layer through the unsaved-edit guard', async () => {

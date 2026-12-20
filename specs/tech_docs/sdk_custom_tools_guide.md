@@ -1,6 +1,6 @@
 # In-process MCP 工具架构
 
-AgenTeam 的 builtin custom tools 以 MCP server handler 为复用边界。Builtin Claude 通过 Claude Agent SDK 的 in-process MCP transport 使用它们；Managed Codex 与 Integrated DSH 经共享 `product-extensions` dispatcher，把同一 handler 投影到各自的原生 Host tool 协议。
+AgenTeam 的 builtin custom tools 以 MCP server handler 为复用边界。Builtin Claude 通过 Claude Agent SDK 的 in-process MCP transport 使用它们；Managed Codex 经共享 `product-extensions` dispatcher，把同一 handler 投影到原生 Host tool 协议。
 
 本文不维护完整工具清单。当前注册项以 `src/server/tools/builtin-mcp-meta.ts`、动态 Channel owner 和测试为准。
 

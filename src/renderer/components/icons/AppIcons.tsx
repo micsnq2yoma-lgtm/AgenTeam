@@ -34,10 +34,24 @@ const VIEW_BOX = '1.75 1.75 16.5 16.5';
 /** Maps lucide-equivalent stroke units onto the 20-grid drawing units. */
 const STROKE_SCALE = 1.35 / 2;
 
-function createAppIcon(name: string, children: ReactNode): AppIconComponent {
+interface CreateAppIconConfig {
+  viewBox?: string;
+  defaultStrokeWidth?: number;
+  strokeScale?: number;
+}
+
+function createAppIcon(
+  name: string,
+  children: ReactNode,
+  config?: CreateAppIconConfig,
+): AppIconComponent {
+  const iconViewBox = config?.viewBox ?? VIEW_BOX;
+  const iconDefaultStrokeWidth = config?.defaultStrokeWidth ?? 2;
+  const iconStrokeScale = config?.strokeScale ?? STROKE_SCALE;
+
   function AppIcon({
     size = 24,
-    strokeWidth = 2,
+    strokeWidth = iconDefaultStrokeWidth,
     color = 'currentColor',
     className,
     ...props
@@ -48,12 +62,12 @@ function createAppIcon(name: string, children: ReactNode): AppIconComponent {
     return (
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        viewBox={VIEW_BOX}
+        viewBox={iconViewBox}
         width={size}
         height={size}
         fill="none"
         stroke={color}
-        strokeWidth={Number(strokeWidth) * STROKE_SCALE}
+        strokeWidth={Number(strokeWidth) * iconStrokeScale}
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden={labelled ? undefined : true}
@@ -80,6 +94,12 @@ export const ComposeIcon = createAppIcon('compose', (
     <Tint d="M14.4 3.35a1.55 1.55 0 0 1 2.2 2.2L10.75 11.4l-2.9.75.75-2.9z" />
     <path d="M9.25 3.75H6.75a3 3 0 0 0-3 3v6.5a3 3 0 0 0 3 3h6.5a3 3 0 0 0 3-3v-2.5" />
     <path d="M14.4 3.35a1.55 1.55 0 0 1 2.2 2.2L10.75 11.4l-2.9.75.75-2.9z" />
+  </>
+));
+export const SquarePenIcon = createAppIcon('square-pen', (
+  <>
+    <path d="M10.25 4H6.5A2.75 2.75 0 0 0 3.75 6.75v6.75A2.75 2.75 0 0 0 6.5 16.25h6.75A2.75 2.75 0 0 0 16 13.5V9.75" />
+    <path d="M14.3 3.45a1.55 1.55 0 0 1 2.2 2.2l-5.7 5.7-2.7.65.65-2.7z" />
   </>
 ));
 export const SearchIcon = createAppIcon('search', (
@@ -164,15 +184,19 @@ export const HelperIcon = createAppIcon('helper', (
   </>
 ));
 const SETTINGS_GEAR_PATH =
-  'M8.95 4.65 L8.95 2.75 L11.05 2.75 L11.05 4.65 A5.45 5.45 0 0 1 13.04 5.48 L14.38 4.13 L15.87 5.62 L14.52 6.96 A5.45 5.45 0 0 1 15.35 8.95 L17.25 8.95 L17.25 11.05 L15.35 11.05 A5.45 5.45 0 0 1 14.52 13.04 L15.87 14.38 L14.38 15.87 L13.04 14.52 A5.45 5.45 0 0 1 11.05 15.35 L11.05 17.25 L8.95 17.25 L8.95 15.35 A5.45 5.45 0 0 1 6.96 14.52 L5.62 15.87 L4.13 14.38 L5.48 13.04 A5.45 5.45 0 0 1 4.65 11.05 L2.75 11.05 L2.75 8.95 L4.65 8.95 A5.45 5.45 0 0 1 5.48 6.96 L4.13 5.62 L5.62 4.13 L6.96 5.48 A5.45 5.45 0 0 1 8.95 4.65Z';
+  'M9.56 5.65 L10.07 2.90 L13.93 2.90 L14.44 5.65 L16.28 6.72 L18.91 5.78 L20.84 9.13 L18.72 10.94 L18.72 13.06 L20.84 14.87 L18.91 18.22 L16.28 17.28 L14.44 18.35 L13.93 21.10 L10.07 21.10 L9.56 18.35 L7.72 17.28 L5.09 18.22 L3.16 14.87 L5.28 13.06 L5.28 10.94 L3.16 9.13 L5.09 5.78 L7.72 6.72 Z';
 
-export const SettingsIcon = createAppIcon('settings', (
-  <>
-    <Tint d={SETTINGS_GEAR_PATH} />
-    <path d={SETTINGS_GEAR_PATH} />
-    <circle cx="10" cy="10" r="2.4" />
-  </>
-));
+export const SettingsIcon = createAppIcon(
+  'settings',
+  (
+    <>
+      <Tint d={SETTINGS_GEAR_PATH} />
+      <path d={SETTINGS_GEAR_PATH} />
+      <circle cx="12" cy="12" r="3.2" />
+    </>
+  ),
+  { viewBox: '0 0 24 24', defaultStrokeWidth: 1.75, strokeScale: 1 },
+);
 export const ArchiveIcon = createAppIcon('archive', (
   <>
     <Tint d="M4.25 7.5h11.5v6.25a2.5 2.5 0 0 1-2.5 2.5h-6.5a2.5 2.5 0 0 1-2.5-2.5z" />
@@ -250,7 +274,7 @@ export const GanttIcon = createAppIcon('gantt', (
 ));
 
 // 通用操作
-export const PlusIcon = createAppIcon('plus', <path d="M10 4.75v10.5M4.75 10h10.5" />);
+export const PlusIcon = createAppIcon('plus', <path d="M10 5.4v9.2M5.4 10h9.2" />);
 export const MinusIcon = createAppIcon('minus', <path d="M4.75 10h10.5" />);
 export const CloseIcon = createAppIcon('close', <path d="M5.5 5.5l9 9M14.5 5.5l-9 9" />);
 export const CheckIcon = createAppIcon('check', <path d="M4.75 10.5l3.5 3.5 7-7.75" />);
@@ -548,7 +572,7 @@ export const QrIcon = createAppIcon('qr', (
 
 // 方向
 export const ChevronDownIcon = createAppIcon('chevron-down', <path d="M5.5 8l4.5 4.5L14.5 8" />);
-export const ChevronUpIcon = createAppIcon('chevron-up', <path d="M5.5 12l4.5-4.5 4.5 4.5" />);
+export const ChevronUpIcon = createAppIcon('chevron-up', <path d="M5.75 11.75l3.72-3.65a.75.75 0 0 1 1.06 0l3.72 3.65" />);
 export const ChevronRightIcon = createAppIcon('chevron-right', <path d="M8 5.5l4.5 4.5L8 14.5" />);
 export const ChevronLeftIcon = createAppIcon('chevron-left', <path d="M12 5.5L7.5 10l4.5 4.5" />);
 export const ArrowUpIcon = createAppIcon('arrow-up', (
@@ -675,9 +699,9 @@ export const ShieldIcon = createAppIcon('shield', (
 ));
 export const ShieldCheckIcon = createAppIcon('shield-check', (
   <>
-    <Tint d="M10 2.75l5.75 2v4.5c0 3.6-2.4 6.2-5.75 7.5-3.35-1.3-5.75-3.9-5.75-7.5v-4.5z" />
-    <path d="M10 2.75l5.75 2v4.5c0 3.6-2.4 6.2-5.75 7.5-3.35-1.3-5.75-3.9-5.75-7.5v-4.5z" />
-    <path d="M7.5 9.9l1.75 1.75 3.25-3.5" />
+    <Tint d="M9.35 3.1a1.8 1.8 0 0 1 1.3 0l4.05 1.52A1.75 1.75 0 0 1 15.85 6.26v3.14c0 3.48-2.22 6.08-5.18 7.36a1.7 1.7 0 0 1-1.34 0C6.37 15.48 4.15 12.88 4.15 9.4V6.26A1.75 1.75 0 0 1 5.3 4.62z" />
+    <path d="M9.35 3.1a1.8 1.8 0 0 1 1.3 0l4.05 1.52A1.75 1.75 0 0 1 15.85 6.26v3.14c0 3.48-2.22 6.08-5.18 7.36a1.7 1.7 0 0 1-1.34 0C6.37 15.48 4.15 12.88 4.15 9.4V6.26A1.75 1.75 0 0 1 5.3 4.62z" />
+    <path d="M7.55 9.95l1.75 1.75 3.25-3.45" />
   </>
 ));
 export const ShieldAlertIcon = createAppIcon('shield-alert', (
@@ -774,20 +798,20 @@ export const ListIcon = createAppIcon('list', (
 ));
 export const ClipboardListIcon = createAppIcon('clipboard-list', (
   <>
-    <rect x="6.75" y="2.75" width="6.5" height="3" rx="1" />
-    <path d="M13.25 4.25h1.5a1.75 1.75 0 0 1 1.75 1.75v9.5a1.75 1.75 0 0 1-1.75 1.75h-9.5a1.75 1.75 0 0 1-1.75-1.75V6a1.75 1.75 0 0 1 1.75-1.75h1.5" />
-    <path d="M9.75 9.25h3.5" />
-    <path d="M9.75 12.75h3.5" />
-    <circle cx="7" cy="9.25" r="0.75" fill="currentColor" stroke="none" />
-    <circle cx="7" cy="12.75" r="0.75" fill="currentColor" stroke="none" />
+    <rect x="6.6" y="2.85" width="6.8" height="3.1" rx="1.55" />
+    <path d="M13.4 4.4h.95a2.45 2.45 0 0 1 2.45 2.45v7.5a2.45 2.45 0 0 1-2.45 2.45h-8.7A2.45 2.45 0 0 1 3.2 14.35v-7.5A2.45 2.45 0 0 1 5.65 4.4h.95" />
+    <path d="M9.8 9.45h3.5" />
+    <path d="M9.8 12.85h3.5" />
+    <circle cx="7" cy="9.45" r="0.85" fill="currentColor" stroke="none" />
+    <circle cx="7" cy="12.85" r="0.85" fill="currentColor" stroke="none" />
   </>
 ));
 export const HandIcon = createAppIcon('hand', (
   <>
-    <path d="M14.2 9.3V5.8a1.4 1.4 0 0 0-1.4-1.4 1.4 1.4 0 0 0-1.4 1.4" />
-    <path d="M11.4 8.6V4.4a1.4 1.4 0 0 0-1.4-1.4 1.4 1.4 0 0 0-1.4 1.4v1.4" />
-    <path d="M8.6 8.95V5.8a1.4 1.4 0 0 0-1.4-1.4 1.4 1.4 0 0 0-1.4 1.4v5.6" />
-    <path d="M14.2 7.2a1.4 1.4 0 1 1 2.8 0v4.2a5.6 5.6 0 0 1-5.6 5.6H10c-1.96 0-3.15-.6-4.19-1.64l-2.52-2.52a1.4 1.4 0 0 1 1.98-1.97L6.5 12.1" />
+    <path d="M14.15 9.1V5.85a1.42 1.42 0 0 0-2.84 0" />
+    <path d="M11.31 8.5V4.55a1.42 1.42 0 0 0-2.84 0v1.3" />
+    <path d="M8.47 8.85V5.85a1.42 1.42 0 0 0-2.84 0v5.35" />
+    <path d="M14.15 7.25a1.42 1.42 0 0 1 2.84 0v3.95a5.8 5.8 0 0 1-5.8 5.8h-1.1c-2.05 0-3.35-.72-4.42-1.82l-2.18-2.24a1.5 1.5 0 0 1 2.14-2.1l1.1 1.08" />
   </>
 ));
 export const PlayIcon = createAppIcon('play', (
@@ -811,8 +835,8 @@ export const StopIcon = createAppIcon('stop', (
 ));
 export const ZapIcon = createAppIcon('zap', (
   <>
-    <Tint d="M11 2.75L4.75 11.25H10l-1 6 6.25-8.5H10z" />
-    <path d="M11 2.75L4.75 11.25H10l-1 6 6.25-8.5H10z" />
+    <Tint d="M10.45 3.35c.45-.58 1.38-.18 1.24.54L11.05 7.4h3.08c.82 0 1.28.94.76 1.58l-5.34 7.67c-.45.58-1.38.18-1.24-.54L8.95 12.6H5.87c-.82 0-1.28-.94-.76-1.58z" />
+    <path d="M10.45 3.35c.45-.58 1.38-.18 1.24.54L11.05 7.4h3.08c.82 0 1.28.94.76 1.58l-5.34 7.67c-.45.58-1.38.18-1.24-.54L8.95 12.6H5.87c-.82 0-1.28-.94-.76-1.58z" />
   </>
 ));
 export const PowerIcon = createAppIcon('power', (
@@ -1057,8 +1081,8 @@ export const WrenchIcon = createAppIcon('wrench', (
 ));
 export const PluginIcon = createAppIcon('plugin', (
   <>
-    <Tint d="M4.25 6.75a1.5 1.5 0 0 1 1.5-1.5h2.5a1.75 1.75 0 0 1 3.5 0h2.5a1.5 1.5 0 0 1 1.5 1.5v2.5a1.75 1.75 0 0 1 0 3.5v2.5a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5z" />
-    <path d="M4.25 6.75a1.5 1.5 0 0 1 1.5-1.5h2.5a1.75 1.75 0 0 1 3.5 0h2.5a1.5 1.5 0 0 1 1.5 1.5v2.5a1.75 1.75 0 0 1 0 3.5v2.5a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5z" />
+    <Tint d="M3.85 7.9A2.4 2.4 0 0 1 6.25 5.5h1.52c.24 0 .4-.19.36-.42a1.95 1.95 0 1 1 3.74 0c-.04.23.12.42.36.42h1.52a2.4 2.4 0 0 1 2.4 2.4v1.08c0 .24.19.4.42.36a1.95 1.95 0 1 1 0 3.74c-.23-.04-.42.12-.42.36v1.06a2.4 2.4 0 0 1-2.4 2.4h-7.5a2.4 2.4 0 0 1-2.4-2.4z" />
+    <path d="M3.85 7.9A2.4 2.4 0 0 1 6.25 5.5h1.52c.24 0 .4-.19.36-.42a1.95 1.95 0 1 1 3.74 0c-.04.23.12.42.36.42h1.52a2.4 2.4 0 0 1 2.4 2.4v1.08c0 .24.19.4.42.36a1.95 1.95 0 1 1 0 3.74c-.23-.04-.42.12-.42.36v1.06a2.4 2.4 0 0 1-2.4 2.4h-7.5a2.4 2.4 0 0 1-2.4-2.4z" />
   </>
 ));
 export const PlugIcon = createAppIcon('plug', (
@@ -1228,15 +1252,15 @@ export const AgenTeamMiniStampIcon = createBrandedGlyph('agenteam-mini-stamp', 3
       strokeWidth="3"
       strokeLinecap="round"
       fill="none"
-      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+      className="stroke-[var(--ink)]"
     >
       <line x1="16" y1="8.5" x2="7.5" y2="23.5" />
       <line x1="16" y1="8.5" x2="24.5" y2="23.5" />
       <line x1="7.5" y1="23.5" x2="24.5" y2="23.5" />
     </g>
-    <rect x="10.5" y="3" width="11" height="11" rx="3.2" fill="#E3876A" />
-    <rect x="2" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
-    <rect x="19.5" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
+    <rect x="10.5" y="3" width="11" height="11" rx="3.2" className="fill-[var(--accent)]" />
+    <rect x="2" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[var(--ink)]" />
+    <rect x="19.5" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[var(--ink)]" />
   </>
 ));
 
@@ -1251,14 +1275,14 @@ export const OfficialMailGlyphIcon = createBrandedGlyph('official-mail-glyph', 2
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <path
       d="m2.5 6.5 9.5 6.2 9.5-6.2"
       strokeWidth="2.1"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));
@@ -1270,13 +1294,13 @@ export const OfficialBrowserGlyphIcon = createBrandedGlyph('official-browser-gly
       cy="12"
       r="9.2"
       strokeWidth="1.9"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <path
       d="M2.8 12h18.4"
       strokeWidth="1.9"
       strokeLinecap="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
     <ellipse
       cx="12"
@@ -1284,7 +1308,7 @@ export const OfficialBrowserGlyphIcon = createBrandedGlyph('official-browser-gly
       rx="4.2"
       ry="9.2"
       strokeWidth="1.9"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));
@@ -1300,21 +1324,21 @@ export const OfficialCuseGlyphIcon = createBrandedGlyph('official-cuse-glyph', 2
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <path
       d="M8.5 20.5h7M12 16.5v4"
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+      className="stroke-current"
     />
     <path
       d="m10 8 5.2 2.4-2.2.8-.8 2.2z"
       strokeWidth="1.2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#C26D3A] stroke-[#C26D3A] dark:fill-[#E3876A] dark:stroke-[#E3876A]"
+      className="fill-current stroke-current"
     />
   </>
 ));
@@ -1326,14 +1350,14 @@ export const OfficialOfficeGlyphIcon = createBrandedGlyph('official-office-glyph
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <path
       d="M14 2.5V8h6M8 12.5h8M8 16h5.5"
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));
@@ -1346,7 +1370,7 @@ export const OfficialBriefGlyphIcon = createBrandedGlyph('official-brief-glyph',
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+      className="fill-[var(--paper-elevated)] stroke-current"
     />
     <rect
       x="10"
@@ -1355,13 +1379,13 @@ export const OfficialBriefGlyphIcon = createBrandedGlyph('official-brief-glyph',
       height="4"
       rx="1"
       strokeWidth="1.9"
-      className="fill-[#C26D3A] stroke-[#C26D3A] dark:fill-[#E3876A] dark:stroke-[#E3876A]"
+      className="fill-current stroke-current"
     />
     <path
       d="M18 14h-8M15 18h-5"
       strokeWidth="1.9"
       strokeLinecap="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));
@@ -1373,14 +1397,14 @@ export const OfficialMediaGlyphIcon = createBrandedGlyph('official-media-glyph',
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+      className="stroke-current"
     />
     <path
       d="M12 3.5v11.5M7.5 11l4.5 4.5 4.5-4.5"
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+      className="stroke-current"
     />
   </>
 ));

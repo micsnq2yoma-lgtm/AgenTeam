@@ -148,6 +148,7 @@ interface MessageListProps {
   onFork?: (assistantMessageId: string) => void;
   onQuote?: (message: MessageType) => void;
   onJumpToMessage?: (messageId: string) => void;
+  onDeleteFailedMessage?: (messageId: string) => void;
   conversationOperations?: 'builtin' | 'codex' | 'dsh';
   /** Stable projection of persisted native root-turn anchors for user-row eligibility. */
   rewindableUserMessageIds?: ReadonlySet<string>;
@@ -164,6 +165,7 @@ interface MessageActionContext {
   onFork?: (assistantMessageId: string) => void;
   onQuote?: (message: MessageType) => void;
   onJumpToMessage?: (messageId: string) => void;
+  onDeleteFailedMessage?: (messageId: string) => void;
 }
 
 const noopRowLayoutChanged = (
@@ -479,6 +481,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
   onFork,
   onQuote,
   onJumpToMessage,
+  onDeleteFailedMessage,
   imDeliveryReceipts,
   onRetryImDelivery,
   hasPendingExitPlanMode,
@@ -498,6 +501,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
   onFork?: (assistantMessageId: string) => void;
   onQuote?: (message: MessageType) => void;
   onJumpToMessage?: (messageId: string) => void;
+  onDeleteFailedMessage?: (messageId: string) => void;
   imDeliveryReceipts?: readonly ImDeliveryReceipt[];
   onRetryImDelivery?: (messageId: string, channelId: string) => Promise<void>;
   hasPendingExitPlanMode: boolean;
@@ -549,6 +553,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
       onFork={canFork ? onFork : undefined}
       onQuote={onQuote}
       onJumpToMessage={onJumpToMessage}
+      onDeleteFailedMessage={onDeleteFailedMessage}
       imDeliveryReceipts={imDeliveryReceipts}
       onRetryImDelivery={imDeliveryReceipts ? onRetryImDelivery : undefined}
       exitPlanModeSlot={showExitPlanModeSlot ? exitPlanModeSlot : undefined}
@@ -697,6 +702,7 @@ const MessageList = memo(function MessageList({
   onFork,
   onQuote,
   onJumpToMessage,
+  onDeleteFailedMessage,
   conversationOperations = 'builtin',
   rewindableUserMessageIds,
   bottomSpacerPx,
@@ -1012,8 +1018,9 @@ const MessageList = memo(function MessageList({
       onFork,
       onQuote,
       onJumpToMessage,
+      onDeleteFailedMessage,
     }),
-    [conversationOperations, onFork, onRewind, onQuote, onJumpToMessage, rewindableUserMessageIds, citationSources],
+    [conversationOperations, onFork, onRewind, onQuote, onJumpToMessage, onDeleteFailedMessage, rewindableUserMessageIds, citationSources],
   );
 
   // ── Stable itemContent — volatile row actions arrive through Virtuoso context ──
@@ -1066,6 +1073,7 @@ const MessageList = memo(function MessageList({
                   onFork={actionContext.onFork}
                   onQuote={actionContext.onQuote}
                   onJumpToMessage={actionContext.onJumpToMessage}
+                  onDeleteFailedMessage={actionContext.onDeleteFailedMessage}
                   imDeliveryReceipts={imDeliveryReceipts}
                   onRetryImDelivery={row.onRetryImDelivery}
                   hasPendingExitPlanMode={row.hasPendingExitPlanMode}
@@ -1086,6 +1094,7 @@ const MessageList = memo(function MessageList({
                   onFork={canFork ? actionContext.onFork : undefined}
                   onQuote={actionContext.onQuote}
                   onJumpToMessage={actionContext.onJumpToMessage}
+                  onDeleteFailedMessage={actionContext.onDeleteFailedMessage}
                   imDeliveryReceipts={imDeliveryReceipts}
                   onRetryImDelivery={imDeliveryReceipts ? row.onRetryImDelivery : undefined}
                   exitPlanModeSlot={

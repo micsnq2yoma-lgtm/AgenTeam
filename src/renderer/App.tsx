@@ -99,6 +99,7 @@ import {
   sameRecordingTabProjection,
 } from '@/features/record/tabProjection';
 import { createChatTabLifecycle, detachChatTabResources } from '@/features/chat/tabLifecycle';
+import { meetingDrafts } from '@/features/meeting/meetingDrafts';
 import { createMeetingTabLifecycle } from '@/features/meeting/tabLifecycle';
 import type { MeetingTab } from '@/features/meeting/tabContract';
 import {
@@ -145,6 +146,7 @@ import {
 import { recordGet } from '@/api/taskCenter';
 import { createSession, ensureMeetingSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
 import { collectContinuationChainIds } from '../shared/sessionContinuation';
+import { uniqueActiveEmployee } from '../shared/activeEmployee';
 import { listEmployees, updateEmployee } from '@/config/services/employeeService';
 import { rebindEmployeeForContinuationSession } from '@/features/chat/providerSwitchContinuation';
 import { dismissTopmost } from '@/utils/closeLayer';
@@ -397,8 +399,20 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const updater = useUpdater();
   const {
     updateReady = false,
+    updateAvailable = false,
+    updatePhase = 'idle',
+    updateNotes = null,
+    skippedVersion = null,
+    autoCheckEnabled = true,
+    sessionDismissedVersion = null,
+    runningVersion = '',
     updateVersion = null,
     restartAndUpdate,
+    downloadAvailableUpdate,
+    skipUpdateVersion,
+    clearSkippedVersion,
+    setAutoCheckEnabled,
+    dismissUpdateForSession,
     checking: updateChecking = false,
     downloading: updateDownloading = false,
     installing: updateInstalling = false,
@@ -408,16 +422,19 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     dismissPendingUpdate,
   } = updater;
   const updateChannel = updater.updateChannel ?? 'stable';
-  const updateSelectedChannel = updater.updateSelectedChannel ?? updateChannel;
-  const updateBetaAllowed = updater.updateBetaAllowed ?? false;
   const updateErrorCode = updater.updateErrorCode ?? null;
   const updateProgress = updater.updateProgress ?? null;
   const updaterSurface = updater.surface;
   const titlebarUpdateReady = updaterSurface
     ? updaterSurface.topbarUpdateVisible
     : updateReady;
+  const titlebarUpdatePhase = updaterSurface
+    ? updaterSurface.updatePhase
+    : updatePhase;
   const titlebarUpdateVersion = updaterSurface
-    ? updaterSurface.readyVersion
+    ? updaterSurface.readyVersion ??
+      updaterSurface.downloadingVersion ??
+      updaterSurface.availableVersion
     : updateVersion;
   const titlebarUpdateChannel = updaterSurface
     ? updaterSurface.readyChannel
@@ -2605,9 +2622,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       // response cannot roll back a newer employee name.
       try {
         const currentEmployees = await listEmployees();
-        const boundEmployee = currentEmployees.find(
-          (emp) => emp.activeSessionId === sessionId,
-        );
+        const boundEmployee = uniqueActiveEmployee(currentEmployees, sessionId);
         if (boundEmployee && boundEmployee.name !== updated.title) {
           await updateEmployee(boundEmployee.id, { name: updated.title });
         }
@@ -4849,7 +4864,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   );
 
   const pendingMeetingOpen = useRef<AbortController | null>(null);
-  const handleOpenMeeting = useCallback(async () => {
+  const handleOpenMeeting = useCallback(async (): Promise<boolean> => {
     pendingMeetingOpen.current?.abort();
     const existing = tabWorkspaceController
       .getSnapshot()
@@ -4866,7 +4881,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         console.error('[App] Failed to attach Agent Meeting Sidecar:', error);
         toastRef.current.error(t('appChrome.meetingOpenFailed'));
       });
-      return;
+      return true;
     }
     const controller = new AbortController();
     pendingMeetingOpen.current = controller;
@@ -4878,12 +4893,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       reconcileTab: reconcileSessionTabActivation,
       fallbackTitle: t('tabs.meeting'),
     });
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted) return false;
     pendingMeetingOpen.current = null;
     if (!outcome.ok) {
       console.error('[App] Failed to open Agent Meeting:', outcome.error);
       toastRef.current.error(t('appChrome.meetingOpenFailed'));
+      return false;
     }
+    return true;
   }, [attachMeetingTab, ensureMeetingSidecar, t, tabWorkspaceController]);
 
   const handleSwitchToChatMode = useCallback(() => {
@@ -4965,6 +4982,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             taskCenterActions.deleteSession(targetSessionId, releasableTabIds),
         });
         if (result.deleted) {
+          meetingDrafts.delete(sessionId);
           deleteComposerDraft(createSessionDraftKey(sessionId));
         }
         return result;
@@ -5237,39 +5255,45 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const settingsUpdaterBinding = useMemo(
     () => ({
       updateReady,
+      updateAvailable,
+      updatePhase,
       updateVersion,
-      updateChannel,
-      updateSelectedChannel,
-      updateBetaAllowed,
+      updateNotes,
+      skippedVersion,
+      autoCheckEnabled,
       updateErrorCode,
       updateProgress,
       updateChecking,
       updateDownloading,
       updateInstalling,
       updatePreparing,
-      onUpdateChannelChange:
-        updater.setUpdateChannel ?? (async () => undefined),
-      onCheckUpdaterEligibility:
-        updater.checkEligibility ?? (async () => null),
       onCheckForUpdate: checkForUpdate,
+      onDownloadAvailable: () => downloadAvailableUpdate?.(),
+      onSkipVersion: (version: string) => skipUpdateVersion?.(version),
+      onClearSkippedVersion: () => clearSkippedVersion?.(),
+      onSetAutoCheck: (enabled: boolean) => setAutoCheckEnabled?.(enabled),
       onRestartAndUpdate: () => void handleRestartAndUpdate(),
     }),
     [
+      autoCheckEnabled,
       checkForUpdate,
+      clearSkippedVersion,
+      downloadAvailableUpdate,
       handleRestartAndUpdate,
-      updateBetaAllowed,
-      updateChannel,
+      setAutoCheckEnabled,
+      skipUpdateVersion,
+      skippedVersion,
+      updateAvailable,
       updateChecking,
       updateDownloading,
       updateErrorCode,
       updateInstalling,
+      updateNotes,
+      updatePhase,
       updatePreparing,
       updateProgress,
       updateReady,
-      updateSelectedChannel,
       updateVersion,
-      updater.checkEligibility,
-      updater.setUpdateChannel,
     ],
   );
   const settingsBinding = useMemo<BuiltinTabBindings['settings']>(
@@ -5392,7 +5416,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onNewTab={handleSidebarNewChat}
             onOpenTaskCenter={handleOpenTaskCenter}
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
-            onOpenMeeting={() => void handleOpenMeeting()}
+            onOpenMeeting={handleOpenMeeting}
             onSwitchToChatMode={handleSwitchToChatMode}
             onOpenKnowledge={handleOpenKnowledgeManager}
             onOpenProjectManagement={handleOpenProjectManagement}
@@ -5412,11 +5436,19 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             {/* Chrome-style titlebar with tabs */}
             <CustomTitleBar
               updateReady={titlebarUpdateReady}
+              updatePhase={titlebarUpdatePhase}
               updateVersion={titlebarUpdateVersion}
+              runningVersion={runningVersion}
               updateChannel={titlebarUpdateChannel}
+              updateNotes={updateNotes}
+              updateProgress={updateProgress}
+              sessionDismissedVersion={sessionDismissedVersion}
               updateInstalling={updateInstalling}
               updatePreparing={updatePreparing}
+              onDownloadAvailable={() => void downloadAvailableUpdate?.()}
               onRestartAndUpdate={() => void handleRestartAndUpdate()}
+              onSkipVersion={(ver) => void skipUpdateVersion?.(ver)}
+              onDismissForSession={(ver) => dismissUpdateForSession?.(ver)}
               restoreCount={restorePillCount}
               onRestoreSession={handleRestoreLastSession}
               onDismissRestore={handleDismissRestore}

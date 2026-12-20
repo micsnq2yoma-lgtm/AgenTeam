@@ -267,8 +267,40 @@ export interface TaskLastExecution {
   };
 }
 
+export interface TaskWorktreeIsolation {
+  repoRoot: string;
+  baseRef?: string;
+  branchPrefix?: string;
+}
+
 /** A Task — workspace-scoped execution unit. */
 export interface Task {
+  worktreeIsolation?: TaskWorktreeIsolation;
+  externalThreads?: Array<{
+    platform: string;
+    containerId: string;
+    threadId: string;
+    role: 'owner' | 'observer';
+    status: 'active' | 'dormant' | 'revoked';
+    boundAt: number;
+    updatedAt: number;
+  }>;
+  completionEvidence?: Array<{
+    id: string;
+    label: string;
+    kind: 'deployment' | 'verification' | 'pr_merged' | 'human_approval' | 'custom';
+    required: boolean;
+    status: 'pending' | 'satisfied' | 'waived';
+    proof?: string;
+    verifiedAt?: number;
+    verifiedBy?: string;
+  }>;
+  externalFollowUp?: string;
+  priorEvidence?: Array<NonNullable<Task['completionEvidence']>>;
+  missingEvidence?: string[];
+  dormantOnComplete?: boolean;
+  dormant?: boolean;
+  revoked?: boolean;
   notificationDestination?: { label: string; availability: string; reason?: string; events?: string[]; executionResultsSubscribed?: boolean };
   id: string;
   name: string;
@@ -396,6 +428,7 @@ export interface TaskDocs {
 
 /** Payload for `cmd_task_create_direct` (PRD §10.2.2). */
 export interface TaskCreateDirectInput {
+  worktreeIsolation?: TaskWorktreeIsolation;
   name: string;
   executor: TaskExecutor;
   description?: string;

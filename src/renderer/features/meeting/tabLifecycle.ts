@@ -1,6 +1,7 @@
 import { detachChatTabResources } from '@/features/chat/tabLifecycle';
 import { meetingDrafts } from './meetingDrafts';
 import type { MeetingTab } from '@/features/meeting/tabContract';
+import type { BuiltinTabCloseReason } from '@/tab-workspace/builtinComposition';
 import type { TabLifecycleAdapter } from '@/tab-workspace/useTabCloseController';
 
 export interface MeetingLifecycleDependencies {
@@ -18,11 +19,13 @@ export interface MeetingLifecycleDependencies {
  */
 export function createMeetingTabLifecycle(
   deps: MeetingLifecycleDependencies,
-): TabLifecycleAdapter<MeetingTab> {
+): TabLifecycleAdapter<MeetingTab, BuiltinTabCloseReason> {
   return {
-    afterDetach: async (tab) => {
-      meetingDrafts.delete(tab.sessionId);
-      meetingDrafts.delete(tab.id);
+    afterDetach: async (tab, reason) => {
+      // The single-page shell replaces the tab on navigation. Only the
+      // resident session survives; the outgoing tab still releases its owner.
+      if (reason !== 'replaced') meetingDrafts.delete(tab.sessionId);
+      if (tab.id !== tab.sessionId) meetingDrafts.delete(tab.id);
       await detachChatTabResources(tab, deps);
     },
   };

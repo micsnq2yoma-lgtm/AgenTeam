@@ -1,3 +1,4 @@
+import { insertMention } from '@/utils/insertMention';
 import { activeAgentSnapshots, type AgentMentionSnapshot, type QueryMentionContext } from '../../../shared/agentMentions';
 import { findSessionMentions } from '../../../shared/sessionMentions';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
@@ -54,6 +55,7 @@ import QueuedMessagesPanel from '../QueuedMessageBubble';
 import CronTaskStatusBar from '../cron/CronTaskStatusBar';
 import GoalStatusBar from '../goal/GoalStatusBar';
 import { useUndoStack } from '@/hooks/useUndoStack';
+import { useEmployees } from '@/hooks/useEmployees';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { IMAGE_UNDERSTANDING_TOOL_ID } from '../../../shared/official-tools';
 import { reasoningEffortChoices, REASONING_EFFORT_DESCRIPTIONS, REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
@@ -270,22 +272,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const { t } = useTranslation('chat');
   const isLauncherMode = mode === 'launcher';
   // The subscription plan this session draws on (null for API-key and other providers).
-  // When an explicit in-place target group is active (`activeProviderGroupId`),
-  // resolve strictly from that target so switching an external-runtime session
-  // in-place to an API-key provider or another subscription does not keep
-  // showing the old runtime's quota. Otherwise pass `runtime` + fallback
-  // `provider?.id` so explicit external runtimes always win over a stale
-  // builtin default provider.
-  const explicitActiveGroupId = activeProviderGroupId?.trim() || undefined;
-  const resolvedProviderQuota = subscriptionQuotaProviderFor({ runtime, providerId: provider?.id });
-  const quotaProvider = explicitActiveGroupId
-    ? ((!runtime || runtime === 'builtin')
-        && provider?.id
-        && resolvedProviderQuota === null
-        && explicitActiveGroupId === 'anthropic-sub'
-        ? null
-        : subscriptionQuotaProviderFor({ providerId: explicitActiveGroupId }))
-    : resolvedProviderQuota;
+  // The actual provider + model shown in the composer own the panel: a stale
+  // in-place target group or a residual model from another family must never
+  // show Claude/Codex/Antigravity quota for DeepSeek, org, or custom providers.
+  const quotaProvider = subscriptionQuotaProviderFor({
+    runtime,
+    providerId: provider?.id,
+    activeProviderGroupId,
+    selectedModel: selectedModel ?? (usesExternalRuntimeControls ? undefined : provider?.primaryModel),
+  });
   const isAntigravityActive =
     runtime === 'antigravity' || activeProviderGroupId === ANTIGRAVITY_CLI_PROVIDER_ID;
   // Launcher-vs-Chat minimum row count, referenced by both the auto-resize
@@ -490,6 +485,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // via @/utils/chatSendKey. Mirrored to a ref so the big handleKeyDown callback
   // reads the latest value without re-binding (its deps are intentionally pinned).
   const { config, projects, managedCodexModelCatalogStatus } = useConfigData();
+  const mentionEmployees = useEmployees();
   const { localWorkspaceIcons, sessionWorkspaces } = useMemo(() => {
     const projections = resolveAgentWorkspaceProjections(projects, config.agents ?? []).agentProjections;
     const icons = Object.fromEntries(
@@ -503,6 +499,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const workspaces: SessionWorkspaceMeta[] = projects.map(project => {
       const resolvedAgentId = agentIdByProjectId.get(project.id) ?? project.agentId;
       return {
+        id: project.id,
         path: project.path,
         name: resolveTeamDisplayName({
           project,
@@ -777,6 +774,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     workspacePath,
     sessionId,
     sessionWorkspaces,
+    mentionEmployees,
   );
   const mentionAutoHidden =
     mentionPicker.hasNoMatches &&
@@ -810,10 +808,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     );
     sessionMentionBindingsRef.current = bindings;
     setSessionMentionBindings(bindings);
-    const token = binding.displayToken;
-    const next = `${text.slice(0, atPosition)}${token} ${text.slice(end)}`;
-    setInputValue(next); setShowFileSearch(false); setAtPosition(null);
-    const caret = atPosition + token.length + 1;
+    const { value, caret } = insertMention(text, atPosition, end, binding.displayToken);
+    setInputValue(value);
+    setShowFileSearch(false);
+    setAtPosition(null);
     scheduleCaretReveal(caret);
   };
 
@@ -892,25 +890,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     images: ImageAttachment[];
     count: number;
   } | null>(null);
-
-  // Close all dropdown menus (plus, mode, model, provider)
-  const closeAllMenus = useCallback(() => {
-    setShowPlusMenu(false);
-    setShowModeMenu(false);
-    setShowModelMenu(false);
-    setShowToolMenu(false);
-  }, []);
-
-  // Close all menus when clicking outside (toolbar buttons use stopPropagation to prevent this)
-  useEffect(() => {
-    const handleClickOutside = () => {
-      closeAllMenus();
-      setShowSlashMenu(false);
-      setSlashPosition(null);
-    };
-    document.addEventListener('click', handleClickOutside);
-    return () => document.removeEventListener('click', handleClickOutside);
-  }, [closeAllMenus]);
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -1089,35 +1068,19 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 
     // Get cursor position (or end if no focus)
     const cursorPos = textareaRef.current?.selectionStart ?? currentInput.length;
-    const before = currentInput.slice(0, cursorPos);
-    const after = currentInput.slice(cursorPos);
-
-    // Add space before if needed (not at start, not after space/newline)
-    const needsSpaceBefore = before.length > 0 && !/[\s]$/.test(before);
-    // Add space after if needed (not at end, not before space/newline)
-    const needsSpaceAfter = after.length > 0 && !/^[\s]/.test(after);
-
-    const newValue = `${before}${needsSpaceBefore ? ' ' : ''}${references}${needsSpaceAfter ? ' ' : ''}${after}`;
-    setInputValue(newValue);
-
-    // Focus textarea, move caret after inserted references, scroll into view, and sync backdrop
-    const newCursorPos = cursorPos + (needsSpaceBefore ? 1 : 0) + references.length + (needsSpaceAfter ? 1 : 0);
-    scheduleCaretReveal(newCursorPos);
+    const { value, caret } = insertMention(currentInput, cursorPos, cursorPos, references);
+    setInputValue(value);
+    scheduleCaretReveal(caret);
   }, [scheduleCaretReveal, textareaRef]);
 
-  // Append a reference token to the END of input with leading-space padding and
-  // guaranteed trailing space. Used by file-preview 「引用文件」/ 「引用」 selection.
-  // Distinct from `insertReferences` (insert at cursor, no trailing space) — appending
-  // and trailing-space matter for the file-preview UX where the user always wants a
-  // ready-to-type position right after the token.
+  // File preview actions always append, regardless of the last selection.
   const appendReferenceToken = useCallback((token: string) => {
     if (!token) return;
     const formatted = token.startsWith('@') ? formatFileReferenceToken(token) : token;
     const currentInput = inputValueRef.current;
-    const needsSpaceBefore = currentInput.length > 0 && !/\s$/.test(currentInput);
-    const newValue = `${currentInput}${needsSpaceBefore ? ' ' : ''}${formatted} `;
-    setInputValue(newValue);
-    scheduleCaretReveal(newValue.length);
+    const { value, caret } = insertMention(currentInput, currentInput.length, currentInput.length, formatted);
+    setInputValue(value);
+    scheduleCaretReveal(caret);
   }, [scheduleCaretReveal]);
 
   // Insert /slash-command at cursor position or end of input
@@ -1308,30 +1271,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // Send message - defined before handleKeyDown to avoid circular dependency
   // Note: isLoading guard removed to allow queuing messages while AI is responding
   const bypassRepetitionRef = useRef(false);
-  const [sendWaveGeneration, setSendWaveGeneration] = useState(0);
-  const [sendWaveActive, setSendWaveActive] = useState(false);
-  const sendWaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (sendWaveTimerRef.current !== null) {
-        clearTimeout(sendWaveTimerRef.current);
-        sendWaveTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const triggerSendWave = useCallback(() => {
-    setSendWaveGeneration(current => current + 1);
-    setSendWaveActive(true);
-    if (sendWaveTimerRef.current !== null) {
-      clearTimeout(sendWaveTimerRef.current);
-    }
-    sendWaveTimerRef.current = setTimeout(() => {
-      sendWaveTimerRef.current = null;
-      setSendWaveActive(false);
-    }, 760);
-  }, []);
 
   const handleSend = useCallback(async () => {
     // IME composition can lag behind React's KeyboardEvent flags on macOS
@@ -1407,7 +1346,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       const clearSubmittedDraft = () => {
         if (submitted) return;
         submitted = true;
-        triggerSendWave();
         if (inputValueRef.current === inputValue) {
           inputValueRef.current = '';
           setInputValue('');
@@ -1438,7 +1376,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     } finally {
       sendingRef.current = false;
     }
-  }, [onSend, images, inputValue, agentMentions, primaryContext, requiredSystemSkill, provider, currentModelId, isExternalRuntime, setImages, onSlashAction, enabledClientActionCommands, showConfigLockedReason, notifyUnsupportedImageFallback, runtimeSupportsImageInput, t, triggerSendWave]);
+  }, [onSend, images, inputValue, agentMentions, primaryContext, requiredSystemSkill, provider, currentModelId, isExternalRuntime, setImages, onSlashAction, enabledClientActionCommands, showConfigLockedReason, notifyUnsupportedImageFallback, runtimeSupportsImageInput, t]);
 
   // Handle keyboard navigation in file search and slash menu
   // Handler for selecting a slash command — shared by the click path
@@ -1892,25 +1830,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           />
         )}
 
-        <div className={`composer-send-wave-card relative border border-[var(--line)] bg-[var(--paper-elevated)] shadow-md ${
+        <div className={`relative border border-[var(--line)] bg-[var(--paper-elevated)] shadow-md ${
           hasStatusBar
             ? 'rounded-b-2xl rounded-t-none border-t-0'  // StatusBar visible: no top rounded, no top border
             : 'rounded-2xl'  // Normal: fully rounded
-        } ${sendWaveActive ? 'composer-send-wave-firing' : ''}`}>
-          {sendWaveActive && (
-            <div
-              key={sendWaveGeneration}
-              data-testid="composer-send-wave"
-              data-wave-generation={sendWaveGeneration}
-              aria-hidden="true"
-              className="composer-send-wave-layer"
-            >
-              <span className="composer-send-wave-border" />
-              <span className="composer-send-wave-top-halo" />
-              <span className="composer-send-wave-arc composer-send-wave-arc-1" />
-              <span className="composer-send-wave-arc composer-send-wave-arc-2" />
-            </div>
-          )}
+        }`}>
           {/* Context header (Launcher: project + runtime). Outside the
               click-to-focus area so clicking its labels never steals focus
               from the picker that opens. */}
@@ -2115,11 +2039,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               viewportPadding={{ top: 52, bottom: 8, left: 8, right: 8 }}
               className="overflow-y-auto"
               open={showSlashMenu}
-              onClose={() => setShowSlashMenu(false)}
+              onClose={() => { setShowSlashMenu(false); setSlashPosition(null); }}
               anchorRef={textareaWrapperRef}
               placement="top-start"
               offset={8}
-              closeOnEscape={false}
               style={{ boxShadow: 'var(--shadow-md)' }}
             >
               <SlashCommandMenu
@@ -2303,7 +2226,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   value={currentModeDisplay?.value}
                   runtime={runtime}
                   fallback={currentModeDisplay?.icon}
-                  className="h-3.5 w-3.5 shrink-0"
+                  className="h-4 w-4 shrink-0"
                 />
                 <span className="toolbar-label truncate" title={currentModeDisplay?.label}>{currentModeDisplay?.label}</span>
                 {permissionChangePending && <span className="text-xs">{t('input.permissionModePending')}</span>}
@@ -2358,7 +2281,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 }`}
                 title={configControlLockTitle ?? t('input.toolsTitle')}
               >
-                <PluginIcon className="h-3.5 w-3.5 shrink-0" />
+                <PluginIcon className="h-4 w-4 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
                 {pluginBadgeCount > 0 && (
                   <sup
@@ -2469,9 +2392,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               {(() => {
                 if (!modelMenuOpen) return null;
 
-                const rawAvailableProviders = availableProviderIdSet
-                  ? (providers ?? []).filter(p => availableProviderIdSet.has(p.id))
-                  : (providers ?? []).filter(p => isProviderAvailable(p, apiKeys, providerVerifyStatus));
+                const rawAvailableProviders = (providers ?? []).filter(p => {
+                  if (availableProviderIdSet && !availableProviderIdSet.has(p.id)) return false;
+                  // A session may still have route evidence after its login expires.
+                  if (availableProviderIdSet && p.type !== 'subscription' && !isRuntimeBackedProvider(p)) return true;
+                  return isProviderAvailable(p, apiKeys, providerVerifyStatus);
+                });
                 const availableProviders = filterVisibleProvidersForModelMenu(rawAvailableProviders);
 
                 const selectUnifiedModel = (providerId: string, model: string) => {
@@ -2543,6 +2469,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     <div className="px-2 py-2 text-xs text-[var(--ink-muted)]">{t('input.modelCatalogEmpty')}</div>
                   ));
                   groups = [{
+                    runtimeOnly: true,
                     id: cliGroupId,
                     name: t('input.runtimeModelHeader', {
                       runtime: runtime === 'claude-code' ? 'CLAUDE CODE' : runtime?.toUpperCase(),
@@ -2679,119 +2606,24 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     }
                   }
 
-                  // Official local Antigravity CLI group (minimal readiness states).
-                  const effectiveAgyCatalog = antigravityCatalog;
-                  if (effectiveAgyCatalog && effectiveAgyCatalog.readiness !== 'not_installed') {
-                    if (effectiveAgyCatalog.readiness === 'protocol_outdated') {
-                      const outdatedRow = (
-                        <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
-                          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink)]">
-                            <span>Antigravity</span>
-                            <span className="inline-flex items-center gap-1 text-[var(--warning)]">
-                              <span className="h-1.5 w-1.5 rounded-full bg-[var(--warning)]" aria-hidden="true" />
-                              {t('input.antigravityStatus.needsUpdate')}
-                            </span>
-                          </span>
-                          {effectiveAgyCatalog.onUpdate && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setShowModelMenu(false);
-                                effectiveAgyCatalog.onUpdate?.();
-                              }}
-                              className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2 py-0.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
-                            >
-                              {t('input.antigravityStatus.updateAction')}
-                            </button>
-                          )}
-                        </div>
-                      );
-                      groups.push({
-                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
-                        name: 'Antigravity',
-                        iconVendorHint: 'antigravity',
-                        hasWarning: true,
-                        urgentBanner: outdatedRow,
-                        notice: outdatedRow,
-                        models: [],
-                      });
-                    } else if (effectiveAgyCatalog.readiness === 'auth_required') {
-                      groups.push({
-                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
-                        name: 'Antigravity',
-                        iconVendorHint: 'antigravity',
-                        hasWarning: true,
-                        notice: (
-                          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
-                            <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
-                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
-                              {t('input.antigravityStatus.notLoggedIn')}
-                            </span>
-                            {effectiveAgyCatalog.onLogin && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setShowModelMenu(false);
-                                  effectiveAgyCatalog.onLogin?.();
-                                }}
-                                className="shrink-0 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
-                              >
-                                {t('input.antigravityStatus.loginAction')}
-                              </button>
-                            )}
-                          </div>
-                        ),
-                        models: [],
-                      });
-                    } else {
-                      const agyLoading = effectiveAgyCatalog.loading && antigravityModelsNormalized.length === 0;
-                      // `unavailable` means the catalogue could not be read
-                      // (eligibility/proxy/timeout) — retry, never Login.
-                      const agyError = (effectiveAgyCatalog.error || effectiveAgyCatalog.readiness === 'unavailable')
-                        && antigravityModelsNormalized.length === 0;
-                      groups.push({
-                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
-                        name: 'Antigravity',
-                        iconVendorHint: 'antigravity',
-                        hasWarning: Boolean(agyError),
-                        notice: agyError ? (
-                          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
-                            <span>{t('input.runtimeModelCatalogFailed')}</span>
-                            {effectiveAgyCatalog.onRetry && (
-                              <button
-                                type="button"
-                                className="shrink-0 text-[var(--accent)] hover:underline"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  effectiveAgyCatalog.onRetry?.();
-                                }}
-                              >
-                                {t('input.refreshModelCatalog')}
-                              </button>
-                            )}
-                          </div>
-                        ) : agyLoading ? (
-                          <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]">
-                            <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                            {t('input.modelCatalogLoading')}
-                          </div>
-                        ) : undefined,
-                        models: antigravityModelsNormalized.map(model => ({
-                          id: model.value,
-                          name: model.displayName,
-                          groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
-                          groupName: 'Antigravity',
-                          effortChoices: onReasoningEffortChange
-                            ? antigravityEffortChoicesForModel(antigravityModelsNormalized, model.value)
-                            : null,
-                          defaultReasoningEffort: model.currentReasoningEffort ?? model.defaultReasoningEffort,
-                          effortDescriptions: toEffortDescMap(model.supportedReasoningEfforts),
-                          select: () => selectUnifiedModel(ANTIGRAVITY_CLI_PROVIDER_ID, model.value),
-                        })),
-                      });
-                    }
+                  if (antigravityCatalog?.readiness === 'ready' && antigravityCatalog.models.length > 0) {
+                    groups.push({
+                      id: ANTIGRAVITY_CLI_PROVIDER_ID,
+                      name: 'Antigravity',
+                      iconVendorHint: 'antigravity',
+                      models: antigravityModelsNormalized.map(model => ({
+                        id: model.value,
+                        name: model.displayName,
+                        groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                        groupName: 'Antigravity',
+                        effortChoices: onReasoningEffortChange
+                          ? antigravityEffortChoicesForModel(antigravityModelsNormalized, model.value)
+                          : null,
+                        defaultReasoningEffort: model.currentReasoningEffort ?? model.defaultReasoningEffort,
+                        effortDescriptions: toEffortDescMap(model.supportedReasoningEfforts),
+                        select: () => selectUnifiedModel(ANTIGRAVITY_CLI_PROVIDER_ID, model.value),
+                      })),
+                    });
                   }
 
                   resolvedSelectedGroupId =

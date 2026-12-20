@@ -4,6 +4,9 @@ import {
   getChannelInteractionDisallowedTools,
   isBridgeAskUserQuestionTool,
   resolveImGroupToolsDeny,
+  imGroupPolicy,
+  denyGroupTool,
+  requiresBuiltinGate,
   shouldDisallowAskUserQuestion,
   shouldHardDenyChannelInteractionTool,
   shouldUseNonBypassForHostAskUserQuestion,
@@ -12,6 +15,24 @@ import {
 import type { InteractionScenario } from './system-prompt';
 
 describe('host interaction policy', () => {
+  it('enforces the request policy even with an empty deny overlay', () => {
+    for (const source of ['wecom_group', 'telegram_group', 'feishu_group', 'dingtalk_group', 'custom_plugin_group']) {
+      const guest = imGroupPolicy({ source, senderIsOwner: false, groupToolsDeny: [] });
+      expect(requiresBuiltinGate(guest)).toBe(true);
+      for (const tool of ['Bash', 'Write', 'Edit', 'NotebookEdit', 'Agent', 'mcp__bridge__ownerOnly', 'Unknown']) {
+        expect(denyGroupTool(guest, tool)).toBe(true);
+        expect(denyGroupTool(imGroupPolicy({ source, senderIsOwner: true }), tool)).toBe(false);
+        expect(denyGroupTool(imGroupPolicy({ source: 'weixin_private', senderIsOwner: false }), tool)).toBe(false);
+      }
+      expect(denyGroupTool(guest, 'Read', 'plugin')).toBe(true);
+      expect(denyGroupTool(guest, 'Read')).toBe(false);
+      for (const senderIsOwner of [true, false]) {
+        expect(denyGroupTool(imGroupPolicy({ source, senderIsOwner, groupToolsDeny: ['Read'] }), 'Read')).toBe(true);
+      }
+      expect(denyGroupTool(imGroupPolicy({ source }), 'Bash')).toBe(true);
+    }
+  });
+
   it('defaults group tool deny to empty while preserving explicit overrides', () => {
     expect(resolveImGroupToolsDeny('group', undefined)).toEqual([]);
     expect(resolveImGroupToolsDeny('group', [])).toEqual([]);

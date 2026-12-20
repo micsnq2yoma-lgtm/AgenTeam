@@ -16,6 +16,7 @@ export interface AdminSessionStartRequest extends Record<string, unknown> {
   agentId?: unknown;
   prompt?: unknown;
   replyBack?: unknown;
+  resultMode?: unknown;
   title?: unknown;
   runtime?: unknown;
   providerId?: unknown;
@@ -219,6 +220,7 @@ export async function handleAdminSessionStart(
             : { fromLabel: 'External CLI' }),
           prompt,
           replyBack,
+          ...(body.resultMode ? { resultMode: body.resultMode } : {}),
           ...(title !== undefined ? { title } : {}),
           ...(runtime !== undefined ? { runtime } : {}),
           ...(providerId !== undefined ? { providerId } : {}),

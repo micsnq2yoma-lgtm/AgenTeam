@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { refreshAntigravityQuota } from '@/api/subscriptionQuota';
 import { useTabApiOptional } from '@/context/TabContext';
 import type { SubscriptionQuotaProvider } from '../../shared/subscriptionQuota';
 
@@ -7,6 +8,40 @@ import type { SubscriptionQuotaProvider } from '../../shared/subscriptionQuota';
 export const LIVE_QUOTA_REFRESH_INTERVAL_MS = 60_000;
 
 type RefreshStatus = 'refreshed' | 'throttled' | 'unavailable' | 'failed';
+type QuotaApiPost = <T>(path: string, body?: unknown, options?: { signal?: AbortSignal }) => Promise<T>;
+
+/**
+ * One live read for a subscription provider. Claude/Codex go through the
+ * Sidecar's live runtime; Antigravity uses the official `agy` CLI through the
+ * Rust owner of the quota store (throttled there, so mount + open stay cheap).
+ */
+async function requestLiveQuotaRefresh(
+  provider: SubscriptionQuotaProvider,
+  apiPost: QuotaApiPost | undefined,
+  signal?: AbortSignal,
+): Promise<RefreshStatus | undefined> {
+  if (provider === 'antigravity') {
+    try {
+      const result = await refreshAntigravityQuota();
+      return result?.status;
+    } catch {
+      // A missing command or transport error is not a vendor quota failure: keep the last state.
+      return undefined;
+    }
+  }
+  if (!apiPost) return undefined;
+  try {
+    const result = await apiPost<{ status?: RefreshStatus }>(
+      '/api/subscription-quota/refresh',
+      undefined,
+      { signal },
+    );
+    return result?.status;
+  } catch {
+    // An unreachable Sidecar is not a quota failure: keep the last state.
+    return undefined;
+  }
+}
 
 /**
  * Keeps subscription quota fresh for the active subscription Session:
@@ -24,46 +59,34 @@ export function useLiveQuotaRefresh(
   quotaProvider?: SubscriptionQuotaProvider | null,
 ): { refreshing: boolean; failed: boolean } {
   const tabApi = useTabApiOptional();
-  const apiPost = tabApi?.apiPost;
+  // Antigravity refreshes through Tauri invoke and must work without a Tab (launcher ring).
+  const apiPost = quotaProvider === 'antigravity' ? undefined : tabApi?.apiPost;
+  const canRefresh = quotaProvider === 'antigravity' || !!apiPost;
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
 
   // Trigger a one-shot refresh when mounting or switching onto a subscription session,
   // even while the quota popover card is closed.
   useEffect(() => {
-    if (!quotaProvider || !apiPost) return;
+    if (!quotaProvider || !canRefresh) return;
     const controller = new AbortController();
     void (async () => {
-      try {
-        const result = await apiPost<{ status?: RefreshStatus }>(
-          '/api/subscription-quota/refresh',
-          undefined,
-          { signal: controller.signal },
-        );
-        if (!controller.signal.aborted) setFailed(result?.status === 'failed');
-      } catch {
-        // An unreachable Sidecar is not a quota failure: keep the last state.
-      }
+      const status = await requestLiveQuotaRefresh(quotaProvider, apiPost, controller.signal);
+      if (!controller.signal.aborted && status !== undefined) setFailed(status === 'failed');
     })();
     return () => {
       controller.abort();
     };
-  }, [quotaProvider, apiPost]);
+  }, [quotaProvider, apiPost, canRefresh]);
 
   useEffect(() => {
-    if (!active || !apiPost) return;
+    if (!active || !quotaProvider || !canRefresh) return;
     const controller = new AbortController();
     const refresh = async () => {
       setRefreshing(true);
       try {
-        const result = await apiPost<{ status?: RefreshStatus }>(
-          '/api/subscription-quota/refresh',
-          undefined,
-          { signal: controller.signal },
-        );
-        if (!controller.signal.aborted) setFailed(result?.status === 'failed');
-      } catch {
-        // An unreachable Sidecar is not a quota failure: keep the last state.
+        const status = await requestLiveQuotaRefresh(quotaProvider, apiPost, controller.signal);
+        if (!controller.signal.aborted && status !== undefined) setFailed(status === 'failed');
       } finally {
         if (!controller.signal.aborted) setRefreshing(false);
       }
@@ -82,7 +105,7 @@ export function useLiveQuotaRefresh(
       document.removeEventListener('visibilitychange', onVisibilityChange);
       setRefreshing(false);
     };
-  }, [active, apiPost]);
+  }, [active, quotaProvider, apiPost, canRefresh]);
 
   return { refreshing: active && refreshing, failed: active && failed };
 }

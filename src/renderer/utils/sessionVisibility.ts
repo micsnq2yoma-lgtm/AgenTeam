@@ -30,7 +30,7 @@ export interface SessionVisibilityPolicy {
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 
 export function collectArchivedEmployeeSessionIds(
-  employees: readonly { archivedSessionIds?: readonly string[] }[],
+  employees: readonly { activeSessionId?: string; archivedSessionIds?: readonly string[] }[],
 ): ReadonlySet<string> {
   if (employees.length === 0) return EMPTY_ID_SET;
   const archived = new Set<string>();
@@ -38,6 +38,9 @@ export function collectArchivedEmployeeSessionIds(
     for (const id of employee.archivedSessionIds ?? []) {
       if (id) archived.add(id);
     }
+  }
+  for (const employee of employees) {
+    if (employee.activeSessionId) archived.delete(employee.activeSessionId);
   }
   return archived;
 }

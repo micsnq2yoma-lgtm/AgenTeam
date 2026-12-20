@@ -42,6 +42,10 @@ describe('external CLI admission', () => {
 
   it('requires either explicit workspace selector only for external Task list/create', () => {
     const external = { kind: 'external-cli' } as const;
+    for (const route of ['task/worktree', 'task/create-direct']) {
+      expect(externalTaskWorkspaceFailure(external, route, {workspaceId:'p1', worktreeIsolation:{repoRoot:'/repo'}}))
+        .toMatchObject({code:'EXTERNAL_CLI_CAPABILITY_NOT_OPEN'});
+    }
     expect(externalTaskWorkspaceFailure(external, 'task/list', {}))
       .toMatchObject({ code: 'EXTERNAL_TASK_WORKSPACE_REQUIRED' });
     expect(externalTaskWorkspaceFailure(external, 'task/create-direct', { workspaceId: 'p1' }))

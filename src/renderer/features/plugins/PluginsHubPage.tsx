@@ -1026,7 +1026,7 @@ export function PluginsHubPage({
             setSelectedPluginId(plugin.id);
           }
         }}
-        className={`group flex h-[68px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 shadow-[0_1px_2px_rgba(28,22,18,0.03)] transition-all hover:border-[var(--line-strong)] hover:shadow-sm ${
+        className={`group flex h-16 cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 shadow-xs transition-colors hover:border-[var(--line-strong)] ${
           isDisabled ? 'opacity-70' : ''
         }`}
       >
@@ -1102,10 +1102,10 @@ export function PluginsHubPage({
             marketplace.setDetail(plugin);
           }
         }}
-        className="group flex h-[68px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 shadow-[0_1px_2px_rgba(28,22,18,0.03)] transition-all hover:border-[var(--line-strong)] hover:shadow-sm"
+        className="group flex h-16 cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 shadow-xs transition-colors hover:border-[var(--line-strong)]"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-white p-1.5 ring-1 ring-black/8 dark:ring-white/10">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[var(--paper-elevated)] p-1.5 ring-1 ring-[var(--line)]">
             <img
               src={plugin.logoUrl}
               alt=""
@@ -1190,7 +1190,7 @@ export function PluginsHubPage({
               }
             : undefined
         }
-        className={`group flex h-[68px] items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 shadow-[0_1px_2px_rgba(28,22,18,0.03)] transition-all hover:border-[var(--line-strong)] hover:shadow-sm ${
+        className={`group flex h-16 items-center justify-between gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 shadow-xs transition-colors hover:border-[var(--line-strong)] ${
           localPlugin ? 'cursor-pointer' : ''
         }`}
       >

@@ -3,6 +3,7 @@ import { SESSION_REFERENCES_TAG } from "../../shared/sessionMentions";
 import AsyncQuestionCard from '@/components/AsyncQuestionCard';
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  AlertIcon,
   ChevronDownIcon,
   CopyIcon,
   CheckIcon,
@@ -10,6 +11,7 @@ import {
   GitBranchIcon,
   DownloadIcon,
   QuoteIcon,
+  TrashIcon,
 } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -62,6 +64,7 @@ interface MessageProps {
   onFork?: (assistantMessageId: string) => void;
   onQuote?: (message: MessageType) => void;
   onJumpToMessage?: (messageId: string) => void;
+  onDeleteFailedMessage?: (messageId: string) => void;
   imDeliveryReceipts?: readonly ImDeliveryReceipt[];
   onRetryImDelivery?: (messageId: string, channelId: string) => void | Promise<void>;
   /** Slot rendered after the BlockGroup containing ExitPlanMode tool */
@@ -123,6 +126,7 @@ function areMessagesEqual(prev: MessageProps, next: MessageProps): boolean {
   if (Boolean(prev.onRetry) !== Boolean(next.onRetry)) return false;
   if (Boolean(prev.onQuote) !== Boolean(next.onQuote)) return false;
   if (Boolean(prev.onJumpToMessage) !== Boolean(next.onJumpToMessage)) return false;
+  if (Boolean(prev.onDeleteFailedMessage) !== Boolean(next.onDeleteFailedMessage)) return false;
   if (prev.imDeliveryReceipts !== next.imDeliveryReceipts) return false;
   if (Boolean(prev.onRetryImDelivery) !== Boolean(next.onRetryImDelivery)) return false;
 
@@ -394,6 +398,7 @@ const Message = memo(function Message({
   onFork,
   onQuote,
   onJumpToMessage,
+  onDeleteFailedMessage,
   imDeliveryReceipts,
   onRetryImDelivery,
   exitPlanModeSlot,
@@ -524,7 +529,7 @@ const Message = memo(function Message({
           {/* 用户与 AI 正文都由 Markdown 默认变体承载 16px/1.7；article 的
               text-base 只负责气泡内非 Markdown prose fallback。 */}
           <div className="group/user-actions flex w-fit max-w-[85%] flex-col items-end">
-            <article className="user-message-bubble relative w-fit max-w-full rounded-2xl rounded-tr-sm p-4 text-base select-text">
+            <article className={`user-message-bubble relative w-fit max-w-full rounded-2xl rounded-tr-sm p-4 text-base select-text${message.deliveryStatus === 'failed' ? ' ring-1 ring-[var(--error)]/40' : ''}`}>
               {/* System injection tag badge */}
               {systemTag && (
                 <div className="mb-2 -mt-0.5">
@@ -608,9 +613,6 @@ const Message = memo(function Message({
                 </div>
               )}
             </article>
-            {message.deliveryStatus === 'failed' && (
-              <p className="mr-2 mt-1 text-xs text-[var(--error)]">{t('app:tabProvider.sendFailed')}</p>
-            )}
             {imDeliveryReceipts && imDeliveryReceipts.length > 0 && (
               <ImDeliveryReceiptBadge
                 receipts={imDeliveryReceipts}
@@ -618,8 +620,38 @@ const Message = memo(function Message({
                 className="mr-2 mt-1"
               />
             )}
-            {/* 操作栏：时间 + 图标按钮，随气泡/操作栏局部 hover 或键盘 focus 淡入 */}
-            <div className="mr-2 mt-1 flex items-center gap-2 opacity-0 transition-opacity duration-150 group-hover/user-actions:opacity-100 group-focus-within/user-actions:opacity-100">
+            {/* 操作栏：失败态常显「发送失败 + 一键删除轻红胶囊 + 时间/复制」；常规态随气泡局部 hover 或键盘 focus 淡入 */}
+            <div
+              className={`mr-2 mt-1 flex flex-wrap items-center justify-end gap-2 ${
+                message.deliveryStatus === 'failed'
+                  ? 'opacity-100'
+                  : 'opacity-0 transition-opacity duration-150 group-hover/user-actions:opacity-100 group-focus-within/user-actions:opacity-100'
+              }`}
+            >
+              {message.deliveryStatus === 'failed' && (
+                <div className="inline-flex items-center gap-1.5" data-failed-message-controls={message.id}>
+                  <span
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--error)]"
+                    data-send-failed-label
+                  >
+                    <AlertIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{t('app:tabProvider.sendFailed')}</span>
+                  </span>
+                  {onDeleteFailedMessage && (
+                    <button
+                      type="button"
+                      data-delete-failed-message={message.id}
+                      aria-label={t('message.actions.deleteFailed')}
+                      title={t('message.actions.deleteFailed')}
+                      onClick={() => onDeleteFailedMessage(message.id)}
+                      className="failed-message-delete-pill inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--error)]"
+                    >
+                      <TrashIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>{t('message.actions.delete')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
               <span className="mr-1 text-xs text-[var(--ink-muted)]">{formatTimestamp(message.timestamp)}</span>
               {onRewind && !message.deliveryStatus && (
                 <span data-rewind-btn>

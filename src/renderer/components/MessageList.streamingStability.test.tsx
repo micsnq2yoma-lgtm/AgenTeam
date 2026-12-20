@@ -178,13 +178,7 @@ describe('StreamingMessageRow stability & anti-flicker contracts (P0)', () => {
     store.dispose();
   });
 
-  it('CSS & MessageList contracts: no persistent will-change on .composer-send-wave-card and no overflowAnchor: none', () => {
-    const css = readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8');
-    // Base .composer-send-wave-card must NOT permanently promote a compositor layer
-    expect(css).not.toMatch(/\.composer-send-wave-card\s*\{\s*[^}]*will-change\s*:/);
-    // Firing state declares will-change: transform only for the duration of the animation
-    expect(css).toMatch(/\.composer-send-wave-card\.composer-send-wave-firing\s*\{[^}]*will-change:\s*transform;/);
-
+  it('MessageList contract: no overflowAnchor: none', () => {
     const messageListSrc = readFileSync(resolve(import.meta.dirname, './MessageList.tsx'), 'utf8');
     expect(messageListSrc).not.toMatch(/overflowAnchor\s*:\s*['"]none['"]/);
   });

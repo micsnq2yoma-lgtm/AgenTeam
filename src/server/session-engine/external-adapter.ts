@@ -105,6 +105,7 @@ import {
   type RuntimeBackedProviderIdentity,
 } from '../../shared/providerExecution';
 import type { SessionMessage, SessionMetadata } from '../types/session';
+import { imBirthOrigin } from '../utils/im-source';
 import { shrinkReplayContentForClient } from '../utils/session-message-preview';
 import {
   DESKTOP_CHANNEL_DELIVERY,
@@ -526,6 +527,7 @@ export function createExternalSessionEngine(): SessionEngine {
           reasoningEffort: request.reasoningEffort,
           requestId: request.requestId,
           metadataBirthPending: request.metadataBirthPending === true,
+          birthOrigin: imBirthOrigin(request.scenario),
           analyticsOrigin: request.analyticsOrigin,
           queueId: request.queueId,
           turnOwner: request.turnOwner,

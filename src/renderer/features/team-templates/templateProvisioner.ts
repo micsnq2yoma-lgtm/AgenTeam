@@ -221,7 +221,7 @@ export async function writeWorkspaceTextFile(
 export async function removePreparedTeamFolder(destPath: string): Promise<void> {
   if (isBrowserDevMode() || !destPath.trim()) return;
   try {
-    await invoke('cmd_remove_bot_workspace', { workspacePath: destPath });
+    await invoke('cmd_remove_bot_workspace', { workspacePath: destPath, teamAgentId: null });
   } catch {
     // Folder outside the managed projects dir, already gone, or locked — the
     // original creation error is what the caller must surface.
@@ -629,16 +629,11 @@ export async function provisionTeamFromTemplate(
   // wrapped so a rejection rolls the just-created folder back: otherwise a
   // rejected attempt leaves an orphan folder and a retry allocates `-2`,
   // producing the same team twice.
-  try {
-    await invoke('cmd_prepare_team_folder', {
-      destPath,
-      adoptExisting: false,
-      assistantTemplateId: DEFAULT_ASSISTANT_TEMPLATE?.id ?? null,
-    });
-  } catch (err) {
-    await removePreparedTeamFolder(destPath);
-    throw err;
-  }
+  await invoke('cmd_prepare_team_folder', {
+    destPath,
+    adoptExisting: false,
+    assistantTemplateId: DEFAULT_ASSISTANT_TEMPLATE?.id ?? null,
+  });
 
   const leadDraft =
     members.find((member) => member.name.trim() && (member.imDefaultReceiver || member.roleKind === 'lead'))

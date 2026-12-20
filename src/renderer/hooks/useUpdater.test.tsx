@@ -11,7 +11,6 @@ import {
   updaterErrorCopyKey,
   useUpdater,
   type UpdaterCoordinatorPort,
-  type UpdaterEligibilityResult,
   type UpdaterSnapshot,
 } from './useUpdater';
 
@@ -68,7 +67,7 @@ it.each([null, '0.6.2'])('uses the native candidate version for a manual Windows
   const { result, unmount } = renderHook(() => useUpdater());
   try {
     await act(async () => {
-      expect(await result.current.checkForUpdate()).toBe(version ? 'downloading' : 'up-to-date');
+      expect(await result.current.checkForUpdate()).toBe(version ? 'ready' : 'up-to-date');
     });
     expect(mocks.invoke).toHaveBeenCalledWith('check_available_update_version');
     expect(result.current.updateReady).toBe(Boolean(version));
@@ -112,12 +111,6 @@ it('gracefully degrades to legacy commands when updater_get_state is missing', a
 // ---------------------------------------------------------------------------
 // Exact contract helpers and pure coordinator behavior.
 // ---------------------------------------------------------------------------
-
-const STABLE_ELIGIBLE: UpdaterEligibilityResult = {
-  eligible: true,
-  orgSlug: 'agenteam-dev',
-  defaultChannel: 'stable',
-};
 
 function makeSnapshot(overrides: Partial<UpdaterSnapshot> = {}): UpdaterSnapshot {
   return createInitialUpdaterSnapshot({
@@ -197,71 +190,107 @@ it('accepts only complete snapshots and only strictly newer sequences', () => {
 it('maps every updater error code to the exact short copy key', () => {
   expect(updaterErrorCopyKey('REVOKED')).toBe('about.errorRevoked');
   expect(updaterErrorCopyKey('INTEGRITY_ERROR')).toBe('about.errorIntegrity');
-  expect(updaterErrorCopyKey('OFFLINE')).toBe('about.errorRetry');
-  expect(updaterErrorCopyKey('SERVER_ERROR')).toBe('about.errorRetry');
-  expect(updaterErrorCopyKey('EGRESS_BLOCKED')).toBe('about.errorRetry');
-  expect(updaterErrorCopyKey('VERSION_MISMATCH')).toBe('about.errorRetry');
+  expect(updaterErrorCopyKey('OFFLINE')).toBe('about.errorOffline');
+  expect(updaterErrorCopyKey('SERVER_ERROR')).toBe('about.errorServer');
+  expect(updaterErrorCopyKey('EGRESS_BLOCKED')).toBe('about.errorEgressBlocked');
+  expect(updaterErrorCopyKey('VERSION_MISMATCH')).toBe('about.errorVersionMismatch');
   expect(updaterErrorCopyKey('BETA_NOT_ELIGIBLE')).toBeNull();
   expect(updaterErrorCopyKey('UNAUTHORIZED')).toBeNull();
   expect(updaterErrorCopyKey(null)).toBeNull();
 });
 
-it('gates beta channel control strictly on eligibility and explicit eligibility-loss codes', () => {
-  const ineligible = selectUpdaterSurface(createInitialUpdateCoordinatorState());
-  expect(ineligible.showChannelControl).toBe(false);
+it.each(['OFFLINE', 'SERVER_ERROR', 'EGRESS_BLOCKED', 'VERSION_MISMATCH'] as const)(
+  'keeps a background check %s failure silent while retaining the raw code',
+  async errorCode => {
+    const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode });
+    const checkNow = vi.fn(async () => failed);
+    const coordinator = new UpdaterCoordinator(makePort(makeSnapshot({ sequence: 1 }), { checkNow }));
+    await coordinator.start();
+    try {
+      await coordinator.checkNow();
+      const surface = selectUpdaterSurface(coordinator.getState());
+      expect(surface.errorCode).toBe(errorCode);
+      expect(surface.errorCopyKey).toBeNull();
+    } finally {
+      coordinator.dispose();
+    }
+  },
+);
 
-  const eligibleState = applyUpdaterSnapshot(
-    createInitialUpdateCoordinatorState(),
-    makeSnapshot({ eligible: true, selectedChannel: 'beta', channel: 'beta' }),
-    { startup: false },
-  );
-  expect(selectUpdaterSurface(eligibleState).showChannelControl).toBe(true);
+it.each([
+  ['REVOKED', 'about.errorRevoked'],
+  ['INTEGRITY_ERROR', 'about.errorIntegrity'],
+] as const)('keeps a background check %s failure visible as high-priority copy', async (errorCode, copyKey) => {
+  const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode });
+  const checkNow = vi.fn(async () => failed);
+  const coordinator = new UpdaterCoordinator(makePort(makeSnapshot({ sequence: 1 }), { checkNow }));
+  await coordinator.start();
+  try {
+    await coordinator.checkNow();
+    const surface = selectUpdaterSurface(coordinator.getState());
+    expect(surface.errorCode).toBe(errorCode);
+    expect(surface.errorCopyKey).toBe(copyKey);
+  } finally {
+    coordinator.dispose();
+  }
+});
 
-  const lost = applyUpdaterSnapshot(
-    createInitialUpdateCoordinatorState(),
-    makeSnapshot({
-      eligible: true,
-      selectedChannel: 'stable',
-      channel: 'stable',
-      errorCode: 'BETA_NOT_ELIGIBLE',
-    }),
-    { startup: false },
-  );
-  expect(selectUpdaterSurface(lost).showChannelControl).toBe(false);
-  expect(selectUpdaterSurface(lost).errorCopyKey).toBeNull();
+it('exposes manual check failures with their exact code and clears stale errors immediately on retry', async () => {
+  const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode: 'OFFLINE' });
+  let resolveRetry!: (snapshot: UpdaterSnapshot) => void;
+  const checkNow = vi.fn()
+    .mockResolvedValueOnce(failed)
+    .mockImplementationOnce(() => new Promise<UpdaterSnapshot>(resolve => { resolveRetry = resolve; }));
+  const coordinator = new UpdaterCoordinator(makePort(makeSnapshot({ sequence: 1 }), { checkNow }));
+  await coordinator.start();
+  try {
+    await coordinator.checkNow({ manual: true });
+    const shown = selectUpdaterSurface(coordinator.getState());
+    expect(shown.errorCode).toBe('OFFLINE');
+    expect(shown.errorCopyKey).toBe('about.errorOffline');
 
-  const unauthorized = applyUpdaterSnapshot(
-    createInitialUpdateCoordinatorState(),
-    makeSnapshot({ eligible: true, errorCode: 'UNAUTHORIZED' }),
-    { startup: false },
-  );
-  expect(selectUpdaterSurface(unauthorized).showChannelControl).toBe(false);
-  expect(selectUpdaterSurface(unauthorized).errorCopyKey).toBeNull();
+    const retry = coordinator.checkNow({ manual: true });
+    const during = selectUpdaterSurface(coordinator.getState());
+    expect(during.errorCode).toBeNull();
+    expect(during.errorCopyKey).toBeNull();
+
+    resolveRetry(makeSnapshot({ sequence: 3, phase: 'idle' }));
+    await retry;
+    expect(selectUpdaterSurface(coordinator.getState()).errorCopyKey).toBeNull();
+  } finally {
+    coordinator.dispose();
+  }
+});
+
+it('never exposes a channel selector even with stale eligibility', () => {
+  const state = applyUpdaterSnapshot(createInitialUpdateCoordinatorState(),
+    makeSnapshot({ eligible: true }), { startup: true });
+  expect(selectUpdaterSurface(state).showChannelControl).toBe(false);
 });
 
 it('only renders topbar and startup prompt from a valid ready binding at startup', async () => {
-  const betaReady = makeSnapshot({
+  const stableReady = makeSnapshot({
     sequence: 1,
-    operationId: 'op-beta',
-    selectedChannel: 'beta',
-    channel: 'beta',
+    operationId: 'op-stable',
+    selectedChannel: 'stable',
+    channel: 'stable',
     eligible: true,
     phase: 'ready',
     version: '0.8.16',
-    releaseId: 'rel-beta-1',
-    generation: 7,
+    releaseId: 'rel-stable-1',
+    generation: 0,
   });
-  const coordinator = new UpdaterCoordinator(makePort(betaReady));
+  const coordinator = new UpdaterCoordinator(makePort(stableReady));
   await coordinator.start();
 
   expect(selectUpdaterSurface(coordinator.getState())).toMatchObject({
-    showChannelControl: true,
-    selectedChannel: 'beta',
-    channel: 'beta',
+    showChannelControl: false,
+    selectedChannel: 'stable',
+    channel: 'stable',
     topbarUpdateVisible: true,
     startupPromptVisible: true,
     readyVersion: '0.8.16',
-    readyChannel: 'beta',
+    readyChannel: 'stable',
   });
 
   coordinator.dismissStartupPrompt();
@@ -286,7 +315,7 @@ it('does not show the startup prompt for an update that becomes ready after an i
     phase: 'ready',
     version: '0.8.16',
     releaseId: 'rel-stable-1',
-    generation: 3,
+    generation: 0,
   }));
   expect(selectUpdaterSurface(coordinator.getState())).toMatchObject({
     topbarUpdateVisible: true,
@@ -312,7 +341,7 @@ it.each([
     phase: 'ready',
     version: '0.8.16',
     releaseId: 'rel-1',
-    generation: 4,
+    generation: 0,
     ...overrides,
   });
   const coordinator = new UpdaterCoordinator(makePort(ready));
@@ -326,13 +355,13 @@ it('hides the ready surface when a newer snapshot changes generation for the sam
   const ready = makeSnapshot({
     sequence: 1,
     operationId: 'op-ready',
-    selectedChannel: 'beta',
-    channel: 'beta',
+    selectedChannel: 'stable',
+    channel: 'stable',
     eligible: true,
     phase: 'ready',
     version: '0.8.16',
     releaseId: 'rel-1',
-    generation: 4,
+    generation: 0,
   });
   const coordinator = new UpdaterCoordinator(makePort(ready));
   await coordinator.start();
@@ -344,111 +373,14 @@ it('hides the ready surface when a newer snapshot changes generation for the sam
   coordinator.dispose();
 });
 
-it('hides topbar and startup prompt immediately when switching back to stable mid beta ready', async () => {
-  const betaReady = makeSnapshot({
-    sequence: 7,
-    operationId: 'op-beta',
-    selectedChannel: 'beta',
-    channel: 'beta',
-    eligible: true,
-    phase: 'ready',
-    version: '0.8.16',
-    releaseId: 'rel-beta',
-    generation: 9,
+it.each(['OFFLINE', 'SERVER_ERROR'] as const)('keeps verified stable Ready and notes after %s', errorCode => {
+  const state = applyUpdaterSnapshot(createInitialUpdateCoordinatorState(), makeSnapshot({
+    phase: 'ready', generation: 0, releaseId: 'stable-20', version: '0.8.20', operationId: null,
+    notes: 'Release details', errorCode,
+  }), { startup: true });
+  expect(selectUpdaterSurface(state)).toMatchObject({
+    topbarUpdateVisible: true, updateDownloading: false, updateNotes: 'Release details',
   });
-  let resolveSwitch!: (value: UpdaterSnapshot) => void;
-  const setChannel = vi.fn(() => new Promise<UpdaterSnapshot>((resolve) => {
-    resolveSwitch = resolve;
-  }));
-  const coordinator = new UpdaterCoordinator(makePort(betaReady, { setChannel }));
-  await coordinator.start();
-  expect(selectUpdaterSurface(coordinator.getState()).topbarUpdateVisible).toBe(true);
-
-  const switching = coordinator.switchChannel('stable');
-  const optimistic = selectUpdaterSurface(coordinator.getState());
-  expect(optimistic.selectedChannel).toBe('stable');
-  expect(optimistic.topbarUpdateVisible).toBe(false);
-  expect(optimistic.startupPromptVisible).toBe(false);
-  expect(optimistic.readyVersion).toBeNull();
-  expect(optimistic.showChannelControl).toBe(true);
-
-  // A stale beta event (same/older sequence) must not resurrect the button.
-  coordinator.handleSnapshot({ ...betaReady, sequence: 7, phase: 'ready' });
-  coordinator.handleSnapshot({ ...betaReady, sequence: 6, phase: 'ready' });
-  expect(selectUpdaterSurface(coordinator.getState()).topbarUpdateVisible).toBe(false);
-
-  resolveSwitch(makeSnapshot({
-    sequence: 8,
-    operationId: null,
-    eligible: true,
-    selectedChannel: 'stable',
-    channel: 'stable',
-    phase: 'idle',
-    version: null,
-    releaseId: null,
-    generation: null,
-  }));
-  await switching;
-  expect(setChannel).toHaveBeenCalledWith('stable');
-  expect(coordinator.getState().pendingChannel).toBeNull();
-  expect(coordinator.getState().snapshot.channel).toBe('stable');
-  expect(selectUpdaterSurface(coordinator.getState()).topbarUpdateVisible).toBe(false);
-  coordinator.dispose();
-});
-
-it('keeps UI hidden while a beta switch is pending and ignores superseded responses', async () => {
-  const stableReady = makeSnapshot({
-    sequence: 1,
-    operationId: 'op-stable',
-    selectedChannel: 'stable',
-    channel: 'stable',
-    eligible: true,
-    phase: 'ready',
-    version: '0.8.15',
-    releaseId: 'rel-stable',
-    generation: 2,
-  });
-  let resolveBeta!: (value: UpdaterSnapshot) => void;
-  const setChannel = vi.fn((channel) => {
-    if (channel === 'beta') {
-      return new Promise<UpdaterSnapshot>((resolve) => { resolveBeta = resolve; });
-    }
-    return Promise.resolve(makeSnapshot({ sequence: 4, selectedChannel: 'stable', channel: 'stable', eligible: true }));
-  });
-  const coordinator = new UpdaterCoordinator(makePort(stableReady, { setChannel }));
-  await coordinator.start();
-  expect(selectUpdaterSurface(coordinator.getState()).topbarUpdateVisible).toBe(true);
-
-  const switching = coordinator.switchChannel('beta');
-  const optimistic = selectUpdaterSurface(coordinator.getState());
-  expect(optimistic.selectedChannel).toBe('beta');
-  expect(optimistic.topbarUpdateVisible).toBe(false);
-  expect(optimistic.readyVersion).toBeNull();
-
-  // Newer authoritative event settles beta switch before the command resolves.
-  coordinator.handleSnapshot(makeSnapshot({
-    sequence: 3,
-    operationId: null,
-    eligible: true,
-    selectedChannel: 'beta',
-    channel: 'beta',
-    phase: 'idle',
-  }));
-  expect(coordinator.getState().pendingChannel).toBeNull();
-  resolveBeta(makeSnapshot({
-    sequence: 2,
-    selectedChannel: 'beta',
-    channel: 'beta',
-    eligible: true,
-    phase: 'ready',
-    version: '0.8.16',
-    releaseId: 'stale-rel',
-    generation: 2,
-  }));
-  await switching;
-  expect(coordinator.getState().snapshot.channel).toBe('beta');
-  expect(coordinator.getState().snapshot.phase).toBe('idle');
-  coordinator.dispose();
 });
 
 it('filters events strictly by sequence and ignores cross-channel stale snapshots', async () => {
@@ -464,9 +396,9 @@ it('filters events strictly by sequence and ignores cross-channel stale snapshot
   const coordinator = new UpdaterCoordinator(makePort(current));
   await coordinator.start();
 
-  coordinator.handleSnapshot({ ...current, sequence: 10, phase: 'ready', releaseId: 'rel', generation: 1 });
+  coordinator.handleSnapshot({ ...current, sequence: 10, phase: 'ready', releaseId: 'rel', generation: 0 });
   expect(coordinator.getState().snapshot.phase).toBe('downloading');
-  coordinator.handleSnapshot({ ...current, sequence: 9, phase: 'ready', releaseId: 'rel', generation: 1 });
+  coordinator.handleSnapshot({ ...current, sequence: 9, phase: 'ready', releaseId: 'rel', generation: 0 });
   expect(coordinator.getState().snapshot.phase).toBe('downloading');
 
   coordinator.handleSnapshot(makeSnapshot({
@@ -480,10 +412,8 @@ it('filters events strictly by sequence and ignores cross-channel stale snapshot
     releaseId: 'rel-beta',
     generation: 2,
   }));
-  // The snapshot is authoritative, so it is applied; the stale selectedChannel
-  // came from the Rust snapshot itself, not from the frontend guessing.
-  expect(coordinator.getState().snapshot.channel).toBe('beta');
-  expect(selectUpdaterSurface(coordinator.getState()).topbarUpdateVisible).toBe(true);
+  expect(coordinator.getState().snapshot.channel).toBe('stable');
+  expect(selectUpdaterSurface(coordinator.getState()).downloadingVersion).toBe('0.8.15');
   coordinator.dispose();
 });
 
@@ -589,7 +519,7 @@ it('detects the new host, subscribes to state-changed, and performs one atomic c
     await act(async () => {
       expect(await result.current.checkForUpdate()).toBe('downloading');
     });
-    expect(mocks.invoke).toHaveBeenCalledWith('updater_check_for_update');
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_check_for_update', { auto: false });
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_available_update_version');
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
     expect(result.current.updateDownloading).toBe(true);
@@ -615,8 +545,8 @@ it('accepts only newer state-changed events and ignores legacy beta-ready events
       await Promise.resolve();
     });
 
-    await emit(makeSnapshot({ sequence: 5, phase: 'ready', version: '0.8.16', releaseId: 'old', generation: 1 }));
-    await emit(makeSnapshot({ sequence: 4, phase: 'ready', version: '0.8.16', releaseId: 'old', generation: 1 }));
+    await emit(makeSnapshot({ sequence: 5, phase: 'ready', version: '0.8.16', releaseId: 'old', generation: 0 }));
+    await emit(makeSnapshot({ sequence: 4, phase: 'ready', version: '0.8.16', releaseId: 'old', generation: 0 }));
     expect(result.current.updateReady).toBe(false);
 
     const readyBeta = makeSnapshot({
@@ -631,12 +561,10 @@ it('accepts only newer state-changed events and ignores legacy beta-ready events
       generation: 3,
     });
     await emit(readyBeta);
-    expect(result.current.updateReady).toBe(true);
-    expect(result.current.updateChannel).toBe('beta');
-    expect(result.current.updateSelectedChannel).toBe('beta');
-    expect(result.current.updateVersion).toBe('0.8.16');
-    expect(result.current.updateBetaAllowed).toBe(true);
-    expect(result.current.surface.readyChannel).toBe('beta');
+    expect(result.current.updateReady).toBe(false);
+    expect(result.current.updateChannel).toBe('stable');
+    expect(result.current.updateVersion).toBeNull();
+    expect(result.current.updateBetaAllowed).toBe(false);
     expect(result.current.pendingUpdateOnStartup).toBeNull();
   } finally { unmount(); mocks.invoke.mockReset(); }
 });
@@ -648,12 +576,12 @@ it('shows the startup prompt only for an initially ready snapshot and keeps topb
     sequence: 1,
     operationId: 'op-startup',
     eligible: true,
-    selectedChannel: 'beta',
-    channel: 'beta',
+    selectedChannel: 'stable',
+    channel: 'stable',
     phase: 'ready',
     version: '0.8.16',
     releaseId: 'rel-startup',
-    generation: 4,
+    generation: 0,
   });
   mocks.invoke.mockImplementation(async (command: string) => {
     if (command === 'updater_get_state') return ready;
@@ -674,96 +602,18 @@ it('shows the startup prompt only for an initially ready snapshot and keeps topb
   } finally { unmount(); mocks.invoke.mockReset(); }
 });
 
-it('switches channels optimistically and hides ready UI before Rust acknowledges', async () => {
-  mocks.platform = 'windows-x86_64';
+it('does not contact old eligibility or channel commands even for previously eligible clients', async () => {
+  mocks.platform = 'darwin-aarch64';
   captureListeners();
-  const betaReady = makeSnapshot({
-    sequence: 1,
-    operationId: 'op-beta',
-    eligible: true,
-    selectedChannel: 'beta',
-    channel: 'beta',
-    phase: 'ready',
-    version: '0.8.16',
-    releaseId: 'rel-beta',
-    generation: 6,
-  });
-  let resolveSwitch!: (value: UpdaterSnapshot) => void;
-  mocks.invoke.mockImplementation((command: string) => {
-    if (command === 'updater_get_state') return Promise.resolve(betaReady);
-    if (command === 'updater_set_channel') {
-      return new Promise<UpdaterSnapshot>((resolve) => { resolveSwitch = resolve; });
-    }
-    return Promise.resolve(null);
-  });
+  mocks.invoke.mockResolvedValue(makeSnapshot({ eligible: true }));
   const { result, unmount } = renderHook(() => useUpdater());
   try {
     await flush();
-    expect(result.current.updateReady).toBe(true);
-    let switching!: Promise<void>;
     await act(async () => {
-      switching = result.current.setUpdateChannel('stable');
-      await Promise.resolve();
+      await result.current.setUpdateChannel('beta');
+      expect(await result.current.checkEligibility()).toBeNull();
     });
-    expect(mocks.invoke).toHaveBeenCalledWith('updater_set_channel', { channel: 'stable' });
-    expect(result.current.updateSelectedChannel).toBe('stable');
-    expect(result.current.updateReady).toBe(false);
-    expect(result.current.pendingUpdateOnStartup).toBeNull();
-
-    await act(async () => {
-      resolveSwitch(makeSnapshot({
-        sequence: 2,
-        operationId: null,
-        eligible: true,
-        selectedChannel: 'stable',
-        channel: 'stable',
-        phase: 'idle',
-      }));
-      await switching;
-    });
-    expect(result.current.updateSelectedChannel).toBe('stable');
-    expect(result.current.updateReady).toBe(false);
-  } finally { unmount(); mocks.invoke.mockReset(); }
-});
-
-it('queries eligibility on demand and treats offline/unauthenticated responses silently', async () => {
-  mocks.platform = 'windows-x86_64';
-  captureListeners();
-  const initial = makeSnapshot({ sequence: 1, eligible: null });
-  const eligibleSnapshot = makeSnapshot({ sequence: 2, eligible: true });
-  mocks.invoke.mockImplementation(async (command: string) => {
-    if (command === 'updater_get_state') return initial;
-    if (command === 'updater_check_eligibility') return STABLE_ELIGIBLE;
-    return null;
-  });
-  const { result, unmount } = renderHook(() => useUpdater());
-  try {
-    await flush();
-    expect(result.current.updateBetaAllowed).toBe(false);
-    mocks.invoke.mockImplementation(async (command: string) => {
-      if (command === 'updater_get_state') return eligibleSnapshot;
-      if (command === 'updater_check_eligibility') return STABLE_ELIGIBLE;
-      return null;
-    });
-    await act(async () => {
-      const eligibility = await result.current.checkEligibility();
-      expect(eligibility).toEqual(STABLE_ELIGIBLE);
-    });
-    expect(mocks.invoke).toHaveBeenCalledWith('updater_check_eligibility');
-    expect(result.current.updateBetaAllowed).toBe(true);
-
-    mocks.invoke.mockImplementation(async (command: string) => {
-      if (command === 'updater_check_eligibility') throw new Error('OFFLINE');
-      return null;
-    });
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    try {
-      await act(async () => {
-        expect(await result.current.checkEligibility()).toBeNull();
-      });
-      expect(error).not.toHaveBeenCalled();
-      expect(result.current.updateErrorCode).toBeNull();
-    } finally { error.mockRestore(); }
+    expect(mocks.invoke.mock.calls.map(([name]) => name)).toEqual(['updater_get_state']);
   } finally { unmount(); mocks.invoke.mockReset(); }
 });
 
@@ -772,21 +622,21 @@ it('installs ready packages through updater_install_ready and maps failures with
   captureListeners();
   const ready = makeSnapshot({
     sequence: 1,
-    operationId: 'op-beta',
+    operationId: 'op-stable',
     eligible: true,
-    selectedChannel: 'beta',
-    channel: 'beta',
+    selectedChannel: 'stable',
+    channel: 'stable',
     phase: 'ready',
     version: '0.8.16',
-    releaseId: 'rel-beta',
-    generation: 6,
+    releaseId: 'rel-stable',
+    generation: 0,
   });
   const revoked = makeSnapshot({
     sequence: 2,
     operationId: 'op-install',
     eligible: true,
-    selectedChannel: 'beta',
-    channel: 'beta',
+    selectedChannel: 'stable',
+    channel: 'stable',
     phase: 'error',
     version: null,
     releaseId: null,
@@ -811,7 +661,7 @@ it('installs ready packages through updater_install_ready and maps failures with
     expect(outcome).toBe('revoked');
     expect(mocks.invoke).toHaveBeenCalledWith('updater_install_ready');
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
-    expect(mocks.invoke).not.toHaveBeenCalledWith('updater_check_for_update');
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'updater_check_for_update')).toBe(false);
     expect(mocks.invoke).not.toHaveBeenCalledWith('install_pending_update');
     expect(result.current.updateErrorCode).toBe('REVOKED');
     expect(result.current.updateReady).toBe(false);
@@ -830,7 +680,7 @@ it('returns started ok from updater_install_ready without waiting for process ex
     phase: 'ready',
     version: '0.8.15',
     releaseId: 'rel-stable',
-    generation: 2,
+    generation: 0,
   });
   mocks.invoke.mockImplementation(async (command: string) => {
     if (command === 'updater_get_state') return ready;
@@ -858,7 +708,7 @@ it('maps version mismatch and integrity failures to short retry copy with no aut
     phase: 'ready',
     version: '0.8.15',
     releaseId: 'rel-stable',
-    generation: 2,
+    generation: 0,
   });
   const mismatch = makeSnapshot({
     sequence: 2,
@@ -890,11 +740,11 @@ it('maps version mismatch and integrity failures to short retry copy with no aut
     await act(async () => { outcome = await result.current.restartAndUpdate(); });
     expect(outcome).toBe('transient');
     expect(result.current.updateErrorCode).toBe('VERSION_MISMATCH');
-    expect(result.current.surface.errorCopyKey).toBe('about.errorRetry');
+    expect(result.current.surface.errorCopyKey).toBe('about.errorVersionMismatch');
     const afterInstall = mocks.invoke.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000); });
     expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
-    expect(mocks.invoke).not.toHaveBeenCalledWith('updater_check_for_update');
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'updater_check_for_update')).toBe(false);
     expect(mocks.invoke.mock.calls.length).toBe(afterInstall);
   } finally { unmount(); error.mockRestore(); vi.useRealTimers(); mocks.invoke.mockReset(); }
 });
@@ -924,5 +774,592 @@ it('reports ahead-of-channel without claiming the latest stable version', async 
     expect(checkResult).toBe('ahead');
     expect(result.current.surface.aheadOfChannel).toBe(true);
     expect(result.current.updateReady).toBe(false);
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+// ---------------------------------------------------------------------------
+// Release notes, available phase, skip version, auto-check, session dismiss
+// ---------------------------------------------------------------------------
+
+it('accepts legacy coordinator snapshots missing notes, skippedVersion, and autoCheckEnabled', () => {
+  const legacySnapshot = {
+    sequence: 1,
+    operationId: null,
+    channelEpoch: 0,
+    accountEpoch: 0,
+    admissionEpoch: 0,
+    selectedChannel: 'stable',
+    channel: 'stable',
+    eligible: false,
+    phase: 'idle',
+    runningVersion: '0.8.19',
+    version: null,
+    channelHeadVersion: null,
+    releaseId: null,
+    generation: null,
+    errorCode: null,
+    progress: null,
+    updatedAt: '2026-12-16T00:00:00Z',
+  };
+  expect(isUpdaterSnapshot(legacySnapshot)).toBe(true);
+  const next = applyUpdaterSnapshot(
+    createInitialUpdateCoordinatorState(),
+    legacySnapshot as unknown as UpdaterSnapshot,
+  );
+  expect(next.snapshot.notes).toBeNull();
+  expect(next.snapshot.skippedVersion).toBeNull();
+  expect(next.snapshot.autoCheckEnabled).toBe(true);
+});
+
+it('rejects snapshots with invalid types for notes, skippedVersion, or autoCheckEnabled', () => {
+  const base = createInitialUpdaterSnapshot({ sequence: 1, runningVersion: '0.8.19' });
+  expect(isUpdaterSnapshot({ ...base, notes: 123 })).toBe(false);
+  expect(isUpdaterSnapshot({ ...base, skippedVersion: false })).toBe(false);
+  expect(isUpdaterSnapshot({ ...base, autoCheckEnabled: 'yes' })).toBe(false);
+});
+
+it('exposes available phase, notes, and new IPC commands (download, skip, clearSkipped, setAutoCheck)', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const availableSnap = createInitialUpdaterSnapshot({
+    sequence: 1,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.20',
+    notes: '### 新功能\n- 支持版本更新说明\n- 支持跳过此版本',
+    skippedVersion: null,
+    autoCheckEnabled: true,
+  });
+  const downloadingSnap = createInitialUpdaterSnapshot({
+    sequence: 2,
+    runningVersion: '0.8.19',
+    phase: 'downloading',
+    version: '0.8.20',
+    notes: availableSnap.notes,
+    progress: { downloadedBytes: 50, totalBytes: 100 },
+    autoCheckEnabled: true,
+  });
+  const skippedSnap = createInitialUpdaterSnapshot({
+    sequence: 3,
+    runningVersion: '0.8.19',
+    phase: 'idle',
+    version: null,
+    notes: null,
+    skippedVersion: '0.8.20',
+    autoCheckEnabled: true,
+  });
+  const clearedSnap = createInitialUpdaterSnapshot({
+    sequence: 4,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.20',
+    notes: availableSnap.notes,
+    skippedVersion: null,
+    autoCheckEnabled: true,
+  });
+  const autoCheckOffSnap = createInitialUpdaterSnapshot({
+    sequence: 5,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.20',
+    notes: availableSnap.notes,
+    skippedVersion: null,
+    autoCheckEnabled: false,
+  });
+
+  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    if (command === 'updater_get_state') return availableSnap;
+    if (command === 'updater_download_available') return downloadingSnap;
+    if (command === 'updater_skip_version') {
+      expect(args).toEqual({ version: '0.8.20' });
+      return skippedSnap;
+    }
+    if (command === 'updater_clear_skipped_version') return clearedSnap;
+    if (command === 'updater_set_auto_check') {
+      expect(args).toEqual({ enabled: false });
+      return autoCheckOffSnap;
+    }
+    return null;
+  });
+
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    expect(result.current.updatePhase).toBe('available');
+    expect(result.current.updateAvailable).toBe(true);
+    expect(result.current.updateReady).toBe(false);
+    expect(result.current.updateVersion).toBe('0.8.20');
+    expect(result.current.updateNotes).toContain('支持版本更新说明');
+    expect(result.current.autoCheckEnabled).toBe(true);
+
+    await act(async () => {
+      await result.current.downloadAvailableUpdate();
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_download_available');
+    expect(result.current.updatePhase).toBe('downloading');
+    expect(result.current.updateProgress).toBe(50);
+
+    await act(async () => {
+      await result.current.skipUpdateVersion('0.8.20');
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_skip_version', { version: '0.8.20' });
+    expect(result.current.skippedVersion).toBe('0.8.20');
+    expect(result.current.updatePhase).toBe('idle');
+
+    await act(async () => {
+      await result.current.clearSkippedVersion();
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_clear_skipped_version');
+    expect(result.current.skippedVersion).toBeNull();
+    expect(result.current.updatePhase).toBe('available');
+
+    await act(async () => {
+      await result.current.setAutoCheckEnabled(false);
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('updater_set_auto_check', { enabled: false });
+    expect(result.current.autoCheckEnabled).toBe(false);
+  } finally {
+    unmount();
+    mocks.invoke.mockReset();
+  }
+});
+
+it('tracks sessionDismissedVersion in memory and clears it on higher version or manual check', async () => {
+  mocks.platform = 'windows-x86_64';
+  const listeners = captureListeners();
+  const v20 = createInitialUpdaterSnapshot({
+    sequence: 1,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.20',
+    notes: '- fix',
+  });
+  const v21 = createInitialUpdaterSnapshot({
+    sequence: 2,
+    runningVersion: '0.8.19',
+    phase: 'available',
+    version: '0.8.21',
+    notes: '- newer',
+  });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return v20;
+    if (command === 'updater_check_for_update') return { ...v21, sequence: 3 };
+    return null;
+  });
+
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    expect(result.current.sessionDismissedVersion).toBeNull();
+    expect(result.current.surface.topbarPillVisible).toBe(true);
+
+    act(() => {
+      result.current.dismissUpdateForSession('0.8.20');
+    });
+    expect(result.current.sessionDismissedVersion).toBe('0.8.20');
+    expect(result.current.surface.topbarPillVisible).toBe(false);
+    // Settings -> About still sees updateAvailable=true
+    expect(result.current.updateAvailable).toBe(true);
+
+    // Higher version arrives -> auto-clears sessionDismissedVersion
+    await act(async () => {
+      listeners.get('updater:state-changed')?.({ payload: v21 });
+    });
+    expect(result.current.sessionDismissedVersion).toBeNull();
+    expect(result.current.surface.topbarPillVisible).toBe(true);
+
+    // Dismiss again, then manual check clears it
+    act(() => {
+      result.current.dismissUpdateForSession('0.8.21');
+    });
+    expect(result.current.sessionDismissedVersion).toBe('0.8.21');
+    await act(async () => {
+      await result.current.checkForUpdate();
+    });
+    expect(result.current.sessionDismissedVersion).toBeNull();
+  } finally {
+    unmount();
+    mocks.invoke.mockReset();
+  }
+});
+
+it('skips periodic background check when autoCheckEnabled is false', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const autoOff = createInitialUpdaterSnapshot({
+    sequence: 1,
+    runningVersion: '0.8.19',
+    phase: 'idle',
+    autoCheckEnabled: false,
+  });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return autoOff;
+    return null;
+  });
+  vi.useFakeTimers();
+  const { unmount } = renderHook(() => useUpdater());
+  try {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(65 * 60 * 1000);
+    });
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'updater_check_for_update')).toBe(false);
+  } finally {
+    unmount();
+    vi.useRealTimers();
+    mocks.invoke.mockReset();
+  }
+});
+
+it('marks the 30-minute poll as automatic and the settings action as manual after a skip', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const skipped = makeSnapshot({ sequence: 1, phase: 'idle', skippedVersion: '0.8.20' });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state' || command === 'updater_check_for_update') return skipped;
+    return null;
+  });
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    const checks = () => mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'updater_check_for_update');
+    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60 * 1000 - 1); });
+    expect(checks()).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(checks()).toEqual([['updater_check_for_update', { auto: true }]]);
+    await act(async () => { await result.current.checkForUpdate(); });
+    expect(checks()).toEqual([
+      ['updater_check_for_update', { auto: true }],
+      ['updater_check_for_update', { auto: false }],
+    ]);
+  } finally {
+    unmount();
+    vi.useRealTimers();
+    mocks.invoke.mockReset();
+  }
+});
+
+it.each(['darwin-aarch64', 'windows-x86_64'])('distinguishes cold and freshly verified ready on %s', async platform => {
+  mocks.platform = platform;
+  for (const cold of [true, false]) {
+    captureListeners();
+    const ready = makeSnapshot({ phase: 'ready', sequence: 3, version: '0.8.20', releaseId: 'stable-20',
+      generation: 0, operationId: null, notes: 'Stable notes' });
+    mocks.invoke.mockImplementation(async (name: string) =>
+      name === 'updater_get_state' && !cold ? makeSnapshot() : ready);
+    const { result, unmount } = renderHook(() => useUpdater());
+    try {
+      await flush();
+      for (let i = 0; i < 2; i++) {
+        await act(async () => { expect(await result.current.checkForUpdate()).toBe('ready'); });
+        expect(result.current.updateReady).toBe(true);
+        expect(result.current.surface.updateNotes).toBe('Stable notes');
+      }
+      expect(mocks.invoke.mock.calls.filter(([name]) => name === 'updater_check_for_update')).toHaveLength(cold ? 0 : 1);
+      expect(mocks.invoke).not.toHaveBeenCalledWith('updater_download_available');
+    } finally { unmount(); mocks.invoke.mockReset(); }
+  }
+});
+
+it.each(['checking', 'authorizing', 'idle', 'downloading'] as const)('reports transfer only for an actual downloading phase (%s)', async phase => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const snapshot = makeSnapshot({ phase, version: '0.8.20' });
+  mocks.invoke.mockResolvedValue(snapshot);
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => {
+      const outcome = await result.current.checkForUpdate();
+      expect(outcome === 'downloading').toBe(phase === 'downloading');
+    });
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('ignores high-sequence beta residue and never invokes the obsolete switch', async () => {
+  const port = makePort(makeSnapshot({ eligible: true }));
+  const coordinator = new UpdaterCoordinator(port);
+  await coordinator.start();
+  await coordinator.switchChannel('beta');
+  expect(port.setChannel).not.toHaveBeenCalled();
+  coordinator.handleSnapshot(makeSnapshot({ channel: 'beta', selectedChannel: 'beta', sequence: 900,
+    phase: 'downloading', version: '0.8.99', progress: { downloadedBytes: 4, totalBytes: 100 } }));
+  coordinator.handleSnapshot(makeSnapshot({ sequence: 2, phase: 'available', version: '0.8.20' }));
+  expect(coordinator.getState().snapshot.version).toBe('0.8.20');
+});
+
+it('coalesces same-tick checks and downloads and releases the lock after failure', async () => {
+  const available = makeSnapshot({ sequence: 2, phase: 'available', version: '0.8.20' });
+  const checkNow = vi.fn(async () => available);
+  const downloadAvailable = vi.fn(async () => { throw new Error('OFFLINE'); });
+  const coordinator = new UpdaterCoordinator(makePort(makeSnapshot(), { checkNow, downloadAvailable }));
+  await coordinator.start();
+  await Promise.all([coordinator.checkNow(), coordinator.checkNow()]);
+  expect(checkNow).toHaveBeenCalledTimes(1);
+  await Promise.all([coordinator.downloadAvailable(), coordinator.downloadAvailable()]);
+  expect(downloadAvailable).toHaveBeenCalledTimes(1);
+  await coordinator.downloadAvailable();
+  expect(downloadAvailable).toHaveBeenCalledTimes(2);
+});
+
+it('legacy Ready query never starts a second transfer, even when the obsolete downloader would return false', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'check_available_update_version') return '0.8.20';
+    if (command === 'check_and_download_update') return false;
+    return null;
+  });
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => {
+      expect(await result.current.checkForUpdate()).toBe('ready');
+      expect(await result.current.checkForUpdate()).toBe('ready');
+    });
+    expect(result.current.updateReady).toBe(true);
+    expect(result.current.updateDownloading).toBe(false);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('releases legacy progress after failure and ignores late progress after ready', async () => {
+  mocks.platform = 'darwin-aarch64';
+  const listeners = captureListeners();
+  mocks.invoke.mockResolvedValue(null);
+  const { result, unmount } = renderHook(() => useUpdater());
+  const emit = (name: string, payload: unknown = { version: '0.8.20' }) =>
+    act(() => { listeners.get('updater:' + name)?.({ payload }); });
+  try {
+    await flush();
+    emit('download-started');
+    emit('download-progress', 18);
+    await act(async () => { expect(await result.current.checkForUpdate()).toBe('downloading'); });
+    emit('download-failed');
+    await act(async () => { expect(await result.current.checkForUpdate()).toBe('up-to-date'); });
+    emit('download-started');
+    emit('ready-to-restart');
+    emit('download-progress', 1);
+    expect(result.current.updateReady).toBe(true);
+    expect(result.current.updateProgress).toBeNull();
+    await act(async () => { expect(await result.current.checkForUpdate()).toBe('ready'); });
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it.each(['malformed', 'transport'])('does not start a legacy download when detection fails (%s)', async kind => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') {
+      if (kind === 'transport') throw new Error('OFFLINE');
+      return { ...makeSnapshot(), phase: 'paused' };
+    }
+    if (command === 'updater_check_for_update') return makeSnapshot({ sequence: 2 });
+    return null;
+  });
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(31 * 60 * 1000); });
+    await act(async () => { await result.current.checkForUpdate(); });
+    const calls = mocks.invoke.mock.calls.map(([name]) => name);
+    expect(calls).not.toContain('check_and_download_update');
+    expect(calls).not.toContain('check_available_update_version');
+    expect(calls).toContain('updater_check_for_update');
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('does not let a delayed exception mask a confirmed ready event', async () => {
+  let reject!: (error: Error) => void;
+  const request = new Promise<UpdaterSnapshot>((_, fail) => { reject = fail; });
+  const coordinator = new UpdaterCoordinator(makePort(makeSnapshot(), { checkNow: () => request }));
+  await coordinator.start();
+  const check = coordinator.checkNow({ manual: true });
+  coordinator.handleSnapshot(makeSnapshot({ sequence: 3, phase: 'ready', generation: 0,
+    version: '0.8.20', releaseId: 'stable-20', operationId: null }));
+  reject(new Error('OFFLINE'));
+  await check;
+  expect(selectUpdaterSurface(coordinator.getState())).toMatchObject({
+    topbarUpdateVisible: true, errorCode: null, updateDownloading: false,
+  });
+});
+
+it('releases a legacy transfer with no progress and rejects tagged beta events', async () => {
+  mocks.platform = 'windows-x86_64';
+  const listeners = captureListeners();
+  mocks.invoke.mockResolvedValue(null);
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    act(() => listeners.get('updater:download-started')?.({ payload: { version: '0.8.20' } }));
+    expect(result.current.updateDownloading).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+    expect(result.current.updateDownloading).toBe(false);
+    act(() => listeners.get('updater:ready-to-restart')?.({ payload: { version: '0.8.99', channel: 'beta' } }));
+    expect(result.current.updateReady).toBe(false);
+    await act(async () => { expect(await result.current.checkForUpdate()).toBe('up-to-date'); });
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it.each(['download-failed', 'ready-to-restart'])('releases legacy state independently on %s', async terminal => {
+  mocks.platform = 'windows-x86_64';
+  const listeners = captureListeners();
+  mocks.invoke.mockImplementation(async (name: string) => name === 'check_and_download_update' ? false : null);
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(31 * 60 * 1000); });
+    expect(mocks.invoke).toHaveBeenCalledWith('check_and_download_update');
+    expect(result.current.updateDownloading).toBe(false);
+    act(() => {
+      const payload = { version: '0.8.20' };
+      listeners.get('updater:download-started')?.({ payload });
+      listeners.get('updater:download-progress')?.({ payload: 17 });
+      listeners.get('updater:' + terminal)?.({ payload });
+      listeners.get('updater:download-progress')?.({ payload: 88 });
+    });
+    expect(result.current.updateProgress).toBeNull();
+    expect(result.current.updateDownloading).toBe(false);
+    expect(result.current.updateReady).toBe(terminal === 'ready-to-restart');
+    await act(async () => {
+      expect(await result.current.checkForUpdate()).toBe(terminal === 'ready-to-restart' ? 'ready' : 'up-to-date');
+    });
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('ignores withdrawn or corrupt ready snapshots even when version and generation match', () => {
+  for (const errorCode of ['REVOKED', 'INTEGRITY_ERROR', 'VERSION_MISMATCH'] as const) {
+    const state = applyUpdaterSnapshot(createInitialUpdateCoordinatorState(), makeSnapshot({
+      phase: 'ready', generation: 0, version: '0.8.20', releaseId: 'stable-20', errorCode,
+    }), { startup: true });
+    expect(selectUpdaterSurface(state).topbarUpdateVisible).toBe(false);
+  }
+});
+
+it.each(['windows-x86_64', 'darwin-aarch64'])('restores only newer legacy packages on %s', async platform => {
+  mocks.platform = platform;
+  captureListeners();
+  mocks.invoke.mockImplementation(async (name: string) => name === 'check_pending_update' ? '0.8.20' : null);
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    expect(result.current.pendingUpdateOnStartup).toBe('0.8.20');
+    await act(async () => {
+      expect(await result.current.checkForUpdate()).toBe('ready');
+      await Promise.all([result.current.restartAndUpdate(), result.current.restartAndUpdate()]);
+    });
+    expect(mocks.invoke.mock.calls.filter(([name]) => name === 'install_pending_update')).toHaveLength(1);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('check_and_download_update');
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it.each([
+  ['OFFLINE', 'offline', 'about.errorOffline'],
+  ['SERVER_ERROR', 'server-error', 'about.errorServer'],
+  ['EGRESS_BLOCKED', 'egress-blocked', 'about.errorEgressBlocked'],
+  ['VERSION_MISMATCH', 'version-mismatch', 'about.errorVersionMismatch'],
+] as const)('maps a manual check %s failure to its precise result, copy, and visible error code', async (errorCode, expectedResult, copyKey) => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const idle = makeSnapshot({ sequence: 1, phase: 'idle' });
+  const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return idle;
+    if (command === 'updater_check_for_update') return failed;
+    return null;
+  });
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    let checkResult: string | undefined;
+    await act(async () => { checkResult = await result.current.checkForUpdate(); });
+    expect(checkResult).toBe(expectedResult);
+    expect(result.current.updateErrorCode).toBe(errorCode);
+    expect(result.current.surface.errorCopyKey).toBe(copyKey);
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('keeps background periodic check failures silent and retries on the next interval', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const idle = makeSnapshot({ sequence: 1, phase: 'idle' });
+  const offline = makeSnapshot({ sequence: 2, phase: 'error', errorCode: 'OFFLINE' });
+  const recovered = makeSnapshot({ sequence: 3, phase: 'idle' });
+  let checkCalls = 0;
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return idle;
+    if (command === 'updater_check_for_update') {
+      checkCalls += 1;
+      return checkCalls === 1 ? offline : recovered;
+    }
+    return null;
+  });
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60 * 1000); });
+    expect(result.current.surface.errorCode).toBe('OFFLINE');
+    expect(result.current.surface.errorCopyKey).toBeNull();
+    expect(result.current.updateErrorCode).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60 * 1000); });
+    expect(checkCalls).toBe(2);
+    expect(result.current.updateErrorCode).toBeNull();
+  } finally { unmount(); vi.useRealTimers(); mocks.invoke.mockReset(); }
+});
+
+it('clears the previous manual error immediately when a new manual check starts', async () => {
+  mocks.platform = 'windows-x86_64';
+  captureListeners();
+  const idle = makeSnapshot({ sequence: 1, phase: 'idle' });
+  const failed = makeSnapshot({ sequence: 2, phase: 'error', errorCode: 'SERVER_ERROR' });
+  let resolveRetry!: (snapshot: UpdaterSnapshot) => void;
+  let checkCalls = 0;
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'updater_get_state') return idle;
+    if (command === 'updater_check_for_update') {
+      checkCalls += 1;
+      if (checkCalls === 1) return failed;
+      return new Promise<UpdaterSnapshot>(resolve => { resolveRetry = resolve; });
+    }
+    return null;
+  });
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    await act(async () => { await result.current.checkForUpdate(); });
+    expect(result.current.updateErrorCode).toBe('SERVER_ERROR');
+    let pending!: Promise<unknown>;
+    act(() => { pending = result.current.checkForUpdate(); });
+    expect(result.current.updateErrorCode).toBeNull();
+    expect(result.current.surface.errorCopyKey).toBeNull();
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      expect(resolveRetry).toBeTypeOf('function');
+      resolveRetry(makeSnapshot({ sequence: 3, phase: 'idle' }));
+      await pending;
+    });
+    expect(result.current.updateErrorCode).toBeNull();
+  } finally { unmount(); mocks.invoke.mockReset(); }
+});
+
+it('renews the legacy idle timeout only on increasing bytes with unknown total', async () => {
+  mocks.platform = 'darwin-aarch64';
+  const listeners = captureListeners();
+  mocks.invoke.mockResolvedValue(null);
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useUpdater());
+  try {
+    await flush();
+    act(() => listeners.get('updater:download-started')?.({ payload: { version: '0.8.20' } }));
+    for (const downloaded of [10, 10]) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(40_000); });
+      act(() => listeners.get('updater:download-progress')?.({ payload: { downloaded, percent: null } }));
+      expect(result.current.updateDownloading).toBe(true);
+      expect(result.current.updateProgress).toBeNull();
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+    expect(result.current.updateDownloading).toBe(false);
   } finally { unmount(); mocks.invoke.mockReset(); }
 });

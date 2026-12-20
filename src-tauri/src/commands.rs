@@ -539,28 +539,60 @@ pub fn cmd_create_bot_workspace<R: Runtime>(
 /// with a fallback to `fs::remove_dir_all`, retrying briefly to tolerate transient
 /// Windows handle release after stopping sidecars.
 #[tauri::command]
-pub fn cmd_remove_bot_workspace(workspace_path: String) -> Result<(), String> {
+pub async fn cmd_remove_bot_workspace(
+    workspace_path: String,
+    team_agent_id: Option<String>,
+    state: State<'_, crate::sidecar::ManagedSidecarManager>,
+) -> Result<(), String> {
     let data_dir = crate::app_dirs::agenteam_data_dir().ok_or("Failed to get AgenTeam data dir")?;
     let projects_dir = data_dir.join("projects");
+    let sidecars = state.inner().clone();
 
     let target = PathBuf::from(&workspace_path);
-    // If the folder is already gone, treat as idempotent success.
-    if !target.exists() {
-        ulog_info!("[workspace] Managed workspace folder already absent: {:?}", target);
+    let target_exists = target.exists();
+    let canon_target = if target_exists {
+        // Canonicalize both paths to prevent traversal attacks
+        let canon_projects = projects_dir
+            .canonicalize()
+            .map_err(|e| format!("Failed to resolve projects dir: {}", e))?;
+        let canon_target = target
+            .canonicalize()
+            .map_err(|e| format!("Failed to resolve workspace path: {}", e))?;
+
+        if !canon_target.starts_with(&canon_projects) || canon_target == canon_projects {
+            return Err("Refusing to delete: path is not inside ~/.agenteam/projects/".to_string());
+        }
+        Some(canon_target)
+    } else {
+        // Idempotent absent folder: still clean metadata for managed paths, but
+        // never touch anything outside the managed projects directory.
+        if !crate::managed_team_cleanup::is_managed_projects_path(&data_dir, &workspace_path) {
+            ulog_info!("[workspace] Managed workspace folder already absent: {:?}", target);
+            return Ok(());
+        }
+        None
+    };
+
+    // Metadata cleanup happens for every managed deletion path (and remains
+    // idempotent when the folder was already gone) before the folder itself is
+    // moved to trash.
+    let task_store = crate::task::get_task_store().cloned();
+    let report = crate::managed_team_cleanup::cleanup_dead_managed_team(
+        &data_dir,
+        &workspace_path,
+        team_agent_id.as_deref(),
+        task_store.as_deref(),
+        Some(&sidecars),
+    )
+    .await?;
+    ulog_info!(
+        "[workspace] Managed team metadata cleanup: {:?}",
+        report
+    );
+
+    let Some(canon_target) = canon_target else {
         return Ok(());
-    }
-
-    // Canonicalize both paths to prevent traversal attacks
-    let canon_projects = projects_dir
-        .canonicalize()
-        .map_err(|e| format!("Failed to resolve projects dir: {}", e))?;
-    let canon_target = target
-        .canonicalize()
-        .map_err(|e| format!("Failed to resolve workspace path: {}", e))?;
-
-    if !canon_target.starts_with(&canon_projects) || canon_target == canon_projects {
-        return Err("Refusing to delete: path is not inside ~/.agenteam/projects/".to_string());
-    }
+    };
 
     const MAX_ATTEMPTS: usize = 5;
     let mut last_err: Option<String> = None;
@@ -966,8 +998,9 @@ pub fn cmd_apply_template_to_workspace<R: Runtime>(
 /// - `assistant_template_id`: when set, the bundled assistant files are laid
 ///   down without overwriting anything already in the folder.
 #[tauri::command]
-pub fn cmd_prepare_team_folder<R: Runtime>(
+pub async fn cmd_prepare_team_folder<R: Runtime>(
     app_handle: AppHandle<R>,
+    state: State<'_, crate::sidecar::ManagedSidecarManager>,
     dest_path: String,
     adopt_existing: bool,
     assistant_template_id: Option<String>,
@@ -983,6 +1016,38 @@ pub fn cmd_prepare_team_folder<R: Runtime>(
         adopt_existing,
         assistant_template_id
     );
+
+    // A fresh managed team (`adopt_existing = false`) must start with a clean
+    // ownership space even if an older deleted team left ghosts at the same
+    // (or a case-variant) folder path. Validate first that the destination is
+    // truly new, so an accidental collision with an existing live team never
+    // cleans or deletes its data. Importing an existing folder is never
+    // defensively cleaned.
+    if !adopt_existing {
+        let data_dir = crate::app_dirs::agenteam_data_dir()
+            .unwrap_or_else(|| home.join(".agenteam"));
+        if crate::managed_team_cleanup::is_managed_projects_path(&data_dir, &dest_path) {
+            let dst = validate_file_path_with_home(&dest_path, &home)?;
+            if dst.exists() {
+                return Err(format!("Destination already exists: {}", dest_path));
+            }
+            let sidecars = state.inner().clone();
+            let task_store = crate::task::get_task_store().cloned();
+            let report = crate::managed_team_cleanup::cleanup_dead_managed_team(
+                &data_dir,
+                &dest_path,
+                None,
+                task_store.as_deref(),
+                Some(&sidecars),
+            )
+            .await?;
+            ulog_info!(
+                "[team] Defensive cleanup before fresh team creation: {:?}",
+                report
+            );
+        }
+    }
+
     prepare_team_folder_with_home(&dest_path, adopt_existing, assistant_src.as_deref(), &home)
 }
 
@@ -1174,7 +1239,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "96";
+const SYSTEM_SKILLS_VERSION: &str = "99";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1289,7 +1354,7 @@ const RETIRED_SYSTEM_SKILLS: &[&str] = &[
     "myagents-speech-recognition",
     "myagents-task-alignment",
     "myagents-task-automation",
-    // v96: Plaud became a recording connector that syncs into the Record
+    // v99: Plaud became a recording connector that syncs into the Record
     // library; Agents read those Records, so the Plaud MCP tool skill is gone.
     "agenteam-plaud",
 ];
@@ -1763,7 +1828,7 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "96");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "99");
         assert!(SYSTEM_SKILLS.contains(&"agenteam-industry-brief"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-industry-brief"));
         assert!(!SYSTEM_SKILLS.contains(&"agenteam-plaud"));

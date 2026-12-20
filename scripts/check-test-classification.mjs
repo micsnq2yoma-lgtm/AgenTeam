@@ -37,6 +37,10 @@ const CHILD_PROCESS_ALLOWLIST = new Set([
   // loopback-only fake Rust admission owner. Children get OS-only env, temp
   // HOME/workspaces, synthetic credentials and --no-pre-warm; no model runs.
   'src/server/inbox/external-cli-routing.integration.test.ts',
+  // Separate Node writer and reader prove turn metadata survives process exit.
+  // Both validate a synthetic temp root, marker and resolved store path before
+  // store I/O. No host credentials, management endpoint or network access.
+  'src/server/inbox/result-mode.unit.test.ts',
   // This regression verifies the existing MCP OAuth refresh lock across real
   // Node processes. Children share only a temp config dir and loopback server.
   'src/server/__tests__/mcp-oauth.integration.test.ts',
@@ -44,6 +48,13 @@ const CHILD_PROCESS_ALLOWLIST = new Set([
   // OpenClaw fixture and a loopback-only fake Rust ingress. It uses no secrets
   // and cannot reach an external service.
   'src/server/plugin-bridge/reply-transport.integration.test.ts',
+  // Verifies the cross-process inbox reset lease and cold admin-handler replay
+  // with real Node children because the lock/heartbeat and durable-registry
+  // boundaries are the OS filesystem. The child script and all data live only
+  // in a fresh mkdtemp directory under the OS temp root; inherited AgenTeam env
+  // vars are stripped and only the synthetic temp data dir plus a loopback-only
+  // management port are injected, with no external network input.
+  'src/server/inbox/iss027-03-cross-process.integration.test.ts',
 ]);
 const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
 

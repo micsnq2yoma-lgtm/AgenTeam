@@ -293,6 +293,15 @@ export interface ToolBadgeConfig {
   };
 }
 
+const toolColors: ToolBadgeConfig['colors'] = {
+  border: 'border-[var(--line)]',
+  bg: 'bg-[var(--paper-inset)]',
+  text: 'text-[var(--ink-muted)]',
+  hoverBg: 'hover:bg-[var(--hover-bg)]',
+  chevron: 'text-[var(--ink-muted)]',
+  iconColor: 'text-[var(--ink-muted)]',
+};
+
 // Unified tool badge configuration - single source of truth.
 //
 // Icons carry a flat `size-4` class (16px) on the SVG itself. ProcessRow renders
@@ -308,44 +317,23 @@ export function getToolBadgeConfig(toolName: string): ToolBadgeConfig {
   const displayName = dshToolDisplayName(safeName) || safeName;
   if (displayName !== safeName) return getToolBadgeConfig(displayName);
   switch (safeName) {
-    // File operations - Green/Emerald
+    // File operations
     case 'Read':
       return {
         icon: <DocumentIcon className="size-4" />,
-        colors: {
-          border: 'border-emerald-200/60 dark:border-emerald-500/30',
-          bg: 'bg-emerald-50/80 dark:bg-emerald-500/10',
-          text: 'text-emerald-600 dark:text-emerald-400',
-          hoverBg: 'hover:bg-emerald-100/80 dark:hover:bg-emerald-500/20',
-          chevron: 'text-emerald-400 dark:text-emerald-500',
-          iconColor: 'text-emerald-500 dark:text-emerald-400'
-        }
+        colors: toolColors
       };
     case 'Write':
       return {
         icon: <FileEditIcon className="size-4" />,
-        colors: {
-          border: 'border-emerald-200/60 dark:border-emerald-500/30',
-          bg: 'bg-emerald-50/80 dark:bg-emerald-500/10',
-          text: 'text-emerald-600 dark:text-emerald-400',
-          hoverBg: 'hover:bg-emerald-100/80 dark:hover:bg-emerald-500/20',
-          chevron: 'text-emerald-400 dark:text-emerald-500',
-          iconColor: 'text-emerald-500 dark:text-emerald-400'
-        }
+        colors: toolColors
       };
     case 'Edit':
       return {
         icon: <FileEditIcon className="size-4" />,
-        colors: {
-          border: 'border-emerald-200/60 dark:border-emerald-500/30',
-          bg: 'bg-emerald-50/80 dark:bg-emerald-500/10',
-          text: 'text-emerald-600 dark:text-emerald-400',
-          hoverBg: 'hover:bg-emerald-100/80 dark:hover:bg-emerald-500/20',
-          chevron: 'text-emerald-400 dark:text-emerald-500',
-          iconColor: 'text-emerald-500 dark:text-emerald-400'
-        }
+        colors: toolColors
       };
-    // Terminal/Shell operations - Orange/Amber
+    // Terminal/Shell operations
     case 'bash':
     case 'pwsh':
     case 'Bash':
@@ -356,92 +344,43 @@ export function getToolBadgeConfig(toolName: string): ToolBadgeConfig {
     case 'BashOutput':
       return {
         icon: <TerminalIcon className="size-4" />,
-        colors: {
-          border: 'border-amber-200/60 dark:border-amber-500/30',
-          bg: 'bg-amber-50/80 dark:bg-amber-500/10',
-          text: 'text-amber-600 dark:text-amber-400',
-          hoverBg: 'hover:bg-amber-100/80 dark:hover:bg-amber-500/20',
-          chevron: 'text-amber-400 dark:text-amber-500',
-          iconColor: 'text-amber-500 dark:text-amber-400'
-        }
+        colors: toolColors
       };
     case 'KillShell':
       return {
         icon: <XCircleIcon className="size-4" />,
-        colors: {
-          border: 'border-amber-200/60 dark:border-amber-500/30',
-          bg: 'bg-amber-50/80 dark:bg-amber-500/10',
-          text: 'text-amber-600 dark:text-amber-400',
-          hoverBg: 'hover:bg-amber-100/80 dark:hover:bg-amber-500/20',
-          chevron: 'text-amber-400 dark:text-amber-500',
-          iconColor: 'text-amber-500 dark:text-amber-400'
-        }
+        colors: toolColors
       };
-    // Search operations - Purple/Violet
+    // Search operations
     case 'Grep':
       return {
         icon: <SearchCodeIcon className="size-4" />,
-        colors: {
-          border: 'border-violet-200/60 dark:border-violet-500/30',
-          bg: 'bg-violet-50/80 dark:bg-violet-500/10',
-          text: 'text-violet-600 dark:text-violet-400',
-          hoverBg: 'hover:bg-violet-100/80 dark:hover:bg-violet-500/20',
-          chevron: 'text-violet-400 dark:text-violet-500',
-          iconColor: 'text-violet-500 dark:text-violet-400'
-        }
+        colors: toolColors
       };
     case 'Glob':
       return {
         icon: <SearchIcon className="size-4" />,
-        colors: {
-          border: 'border-violet-200/60 dark:border-violet-500/30',
-          bg: 'bg-violet-50/80 dark:bg-violet-500/10',
-          text: 'text-violet-600 dark:text-violet-400',
-          hoverBg: 'hover:bg-violet-100/80 dark:hover:bg-violet-500/20',
-          chevron: 'text-violet-400 dark:text-violet-500',
-          iconColor: 'text-violet-500 dark:text-violet-400'
-        }
+        colors: toolColors
       };
     case 'WebSearch':
       return {
         icon: <SearchIcon className="size-4" />,
-        colors: {
-          border: 'border-violet-200/60 dark:border-violet-500/30',
-          bg: 'bg-violet-50/80 dark:bg-violet-500/10',
-          text: 'text-violet-600 dark:text-violet-400',
-          hoverBg: 'hover:bg-violet-100/80 dark:hover:bg-violet-500/20',
-          chevron: 'text-violet-400 dark:text-violet-500',
-          iconColor: 'text-violet-500 dark:text-violet-400'
-        }
+        colors: toolColors
       };
-    // Web operations - Blue/Cyan
+    // Web operations
     case 'WebFetch':
       return {
         icon: <GlobeIcon className="size-4" />,
-        colors: {
-          border: 'border-cyan-200/60 dark:border-cyan-500/30',
-          bg: 'bg-cyan-50/80 dark:bg-cyan-500/10',
-          text: 'text-cyan-600 dark:text-cyan-400',
-          hoverBg: 'hover:bg-cyan-100/80 dark:hover:bg-cyan-500/20',
-          chevron: 'text-cyan-400 dark:text-cyan-500',
-          iconColor: 'text-cyan-500 dark:text-cyan-400'
-        }
+        colors: toolColors
       };
-    // Task / Agent (sub-agent) - Indigo
+    // Task / Agent (sub-agent)
     case 'Task':
     case 'Agent':
       return {
         icon: <ZapIcon className="size-4" />,
-        colors: {
-          border: 'border-indigo-200/60 dark:border-indigo-500/30',
-          bg: 'bg-indigo-50/80 dark:bg-indigo-500/10',
-          text: 'text-indigo-600 dark:text-indigo-400',
-          hoverBg: 'hover:bg-indigo-100/80 dark:hover:bg-indigo-500/20',
-          chevron: 'text-indigo-400 dark:text-indigo-500',
-          iconColor: 'text-indigo-500 dark:text-indigo-400'
-        }
+        colors: toolColors
       };
-    // SDK 0.3.142+ Task tools share the task-list family styling (indigo + ListTodo).
+    // SDK 0.3.142+ Task tools share the task-list family styling (ListTodo).
     case 'TodoWrite':
     case 'TaskCreate':
     case 'TaskUpdate':
@@ -449,172 +388,88 @@ export function getToolBadgeConfig(toolName: string): ToolBadgeConfig {
     case 'TaskList':
       return {
         icon: <ListTodoIcon className="size-4" />,
-        colors: {
-          border: 'border-indigo-200/60 dark:border-indigo-500/30',
-          bg: 'bg-indigo-50/80 dark:bg-indigo-500/10',
-          text: 'text-indigo-600 dark:text-indigo-400',
-          hoverBg: 'hover:bg-indigo-100/80 dark:hover:bg-indigo-500/20',
-          chevron: 'text-indigo-400 dark:text-indigo-500',
-          iconColor: 'text-indigo-500 dark:text-indigo-400'
-        }
+        colors: toolColors
       };
-    // Skills - Sky blue (friendly, non-error)
+    // Skills
     case 'Skill':
       return {
         icon: <CapabilitiesIcon className="size-4" />,
-        colors: {
-          border: 'border-sky-200/60 dark:border-sky-500/30',
-          bg: 'bg-sky-50/80 dark:bg-sky-500/10',
-          text: 'text-sky-600 dark:text-sky-400',
-          hoverBg: 'hover:bg-sky-100/80 dark:hover:bg-sky-500/20',
-          chevron: 'text-sky-400 dark:text-sky-500',
-          iconColor: 'text-sky-500 dark:text-sky-400'
-        }
+        colors: toolColors
       };
-    // Notebook - Teal
+    // Notebook
     case 'NotebookEdit':
       return {
         icon: <BookIcon className="size-4" />,
-        colors: {
-          border: 'border-teal-200/60 dark:border-teal-500/30',
-          bg: 'bg-teal-50/80 dark:bg-teal-500/10',
-          text: 'text-teal-600 dark:text-teal-400',
-          hoverBg: 'hover:bg-teal-100/80 dark:hover:bg-teal-500/20',
-          chevron: 'text-teal-400 dark:text-teal-500',
-          iconColor: 'text-teal-500 dark:text-teal-400'
-        }
+        colors: toolColors
       };
     case 'AskUserQuestion':
     case 'request_user_input':
       return {
         icon: <HelpBubbleIcon className="size-4" />,
-        colors: {
-          border: 'border-emerald-200/60 dark:border-emerald-500/30',
-          bg: 'bg-emerald-50/80 dark:bg-emerald-500/10',
-          text: 'text-emerald-600 dark:text-emerald-400',
-          hoverBg: 'hover:bg-emerald-100/80 dark:hover:bg-emerald-500/20',
-          chevron: 'text-emerald-400 dark:text-emerald-500',
-          iconColor: 'text-emerald-500 dark:text-emerald-400'
-        }
+        colors: toolColors
       };
-    // Default - Blue (fallback for unknown tools like MCP tools, server_tool_use)
+    // Default
     default:
-      // Gemini Image tools - Purple
+      // Gemini Image tools
       if (toolName.startsWith('mcp__gemini-image__')) {
         return {
           icon: <PaletteIcon className="size-4" />,
-          colors: {
-            border: 'border-purple-200/60 dark:border-purple-500/30',
-            bg: 'bg-purple-50/80 dark:bg-purple-500/10',
-            text: 'text-purple-600 dark:text-purple-400',
-            hoverBg: 'hover:bg-purple-100/80 dark:hover:bg-purple-500/20',
-            chevron: 'text-purple-400 dark:text-purple-500',
-            iconColor: 'text-purple-500 dark:text-purple-400'
-          }
+          colors: toolColors
         };
       }
 
-      // Edge TTS tools - Rose/Pink
+      // Edge TTS tools
       if (toolName.startsWith('mcp__edge-tts__')) {
         return {
           icon: <VolumeIcon className="size-4" />,
-          colors: {
-            border: 'border-rose-200/60 dark:border-rose-500/30',
-            bg: 'bg-rose-50/80 dark:bg-rose-500/10',
-            text: 'text-rose-600 dark:text-rose-400',
-            hoverBg: 'hover:bg-rose-100/80 dark:hover:bg-rose-500/20',
-            chevron: 'text-rose-400 dark:text-rose-500',
-            iconColor: 'text-rose-500 dark:text-rose-400'
-          }
+          colors: toolColors
         };
       }
 
-      // Cron/Scheduled task tools - Teal
+      // Cron/Scheduled task tools
       if (toolName.startsWith('mcp__im-cron__') || toolName.startsWith('mcp__cron-tools__')) {
         return {
           icon: <ClockIcon className="size-4" />,
-          colors: {
-            border: 'border-teal-200/60 dark:border-teal-500/30',
-            bg: 'bg-teal-50/80 dark:bg-teal-500/10',
-            text: 'text-teal-600 dark:text-teal-400',
-            hoverBg: 'hover:bg-teal-100/80 dark:hover:bg-teal-500/20',
-            chevron: 'text-teal-400 dark:text-teal-500',
-            iconColor: 'text-teal-500 dark:text-teal-400'
-          }
+          colors: toolColors
         };
       }
 
-      // IM Media tools - Indigo
+      // IM Media tools
       if (toolName.startsWith('mcp__im-media__')) {
         return {
           icon: <ImageIcon className="size-4" />,
-          colors: {
-            border: 'border-indigo-200/60 dark:border-indigo-500/30',
-            bg: 'bg-indigo-50/80 dark:bg-indigo-500/10',
-            text: 'text-indigo-600 dark:text-indigo-400',
-            hoverBg: 'hover:bg-indigo-100/80 dark:hover:bg-indigo-500/20',
-            chevron: 'text-indigo-400 dark:text-indigo-500',
-            iconColor: 'text-indigo-500 dark:text-indigo-400'
-          }
+          colors: toolColors
         };
       }
 
-      // IM Bridge (OpenClaw plugin) tools - Cyan
+      // IM Bridge (OpenClaw plugin) tools
       if (toolName.startsWith('mcp__im-bridge-tools__')) {
         return {
           icon: <PlugIcon className="size-4" />,
-          colors: {
-            border: 'border-cyan-200/60 dark:border-cyan-500/30',
-            bg: 'bg-cyan-50/80 dark:bg-cyan-500/10',
-            text: 'text-cyan-600 dark:text-cyan-400',
-            hoverBg: 'hover:bg-cyan-100/80 dark:hover:bg-cyan-500/20',
-            chevron: 'text-cyan-400 dark:text-cyan-500',
-            iconColor: 'text-cyan-500 dark:text-cyan-400'
-          }
+          colors: toolColors
         };
       }
 
-      // Playwright browser tools - Sky blue
+      // Playwright browser tools
       if (toolName.startsWith('mcp__playwright__')) {
         return {
           icon: <GlobeIcon className="size-4" />,
-          colors: {
-            border: 'border-sky-200/60 dark:border-sky-500/30',
-            bg: 'bg-sky-50/80 dark:bg-sky-500/10',
-            text: 'text-sky-600 dark:text-sky-400',
-            hoverBg: 'hover:bg-sky-100/80 dark:hover:bg-sky-500/20',
-            chevron: 'text-sky-400 dark:text-sky-500',
-            iconColor: 'text-sky-500 dark:text-sky-400'
-          }
+          colors: toolColors
         };
       }
 
-      // Search tools (DuckDuckGo, Tavily, etc.) - Emerald
+      // Search tools (DuckDuckGo, Tavily, etc.)
       if (toolName.startsWith('mcp__ddg-search__') || toolName.startsWith('mcp__tavily-search__')) {
         return {
           icon: <SearchIcon className="size-4" />,
-          colors: {
-            border: 'border-emerald-200/60 dark:border-emerald-500/30',
-            bg: 'bg-emerald-50/80 dark:bg-emerald-500/10',
-            text: 'text-emerald-600 dark:text-emerald-400',
-            hoverBg: 'hover:bg-emerald-100/80 dark:hover:bg-emerald-500/20',
-            chevron: 'text-emerald-400 dark:text-emerald-500',
-            iconColor: 'text-emerald-500 dark:text-emerald-400'
-          }
+          colors: toolColors
         };
       }
 
       // Default fallback for unknown MCP and other tools
       return {
         icon: <WrenchIcon className="size-4" />,
-        colors: {
-          border: 'border-blue-200/60 dark:border-blue-500/30',
-          bg: 'bg-blue-50/80 dark:bg-blue-500/10',
-          text: 'text-blue-600 dark:text-blue-400',
-          hoverBg: 'hover:bg-blue-100/80 dark:hover:bg-blue-500/20',
-          chevron: 'text-blue-400 dark:text-blue-500',
-          iconColor: 'text-blue-500 dark:text-blue-400'
-        }
+        colors: toolColors
       };
   }
 }
@@ -1117,14 +972,7 @@ export function getToolSummaryNode(tool: ToolUseSimple, t?: ToolChromeTranslator
 export function getThinkingBadgeConfig(): ToolBadgeConfig {
   return {
     icon: <BrainIcon className="size-4" />,
-    colors: {
-      border: 'border-purple-200/60 dark:border-purple-500/30',
-      bg: 'bg-purple-50/80 dark:bg-purple-500/10',
-      text: 'text-purple-600 dark:text-purple-400',
-      hoverBg: 'hover:bg-purple-100/80 dark:hover:bg-purple-500/20',
-      chevron: 'text-purple-400 dark:text-purple-500',
-      iconColor: 'text-purple-500 dark:text-purple-400'
-    }
+    colors: toolColors
   };
 }
 

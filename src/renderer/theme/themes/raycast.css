@@ -5,7 +5,7 @@ html[data-theme-id='raycast'] {
   --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Monaco', 'Fira Code', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', monospace;
   --theme-radius-base: 4px;
   --theme-radius-sm: 6px;
-  --theme-radius-md: 9px;
+  --theme-radius-md: 8px;
   --theme-radius-lg: 12px;
   --theme-radius-xl: 16px;
   --theme-radius-2xl: 20px;
@@ -129,13 +129,10 @@ html[data-theme-id='raycast'][data-color-scheme='light'] {
   --code-header-bg: #ebebeb;
   --code-text: #242424;
   --code-line-number: #808080;
-  --theme-body-background:
-    radial-gradient(1200px 700px at 82% -10%, #ffe0e0 0%, rgb(255 224 224 / 0) 55%),
-    radial-gradient(900px 600px at -10% 110%, #dfecea 0%, rgb(223 236 234 / 0) 55%),
-    #ffffff;
-  --theme-body-texture: radial-gradient(rgb(3 3 3 / 0.08) 0.7px, transparent 0.7px);
-  --theme-body-texture-opacity: 0.07;
-  --theme-body-texture-blend: multiply;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
 }
 
 html[data-theme-id='raycast'][data-color-scheme='dark'] {
@@ -252,13 +249,10 @@ html[data-theme-id='raycast'][data-color-scheme='dark'] {
   --code-header-bg: #1a1a1a;
   --code-text: #fefefe;
   --code-line-number: #999999;
-  --theme-body-background:
-    radial-gradient(1200px 700px at 82% -10%, #3a1c1c 0%, rgb(58 28 28 / 0) 55%),
-    radial-gradient(900px 600px at -10% 110%, #152924 0%, rgb(21 41 36 / 0) 55%),
-    #101010;
-  --theme-body-texture: radial-gradient(rgb(254 254 254 / 0.08) 0.7px, transparent 0.7px);
-  --theme-body-texture-opacity: 0.04;
-  --theme-body-texture-blend: screen;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
 }
 
 html[data-theme-id='raycast'] .theme-product-wordmark {

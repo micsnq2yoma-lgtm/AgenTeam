@@ -3750,13 +3750,14 @@ Commands:
   append-session <taskId> <sid>   Link an SDK session id to a task
   run <taskId>                    Enable the Task scheduler from todo
   start <taskId>                  Resume a stopped schedule and return its next tick
-  stop <taskId>                   Pause schedule and stop an active execution
+  stop <taskId>                   Pause ordinary tasks. Permanently revoke thread-bound or dormantOnComplete tasks.
   runs <taskId> [--limit N]       Show recent AI execution records
   exit [--reason <text>]          End the current eligible scheduled Task from inside its run
   readme                          Full scheduled/conditional automation guide
   run-now <taskId>                Bypass Detector and dispatch one AI execution
   rerun <taskId>                  Reset to 'todo' and dispatch
   check-now <taskId>              Run Detector now; activate AI only on a hit
+  worktree list|reconcile|release|prune-stale --repo <path> [--lease-id <uuid>] [--force]
   trigger validate --spec-file <json>
                                   Validate a Trigger without running it
   trigger test <taskId> [--checkpoint-file <json>] [--expect quiet|activate]
@@ -3850,6 +3851,12 @@ Options for 'update' <taskId>:
     --clearProviderOverride   Reset providerId + model to follow Agent
     --clearRuntimeOverride    Reset runtime + runtimeConfig to follow Agent
     --clearMcpOverride        Reset MCP override to follow Agent
+    --continuity <json>       task update only. Inspect with task get --json.
+      {"op":"bind","platform":"github","containerId":"org/repo","threadId":"pr#12","role":"owner"}
+      {"op":"add","id":"live","label":"Production","kind":"deployment","required":true}
+      {"op":"satisfy","id":"live","proof":"run/123"}  (waive requires a reason in proof)
+      {"op":"dormantOnComplete","enabled":true}
+      {"op":"revoke"}        Permanently stop and revoke all bindings.
     --clear-trigger           Restore the effective always Detector
   Update is rejected when the task is Running/Verifying.
   Notification semantics: --notification* flags MERGE with the existing
@@ -3924,6 +3931,16 @@ Related:
     recovery: 'Run task list --query <name> if the id is unknown.',
   }),
 
+  'task/worktree': taskLeafHelp({
+    usage: 'agenteam task worktree list|reconcile|release|prune-stale --repo <absolute-root> [--lease-id <uuid>] [--force]',
+    when: 'Inspect or return opt-in coding Task checkouts from an internal CLI.',
+    effect: 'list shows leases. reconcile reports stale leases and unleased checkouts.',
+    options: '  --repo <path>  Trusted primary repository. release and prune-stale require --lease-id.',
+    mutation: 'release preserves branches and refuses active trees. Only release --force discards uncommitted changes. prune-stale only forgets a missing directory.',
+    output: 'Lease records, reconciliation report or operation result.',
+    example: 'agenteam task worktree list --repo /code/repo --json',
+    recovery: 'Inspect the lease and save local changes before retrying release.',
+  }),
   'task/create-direct': taskLeafHelp({
     usage:
       'agenteam task create-direct --name <name> --taskMdFile <path> — Create a Task',
@@ -3931,7 +3948,7 @@ Related:
     effect:
       'Creates a Todo Task in the current workspace. Omit workspace flags normally; pass both only for explicit cross-workspace creation.',
     options:
-      '  --taskMdFile <path>  Preferred action body (or --taskMdContent)\n  --executionMode once|scheduled|recurring\n  --dispatchAt <ISO>    Scheduled one-shot time\n  --intervalMinutes <n> Fixed interval; --startAt controls the first tick\n  --cronExpression / --cronTimezone for wall-clock recurrence\n  --trigger-file <path> Optional command Detector\n  --providerId <id> --model <id>  Optional builtin route pair',
+      '  --taskMdFile <path>  Preferred action body (or --taskMdContent)\n  --executionMode once|scheduled|recurring\n  --dispatchAt <ISO>    Scheduled one-shot time\n  --intervalMinutes <n> Fixed interval; --startAt controls the first tick\n  --cronExpression / --cronTimezone for wall-clock recurrence\n  --worktree-repo <absolute-path> [--base-ref HEAD] [--branch-prefix task]  Isolate agent execution in a trusted Git repository (new-session only)\n  --trigger-file <path> Optional command Detector\n  --providerId <id> --model <id>  Optional builtin route pair',
     mutation:
       'Persists Todo only; does not start AI. A recurring interval without startAt gets its first tick about 2 seconds after task run.',
     output:
@@ -3949,8 +3966,8 @@ Related:
     effect:
       'Updates the existing Task under its authoritative lock; omitted fields stay unchanged.',
     options:
-      '  <taskId>             Required Task id\n  Use create-direct schedule/runtime flags; --clear-trigger restores always\n  --clearProviderOverride / --clearRuntimeOverride / --clearMcpOverride',
-    mutation: 'Rejected while Running/Verifying; does not start AI.',
+      '  <taskId>             Required Task id\n  Use create-direct schedule/runtime flags; --clear-trigger restores always\n  --continuity <json>     Supply one op separately. bind | revoke (permanent stop) | add | satisfy | waive | dormantOnComplete. Inspect with task get --json.\n  --clearProviderOverride / --clearRuntimeOverride / --clearMcpOverride',
+    mutation: 'Schedule edits are rejected while Running/Verifying. A separate --continuity action can record evidence or permanently revoke subscriptions.',
     output: 'Authoritative updated Task and docs.',
     example: 'agenteam task update <taskId> --intervalMinutes 30 --json',
     recovery:
@@ -4015,7 +4032,7 @@ Related:
     output: 'Current stopped state and nextExecutionAt=null.',
     example: 'agenteam task stop <taskId> --json',
     recovery:
-      'Use task start to resume or reset-checkpoint only when the managed cursor must be cleared.',
+      'Thread-bound or dormantOnComplete tasks are permanently revoked. Other tasks can resume with task start.',
   }),
 
   'task/runs': taskLeafHelp({
@@ -4690,8 +4707,11 @@ SUBCOMMANDS
                 [--provider <providerId>] [--model <model>] [--reasoning-effort <level>]
                 [--permission-mode <mode>] [--persona <text> | --persona-file <path>]
                 [-p <prompt> | --prompt-file <path>] [--no-reply] [--json]
-  employee send <id> (-p <prompt> | --prompt-file <path>) [--no-reply] [--json]
+  employee guardrails <id> [--forbid-direct-code-writes true|false] [--no-wait-dispatch true|false]
+  employee send <id> (-p <prompt> | --prompt-file <path>) [--no-wait] [--no-reply] [--json]
   employee reset <id> [--json]
+  employee update <id> [--runtime <runtime>] [--provider <providerId>] [--model <modelId>]
+                  [--reasoning-effort <level>] [--permission-mode <mode>] [--json]
   employee rename <id> --name <name> [--json]
   employee remove <id> [--json] (alias: delete)
 
@@ -4714,7 +4734,11 @@ OPTIONS
   <id>             Required Agent ID (employeeId)
   --json           Machine-readable record, active/archived sessions, and persona status`,
 
+  'employee/guardrails': `agenteam employee guardrails <id> [--forbid-direct-code-writes true|false] [--no-wait-dispatch true|false]
+  Without flags, show the current policy. Only supplied switches change. Both default to false.
+  Builtin permits team documents (.md/.markdown/.mdx/.txt/.rst/.adoc) and simple shell inspection or dispatch. External runtimes receive instructions only.`,
   'employee/hire': `agenteam employee hire --team <teamId> --name <name> — Create a persistent Agent under a Team
+  Optional --forbid-direct-code-writes true|false and --no-wait-dispatch true|false. With guards enabled, hire first then send separately.
 
 OPTIONS
   --team <teamId>            Required owning Team ID
@@ -4729,15 +4753,18 @@ OPTIONS
   --persona-file <path>      Optional file containing IDENTITY.md persona
   -p, --prompt <text>        Optional initial prompt to start immediately
   --prompt-file <path>       Optional file containing initial prompt
+  --result-mode <full|ref|receipt>  Local replies only. Default full protects long results. ref returns a path, receipt returns JSON under 512 UTF-8 bytes.
   --no-reply                 Do not push the initial turn result back
   --json                     Machine-readable record and bound sessionId`,
 
   'employee/send': `agenteam employee send <id> (-p <prompt> | --prompt-file <path>) — Send a message to a persistent Agent
+  --no-wait confirms asynchronous admission (default). Results return automatically unless --no-reply is set. Do not sleep or poll.
 
 OPTIONS
   <id>                Required Agent ID (employeeId)
   -p, --prompt TEXT   Short single-line prompt; exclusive with --prompt-file
   --prompt-file PATH  Prompt file for multiline/long text (maximum 1 MB)
+  --result-mode <full|ref|receipt>  Local replies only. Default full protects long results. ref returns a path, receipt returns JSON under 512 UTF-8 bytes.
   --no-reply          Do not push the turn result back
   --json              Machine-readable delivery receipt`,
 
@@ -4747,6 +4774,22 @@ EFFECT
   Moves the Agent's current activeSessionId into archivedSessionIds and binds a
   fresh activeSessionId while keeping its ID, name, role, default
   runtime/model/permission overrides, IM bindings, and IDENTITY.md intact.`,
+
+  'employee/update': `agenteam employee update <id> — Update an Agent's default execution target and permission mode
+
+OPTIONS
+  <id>                       Required Agent ID (employeeId)
+  --runtime <runtime>        Default runtime (builtin|claude-code|codex|antigravity)
+  --provider <providerId>    Default provider ID (alias: --provider-id; builtin or codex)
+  --model <modelId>          Default model ID
+  --reasoning-effort <level> Default thinking effort (alias: --effort)
+  --permission-mode <mode>   Default permission mode (canonical or runtime-native)
+  --json                     Machine-readable updated Agent record
+
+EFFECT
+  Updates defaultTarget and/or permissionMode in ~/.agenteam/employees.json for
+  future turns created by 'employee reset'. Does not mutate the current active
+  session, start a turn, or modify name, role, guardrails, persona, or history.`,
 
   'employee/rename': `agenteam employee rename <id> --name <name> — Rename a persistent Agent (unique within Team)
 
@@ -4869,7 +4912,7 @@ the target device's original Session and configuration; no cloud execution.
 Choose by context intent:
   Fresh context:       session start --agent <agentId> -p "<prompt>"
   Reuse known context: session send <sessionId> -p "<prompt>"
-  Observe only:        session watch <sessionId>
+  Observe only:        session watch <sessionId> [--result-mode full|ref|receipt]
 
 Discover before choosing:
   agenteam agent list
@@ -4974,6 +5017,7 @@ OPTIONS
   --title TEXT               Optional initial Session title (<= 120 chars; locks auto-title)
   --model MODEL_ID           Optional initial model override (e.g. gemini-4-neon or gemini-4-neon-high)
   --reasoning-effort LEVEL   Optional thinking/reasoning effort (alias: --effort; default|minimal|low|medium|high|xhigh|max)
+  --result-mode <full|ref|receipt>  Local replies only. Default full protects long results. ref returns a path, receipt returns JSON under 512 UTF-8 bytes.
   --no-reply                 Do not push the target turn result back
   --json                     Machine-readable receipt
 
@@ -5000,43 +5044,76 @@ RECOVERY
   unconfirmed receipt, keep its IDs, run session list --agent <agentId>, and do
   not automatically resend. Inline newline or >4 KB input must use a file.`,
 
-  'session/update': `agenteam session update <sessionId> — Update Session title, model, or reasoning effort
+  'session/update': `agenteam session update <sessionId> — Update Session title, runtime, provider, model, reasoning effort, or permission mode
 
 WHEN TO CALL
-  When renaming an existing local Session or adjusting its model / reasoning
-  effort without modifying permissions, MCP servers, or tool policy.
+  When renaming an existing local Session, adjusting its model / reasoning
+  effort / permission mode, or switching an idle Session across Runtimes
+  (builtin, claude-code, codex, antigravity) without modifying MCP servers,
+  plugins, tools, or workspace boundaries.
 
 EFFECT
-  Persists the updated title (marked user-owned so auto-title never overwrites
-  it), model, and/or reasoningEffort to SessionMetadata, and live-syncs to the
-  target Session Sidecar if it is currently running.
+  Same-runtime edits persist SessionMetadata (and synchronize all bound
+  Employee defaultTarget / permissionMode in place without changing
+  activeSessionId). Title/model/reasoning-effort live-sync to a running
+  Sidecar; providerId/permissionMode are persisted only and report
+  liveSynced=false.
+
+  Cross-runtime switches (or provider-source switches such as codex
+  managed-provider <-> system-cli) follow the desktop continuation contract:
+  a new continuation Session (new id, continuationOf = { sessionId, at }) is
+  created with the inherited snapshot and bound to the target runtime; the
+  previous Session is left unchanged; bound Employees are rebound to the new
+  activeSessionId. The command returns the NEW session id. The continuation
+  Session uses the target runtime when reopened or sent; an already-open
+  desktop Tab still holds the previous Session on its original runtime.
+  The predecessor must be idle with no queued/background work and its activity
+  must be readable; otherwise no Session or Employee data is written.
 
 OPTIONS
   <sessionId>                Required local Session ID
   --title TEXT               New Session title (<= 120 chars; non-empty)
-  --model MODEL_ID           New model ID for this Session
+  --runtime RUNTIME          Target runtime (builtin|claude-code|codex|antigravity)
+  --provider PROVIDER_ID     Provider ID: builtin providers; for codex use
+                             codex-sub (managed-provider) or codex-cli
+                             (system-cli); antigravity uses antigravity-cli;
+                             claude-code uses claude-code-cli (alias: --provider-id)
+  --model MODEL_ID           New model ID compatible with the target runtime
   --reasoning-effort LEVEL   New reasoning effort (alias: --effort; default|minimal|low|medium|high|xhigh|max)
-  --json                     Machine-readable updated Session metadata
+  --permission-mode MODE     Permission mode normalized in the source runtime
+                             and translated to the target runtime (no escalation)
+  --json                     Machine-readable Session metadata or continuation receipt
 
 OUTPUT
-  Updated Session metadata (id, title, titleSource, runtime, model,
-  reasoningEffort) and liveSynced indicating whether a running Sidecar applied
-  the change immediately.
+  Updated Session metadata (id, title, titleSource, runtime, runtimeSource,
+  providerId, model, reasoningEffort, permissionMode), liveSynced,
+  runtimeChanged, runtimeSourceChanged, employeeSync, and on cross-runtime
+  switches previousSessionId + continuationOf.
 
 IDENTITY / PERMISSIONS
-  Only title, model, and reasoning-effort may be updated. Permission mode,
-  provider, runtime, MCP, plugin, and tool fields cannot be mutated here.
+  Only title, runtime, provider, model, reasoning-effort, and permission-mode
+  may be updated. MCP, plugin, tool, knowledge base, credential, and workspace
+  fields cannot be mutated here. Cross-runtime switches are rejected (409) when
+  the target Session is running, starting, waiting for user action, or has
+  background/queued work; unreadable activity fails closed with 503.
 
 EXAMPLES
   agenteam session update <sessionId> --title "Gemini 智能体四号"
   agenteam session update <sessionId> --reasoning-effort high
   agenteam session update <sessionId> --model gemini-4-neon --reasoning-effort high --json
+  agenteam session update <sessionId> --runtime codex --provider codex-sub --model gpt-6.3-astra --reasoning-effort medium --json
+  agenteam session update <sessionId> --runtime builtin --provider deepseek --model deepseek-chat --json
 
 RECOVERY
-  Exit 1: Session not found or rejected by runtime constraints. Exit 3: local
-  argument error (missing <sessionId>, missing update fields, or invalid level).`,
+  Exit 1: Session not found, rejected by runtime/provider/model/permission
+  constraints, cross-runtime rejected as busy (409), continuation publish or
+  employee rebind failed (previous Session remains authoritative), or target
+  Session activity unavailable (503, retry after the Session is readable). Exit
+  3: local argument error (missing <sessionId>, missing update fields,
+  conflicting aliases, or invalid enum values).`,
 
   'session/send': `agenteam session send <sessionId> — Assign work in existing context
+  --no-wait confirms asynchronous admission (default). Results return automatically unless --no-reply is set. Do not sleep or poll.
 
 WHEN TO CALL
   When a known Session should do new work and retain its existing context.
@@ -5049,6 +5126,7 @@ OPTIONS
   <sessionId>           Required target Session ID
   -p, --prompt TEXT     Short single-line prompt; exclusive with --prompt-file
   --prompt-file PATH    Prompt file for multiline/long text (maximum 1 MB)
+  --result-mode <full|ref|receipt>  Local replies only. Default full protects long results. ref returns a path, receipt returns JSON under 512 UTF-8 bytes.
   --no-reply            One-way delivery; suppress automatic result push
   --json                Machine-readable receipt
 
@@ -5091,7 +5169,7 @@ A return already being delivered remains pending until its settlement.`,
 Read network protocol/capabilities and paginated device appVersion and identity
 metadata on demand. Correlate deviceId with agent list; errors contain stage,
 code and requestId without task contents. Both devices need this dev protocol.`,
-  'session/watch': `agenteam session watch <sessionId> — Observe without assigning work
+  'session/watch': `agenteam session watch <sessionId> [--result-mode full|ref|receipt] — Observe without assigning work
 
 WHEN TO CALL
   When current work depends on another Session's current/latest result and no
@@ -5099,8 +5177,8 @@ WHEN TO CALL
 
 EFFECT
   Registers the actual executing turn. Equivalent caller/target/turn watches
-  reuse one watchId. start/send already return results automatically; an
-  additional watch of that same turn produces one notification.
+  reuse one watchId per result mode. start/send already return results automatically; an
+  matching watch of that same turn shares the notification when modes agree.
   A running target later pushes watch.completed;
   an already-idle target returns watch.already_idle with its recent result.
   This is latest-session-result, not an unproven answer to a particular request.
@@ -5109,6 +5187,7 @@ EFFECT
 
 OPTIONS
   <sessionId>    Required target Session ID
+  --result-mode <full|ref|receipt>  Local refs only. Remote targets require full.
   --json         Machine-readable registration/result
   Prompt and then flags are rejected; use session send for new work.
 
@@ -5330,7 +5409,14 @@ export type MailCommand = 'accounts' | 'search' | 'read' | 'attachment' | 'draft
 
 export const MAIL_COMMANDS: readonly MailCommand[] = ['accounts', 'search', 'read', 'attachment', 'draft-reply'];
 
-function resolveMailAdminCaller(): { sidecarId: string } | AdminResponse {
+const MAIL_NON_DESKTOP_ALLOWED_COMMANDS: ReadonlySet<MailCommand> = new Set([
+  'accounts',
+  'search',
+  'read',
+  'attachment',
+]);
+
+function resolveMailAdminCaller(command: MailCommand): { sidecarId: string } | AdminResponse {
   const context = getSessionEngine().getCurrentSessionContext();
   const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
   if (!context.sessionId?.trim() || !context.workspacePath?.trim() || !sidecarId) {
@@ -5344,13 +5430,28 @@ function resolveMailAdminCaller(): { sidecarId: string } | AdminResponse {
   }
   const turnOrigin = getSessionEngine().getCurrentTurnOrigin?.();
   if (turnOrigin && turnOrigin !== 'desktop') {
-    return {
-      success: false,
-      code: 'MAIL_SESSION_REQUIRED',
-      error: 'Mail is available only during an interactive desktop turn.',
-      suggestion: 'Run the command from a desktop chat turn, not from an IM group, external message, Task, Goal, or cross-session request.',
-      suggestedCommand: 'agenteam mail --help',
-    };
+    const canDelegateToRust =
+      turnOrigin === 'im_private'
+      || turnOrigin === 'session_inbox'
+      || turnOrigin === 'automation';
+    if (!canDelegateToRust) {
+      return {
+        success: false,
+        code: 'MAIL_SESSION_REQUIRED',
+        error: 'Mail is not available from IM groups or unknown origins.',
+        suggestion: 'Run the command from a desktop chat turn, or from an explicitly authorized 1v1 private IM, same-team 1-hop delegation, or scheduled Task.',
+        suggestedCommand: 'agenteam mail --help',
+      };
+    }
+    if (!MAIL_NON_DESKTOP_ALLOWED_COMMANDS.has(command)) {
+      return {
+        success: false,
+        code: 'MAIL_DESKTOP_ONLY_ACTION',
+        error: 'Saving reply drafts is permanently restricted to direct desktop chat Sessions.',
+        suggestion: 'Run draft-reply directly from desktop chat.',
+        suggestedCommand: 'agenteam mail --help',
+      };
+    }
   }
   const enabled = getEffectiveOfficialToolIdsForSession(
     context.workspacePath,
@@ -5378,7 +5479,7 @@ export async function handleMail(
   command: MailCommand,
   payload: Record<string, unknown>,
 ): Promise<AdminResponse> {
-  const caller = resolveMailAdminCaller();
+  const caller = resolveMailAdminCaller(command);
   if ('success' in caller) return caller;
   await flushPendingSessionActivityReports();
   return wrapMailResponse(
@@ -6200,6 +6301,10 @@ export async function handleTaskComment(payload: {
     sessionId,
   });
   return wrapMgmtResponse(resp);
+}
+
+export async function handleTaskWorktree(payload: Record<string, unknown>): Promise<AdminResponse> {
+  return wrapMgmtResponse(await managementApi('/api/task/worktree', 'POST', payload));
 }
 
 export async function handleTaskCreateDirect(
@@ -10592,6 +10697,16 @@ export async function handleCapabilityInstall(payload: { id?: string }): Promise
   if (!catalogDir) return { success: false, error: 'Capability catalog is not bundled with this build' };
 
   const state = service.readCapabilityInstallState();
+  // Never enable a same-id server that bypasses the approved Git pin.
+  if (entry.id === 'freefall' && state.mcpServers.has(entry.id)) {
+    const expected = entry.install.find(step => step.kind === 'mcp');
+    const matches = (loadConfig().mcpServers ?? []).filter(server => server.id === entry.id);
+    const [server] = matches;
+    if (!expected || matches.length !== 1 || server.type !== 'stdio' || server.command !== expected.command
+      || JSON.stringify(server.args) !== JSON.stringify(expected.args)) {
+      return { success: false, error: 'Freefall MCP source conflict. Review the existing server before installing.' };
+    }
+  }
   const steps: Array<{ kind: string; name: string; result: 'installed' | 'already-installed' }> = [];
   for (const step of entry.install) {
     if (step.kind === 'skill') {

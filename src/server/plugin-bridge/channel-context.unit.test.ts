@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { normalizePluginMessage } from "./channel-context";
 
 describe("installed channel protocol facts", () => {
+  it("keeps numeric plugin threads, roots and reply anchors distinct", () => {
+    const { sourceMetadata } = normalizePluginMessage("custom", {
+      MessageThreadId: 7, RootId: "root", ReplyToId: 42,
+    });
+    expect(sourceMetadata).toMatchObject({
+      threadId: "7", parentId: "root", contextData: { reply: { messageId: "42" } },
+    });
+  });
+
   it("Weixin excludes transport tokens and synthetic event IDs", () => {
     const result = normalizePluginMessage("openclaw-weixin", {
       Body: "hello",

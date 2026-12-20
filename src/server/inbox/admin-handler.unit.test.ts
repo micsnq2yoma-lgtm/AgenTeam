@@ -18,6 +18,7 @@ vi.mock("../employees/employee-store", () => ({
   isSessionDeleted: mocks.isSessionDeleted,
 }));
 
+import { buildTurnMeta } from "./drain-handler";
 import { handleAdminInbox } from "./admin-handler";
 
 describe("handleAdminInbox delivery acknowledgement", () => {
@@ -26,6 +27,17 @@ describe("handleAdminInbox delivery acknowledgement", () => {
     process.env.AGENTEAM_MANAGEMENT_PORT = "43123";
     mocks.getSessionMetadata.mockReturnValue({ agentDir: "/target/workspace" });
     mocks.isSessionDeleted.mockReturnValue(false);
+  });
+
+  it("binds the requested mode to the serialized request ID through admission", async () => {
+    mocks.cancellableFetch.mockResolvedValueOnce(Response.json({ ok: true, outcome: { status: "delivered" } }));
+    await handleAdminInbox("source", {
+      toSessionId: "target", prompt: "work", replyBack: true, resultMode: "receipt",
+    }, "internal-session");
+    const { message } = JSON.parse(mocks.cancellableFetch.mock.calls[0][1].body);
+    expect(buildTurnMeta(message)).toMatchObject({
+      originalMessageId: message.messageId, fromSessionId: "source", resultMode: "receipt",
+    });
   });
 
   it("returns admission_unconfirmed with the request id on transport failure", async () => {

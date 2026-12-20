@@ -245,7 +245,7 @@ pub(crate) fn resolve_agent_runtime_identity_by_id_from_config(
     resolve_agent_runtime_identity_by_id_from_value(&cfg, agent_id)
 }
 
-fn resolve_agent_runtime_identity_from_values(
+pub(crate) fn resolve_agent_runtime_identity_from_values(
     cfg: &serde_json::Value,
     projects: &serde_json::Value,
     workspace_path: &std::path::Path,

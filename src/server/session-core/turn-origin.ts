@@ -14,6 +14,7 @@ export interface ActiveTurnOriginInput {
   turnOwner?: TurnOwner | null;
   isInbox?: boolean;
   analyticsSource?: string | null;
+  metadataSource?: string | null;
   sourceType?: 'private' | 'group' | null;
 }
 
@@ -21,9 +22,12 @@ export interface ActiveTurnOriginInput {
  * Classify the currently executing turn into the authoritative origin kind
  * shared with Rust `management_api` (`TurnOriginKind`).
  *
- * Security-first ordering: automation / inbox / IM origins ALWAYS win over
+ * Security-first ordering: automation / inbox / group IM origins ALWAYS win over
  * desktop fallback so an injected or channel-triggered turn on a shared main
  * agent session can never masquerade as a desktop interactive turn.
+ * At the same time, an explicit `desktop` turn on an IM-bound main session is
+ * not misclassified by a stale generic `agent-channel` analyticsSource, and
+ * ambiguous channel turns without explicit private proof fail closed to `unknown`.
  */
 export function classifyActiveTurnOriginKind(
   input: ActiveTurnOriginInput,
@@ -38,6 +42,24 @@ export function classifyActiveTurnOriginKind(
     return 'automation';
   }
   const sourceLower = (input.analyticsSource ?? '').toLowerCase();
+  const metaLower = (input.metadataSource ?? '').toLowerCase();
+  const hasGroupSignal =
+    input.sourceType === 'group' ||
+    (input.origin?.kind === 'agent-channel' && input.origin.imGroup === true) ||
+    sourceLower.includes('group') ||
+    metaLower.includes('group');
+  if (hasGroupSignal) {
+    return 'im_group';
+  }
+  if (input.origin?.kind === 'desktop') {
+    if (
+      sourceLower.endsWith('_private') ||
+      metaLower.endsWith('_private')
+    ) {
+      return 'im_private';
+    }
+    return 'desktop';
+  }
   const isChannelOrigin =
     input.origin?.kind === 'agent-channel' ||
     input.origin?.kind === 'registered-agent' ||
@@ -46,13 +68,12 @@ export function classifyActiveTurnOriginKind(
       sourceLower !== 'floating_ball' &&
       sourceLower !== 'unknown');
   if (isChannelOrigin) {
-    if (input.sourceType === 'group' || sourceLower.includes('group')) {
-      return 'im_group';
-    }
-    return 'im_private';
-  }
-  if (input.origin?.kind === 'desktop') {
-    return 'desktop';
+    const hasPrivateProof =
+      input.sourceType === 'private' ||
+      (input.origin?.kind === 'agent-channel' && input.origin.imGroup === false) ||
+      sourceLower.endsWith('_private') ||
+      metaLower.endsWith('_private');
+    return hasPrivateProof ? 'im_private' : 'unknown';
   }
   return 'unknown';
 }

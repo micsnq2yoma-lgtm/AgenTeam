@@ -4,6 +4,7 @@
 import { useConfigData } from '@/config/useConfigData';
 import { useConfigActions } from '@/config/useConfigActions';
 import type { AddProjectOptions } from '@/config/ConfigProvider';
+import type { RemoveOrHideProjectOptions } from '@/config/services/projectService';
 import type {
     AppConfig,
     ModelAliases,
@@ -27,7 +28,7 @@ export interface UseConfigResult {
     updateProject: (project: Project) => Promise<void>;
     /** Partially update a project — only merges specified fields, safe against stale React state */
     patchProject: (projectId: string, updates: Partial<Omit<Project, 'id'>>) => Promise<void>;
-    removeProject: (projectId: string) => Promise<void>;
+    removeProject: (projectId: string, options?: RemoveOrHideProjectOptions) => Promise<void>;
     touchProject: (projectId: string) => Promise<void>;
 
     // Providers (preset providers have custom models merged)

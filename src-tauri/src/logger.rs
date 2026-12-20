@@ -277,7 +277,7 @@ const WRITER_FLUSH_INTERVAL_MS: u64 = 200;
 pub const EXIT_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 /// Bounded in-memory ring buffer of recent Rust log entries so the debug log
 /// panel can backfill recent history on open while keeping `log:rust` IPC at
-/// zero emissions whenever no panel is subscribed (`RUST_LOG_SUBSCRIBERS == 0`).
+/// zero emissions whenever no panel is subscribed (subscriber gate count == 0).
 const RUST_LOG_RING_CAPACITY: usize = 500;
 
 struct WriterChannelState {
@@ -499,49 +499,139 @@ fn global_sink() -> &'static BufferedLogSink {
     GLOBAL_SINK.get_or_init(|| BufferedLogSink::new(get_logs_dir()))
 }
 
-static RUST_LOG_SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
-static RUST_LOG_RING: OnceLock<Mutex<VecDeque<LogEntry>>> = OnceLock::new();
+/// Bounded recent-log ring plus its subscriber gate. Kept as one value so
+/// unit tests can exercise the exact capacity/order/refcount semantics on an
+/// isolated instance instead of racing the process-global ring against other
+/// parallel tests that emit unified logs.
+struct RustLogRing {
+    entries: Mutex<VecDeque<LogEntry>>,
+    subscribers: AtomicUsize,
+}
 
-fn rust_log_ring() -> &'static Mutex<VecDeque<LogEntry>> {
-    RUST_LOG_RING.get_or_init(|| Mutex::new(VecDeque::with_capacity(RUST_LOG_RING_CAPACITY)))
+impl RustLogRing {
+    fn new() -> Self {
+        Self {
+            entries: Mutex::new(VecDeque::with_capacity(RUST_LOG_RING_CAPACITY)),
+            subscribers: AtomicUsize::new(0),
+        }
+    }
+
+    fn push(&self, entry: &LogEntry) {
+        let mut ring = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if ring.len() >= RUST_LOG_RING_CAPACITY {
+            ring.pop_front();
+        }
+        ring.push_back(entry.clone());
+    }
+
+    /// Snapshot the bounded in-memory ring buffer (oldest first).
+    fn snapshot(&self) -> Vec<LogEntry> {
+        let ring = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ring.iter().cloned().collect()
+    }
+
+    /// Whether at least one renderer log panel is currently subscribed to `log:rust`.
+    fn has_subscribers(&self) -> bool {
+        self.subscribers.load(Ordering::Acquire) > 0
+    }
+
+    /// Register a renderer log subscriber and return the recent ring-buffer
+    /// snapshot for immediate panel backfill.
+    fn subscribe(&self) -> Vec<LogEntry> {
+        self.subscribers.fetch_add(1, Ordering::AcqRel);
+        self.snapshot()
+    }
+
+    /// Unregister a renderer log subscriber (saturating at 0 so mismatched calls
+    /// can never underflow).
+    fn unsubscribe(&self) {
+        let _ = self
+            .subscribers
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                Some(count.saturating_sub(1))
+            });
+    }
+}
+
+static RUST_LOG_RING: OnceLock<RustLogRing> = OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    /// Per-test-thread ring override installed by [`IsolatedRustLogRing`].
+    /// Parallel unit tests that emit unified logs keep writing to the
+    /// process-global ring; only an explicitly isolated test thread reads and
+    /// writes this private instance.
+    static TEST_RUST_LOG_RING: std::cell::RefCell<Option<std::rc::Rc<RustLogRing>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only RAII guard that routes this thread's logger ring reads/writes to
+/// an isolated [`RustLogRing`] instance for the guard's lifetime.
+#[cfg(test)]
+struct IsolatedRustLogRing {
+    previous: Option<std::rc::Rc<RustLogRing>>,
+}
+
+#[cfg(test)]
+impl IsolatedRustLogRing {
+    fn install() -> Self {
+        let previous = TEST_RUST_LOG_RING
+            .with(|slot| slot.borrow_mut().replace(std::rc::Rc::new(RustLogRing::new())));
+        Self { previous }
+    }
+}
+
+#[cfg(test)]
+impl Drop for IsolatedRustLogRing {
+    fn drop(&mut self) {
+        TEST_RUST_LOG_RING.with(|slot| {
+            *slot.borrow_mut() = self.previous.take();
+        });
+    }
+}
+
+fn rust_log_ring() -> &'static RustLogRing {
+    RUST_LOG_RING.get_or_init(RustLogRing::new)
+}
+
+fn with_rust_log_ring<T>(f: impl FnOnce(&RustLogRing) -> T) -> T {
+    #[cfg(test)]
+    if let Some(ring) = TEST_RUST_LOG_RING.with(|slot| slot.borrow().clone()) {
+        return f(&ring);
+    }
+    f(rust_log_ring())
 }
 
 fn push_recent_rust_log(entry: &LogEntry) {
-    let mut ring = rust_log_ring()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if ring.len() >= RUST_LOG_RING_CAPACITY {
-        ring.pop_front();
-    }
-    ring.push_back(entry.clone());
+    with_rust_log_ring(|ring| ring.push(entry));
 }
 
 /// Snapshot the bounded in-memory ring buffer of recent Rust logs (oldest first).
 pub fn recent_rust_logs_snapshot() -> Vec<LogEntry> {
-    let ring = rust_log_ring()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    ring.iter().cloned().collect()
+    with_rust_log_ring(RustLogRing::snapshot)
 }
 
 /// Whether at least one renderer log panel is currently subscribed to `log:rust`.
 pub fn has_rust_log_subscribers() -> bool {
-    RUST_LOG_SUBSCRIBERS.load(Ordering::Acquire) > 0
+    with_rust_log_ring(RustLogRing::has_subscribers)
 }
 
 /// Register a renderer log subscriber and return the recent ring-buffer snapshot
 /// for immediate panel backfill.
 pub fn subscribe_rust_log_stream() -> Vec<LogEntry> {
-    RUST_LOG_SUBSCRIBERS.fetch_add(1, Ordering::AcqRel);
-    recent_rust_logs_snapshot()
+    with_rust_log_ring(RustLogRing::subscribe)
 }
 
 /// Unregister a renderer log subscriber (saturating at 0 so mismatched calls
 /// can never underflow).
 pub fn unsubscribe_rust_log_stream() {
-    let _ = RUST_LOG_SUBSCRIBERS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-        Some(count.saturating_sub(1))
-    });
+    with_rust_log_ring(RustLogRing::unsubscribe);
 }
 
 #[tauri::command]
@@ -977,13 +1067,14 @@ mod renderer_boot_tests {
     fn rust_log_gate_buffers_while_unsubscribed_and_backfills_on_subscribe() {
         use super::{
             create_log_entry, has_rust_log_subscribers, push_recent_rust_log,
-            subscribe_rust_log_stream, unsubscribe_rust_log_stream, RUST_LOG_RING_CAPACITY,
-            RUST_LOG_SUBSCRIBERS,
+            subscribe_rust_log_stream, unsubscribe_rust_log_stream, IsolatedRustLogRing,
+            RUST_LOG_RING_CAPACITY,
         };
-        use std::sync::atomic::Ordering;
 
-        // Reset gate count for deterministic test execution.
-        RUST_LOG_SUBSCRIBERS.store(0, Ordering::SeqCst);
+        // Isolate this thread's ring: parallel unit tests also emit through
+        // `emit_log` / `unified_log` / `ulog_*!` into the process-global ring,
+        // which would otherwise pollute the exact backfill assertions below.
+        let _isolation = IsolatedRustLogRing::install();
         assert!(!has_rust_log_subscribers());
 
         // Saturating unsubscribe at 0 must never underflow.
@@ -1013,6 +1104,47 @@ mod renderer_boot_tests {
         // Final unsubscribe closes gate back to zero.
         unsubscribe_rust_log_stream();
         assert!(!has_rust_log_subscribers());
+    }
+
+    #[test]
+    fn parallel_global_log_emissions_do_not_alter_isolated_ring_backfill() {
+        use super::{
+            create_log_entry, push_recent_rust_log, subscribe_rust_log_stream, unified_log,
+            IsolatedRustLogRing, RUST_LOG_RING_CAPACITY,
+        };
+        use std::sync::{Arc, Barrier};
+
+        let _isolation = IsolatedRustLogRing::install();
+        for i in 0..(RUST_LOG_RING_CAPACITY + 25) {
+            let entry = create_log_entry(LogLevel::Info, format!("gate-test-entry-{i}"));
+            push_recent_rust_log(&entry);
+        }
+
+        // Regression reproduction: another unit test emitting through the
+        // production global path after this ring saturates used to push a
+        // foreign entry into the shared ring, evicting `gate-test-entry-25`
+        // and failing the backfill assertions below. The noise thread has no
+        // isolation guard, so its `unified_log` writes to the global ring.
+        let start = Arc::new(Barrier::new(2));
+        let done = Arc::new(Barrier::new(2));
+        let noise_start = Arc::clone(&start);
+        let noise_done = Arc::clone(&done);
+        let noise = std::thread::spawn(move || {
+            noise_start.wait();
+            unified_log(LogLevel::Info, "parallel-test-noise-entry".to_string());
+            noise_done.wait();
+        });
+        start.wait();
+        done.wait();
+        noise.join().expect("noise thread joins");
+
+        let backfill = subscribe_rust_log_stream();
+        assert_eq!(backfill.len(), RUST_LOG_RING_CAPACITY);
+        assert_eq!(backfill.first().unwrap().message, "gate-test-entry-25");
+        assert_eq!(
+            backfill.last().unwrap().message,
+            format!("gate-test-entry-{}", RUST_LOG_RING_CAPACITY + 24)
+        );
     }
 
     #[test]

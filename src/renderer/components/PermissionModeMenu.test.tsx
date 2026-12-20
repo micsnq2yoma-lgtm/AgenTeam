@@ -51,7 +51,9 @@ describe('PermissionModeIcon', () => {
     const { container } = render(
       <PermissionModeIcon value={value} runtime={runtime} className="h-4 w-4" />,
     );
-    expect(container.querySelector(`svg.app-icon-${expectedGlyph}`)).not.toBeNull();
+    const svg = container.querySelector(`svg.app-icon-${expectedGlyph}`);
+    expect(svg).not.toBeNull();
+    expect(Number(svg?.getAttribute('stroke-width'))).toBeCloseTo(1.35);
   });
 });
 
@@ -89,20 +91,21 @@ describe('PermissionModeMenuContent (Option 3 monochrome linear style & monotoni
     ]);
   });
 
-  it('renders monochrome icon trays, highlights the selected row with accent + check, and invokes onSelect', async () => {
+  it('renders 34px warm-paper badges with inverted cinnabar selected state, single-line descriptions, and selection updates', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     const visibleItems = ANTIGRAVITY_PERMISSION_MODES.filter(m => !m.hidden);
-
-    render(
+    const renderMenu = (selectedValue: string) => (
       <PermissionModeMenuContent
         items={visibleItems}
-        selectedValue="auto"
+        selectedValue={selectedValue}
         runtime="antigravity"
         header="执行模式"
         onSelect={onSelect}
-      />,
+      />
     );
+
+    const { rerender } = render(renderMenu('auto'));
 
     const buttons = screen.getAllByRole('button');
     expect(buttons.map(btn => btn.querySelector('.text-sm')?.textContent)).toEqual([
@@ -111,26 +114,60 @@ describe('PermissionModeMenuContent (Option 3 monochrome linear style & monotoni
       '智能批准',
       '完全自主',
     ]);
+    expect(buttons.map(btn => btn.querySelector('.text-xs')?.textContent)).toEqual([
+      '先出方案，确认后再执行',
+      '文件直改，终端命令需确认',
+      '常规放行，高危操作前询问',
+      '全程免审，自主读写与执行',
+    ]);
+    for (const button of buttons) {
+      expect(button.querySelector('.text-xs')).toHaveClass('truncate', 'whitespace-nowrap');
+    }
 
     expect(buttons[0].querySelector('svg.app-icon-clipboard-list')).not.toBeNull();
     expect(buttons[1].querySelector('svg.app-icon-hand')).not.toBeNull();
     expect(buttons[2].querySelector('svg.app-icon-shield-check')).not.toBeNull();
     expect(buttons[3].querySelector('svg.app-icon-zap')).not.toBeNull();
+    for (const button of buttons) {
+      expect(button.querySelector('svg[class*="app-icon"]')).toHaveClass('h-[18px]', 'w-[18px]');
+    }
 
-    // Selected row uses subtle accent highlight, elevated tray, and trailing CheckIcon
+    // Selected row uses an inset rounded highlight; badge flips to solid accent with a white icon.
     expect(buttons[2]).toHaveAttribute('aria-current', 'true');
-    expect(buttons[2]).toHaveClass('bg-[var(--accent)]/10');
+    expect(buttons[2]).toHaveClass('rounded-[10px]', 'bg-[var(--accent)]/10');
     expect(buttons[2].querySelector('[data-permission-mode-icon-tray="selected"]'))
-      .toHaveClass('h-[26px]', 'w-[26px]', 'rounded-md', 'bg-[var(--paper-elevated)]', 'text-[var(--accent)]');
+      .toHaveClass(
+        'h-[34px]',
+        'w-[34px]',
+        'rounded-[10px]',
+        'bg-[var(--accent)]',
+        'text-[var(--on-accent)]',
+        'shadow-[var(--theme-shadow-sm)]',
+      );
     expect(buttons[2].querySelector('svg.app-icon-check')).not.toBeNull();
+    expect(buttons[2].querySelector('.text-sm')).toHaveClass('text-[var(--accent)]');
 
-    // Unselected row uses neutral monochrome tray without trailing CheckIcon
+    // Unselected row uses the shared warm-paper badge with ink-secondary icon and no check.
     expect(buttons[0]).not.toHaveAttribute('aria-current');
     expect(buttons[0].querySelector('[data-permission-mode-icon-tray="default"]'))
-      .toHaveClass('h-[26px]', 'w-[26px]', 'rounded-md', 'bg-[var(--paper)]', 'text-[var(--ink-muted)]');
+      .toHaveClass(
+        'h-[34px]',
+        'w-[34px]',
+        'rounded-[10px]',
+        'bg-[color-mix(in_srgb,var(--paper-inset)_45%,var(--paper-elevated))]',
+        'text-[var(--ink-secondary)]',
+      );
     expect(buttons[0].querySelector('svg.app-icon-check')).toBeNull();
 
     await user.click(buttons[0]);
     expect(onSelect).toHaveBeenCalledWith('plan');
+
+    rerender(renderMenu('dangerously-skip-permissions'));
+    expect(buttons[3]).toHaveAttribute('aria-current', 'true');
+    expect(buttons[3].querySelector('[data-permission-mode-icon-tray="selected"]')).not.toBeNull();
+    expect(buttons[2]).not.toHaveAttribute('aria-current');
+    expect(buttons[2].querySelector('[data-permission-mode-icon-tray="default"]')).not.toBeNull();
+    expect(buttons[3].querySelector('svg.app-icon-check')).not.toBeNull();
+    expect(buttons[2].querySelector('svg.app-icon-check')).toBeNull();
   });
 });

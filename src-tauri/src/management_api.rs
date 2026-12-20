@@ -288,10 +288,11 @@ async fn session_activity_handler(
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
     let resolved = manager.lock().ok().and_then(|mut manager| {
-        if !manager.report_session_activity_with_origin(
+        if !manager.report_session_activity_with_context(
             &token,
             request.activity,
             request.turn_origin,
+            request.turn_id.as_deref(),
         ) {
             return None;
         }
@@ -744,6 +745,7 @@ fn build_management_router() -> Router {
         .route("/api/task/notification/terminal", post(task_notifications::terminal))
         .route("/api/task/notification/authorize", post(task_notifications::authorize))
         .route("/api/task/notification/operate", post(task_notifications::operate))
+        .route("/api/task/worktree", post(task_worktree_handler))
         .route("/api/task/create-direct", post(task_create_direct_handler))
         .route("/api/task/update", post(task_update_handler))
         .route("/api/task/update-status", post(task_update_status_handler))
@@ -5063,6 +5065,98 @@ struct TaskCreateDirectApiRequest {
     source: Option<task::TransitionSource>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskWorktreeRequest {
+    op: String,
+    repo_root: std::path::PathBuf,
+    lease_id: Option<String>,
+    #[serde(default)]
+    force: bool,
+}
+
+async fn manage_worktree(
+    req: TaskWorktreeRequest,
+) -> Result<serde_json::Value, crate::task_worktree::Error> {
+    use crate::task_worktree::{self, Error};
+    use serde_json::json;
+
+    if (req.force && req.op != "release")
+        || (req.lease_id.is_some() && matches!(req.op.as_str(), "list" | "reconcile"))
+    {
+        return Err(Error::InvalidInput);
+    }
+    let root = req.repo_root;
+    if !root.is_absolute()
+        || root
+            .components()
+            .any(|p| p == std::path::Component::ParentDir)
+    {
+        return Err(Error::InvalidInput);
+    }
+    let join_error = |e: tokio::task::JoinError| Error::Storage(e.to_string());
+    let prune = match req.op.as_str() {
+        "list" => {
+            return tokio::task::spawn_blocking(move || {
+                task_worktree::list(&root).map(|leases| json!({"ok": true, "leases": leases}))
+            })
+            .await
+            .map_err(join_error)?
+        }
+        "reconcile" => {
+            return tokio::task::spawn_blocking(move || {
+                task_worktree::reconcile(&root).map(|report| json!({"ok": true, "report": report}))
+            })
+            .await
+            .map_err(join_error)?
+        }
+        "prune-stale" => true,
+        "release" => false,
+        _ => return Err(Error::InvalidInput),
+    };
+    let id = req.lease_id.ok_or(Error::InvalidInput)?;
+    let repo = root.clone();
+    let lease = tokio::task::spawn_blocking(move || task_worktree::list(&repo))
+        .await
+        .map_err(join_error)??
+        .into_iter()
+        .find(|lease| lease.lease_id == id)
+        .ok_or(Error::UnknownLease)?;
+    let _control = crate::task_scheduler::acquire_task_control(&lease.task_id).await;
+    let store = task::get_task_store().ok_or(Error::TaskBusy)?;
+    if crate::task_scheduler::get_task_scheduler()
+        .is_executing(&lease.task_id)
+        .await
+        || store.get(&lease.task_id).await.is_some_and(|t| {
+            matches!(
+                t.status,
+                task::TaskStatus::Running | task::TaskStatus::Verifying
+            )
+        })
+    {
+        return Err(Error::TaskBusy);
+    }
+    tokio::task::spawn_blocking(move || {
+        if prune {
+            task_worktree::prune_stale(&root, &lease)
+        } else {
+            task_worktree::release(&root, &lease, req.force)
+        }
+    })
+    .await
+    .map_err(join_error)??;
+    Ok(json!({"ok": true, "leaseId": id}))
+}
+
+async fn task_worktree_handler(Json(req): Json<TaskWorktreeRequest>) -> Json<serde_json::Value> {
+    Json(match manage_worktree(req).await {
+        Ok(data) => data,
+        Err(error) => serde_json::json!({
+            "ok": false, "code": "task_worktree_error", "error": format!("{error:?}"), "reason": error
+        }),
+    })
+}
+
 async fn task_create_direct_handler(
     headers: HeaderMap,
     Json(mut req): Json<TaskCreateDirectApiRequest>,
@@ -5109,12 +5203,48 @@ async fn task_create_direct_handler(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TaskUpdateApiRequest {
+    continuity: Option<task::ContinuityAction>,
     #[serde(flatten)]
     input: task::TaskUpdateInput,
     notification_context: Option<task_notifications::SourceContext>,
 }
-async fn task_update_handler(headers: HeaderMap, Json(request): Json<TaskUpdateApiRequest>) -> Json<serde_json::Value> {
+async fn task_update_handler(
+    headers: HeaderMap,
+    Json(raw): Json<serde_json::Value>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if !raw["continuity"].is_null() && raw.as_object().is_some_and(|object| {
+        object.keys().any(|key| !matches!(key.as_str(), "id" | "continuity" | "notificationContext"))
+    }) {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({
+            "ok": false, "error": "continuity must be submitted separately from Task updates"
+        })));
+    }
+    let Ok(request) = serde_json::from_value::<TaskUpdateApiRequest>(raw) else {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"ok":false,"error":"Invalid Task update"})));
+    };
+    (StatusCode::OK, apply_task_update(headers, request).await)
+}
+
+async fn apply_task_update(headers: HeaderMap, request: TaskUpdateApiRequest) -> Json<serde_json::Value> {
     let mut input = request.input;
+    if let Some(action) = request.continuity {
+        let Some(store) = task::get_task_store() else {
+            return Json(serde_json::json!({"ok":false,"error":"Task store unavailable"}));
+        };
+        // The Sidecar adds notificationContext even to CLI evidence updates.
+        // Resolve its generation to a live session, never trust a supplied actor.
+        let principal = match request.notification_context {
+            Some(context) => match channel_messaging::caller(&headers, &context.sidecar_id) {
+                Ok(source) => task::EvidencePrincipal::Agent(source.product_session_id),
+                Err(error) => return Json(serde_json::json!({"ok":false,"error":error})),
+            },
+            None => task::EvidencePrincipal::Api,
+        };
+        return match store.change_continuity(&input.id, action, principal).await {
+            Ok(row) => Json(serde_json::json!({"ok":true,"task":task::project_task(row).await})),
+            Err(error) => Json(serde_json::json!({"ok":false,"error":error})),
+        };
+    }
     if let Err(error) = task_notifications::validate_update(&headers, request.notification_context, &mut input).await { return Json(serde_json::json!({"ok":false,"error":error})); }
 
     let application = match crate::task_application::TaskApplication::from_globals() {
@@ -6643,6 +6773,56 @@ struct InboxDeliverRequest {
     /// this from its own SessionStore before invoking the management API.
     #[serde(default)]
     resume_workspace_path: Option<String>,
+    /// Optional caller Sidecar management ID. Verified against the live Sidecar
+    /// manager + generation header to mint Rust-authoritative 1-hop delegation
+    /// provenance (never trusted from payload alone).
+    #[serde(default)]
+    caller_sidecar_id: Option<String>,
+}
+
+/// Derive a Rust-authoritative 1-hop delegation provenance from the verified
+/// live caller Sidecar process. Returns `None` for replies/events, external CLI
+/// callers, 2+ hops (`caller.active_delegation.is_some()`), group IM,
+/// automation/task/goal, or callers outside a team project.
+pub(crate) fn mint_delegation_provenance_for_caller(
+    message: &crate::inbox::PendingInboxMessage,
+    caller: Option<&crate::sidecar::SessionProcessSource>,
+    born_on_desktop: impl FnOnce(&str) -> bool,
+    resolve_team_agent_id: impl FnOnce(&std::path::Path) -> Option<String>,
+) -> Option<crate::session_activity::DelegationProvenance> {
+    use crate::inbox::{InboxMessageKind, InboxSourceKind};
+    use crate::session_activity::{DelegationProvenance, DelegationRootOrigin, TurnOriginKind};
+
+    if message.kind != InboxMessageKind::Request
+        || message.source_kind != InboxSourceKind::InternalSession
+    {
+        return None;
+    }
+    let caller = caller?;
+    // The claimed sender session must match the verified Sidecar process.
+    if message.from_session_id.as_deref() != Some(caller.product_session_id.as_str()) {
+        return None;
+    }
+    // Strictly cap at 1 hop: a caller already running under delegation cannot re-delegate.
+    if caller.active_delegation.is_some() {
+        return None;
+    }
+    let root_origin = match caller.active_turn_origin {
+        Some(TurnOriginKind::Desktop) if caller.is_desktop_turn_attended() => {
+            DelegationRootOrigin::Desktop
+        }
+        Some(TurnOriginKind::ImPrivate) => DelegationRootOrigin::ImPrivate,
+        None if caller.attended_desktop && born_on_desktop(&caller.product_session_id) => {
+            DelegationRootOrigin::Desktop
+        }
+        _ => return None,
+    };
+    let origin_team_agent_id = resolve_team_agent_id(&caller.workspace_path)?;
+    Some(DelegationProvenance {
+        root_origin,
+        origin_team_agent_id,
+        hop: 1,
+    })
 }
 
 /// `POST /api/inbox/deliver` — sidecar-callable entry point for session inbox.
@@ -6651,8 +6831,11 @@ struct InboxDeliverRequest {
 ///   - Caller sidecar's admin handler (POST /api/session/inbox) for request delivery
 ///   - Target sidecar's turn-end hook for reply pushback
 ///
-/// Body: `{ message: PendingInboxMessage, resume_workspace_path?: string }`
-async fn inbox_deliver_handler(Json(req): Json<InboxDeliverRequest>) -> Json<serde_json::Value> {
+/// Body: `{ message: PendingInboxMessage, resume_workspace_path?: string, callerSidecarId?: string }`
+async fn inbox_deliver_handler(
+    headers: HeaderMap,
+    Json(req): Json<InboxDeliverRequest>,
+) -> Json<serde_json::Value> {
     // Channel identities are minted only by the Channel owner. The generic
     // Session messaging API cannot assert a Channel handoff on a caller's behalf.
     if req
@@ -6672,6 +6855,29 @@ async fn inbox_deliver_handler(Json(req): Json<InboxDeliverRequest>) -> Json<ser
         }));
     };
 
+    let caller_source = req
+        .caller_sidecar_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|sidecar_id| {
+            let generation = request_sidecar_generation(&headers).ok()?;
+            manager
+                .lock()
+                .ok()?
+                .resolve_session_process_source(sidecar_id, generation)
+        });
+    let delegation = mint_delegation_provenance_for_caller(
+        &req.message,
+        caller_source.as_ref(),
+        crate::session_visibility::session_born_on_desktop,
+        |ws| {
+            crate::im::config_store::project_agent_for_workspace(ws)
+                .ok()
+                .flatten()
+        },
+    );
+
     let resume_path = req
         .resume_workspace_path
         .as_ref()
@@ -6688,14 +6894,21 @@ async fn inbox_deliver_handler(Json(req): Json<InboxDeliverRequest>) -> Json<ser
     // reaped by BackgroundCompletion cannot cancel an already-accepted
     // `send.result` / `watch.completed` push mid-boot.
     let outcome = match tauri::async_runtime::spawn(async move {
-        crate::inbox::deliver::deliver_with_resume(app_handle, manager, req.message, resume_path)
-            .await
+        crate::inbox::deliver::deliver_with_resume_and_delegation(
+            app_handle,
+            manager,
+            req.message,
+            resume_path,
+            delegation,
+        )
+        .await
     })
     .await
     {
         Ok(outcome) => outcome,
         Err(join_err) => crate::inbox::deliver::DeliverOutcome::DeliveryFailed {
             reason: format!("inbox delivery task failed: {join_err}"),
+            ambiguous: false,
         },
     };
 
@@ -7426,6 +7639,25 @@ mod session_activity_tests {
 mod tests {
     use super::*;
 
+    #[test]
+    fn continuity_contract_api_does_not_accept_wake_or_spoofed_actor() {
+        let request = serde_json::json!({
+            "id": "task-1", "continuity": {
+                "op": "bind", "platform": "github", "containerId": "org/repo",
+                "threadId": "pr#42", "role": "owner"
+            }
+        });
+        let parsed: TaskUpdateApiRequest = serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(parsed.input.id, "task-1");
+        assert!(matches!(parsed.continuity, Some(task::ContinuityAction::Bind { .. })));
+        let mut spoof = request;
+        spoof["continuity"]["authorized"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<TaskUpdateApiRequest>(spoof).is_err());
+        assert!(serde_json::from_value::<TaskUpdateApiRequest>(serde_json::json!({
+            "id": "task-1", "continuity": { "op": "wake" }
+        })).is_err());
+    }
+
     /// The Agent-reachable mail surface is exactly mail::ROUTES: a sixth
     /// `/api/mail/` route (an account manager, a sender) fails here.
     #[test]
@@ -7838,6 +8070,109 @@ mod tests {
             let _ = axum::serve(listener, build_management_router()).await;
         });
         (port, handle)
+    }
+
+    #[tokio::test]
+    async fn continuity_contract_http_and_cron_updates() {
+        const CHILD: &str = "AGENTEAM_TEST_CRON_CONTINUITY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = crate::process_cmd::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "management_api::tests::continuity_contract_http_and_cron_updates",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        task::ensure_test_docs_root();
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(task::TaskStore::new(dir.path().into()));
+        task::set_task_store(store.clone());
+        let row = store
+            .create_direct(
+                serde_json::from_value(serde_json::json!({
+                    "name":"tracked","workspaceId":"ws","workspacePath":dir.path(),
+                    "taskMdContent":"check","executionMode":"once","executor":"agent"
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let id = &row.id;
+        store
+            .bind_external_thread(
+                id,
+                task::ThreadKey::new("github", "org/repo", "issue#1").unwrap(),
+                task::ThreadRole::Owner,
+            )
+            .await
+            .unwrap();
+        let (running, _) = store
+            .update_status(task::TaskUpdateStatusInput {
+                id: id.clone(),
+                status: task::TaskStatus::Running,
+                actor: task::TransitionActor::User,
+                source: None,
+                message: None,
+            })
+            .await
+            .unwrap();
+        let (port, server) = spawn_test_management_router().await;
+        let client = crate::local_http::builder().build().unwrap();
+        let post = |route: &str| {
+            client
+                .post(format!("http://127.0.0.1:{port}/api/{route}"))
+                .header(
+                    crate::external_cli::INTERNAL_TOKEN_HEADER,
+                    crate::external_cli::internal_token(),
+                )
+        };
+        let patch = serde_json::json!({"prompt":"changed"});
+        let response = post("cron/update")
+            .json(&serde_json::json!({"taskId":id,"patch":patch}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        let body: serde_json::Value = response.json().await.unwrap();
+        assert!(
+            body["error"].as_str().unwrap().contains("tracked"),
+            "{body}"
+        );
+        let error = cron_task::get_cron_task_manager()
+            .update_task_fields(id, patch)
+            .await
+            .unwrap_err();
+        assert!(error.contains("tracked"));
+        let response = post("task/update").json(&serde_json::json!({
+            "id":id, "name":"changed", "continuity":{"op":"add","id":"proof","label":"check","kind":"verification","required":true}
+        })).send().await.unwrap();
+        assert_eq!(response.status().as_u16(), 400);
+        assert_eq!(
+            serde_json::to_value(store.get(id).await.unwrap()).unwrap(),
+            serde_json::to_value(running).unwrap()
+        );
+        for action in [
+            serde_json::json!({"op":"add","id":"verify","label":"check","kind":"verification","required":true}),
+            serde_json::json!({"op":"waive","id":"verify","proof":"reviewed"}),
+        ] {
+            let body: serde_json::Value = post("task/update")
+                .json(&serde_json::json!({"id":id,"continuity":action}))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(body["ok"], true, "{body}");
+        }
+        let saved = serde_json::to_value(store.get(id).await.unwrap()).unwrap();
+        assert_eq!(saved["completionEvidence"][0]["verifiedBy"], "api");
+        server.abort();
     }
 
     #[tokio::test]

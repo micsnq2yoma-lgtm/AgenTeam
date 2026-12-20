@@ -173,7 +173,7 @@ impl CronTaskManager {
             .get(id)
             .await
             .ok_or_else(|| format!("Task not found: {id}"))?;
-        if task.status != crate::task::TaskStatus::Running {
+        if task.status != crate::task::TaskStatus::Running && !task.continuity.tracked() {
             if crate::task_scheduler::get_task_scheduler()
                 .is_executing(id)
                 .await
@@ -222,6 +222,10 @@ impl CronTaskManager {
             .get(id)
             .await
             .ok_or_else(|| format!("Task not found: {id}"))?;
+        // Legacy hot edits restart via Stopped, which is permanent revocation for a tracked Task.
+        if task.status == crate::task::TaskStatus::Running && task.continuity.tracked() {
+            return Err("cannot hot-edit a running tracked Task".into());
+        }
         // Validate the compatibility patch before changing a running task's
         // status. Invalid/empty input must be a zero-side-effect rejection,
         // not a failed update that leaves the scheduler stopped.
@@ -398,6 +402,7 @@ pub(super) fn task_input_from_cron_config(
         .unwrap_or_else(|| normalize_path(&config.workspace_path));
 
     Ok(crate::task::TaskCreateDirectInput {
+        worktree_isolation: None,
         name: config.name.clone().unwrap_or_else(|| {
             config
                 .prompt

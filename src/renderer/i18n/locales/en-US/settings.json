@@ -965,6 +965,9 @@
       "saveSuccess": "Saved {{file}}"
     },
     "employees": {
+      "guardrails": "Coordinator guardrails",
+      "forbidDirectCodeWrites": "Block direct repository writes",
+      "noWaitDispatch": "Async dispatch",
       "title": "Agents",
       "add": "New Agent",
       "createTitle": "New Agent",
@@ -986,6 +989,7 @@
       "deleteMessage": "Delete agent \"{{name}}\"?"
     },
     "basics": {
+      "defaultConfig": "Default configuration",
       "basicInfo": "Basic info",
       "name": "Name",
       "workspace": "Team",
@@ -1055,10 +1059,10 @@
       "smartAuto": "Auto",
       "plan": "Plan",
       "fullAgency": "Full Auto",
-      "autoDescription": "Work in the project; ask before using tools",
-      "smartAutoDescription": "Auto-approve workspace edits and safe read-only commands; ask before destructive or out-of-workspace actions",
-      "planDescription": "Agent only researches information and discusses plans with you",
-      "fullAgencyDescription": "Unrestricted computer and internet access; no approval needed"
+      "autoDescription": "Edit files; confirm commands",
+      "smartAutoDescription": "Routine pass; ask on high risk",
+      "planDescription": "Plan first, then execute",
+      "fullAgencyDescription": "No prompts; read, write, run"
     },
     "reasoning": {
       "descriptions": {
@@ -1163,7 +1167,7 @@
     "knowledge": {
       "title": "Knowledge Bases",
       "subtitle": "Choose default knowledge bases bound to new sessions for this Agent. Existing sessions keep their own snapshot.",
-      "empty": "No knowledge bases yet. Switch to Knowledge on the Launcher to create one and import files.",
+      "empty": "No knowledge bases yet. Switch to Knowledge Management on the Launcher to create one and import files.",
       "saveFailed": "Could not save knowledge base bindings; please try again"
     },
     "agentList": {
@@ -2474,18 +2478,20 @@
     "checkUpdates": "Check for Updates",
     "downloadingVersion": "New version v{{version}} found, downloading{{progress}}",
     "updateReady": "New version v{{version}} found",
-    "updateReadyBeta": "Beta v{{version}}",
-    "downloadingVersionBeta": "Beta v{{version}} downloading{{progress}}",
-    "channelLabel": "Update channel",
-    "channelStable": "Stable",
-    "channelBeta": "Beta",
     "errorRevoked": "This version was revoked",
     "errorIntegrity": "Invalid update file",
-    "errorRetry": "Try again later",
+    "errorOffline": "Network unavailable. Please try again later.",
+    "errorServer": "Update service unavailable. Please try again later.",
+    "errorEgressBlocked": "Update check blocked by egress restriction.",
+    "errorVersionMismatch": "Update metadata mismatch. Please try again later.",
     "installing": "Installing...",
     "restartInstall": "Restart to Install",
-    "labTitle": "Lab",
-    "cliRegistryTitle": "CLI Tool Registry",
+    "downloadAndUpdate": "Download & Update",
+    "downloadingShort": "Downloading...",
+    "skipVersion": "Skip this version",
+    "autoCheckTitle": "Check for updates automatically",
+    "skippedVersionLabel": "Skipped v{{version}}",
+    "updateAnyway": "Update anyway",
     "enableAction": "enable",
     "disableAction": "disable",
     "helperTitle": "ATM Assistant",
@@ -2588,6 +2594,28 @@
     }
   },
   "mailAccounts": {
+    "accessPolicy": {
+      "title": "Read-only access",
+      "allowPrivateIm": "Allow 1v1 private IM access (read-only)",
+      "allowSameTeamDelegation": "Allow same-team delegated access (read-only)",
+      "allowSafeAttachments": "Allow safe attachments (PDF/OFD/images) in authorized IM/delegated chats"
+    },
+    "authorizedTasks": {
+      "title": "Authorized scheduled tasks",
+      "add": "Add authorized task",
+      "authorize": "Authorize",
+      "reauthorize": "Re-authorize",
+      "revoke": "Revoke",
+      "noCandidates": "No scheduled tasks available",
+      "confirmTitle": "Authorize scheduled task for mail",
+      "confirmMessage": "Allow \"{{name}}\" read-only mail access and safe attachments (PDF/OFD/images)? Editing task.md automatically invalidates this grant.",
+      "confirmButton": "Authorize",
+      "status": {
+        "active": "Active",
+        "stale": "Task changed, re-authorization required",
+        "missing": "Task deleted"
+      }
+    },
     "intro": "Once a mailbox is connected, Agents with the Mail tool enabled can search and read mail in your desktop chats and save reply drafts in that account's Drafts folder. AgenTeam never sends, deletes or moves mail and never marks it as read; you review and send drafts yourself. Passwords stay in the system keychain, where Agents cannot read them.",
     "networkNote": "Mail connections follow restricted mode. With only an HTTP proxy configured, IMAP may not use the same exit; for a strict guarantee use a system-wide proxy or TUN mode.",
     "listTitle": "Connected mailboxes",

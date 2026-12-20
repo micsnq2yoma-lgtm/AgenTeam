@@ -38,7 +38,11 @@ describe('pluginVisuals', () => {
     for (const id of standaloneIds) {
       const { container } = render(<OfficialPluginIcon pluginId={id} size="lg" />);
       expect(container.querySelector(`[data-official-plugin-icon="${id}"]`), id).toBeInTheDocument();
-      expect(container.querySelector('[data-official-stamp]'), id).toBeInTheDocument();
+      const tile = container.querySelector('[data-official-plugin-icon]');
+      expect(tile).toHaveClass('bg-[var(--paper-elevated)]', 'border-[var(--line)]');
+      expect(tile).not.toHaveClass('bg-gradient-to-br');
+      expect(container.querySelector('[data-official-stamp]'), id).toHaveClass('h-5', 'w-5');
+      expect([...tile!.classList].some(name => name.startsWith('shadow-'))).toBe(false);
       expect(container.querySelector('.app-icon-agenteam-mini-stamp'), id).toBeInTheDocument();
     }
 

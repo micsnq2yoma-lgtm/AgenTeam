@@ -1,6 +1,13 @@
-import { isProjectArchived, type Project } from '@/config/types';
+import type { Project } from '@/config/types';
 import type { AgentConfig } from '../../../shared/types/agent';
+import {
+  DEFAULT_SYSTEM_PRESET_WORKSPACE_ID,
+  isDefaultAssistantWorkspacePath,
+  isProjectActiveForUser,
+  isSystemPresetProject,
+} from '../../../shared/config-types';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
+import { workspacePathsEqual } from '../../../shared/workspacePath';
 
 export interface CuratorAgentOption {
   id: string;
@@ -25,7 +32,7 @@ export function curatorAgentOptions(
   const projections = resolveAgentWorkspaceProjections(projects, agents).agentProjections;
   const activeAgentIds = new Set(
     projections
-      .filter((entry) => entry.project && !isProjectArchived(entry.project) && !entry.project.internal)
+      .filter((entry) => entry.project && isProjectActiveForUser(entry.project))
       .map((entry) => entry.agentId),
   );
   const options = agents
@@ -36,4 +43,50 @@ export function curatorAgentOptions(
     options.push({ id: selectedAgentId, name: stale?.name ?? selectedAgentId, removed: true });
   }
   return options;
+}
+
+/**
+ * Resolve the system default assistant ("小 T" / `atmer`) curator agent ID for
+ * newly created knowledge bases.
+ *
+ * Strictly excludes `internal`, `hidden`, `automationTaskAgent`, and `archived`
+ * projects, and requires the resolved `agentId` to exist in `agents`.
+ * Returns `undefined` when unavailable so library creation gracefully falls back
+ * to unbound / Manual mode instead of failing.
+ */
+export function resolveDefaultCuratorAgentId(
+  projects: readonly Project[],
+  agents: readonly AgentConfig[],
+  defaultWorkspacePath?: string | null,
+): string | undefined {
+  const agentIdSet = new Set(agents.map((agent) => agent.id));
+  const projections = resolveAgentWorkspaceProjections(projects, agents).agentProjections;
+  const eligible = projections.filter(
+    (entry): entry is typeof entry & { project: Project } =>
+      Boolean(entry.project)
+      && isProjectActiveForUser(entry.project)
+      && agentIdSet.has(entry.agentId),
+  );
+  if (eligible.length === 0) return undefined;
+
+  const bySystemPreset = eligible.find(
+    (entry) =>
+      isSystemPresetProject(entry.project)
+      && entry.project.systemPresetId === DEFAULT_SYSTEM_PRESET_WORKSPACE_ID,
+  );
+  if (bySystemPreset) return bySystemPreset.agentId;
+
+  const byAssistantPath = eligible.find((entry) =>
+    isDefaultAssistantWorkspacePath(entry.project.path),
+  );
+  if (byAssistantPath) return byAssistantPath.agentId;
+
+  if (defaultWorkspacePath?.trim()) {
+    const byDefaultPath = eligible.find((entry) =>
+      workspacePathsEqual(entry.project.path, defaultWorkspacePath),
+    );
+    if (byDefaultPath) return byDefaultPath.agentId;
+  }
+
+  return undefined;
 }

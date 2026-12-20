@@ -53,6 +53,7 @@ mod macos_edit_menu;
 #[cfg(target_os = "macos")]
 mod macos_traffic_light;
 pub mod managed_codex;
+pub mod managed_team_cleanup;
 pub mod management_api;
 mod mcp_selection;
 pub mod mcp_startup_admission;
@@ -98,10 +99,15 @@ pub mod task_application;
 pub mod task_execution;
 pub mod task_scheduler;
 pub mod task_trigger;
+pub mod task_worktree;
 pub mod terminal;
 pub mod thought;
 mod tray;
 mod updater;
+#[cfg(windows)]
+pub use updater::run_updater_selfcheck;
+#[path = "updater/commands.rs"]
+mod updater_commands;
 pub mod utils;
 pub mod wake_lock;
 mod webview_policy;
@@ -700,7 +706,11 @@ pub fn run() {
             updater::updater_get_state,
             updater::updater_check_eligibility,
             updater::updater_set_channel,
-            updater::updater_check_for_update,
+            updater_commands::check_for_update_with_mode,
+            updater_commands::updater_download_available,
+            updater_commands::updater_skip_version,
+            updater_commands::updater_clear_skipped_version,
+            updater_commands::updater_set_auto_check,
             updater::updater_install_ready,
             updater::check_available_update_version,
             updater::check_and_download_update,
@@ -760,6 +770,7 @@ pub fn run() {
             hub_account::cmd_hub_send_delete_code,
             hub_account::cmd_hub_delete_account,
             employee_store::cmd_list_employees,
+            employee_store::cmd_list_deleted_employee_sessions,
             employee_store::cmd_create_employee,
             employee_store::cmd_update_employee,
             employee_store::cmd_delete_employee,
@@ -770,6 +781,9 @@ pub fn run() {
             brief_sources::cmd_brief_sources_set_budget,
             brief_sources::cmd_brief_sources_disconnect,
             mail_service::commands::cmd_mail_settings,
+            mail_service::commands::cmd_mail_set_access_policy,
+            mail_service::commands::cmd_mail_authorize_task,
+            mail_service::commands::cmd_mail_revoke_task,
             mail_service::commands::cmd_mail_add_account,
             mail_service::commands::cmd_mail_test_connection,
             mail_service::commands::cmd_mail_set_enabled,
@@ -790,6 +804,7 @@ pub fn run() {
             hub_account::cmd_hub_skill_install,
             hub_account::cmd_hub_llm_catalog_sync,
             subscription_quota::cmd_subscription_quota_state,
+            subscription_quota::cmd_refresh_antigravity_quota,
             cliproxy::cmd_cliproxy_status,
             cliproxy::cmd_cliproxy_connect,
             cliproxy::cmd_cliproxy_cancel,

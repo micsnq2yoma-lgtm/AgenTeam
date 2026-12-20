@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   addCalendarDays,
@@ -26,15 +28,15 @@ const TEAM_DOT_TOKENS = [
   'var(--success)',
   'var(--warning)',
   'var(--accent-cool)',
-  'var(--error)',
+  'var(--ink-secondary)',
 ] as const;
 
 const FOCUS_GROUP_KEY = '__focus__';
 
-function getTeamDotColor(teamName: string): string {
+function getTeamDotColor(teamKey: string): string {
   let hash = 0;
-  for (let i = 0; i < teamName.length; i += 1) {
-    hash = (hash * 31 + teamName.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < teamKey.length; i += 1) {
+    hash = (hash * 31 + teamKey.charCodeAt(i)) >>> 0;
   }
   return TEAM_DOT_TOKENS[hash % TEAM_DOT_TOKENS.length];
 }
@@ -202,57 +204,33 @@ function areBarTextLayoutsEqual(
   return true;
 }
 
-export function getStatusMeta(status: ProjectItemStatus, overdue: boolean): {
+export function getStatusMeta(status: ProjectItemStatus, overdue: boolean, t: TFunction<'task'>): {
   label: string;
   badgeClass: string;
   barClass: string;
   dotColor: string;
 } {
-  if (overdue && status !== 'done') {
-    return {
-      label: '已超期',
-      badgeClass: 'bg-[var(--error-bg)] text-[var(--error)] border-[color-mix(in_srgb,var(--error)_35%,var(--line))]',
-      barClass: 'bg-[var(--error-bg)] border-[color-mix(in_srgb,var(--error)_45%,var(--line))] text-[var(--error)]',
-      dotColor: 'var(--error)',
-    };
-  }
-  switch (status) {
-    case 'waiting_user':
-      return {
-        label: '待我处理',
-        badgeClass: 'bg-[var(--error-bg)] text-[var(--error)] border-[color-mix(in_srgb,var(--error)_35%,var(--line))]',
-        barClass: 'bg-[var(--error-bg)] border-[color-mix(in_srgb,var(--error)_45%,var(--line))] text-[var(--error)]',
-        dotColor: 'var(--error)',
-      };
-    case 'due_soon':
-      return {
-        label: '临期',
-        badgeClass: 'bg-[var(--warning-bg)] text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_35%,var(--line))]',
-        barClass: 'bg-[var(--warning-bg)] border-[color-mix(in_srgb,var(--warning)_45%,var(--line))] text-[var(--warning)]',
-        dotColor: 'var(--warning)',
-      };
-    case 'in_progress':
-      return {
-        label: '进行中',
-        badgeClass: 'bg-[var(--info-bg)] text-[var(--info)] border-[color-mix(in_srgb,var(--info)_35%,var(--line))]',
-        barClass: 'bg-[var(--info-bg)] border-[color-mix(in_srgb,var(--info)_45%,var(--line))] text-[var(--info)]',
-        dotColor: 'var(--info)',
-      };
-    case 'paused':
-      return {
-        label: '暂缓',
-        badgeClass: 'bg-[var(--paper-inset)] text-[var(--ink-secondary)] border-[var(--line)]',
-        barClass: 'bg-[var(--paper-inset)] border-[var(--line)] text-[var(--ink-secondary)]',
-        dotColor: 'var(--ink-muted)',
-      };
-    case 'done':
-      return {
-        label: '已完成',
-        badgeClass: 'bg-[var(--success-bg)] text-[var(--success)] border-[color-mix(in_srgb,var(--success)_35%,var(--line))]',
-        barClass: 'bg-[var(--success-bg)] border-[color-mix(in_srgb,var(--success)_45%,var(--line))] text-[var(--success)]',
-        dotColor: 'var(--success)',
-      };
-  }
+  const done = status === 'done';
+  const waiting = status === 'waiting_user';
+  const labels = {
+    waiting_user: t('projectManagement.waiting'),
+    in_progress: t('projectManagement.progress'),
+    due_soon: t('projectManagement.soon'),
+    paused: t('projectManagement.paused'),
+    done: t('projectManagement.done'),
+  };
+  return {
+    label: overdue && !done ? t('projectManagement.overdue') : labels[status],
+    badgeClass: done
+      ? 'border-dashed border-[var(--line-strong)] text-[var(--ink-muted)]'
+      : 'border-transparent text-[var(--ink-secondary)]',
+    barClass: done
+      ? 'border-dashed border-[var(--line-strong)] bg-[var(--paper)] text-[var(--ink-muted)]'
+      : waiting
+        ? 'bg-[var(--accent-warm-subtle)] border-[var(--accent)] text-[var(--ink)]'
+        : 'bg-[var(--paper-inset)] border-[var(--line)] text-[var(--ink-secondary)]',
+    dotColor: waiting ? 'var(--accent)' : 'var(--ink-muted)',
+  };
 }
 
 interface TimelineColumn {
@@ -265,7 +243,7 @@ interface TimelineColumn {
   isToday: boolean;
 }
 
-function buildTimeline(items: readonly ProjectItem[], scale: GanttTimeScale, todayIso: string): {
+function buildTimeline(items: readonly ProjectItem[], scale: GanttTimeScale, todayIso: string, t: TFunction<'task'>): {
   rangeStart: string;
   totalDays: number;
   columns: TimelineColumn[];
@@ -289,7 +267,7 @@ function buildTimeline(items: readonly ProjectItem[], scale: GanttTimeScale, tod
   const columns: TimelineColumn[] = [];
 
   if (scale === 'day') {
-    const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+    const weekdays = [t('projectManagement.sun'), t('projectManagement.mon'), t('projectManagement.tue'), t('projectManagement.wed'), t('projectManagement.thu'), t('projectManagement.fri'), t('projectManagement.sat')];
     for (let i = 0; i < totalDays; i += 1) {
       const dateStr = addCalendarDays(rangeStart, i);
       const [y, m, d] = dateStr.split('-').map(Number);
@@ -298,7 +276,7 @@ function buildTimeline(items: readonly ProjectItem[], scale: GanttTimeScale, tod
       columns.push({
         key: dateStr,
         label: `${m}/${d}`,
-        subLabel: dateStr === todayIso ? '今天' : weekdays[dayOfWeek],
+        subLabel: dateStr === todayIso ? t('projectManagement.today') : weekdays[dayOfWeek],
         startDate: dateStr,
         spanDays: 1,
         isWeekend: dayOfWeek === 0 || dayOfWeek === 6,
@@ -318,7 +296,7 @@ function buildTimeline(items: readonly ProjectItem[], scale: GanttTimeScale, tod
       columns.push({
         key: `w-${startDate}`,
         label: `${startDate.slice(5)} ~ ${endDate.slice(5)}`,
-        subLabel: todayDelta >= 0 && todayDelta < 7 ? '本周' : undefined,
+        subLabel: todayDelta >= 0 && todayDelta < 7 ? t('projectManagement.thisWeek') : undefined,
         startDate,
         spanDays: 7,
         isWeekend: false,
@@ -337,8 +315,8 @@ function buildTimeline(items: readonly ProjectItem[], scale: GanttTimeScale, tod
     const todayDelta = diffCalendarDays(todayIso, startDate);
     columns.push({
       key: `m-${startDate}`,
-      label: `${y}/${String(m).padStart(2, '0')} ${d <= 15 ? '上旬' : '下旬'}`,
-      subLabel: todayDelta >= 0 && todayDelta < 15 ? '当前' : undefined,
+      label: `${y}/${String(m).padStart(2, '0')} ${d <= 15 ? t('projectManagement.early') : t('projectManagement.late')}`,
+      subLabel: todayDelta >= 0 && todayDelta < 15 ? t('projectManagement.current') : undefined,
       startDate,
       spanDays: 15,
       isWeekend: false,
@@ -356,6 +334,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
   onToggleShowDone,
   onSelectItem,
 }: ProjectGanttViewProps) {
+  const { t } = useTranslation('task');
   const [collapsedTeams, setCollapsedTeams] = useState<Set<string>>(() => new Set());
   const probeRef = useRef<HTMLSpanElement | null>(null);
   const externalProbeRef = useRef<HTMLSpanElement | null>(null);
@@ -380,7 +359,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
         focus.push(item);
         continue;
       }
-      const key = item.teamName || '未分配团队';
+      const key = item.teamId ? `project:${item.teamId}` : `name:${item.teamName}`;
       const list = teamMap.get(key);
       if (list) list.push(item);
       else teamMap.set(key, [item]);
@@ -394,8 +373,8 @@ export const ProjectGanttView = memo(function ProjectGanttView({
 
   const timeline = useMemo(() => {
     const timelineItems = showDone ? items : items.filter((item) => item.status !== 'done');
-    return buildTimeline(timelineItems, scale, todayIso);
-  }, [items, scale, showDone, todayIso]);
+    return buildTimeline(timelineItems, scale, todayIso, t);
+  }, [items, scale, showDone, todayIso, t]);
 
   const totalTimelineWidth = timeline.columns.length * timeline.colWidthPx;
   const pxPerDay = totalTimelineWidth / timeline.totalDays;
@@ -406,7 +385,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
       : null;
 
   const measureBarTextLayouts = useCallback(() => {
-    const metrics = readTextFontMetrics(probeRef.current, '600', true);
+    const metrics = readTextFontMetrics(probeRef.current, '500', true);
     const externalMetrics = readTextFontMetrics(externalProbeRef.current, '500', false);
     const context = createCanvasMeasureContext();
     const nextLayout: Record<string, BarTextLayout> = {};
@@ -417,7 +396,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
         pxPerDay,
         totalTimelineWidth,
       );
-      const meta = getStatusMeta(item.status, isProjectItemOverdue(item, todayDate));
+      const meta = getStatusMeta(item.status, isProjectItemOverdue(item, todayDate), t);
       const shortLabel =
         item.progressPercent > 0 && item.progressPercent < 100
           ? `${item.progressPercent}%`
@@ -435,7 +414,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
     setBarTextLayout((prev) =>
       areBarTextLayoutsEqual(prev, nextLayout) ? prev : nextLayout,
     );
-  }, [items, pxPerDay, timeline, todayDate, totalTimelineWidth]);
+  }, [items, pxPerDay, timeline, todayDate, totalTimelineWidth, t]);
 
   useEffect(() => {
     const bump = () => setFontRevision((prev) => prev + 1);
@@ -466,11 +445,11 @@ export const ProjectGanttView = memo(function ProjectGanttView({
     };
   }, [fontRevision, measureBarTextLayouts]);
 
-  const toggleTeam = (teamName: string) => {
+  const toggleTeam = (teamKey: string) => {
     setCollapsedTeams((prev) => {
       const next = new Set(prev);
-      if (next.has(teamName)) next.delete(teamName);
-      else next.add(teamName);
+      if (next.has(teamKey)) next.delete(teamKey);
+      else next.add(teamKey);
       return next;
     });
   };
@@ -482,7 +461,8 @@ export const ProjectGanttView = memo(function ProjectGanttView({
     >
       {todayLineLeftPx !== null && (
         <div
-          className="pointer-events-none absolute inset-y-0 w-[1.5px] bg-[var(--accent)] opacity-60"
+          className="pointer-events-none absolute inset-y-0 w-0.5 bg-[var(--accent)]"
+          data-project-today-line
           style={{ left: `${todayLineLeftPx}px` }}
           aria-hidden="true"
         />
@@ -492,8 +472,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
 
   const renderItemRow = (item: ProjectItem, rowKind: 'focus' | 'team' | 'done') => {
     const overdue = isProjectItemOverdue(item, todayDate);
-    const meta = getStatusMeta(item.status, overdue);
-    const isFocus = rowKind === 'focus';
+    const meta = getStatusMeta(item.status, overdue, t);
     const isSelected = selectedItemId === item.id;
     const { barLeftPx, barWidthPx, barRightPx } = computeBarGeometry(
       item,
@@ -537,22 +516,8 @@ export const ProjectGanttView = memo(function ProjectGanttView({
             textAlign: 'right' as const,
           };
 
-    const rowToneClass = isFocus
-      ? 'bg-[color-mix(in_srgb,var(--error)_6%,var(--paper))]'
-      : item.status === 'in_progress'
-        ? 'bg-[color-mix(in_srgb,var(--info)_5%,var(--paper))]'
-        : item.status === 'paused'
-          ? 'bg-[color-mix(in_srgb,var(--accent)_4%,var(--paper))]'
-          : '';
-    const indicatorClass = isFocus
-      ? 'bg-[var(--error)]'
-      : item.status === 'in_progress'
-        ? 'bg-[var(--info)]'
-        : item.status === 'paused'
-          ? 'bg-[var(--accent)]'
-          : item.status === 'done'
-            ? 'bg-[var(--success)]'
-            : '';
+    const rowToneClass = item.status === 'waiting_user' ? 'bg-[var(--accent-warm-subtle)]' : '';
+    const indicatorClass = item.status === 'waiting_user' ? 'bg-[var(--accent)]' : '';
     const badgeLabel =
       !overdue && item.status === 'in_progress'
         ? `${meta.label} ${item.progressPercent}%`
@@ -577,7 +542,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
         <button
           type="button"
           onClick={() => onSelectItem(item)}
-          className={`sticky left-0 z-10 flex w-[280px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] px-4 py-2.5 text-left transition-colors ${leftButtonClass}`}
+          className={`sticky left-0 z-10 flex w-[368px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] px-4 py-2.5 text-left transition-colors ${leftButtonClass}`}
         >
           {indicatorClass && (
             <span
@@ -589,7 +554,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
             {item.title}
           </span>
           <span
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${meta.badgeClass}`}
           >
             <span
               className="h-1.5 w-1.5 rounded-full"
@@ -610,11 +575,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
               <div
                 key={col.key}
                 className={`h-full shrink-0 border-r border-[var(--line-subtle)]/70 ${
-                  col.isToday
-                    ? 'bg-[var(--accent-warm-subtle)]/75'
-                    : col.isWeekend
-                      ? 'bg-[var(--paper-inset)]/30'
-                      : ''
+                  col.isWeekend ? 'bg-[var(--paper-inset)]/30' : ''
                 }`}
                 style={{ width: `${timeline.colWidthPx}px` }}
               />
@@ -624,7 +585,8 @@ export const ProjectGanttView = memo(function ProjectGanttView({
           {/* Today vertical indicator */}
           {todayLineLeftPx !== null && (
             <div
-              className="pointer-events-none absolute inset-y-0 z-[1] w-[1.5px] bg-[var(--accent)] opacity-75"
+              className="pointer-events-none absolute inset-y-0 z-[1] w-0.5 bg-[var(--accent)]"
+              data-project-today-line
               style={{ left: `${todayLineLeftPx}px` }}
               aria-hidden="true"
             />
@@ -635,14 +597,14 @@ export const ProjectGanttView = memo(function ProjectGanttView({
             type="button"
             onClick={() => onSelectItem(item)}
             data-project-gantt-bar={item.id}
-            className={`relative z-[2] flex h-7 items-center overflow-hidden rounded-lg border px-2 text-left text-xs font-semibold shadow-xs transition-transform hover:-translate-y-px ${meta.barClass} ${
+            className={`relative z-[2] flex h-7 items-center overflow-hidden rounded-lg border px-2 text-left text-xs font-medium shadow-xs transition-transform hover:-translate-y-px ${meta.barClass} ${
               isSelected ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--paper)]' : ''
             }`}
             style={{
               marginLeft: `${barLeftPx}px`,
               width: `${barWidthPx}px`,
             }}
-            title={`${item.title} (${item.startDate} ~ ${item.dueDate})`}
+            title={`${item.title}${item.blockerNote ? ' · ' + item.blockerNote : ''} (${item.startDate} ~ ${item.dueDate})`}
           >
             {item.progressPercent > 0 && item.progressPercent < 100 && (
               <span
@@ -662,7 +624,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
             <span
               data-project-gantt-external-label={item.id}
               className={`pointer-events-none absolute top-1/2 z-[2] block -translate-y-1/2 truncate text-xs font-medium ${
-                isFocus ? 'text-[var(--error)]' : 'text-[var(--ink-secondary)]'
+                item.status === 'done' ? 'text-[var(--ink-muted)]' : 'text-[var(--ink-secondary)]'
               }`}
               style={externalStyle}
               title={item.title}
@@ -679,13 +641,17 @@ export const ProjectGanttView = memo(function ProjectGanttView({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 overflow-auto"
-      data-project-gantt-view
+      data-project-gantt-card
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-elevated)]"
     >
+      <div
+        className="relative flex min-h-0 flex-1 overflow-auto"
+        data-project-gantt-view
+      >
       <span
         ref={probeRef}
         aria-hidden="true"
-        className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap border px-2 text-xs font-semibold"
+        className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap border px-2 text-xs font-medium"
       />
       <span
         ref={externalProbeRef}
@@ -695,10 +661,10 @@ export const ProjectGanttView = memo(function ProjectGanttView({
       <div className="flex min-w-full flex-col">
         {/* Sticky header row */}
         <div className="sticky top-0 z-10 flex border-b border-[var(--line)] bg-[var(--paper-elevated)]">
-          <div className="sticky left-0 z-20 flex w-[280px] shrink-0 items-center justify-between border-r border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2 text-xs font-semibold text-[var(--ink-secondary)]">
-            <span>焦点分组 / 事项</span>
+          <div className="sticky left-0 z-20 flex w-[368px] shrink-0 items-center justify-between border-r border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2 text-xs font-medium text-[var(--ink-secondary)]">
+            <span>{t('projectManagement.groups')}</span>
             <span className="text-xs font-normal text-[var(--ink-muted)]">
-              共 {items.length} 项
+              {t('projectManagement.total', { total: items.length })}
             </span>
           </div>
           <div
@@ -710,7 +676,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                 key={col.key}
                 className={`flex shrink-0 flex-col items-center justify-center border-r border-[var(--line-subtle)] py-1.5 text-xs ${
                   col.isToday
-                    ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
+                    ? 'bg-[var(--accent-warm-subtle)] font-medium text-[var(--accent)]'
                     : col.isWeekend
                       ? 'bg-[var(--paper-inset)]/50 text-[var(--ink-muted)]'
                       : 'text-[var(--ink-secondary)]'
@@ -730,22 +696,22 @@ export const ProjectGanttView = memo(function ProjectGanttView({
         <div className="flex flex-1 flex-col">
           {focusItems.length > 0 && (
             <div className="flex flex-col">
-              <div className="flex border-b border-[color-mix(in_srgb,var(--error)_22%,var(--line-subtle))] bg-[color-mix(in_srgb,var(--error)_7%,var(--paper-inset))]">
+              <div className="flex border-b border-[var(--line-subtle)] bg-[var(--paper-inset)]">
                 <button
                   type="button"
                   onClick={() => toggleTeam(FOCUS_GROUP_KEY)}
-                  className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--error-bg)] px-4 py-2 text-left text-xs font-semibold text-[var(--error)]"
+                  className="sticky left-0 z-10 flex w-[368px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink-secondary)]"
                   aria-expanded={!focusCollapsed}
                 >
                   <span className="text-xs opacity-80">
                     {focusCollapsed ? '▸' : '▾'}
                   </span>
                   <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--error)]"
+                    className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--ink-secondary)]"
                     aria-hidden="true"
                   />
-                  <span className="min-w-0 flex-1 truncate">需立即处理 / 逾期</span>
-                  <span className="rounded-full bg-[var(--paper-elevated)] px-1.5 py-0.5 text-xs font-medium text-[var(--error)]">
+                  <span className="min-w-0 flex-1 truncate">{t('projectManagement.urgent')}</span>
+                  <span className="rounded-full bg-[var(--paper-elevated)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                     {focusItems.length}
                   </span>
                 </button>
@@ -756,17 +722,18 @@ export const ProjectGanttView = memo(function ProjectGanttView({
             </div>
           )}
 
-          {activeGroups.map(([teamName, teamItems]) => {
-            const isCollapsed = collapsedTeams.has(teamName);
-            const dotColor = getTeamDotColor(teamName);
+          {activeGroups.map(([teamKey, teamItems]) => {
+            const teamName = teamItems[0].teamName || t('projectManagement.unassigned');
+            const isCollapsed = collapsedTeams.has(teamKey);
+            const dotColor = getTeamDotColor(teamKey);
             return (
-              <div key={teamName} className="flex flex-col">
+              <div key={teamKey} className="flex flex-col">
                 {/* Team group header */}
                 <div className="flex border-b border-[var(--line-subtle)] bg-[var(--paper-inset)]/55">
                   <button
                     type="button"
-                    onClick={() => toggleTeam(teamName)}
-                    className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--paper-inset)]/80"
+                    onClick={() => toggleTeam(teamKey)}
+                    className="sticky left-0 z-10 flex w-[368px] shrink-0 items-center gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink)] hover:bg-[var(--paper-inset)]/80"
                     aria-expanded={!isCollapsed}
                   >
                     <span className="text-xs text-[var(--ink-muted)]">
@@ -799,16 +766,16 @@ export const ProjectGanttView = memo(function ProjectGanttView({
                   data-project-gantt-done-toggle
                   aria-expanded={showDone}
                   onClick={onToggleShowDone}
-                  className="sticky left-0 z-10 flex w-[280px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)]/80"
+                  className="sticky left-0 z-10 flex w-[368px] shrink-0 items-center justify-between gap-2 border-r border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)]/80"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="text-[var(--ink-muted)]">
                       {showDone ? '▾' : '▸'}
                     </span>
-                    <span className="truncate">已完成归档 · {doneItems.length} 项</span>
+                    <span className="truncate">{t('projectManagement.archive', { total: doneItems.length })}</span>
                   </span>
-                  <span className="shrink-0 text-xs font-medium text-[var(--success)]">
-                    {showDone ? '收起' : '展开'}
+                  <span className="shrink-0 text-xs font-medium text-[var(--ink-muted)]">
+                    {showDone ? t('projectManagement.collapse') : t('projectManagement.expand')}
                   </span>
                 </button>
                 {renderGroupTrack()}
@@ -817,6 +784,7 @@ export const ProjectGanttView = memo(function ProjectGanttView({
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

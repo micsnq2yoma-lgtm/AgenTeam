@@ -7,8 +7,7 @@
 //! triggers turn #1 while the image arrives mid-turn and gets queued for turn #2.
 //!
 //! Design:
-//! 1. **Per-(source_type, chat_id, sender_id) isolation**: messages from
-//!    different senders in the same group chat are never merged together.
+//! 1. Isolate bursts by peer, sender, thread, reply anchor and admission.
 //! 2. **Adaptive windows + media-in-flight extension**:
 //!    - Pure text starts with a short burst window (`TEXT_BURST_WINDOW`) to
 //!      catch client-side split gaps without introducing noticeable lag on
@@ -28,6 +27,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
 use super::access::InputAdmission;
 use super::model_commands;
 use super::types::{ImDeliveryProtocol, ImMessage, ImPlatform, ImSourcePart, ImSourceType};
@@ -76,12 +76,21 @@ pub(crate) const WEIXIN_MAX_COALESCE_WAIT: Duration = Duration::from_millis(20_0
 pub(crate) const MAX_COALESCE_MESSAGES: usize = 12;
 pub(crate) const MAX_COALESCE_ATTACHMENTS: usize = 10;
 
-/// Isolation key for burst coalescing: same chat, same sender, same chat kind.
+pub(super) fn reply_anchor(meta: &super::types::ImSourceMetadata) -> Option<&str> {
+    meta.context_data.as_ref()?.pointer("/reply/messageId")?.as_str()
+}
+
+/// Only merge messages with identical topic and admission facts.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CoalesceKey {
     pub(crate) is_group: bool,
     pub(crate) chat_id: String,
     pub(crate) sender_id: String,
+    account: Option<String>,
+    thread: Option<String>,
+    parent: Option<String>,
+    reply: Option<String>,
+    admission: Option<(bool, bool, bool)>,
 }
 
 impl CoalesceKey {
@@ -90,6 +99,13 @@ impl CoalesceKey {
             is_group: msg.source_type == ImSourceType::Group,
             chat_id: msg.chat_id.clone(),
             sender_id: msg.sender_id.clone(),
+            account: msg.account_id.clone(),
+            thread: msg.source_metadata.thread_id.clone(),
+            parent: msg.source_metadata.parent_id.clone(),
+            reply: reply_anchor(&msg.source_metadata).map(str::to_owned),
+            admission: msg.access_admission.as_ref().map(|a| {
+                (a.sender_is_owner, a.group_approved, a.triggered)
+            }),
         }
     }
 }
@@ -514,9 +530,6 @@ pub(crate) fn should_bypass_coalesce(
     has_pending_approval_match: bool,
     has_pending_question_match: bool,
 ) -> bool {
-    if !msg.attachments.is_empty() || msg.media_group_id.is_some() {
-        return false;
-    }
     if msg
         .access_admission
         .as_ref()
@@ -526,6 +539,9 @@ pub(crate) fn should_bypass_coalesce(
     }
     if is_plugin_command || has_pending_approval_match || has_pending_question_match {
         return true;
+    }
+    if !msg.attachments.is_empty() || msg.media_group_id.is_some() {
+        return false;
     }
     let trimmed = msg.text.trim();
     if trimmed.is_empty() {
@@ -575,33 +591,6 @@ fn message_has_real_text(msg: &ImMessage) -> bool {
     !(is_media_placeholder_text(trimmed) && !msg.attachments.is_empty())
 }
 
-fn merge_admissions(messages: &[ImMessage]) -> Option<InputAdmission> {
-    let mut any_admission = false;
-    let mut sender_is_owner = false;
-    let mut group_approved = false;
-    let mut triggered = false;
-
-    for msg in messages {
-        if let Some(ref admission) = msg.access_admission {
-            any_admission = true;
-            sender_is_owner |= admission.sender_is_owner;
-            group_approved |= admission.group_approved;
-            triggered |= admission.triggered;
-        }
-    }
-
-    if any_admission {
-        Some(InputAdmission {
-            sender_is_owner,
-            group_approved,
-            triggered,
-            existing_interaction: None,
-        })
-    } else {
-        None
-    }
-}
-
 /// Merge one or more coalesced messages from the same `(source_type, chat_id, sender_id)`
 /// into a single primary `ImMessage` plus any absorbed `OpenClawReply` messages
 /// that require immediate no-reply settlement.
@@ -637,7 +626,7 @@ pub(crate) fn merge_coalesced_messages(mut messages: Vec<ImMessage>) -> Coalesce
         })
         .collect();
 
-    let merged_admission = merge_admissions(&messages);
+    // CoalesceKey guarantees identical admission. Never union permissions.
     let merged_is_mention = messages.iter().any(|m| m.is_mention);
     let merged_reply_to_bot = messages.iter().any(|m| m.reply_to_bot);
     let merged_mentions_self = messages
@@ -707,7 +696,6 @@ pub(crate) fn merge_coalesced_messages(mut messages: Vec<ImMessage>) -> Coalesce
     base.media_group_id = None;
     base.is_mention = merged_is_mention;
     base.reply_to_bot = merged_reply_to_bot;
-    base.access_admission = merged_admission;
 
     if let Some(req_id) = primary_openclaw_request_id {
         base.request_id = req_id;
@@ -1092,6 +1080,42 @@ mod tests {
     }
 
     #[test]
+    fn native_thread_root_reply_and_activation_do_not_cross_buckets() {
+        let mut msg = make_msg(ImPlatform::Feishu, ImSourceType::Group, "g", "u", "1", "hello", 0, None);
+        let mut keys = std::collections::HashSet::new();
+        for (root, parent) in [("a", "x"), ("b", "x"), ("a", "y")] {
+            msg.source_metadata = crate::im::inbound_metadata::feishu(
+                &serde_json::json!({"thread_id":"topic", "root_id":root, "parent_id":parent}),
+                &serde_json::Value::Null, None, false,
+            );
+            assert!(keys.insert(CoalesceKey::from_message(&msg)));
+        }
+        msg.access_admission.as_mut().unwrap().triggered = true;
+        assert!(keys.insert(CoalesceKey::from_message(&msg)));
+        msg.access_admission.as_mut().unwrap().group_approved = false;
+        assert!(keys.insert(CoalesceKey::from_message(&msg)));
+    }
+
+    #[test]
+    fn topics_replies_and_admission_boundaries_are_distinct_buckets() {
+        let mut queue = InboundCoalescer::new();
+        let now = Instant::now();
+        for (id, thread, parent, owner) in [
+            ("1", "a", "p", true), ("2", "a", "p", true),
+            ("3", "b", "p", true), ("4", "a", "q", true), ("5", "a", "p", false),
+        ] {
+            let mut msg = make_msg(ImPlatform::Feishu, ImSourceType::Group, "g", "u", id, id, 0, None);
+            msg.source_metadata.thread_id = Some(thread.into());
+            msg.source_metadata.parent_id = Some(parent.into());
+            msg.access_admission.as_mut().unwrap().sender_is_owner = owner;
+            assert!(queue.push(msg, now).is_none());
+        }
+        let batches = queue.drain_expired(now + Duration::from_secs(5));
+        assert_eq!(batches.len(), 4);
+        assert_eq!(batches.iter().filter(|b| b.primary.text.contains('1') && b.primary.text.contains('2')).count(), 1);
+    }
+
+    #[test]
     fn group_chat_isolates_different_senders_and_preserves_mention_trigger_for_same_sender() {
         let mut coalescer = InboundCoalescer::new();
         let t0 = Instant::now();
@@ -1109,7 +1133,7 @@ mod tests {
         alice_text.is_mention = true;
         alice_text.access_admission.as_mut().unwrap().triggered = true;
 
-        let alice_img = make_msg(
+        let mut alice_img = make_msg(
             ImPlatform::Feishu,
             ImSourceType::Group,
             "group-1",
@@ -1119,6 +1143,7 @@ mod tests {
             1,
             None,
         );
+        alice_img.access_admission.as_mut().unwrap().triggered = true;
         // Bob's message in the same group must NEVER merge with Alice's
         let bob_text = make_msg(
             ImPlatform::Feishu,

@@ -5,10 +5,10 @@ html[data-theme-id='sage'] {
   --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Monaco', 'Fira Code', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', monospace;
   --theme-radius-base: 4px;
   --theme-radius-sm: 6px;
-  --theme-radius-md: 13px;
-  --theme-radius-lg: 17px;
-  --theme-radius-xl: 21px;
-  --theme-radius-2xl: 25px;
+  --theme-radius-md: 8px;
+  --theme-radius-lg: 12px;
+  --theme-radius-xl: 16px;
+  --theme-radius-2xl: 20px;
   --theme-radius-full: 9999px;
   --duration-fast: 150ms;
   --duration-normal: 200ms;
@@ -129,13 +129,10 @@ html[data-theme-id='sage'][data-color-scheme='light'] {
   --code-header-bg: #e0e9db;
   --code-text: #27352b;
   --code-line-number: #788476;
-  --theme-body-background:
-    radial-gradient(1200px 700px at 82% -10%, #d5e8d0 0%, rgb(213 232 208 / 0) 55%),
-    radial-gradient(900px 600px at -10% 110%, #cfe4de 0%, rgb(207 228 222 / 0) 55%),
-    #f3f7ef;
-  --theme-body-texture: radial-gradient(rgb(23 34 27 / 0.08) 0.7px, transparent 0.7px);
-  --theme-body-texture-opacity: 0.1;
-  --theme-body-texture-blend: multiply;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
 }
 
 html[data-theme-id='sage'][data-color-scheme='dark'] {
@@ -252,13 +249,10 @@ html[data-theme-id='sage'][data-color-scheme='dark'] {
   --code-header-bg: #1a241a;
   --code-text: #dce8d7;
   --code-line-number: #94a28f;
-  --theme-body-background:
-    radial-gradient(1200px 700px at 82% -10%, #213321 0%, rgb(33 51 33 / 0) 55%),
-    radial-gradient(900px 600px at -10% 110%, #17302d 0%, rgb(23 48 45 / 0) 55%),
-    #121912;
-  --theme-body-texture: radial-gradient(rgb(220 232 215 / 0.08) 0.7px, transparent 0.7px);
-  --theme-body-texture-opacity: 0.05;
-  --theme-body-texture-blend: screen;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
 }
 
 html[data-theme-id='sage'] .theme-product-wordmark {

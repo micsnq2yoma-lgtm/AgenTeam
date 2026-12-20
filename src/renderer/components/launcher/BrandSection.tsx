@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { resolveSupportedLocale } from '../../../shared/i18n';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
 import { ProductWordmark } from '@/components/brand/ProductWordmark';
@@ -323,6 +324,19 @@ export default memo(function BrandSection({
 
   useEffect(() => {
     inputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const handleFocusRequest = () => {
+      inputRef.current?.focus();
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+      });
+    };
+    window.addEventListener(CUSTOM_EVENTS.FOCUS_LAUNCHER_INPUT, handleFocusRequest);
+    return () => {
+      window.removeEventListener(CUSTOM_EVENTS.FOCUS_LAUNCHER_INPUT, handleFocusRequest);
+    };
   }, []);
 
   // PRD 0.2.7 D3: switching workspaces in the launcher invalidates any

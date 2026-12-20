@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { i18n } from '@/i18n';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { SessionActivity } from '@/hooks/useSessionActivity';
@@ -14,16 +15,22 @@ import {
   type ProjectAutoOverride,
   type ProjectItem,
 } from '../../../shared/types/projectManagement';
+import { aggregateProjectManagementItems } from './autoSyncAggregator';
 import ProjectManagementPage from './ProjectManagementPage';
-import { dispatchProjectManagementReminders } from './useProjectManagementReminders';
+import {
+  dispatchProjectManagementReminders,
+  useProjectManagementReminders,
+} from './useProjectManagementReminders';
 
 const mocks = vi.hoisted(() => ({
+  displayName: '',
   items: [] as ProjectItem[],
   autoOverrides: {} as Record<string, ProjectAutoOverride>,
   hiddenAutoKeys: [] as string[],
   sessions: [] as SessionMetadata[],
   sessionActivity: new Map<string, SessionActivity>(),
   liveTasks: [] as Task[],
+  listen: vi.fn(),
   legacyCronTasks: [] as CronTask[],
   passiveCronTasks: [] as CronTask[],
   listProjectManagementItems: vi.fn(),
@@ -34,6 +41,8 @@ const mocks = vi.hoisted(() => ({
   snoozeProjectManagementItem: vi.fn(),
   overrideAutoProjectManagementItem: vi.fn(),
   hideAutoProjectManagementItem: vi.fn(),
+  deliverProjectDecisionReply: vi.fn(),
+  markProjectManagementItemNotified: vi.fn(async () => undefined),
   subscribeProjectManagementChanged: vi.fn(() => () => {}),
   taskCenterAvailable: vi.fn(() => true),
   taskList: vi.fn(),
@@ -49,8 +58,12 @@ vi.mock('@/api/projectManagement', () => ({
   snoozeProjectManagementItem: mocks.snoozeProjectManagementItem,
   overrideAutoProjectManagementItem: mocks.overrideAutoProjectManagementItem,
   hideAutoProjectManagementItem: mocks.hideAutoProjectManagementItem,
+  deliverProjectDecisionReply: mocks.deliverProjectDecisionReply,
+  markProjectManagementItemNotified: mocks.markProjectManagementItemNotified,
   subscribeProjectManagementChanged: mocks.subscribeProjectManagementChanged,
 }));
+
+vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: mocks.listen }));
 
 vi.mock('@/api/taskCenter', () => ({
   taskCenterAvailable: mocks.taskCenterAvailable,
@@ -79,6 +92,7 @@ vi.mock('@/hooks/useConfig', () => ({
       {
         id: 'proj-atm',
         name: 'ATM修改',
+        displayName: mocks.displayName,
         path: '/work/atm',
         agentId: 'agent-atm',
       },
@@ -131,6 +145,23 @@ function makeItem(overrides: Partial<ProjectItem> = {}): ProjectItem {
   };
 }
 
+function ProjectManagementBadgeProbe() {
+  const { alertCount } = useProjectManagementReminders({
+    osNotificationsEnabled: false,
+    projectManagementTabId: null,
+  });
+  return <span data-testid="sidebar-pm-badge">{alertCount}</span>;
+}
+
+function readCapsuleCount(container: HTMLElement, key: 'attention' | 'in_progress' | 'done'): number {
+  const text = container.querySelector(`[data-pm-kpi="${key}"]`)?.textContent ?? '';
+  const match = /(\d+)\s*$/.exec(text);
+  if (!match) throw new Error(`Unable to parse ${key} capsule count from "${text}"`);
+  return Number(match[1]);
+}
+
+beforeAll(async () => { await i18n.changeLanguage('zh-CN'); });
+
 describe('ProjectManagementPage', () => {
   const originalGetContext = HTMLCanvasElement.prototype.getContext;
 
@@ -165,6 +196,7 @@ describe('ProjectManagementPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.displayName = '';
     mocks.autoOverrides = {};
     mocks.hiddenAutoKeys = [];
     mocks.sessions = [];
@@ -230,6 +262,18 @@ describe('ProjectManagementPage', () => {
       mocks.items = [created, ...mocks.items];
       return created;
     });
+    mocks.deliverProjectDecisionReply.mockResolvedValue({ success: true });
+    mocks.updateProjectManagementItem.mockImplementation(async (id: string, patch) => {
+      const target = mocks.items.find((i) => i.id === id)!;
+      const updated: ProjectItem = {
+        ...target,
+        ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.blockerNote === null ? { blockerNote: undefined } : {}),
+        ...(patch.snoozedUntil === null ? { snoozedUntil: null } : {}),
+      };
+      mocks.items = mocks.items.map((i) => (i.id === id ? updated : i));
+      return updated;
+    });
     mocks.snoozeProjectManagementItem.mockImplementation(async (id: string) => {
       const target = mocks.items.find((i) => i.id === id)!;
       const updated = {
@@ -241,33 +285,86 @@ describe('ProjectManagementPage', () => {
     });
   });
 
-  it('defaults to Gantt view, pins focus items first, filters via KPI cards, and switches to Kanban board', async () => {
+  it('keeps only nonzero attention accented and dims completed work', async () => {
+    mocks.items.push(makeItem({ id: 'closed', status: 'done', title: 'Closed' }));
+    const { container } = render(<ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />);
+    await waitFor(() => expect(container.querySelector('[data-project-list-view]')).not.toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+    await screen.findByText('需立即处理 / 逾期');
+    const css = (selector: string) => container.querySelector(selector)!.className;
+    expect(css('[data-project-today-line]')).toContain('w-0.5 bg-[var(--accent)]');
+    expect(css('h1')).toContain('text-xl font-semibold');
+    expect(css('[data-pm-kpi="attention"] > span:last-child')).toContain('tabular-nums');
+    expect(css('[data-pm-kpi="attention"] > span:last-child')).toContain('text-[var(--accent)]');
+    expect(css('[data-pm-kpi="attention"] [aria-hidden]')).toContain('bg-[var(--accent)]');
+    expect(css('[data-project-gantt-bar="pm-progress"]')).toContain('bg-[var(--paper-inset)]');
+    expect(css('[data-project-gantt-bar="pm-waiting"]')).toContain('var(--accent-warm-subtle)');
+    fireEvent.click(container.querySelector('[data-project-gantt-done-toggle]')!);
+    expect(css('[data-project-gantt-bar="closed"]')).toContain('border-dashed');
+  });
+
+  it('switches language in place in both views and dialogs, preserving column emoji', async () => {
+    mocks.displayName = 'Design';
+    mocks.items = [makeItem({ title: 'Review', teamName: 'Team', teamAgentId: '', workspacePath: '', blockerNote: '', dueDate: '2099-12-30', status: 'in_progress' })];
+    const { container } = render(<ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />);
+    await screen.findByText('项目管理');
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+    await waitFor(() => expect(container.querySelector('[data-project-gantt-bar]')).not.toBeNull());
+    expect(container.querySelector('[data-pm-kpi="attention"] [aria-hidden]')).toBeNull();
+    expect(container.querySelector('[data-pm-kpi="attention"]')!.textContent).toContain('0');
+    try {
+      await act(() => i18n.changeLanguage('en-US').then(() => {}));
+      expect(screen.getByText('Project management')).toBeTruthy();
+      fireEvent.click(container.querySelector('[data-project-gantt-bar]')!);
+      expect(screen.getByLabelText('Item details')).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/\p{Script=Han}/u);
+      fireEvent.click(screen.getByLabelText('Close details'));
+      fireEvent.click(screen.getByRole('tab', { name: 'Board' }));
+      for (const title of ['⏳ Needs me', '🔥 In progress', '⏸ Paused', '✅ Done']) expect(screen.getByText(title)).toBeTruthy();
+      fireEvent.click(screen.getByText('+ New item'));
+      expect(screen.getByLabelText('New project item')).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/\p{Script=Han}/u);
+    } finally {
+      await act(() => i18n.changeLanguage('zh-CN').then(() => {}));
+    }
+  });
+
+  it('defaults to Plan A list view, switches to Plan C timeline and Kanban board, and filters via status capsules', async () => {
     const { container } = render(
       <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
     );
 
     await waitFor(() => {
-      expect(container.querySelector('[data-project-gantt-view]')).not.toBeNull();
+      expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+      expect(container.querySelector('[data-pm-decision-stack]')).not.toBeNull();
     });
     expect(screen.getAllByText('审批侧栏暖陶方案').length).toBeGreaterThan(0);
     expect(screen.getAllByText('接入甘特图时间轴').length).toBeGreaterThan(0);
     expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
 
-    // Four live KPI buckets and the pinned focus group.
-    expect(container.querySelector('[data-pm-kpi="attention"]')?.textContent).toContain('待我/逾期');
+    // Single-row status capsules.
+    expect(container.querySelector('[data-pm-capsule="all"]')?.textContent).toContain('核心事项');
+    expect(container.querySelector('[data-pm-kpi="attention"]')?.textContent).toContain('待我拍板');
     expect(container.querySelector('[data-pm-kpi="in_progress"]')?.textContent).toContain('进行中');
-    expect(container.querySelector('[data-pm-kpi="pending"]')?.textContent).toContain('待开始/暂停');
     expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('已完成');
+
+    // Switch to Plan C timeline view.
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-card]')).not.toBeNull();
+      expect(container.querySelector('[data-project-gantt-view]')).not.toBeNull();
+    });
     expect(screen.getByText('需立即处理 / 逾期')).not.toBeNull();
     const rows = container.querySelectorAll('[data-project-gantt-row]');
     expect(rows[0]?.getAttribute('data-project-gantt-row')).toBe('pm-waiting');
     expect(rows[0]?.getAttribute('data-project-gantt-row-kind')).toBe('focus');
     expect(rows[1]?.getAttribute('data-project-gantt-row-kind')).toBe('team');
+    expect(container.querySelector('[data-project-gantt-row] button')?.className).toContain('w-[368px]');
 
-    // Toggle attention KPI focus filter and verify cooperation with search + time scale.
-    const attentionKpi = screen.getByRole('button', { name: /待我\/逾期/ });
-    fireEvent.click(attentionKpi);
-    expect(attentionKpi.getAttribute('aria-pressed')).toBe('true');
+    // Toggle attention capsule focus filter and verify cooperation with search + time scale.
+    const attentionCapsule = container.querySelector('[data-pm-kpi="attention"]') as HTMLElement;
+    fireEvent.click(attentionCapsule);
+    expect(attentionCapsule.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getAllByText('审批侧栏暖陶方案').length).toBeGreaterThan(0);
     expect(screen.queryByText('接入甘特图时间轴')).toBeNull();
 
@@ -283,23 +380,51 @@ describe('ProjectManagementPage', () => {
     expect(screen.getByRole('button', { name: '周' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '日' }));
 
-    // Click again cancels focus filter; click in-progress KPI focuses active work.
-    fireEvent.click(attentionKpi);
-    expect(attentionKpi.getAttribute('aria-pressed')).toBe('false');
-    const progressKpi = container.querySelector('[data-pm-kpi="in_progress"]') as HTMLElement;
-    fireEvent.click(progressKpi);
-    expect(progressKpi.getAttribute('aria-pressed')).toBe('true');
+    // Click again cancels focus filter; click in-progress capsule focuses active work.
+    fireEvent.click(attentionCapsule);
+    expect(attentionCapsule.getAttribute('aria-pressed')).toBe('false');
+    const progressCapsule = container.querySelector('[data-pm-kpi="in_progress"]') as HTMLElement;
+    fireEvent.click(progressCapsule);
+    expect(progressCapsule.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getAllByText('接入甘特图时间轴').length).toBeGreaterThan(0);
     expect(screen.queryByText('审批侧栏暖陶方案')).toBeNull();
-    fireEvent.click(progressKpi);
+    fireEvent.click(progressCapsule);
 
     // Switch to Kanban board.
-    fireEvent.click(screen.getByRole('tab', { name: '状态看板' }));
+    fireEvent.click(screen.getByRole('tab', { name: '看板' }));
     expect(container.querySelector('[data-project-kanban-view]')).not.toBeNull();
     expect(container.querySelector('[data-kanban-column="waiting"]')).not.toBeNull();
     expect(container.querySelector('[data-kanban-column="in_progress"]')).not.toBeNull();
     expect(container.querySelector('[data-kanban-column="paused"]')).not.toBeNull();
     expect(container.querySelector('[data-kanban-column="done"]')).not.toBeNull();
+  });
+
+  it('reflects a live rename across Gantt, search, drawer and Kanban without rewriting the snapshot', async () => {
+    mocks.items = [makeItem({ status: 'in_progress', dueDate: '2099-12-30' })];
+    const page = () => <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />;
+    const { container, rerender } = render(page());
+    await waitFor(() => expect(container).toHaveTextContent('ATM修改'));
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+    const group = screen.getByRole('button', { name: /ATM修改/, expanded: true });
+    const color = group.querySelector('[aria-hidden="true"]')?.getAttribute('style');
+    expect(color).toContain('background-color');
+    fireEvent.click(group);
+    mocks.displayName = '当前团队';
+    rerender(page());
+    const renamed = screen.getByRole('button', { name: /当前团队/, expanded: false });
+    expect(renamed.querySelector('[aria-hidden="true"]')?.getAttribute('style')).toBe(color);
+    fireEvent.click(renamed);
+    expect(container).toHaveTextContent('当前团队');
+    expect(container).not.toHaveTextContent('ATM修改');
+    const search = screen.getByLabelText('搜索项目事项');
+    fireEvent.change(search, { target: { value: 'ATM修改' } });
+    expect(container.querySelector('[data-project-gantt-bar]')).toBeNull();
+    fireEvent.change(search, { target: { value: '当前团队' } });
+    fireEvent.click(container.querySelector('[data-project-gantt-bar]')!);
+    expect(container.querySelector('[data-project-detail-drawer]')).toHaveTextContent('当前团队');
+    fireEvent.click(screen.getByRole('tab', { name: '看板' }));
+    expect(container.querySelector('[data-project-kanban-view]')).toHaveTextContent('当前团队');
+    expect(mocks.items[0].teamName).toBe('ATM修改');
   });
 
   it('opens detail drawer, jumps to leader session, and decrements alert badge on acknowledge', async () => {
@@ -308,6 +433,8 @@ describe('ProjectManagementPage', () => {
       <ProjectManagementPage onOpenSession={onOpenSession} onOpenWorkspace={vi.fn()} />,
     );
 
+    await waitFor(() => expect(container.querySelector('[data-project-list-view]')).not.toBeNull());
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
     await waitFor(() => {
       expect(container.querySelector('[data-project-gantt-bar="pm-waiting"]')).not.toBeNull();
     });
@@ -329,17 +456,19 @@ describe('ProjectManagementPage', () => {
   });
 
   it('anchors create modal inside right main pane (absolute inset-0) and creates a new item', async () => {
+    mocks.displayName = '当前团队';
     const { container } = render(
       <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
     );
 
     await waitFor(() => {
-      expect(container.querySelector('[data-project-gantt-view]')).not.toBeNull();
+      expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
     });
 
     fireEvent.click(screen.getByRole('button', { name: '+ 新建事项' }));
     const modal = container.querySelector('[data-create-project-item-modal]') as HTMLElement;
     expect(modal).not.toBeNull();
+    expect(modal).toHaveTextContent('当前团队');
     expect(modal).toHaveClass('absolute', 'inset-0');
     expect(modal).not.toHaveClass('fixed');
 
@@ -349,9 +478,36 @@ describe('ProjectManagementPage', () => {
     fireEvent.click(within(modal).getByRole('button', { name: '创建事项' }));
 
     await waitFor(() => {
-      expect(mocks.createProjectManagementItem).toHaveBeenCalledTimes(1);
+      expect(mocks.createProjectManagementItem).toHaveBeenCalledWith(expect.objectContaining({
+        teamId: 'proj-atm', teamName: '当前团队', teamAgentId: 'agent-atm', workspacePath: '/work/atm',
+      }));
       expect(screen.getAllByText('上线前最终走查').length).toBeGreaterThan(0);
     });
+  });
+
+  it('pins missing Task evidence and shows its thread in Kanban and the drawer', async () => {
+    mocks.items = [];
+    mocks.hiddenAutoKeys = ['task:proof'];
+    const { container } = render(<ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />);
+    await waitFor(() => expect(mocks.taskList).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+    expect(container.querySelector('[data-project-gantt-row="task:proof"]')).toBeNull();
+    mocks.liveTasks = [{
+      executor: 'agent', executionMode: 'once', tags: [], statusHistory: [], dispatchOrigin: 'direct',
+      id: 'proof', name: '部署', status: 'blocked', workspaceId: 'proj-course', sessionIds: [],
+      createdAt: Date.now(), updatedAt: Date.now(), missingEvidence: ['prod'],
+      completionEvidence: [{ id: 'prod', label: '线上验收', kind: 'deployment', required: true, status: 'pending' }],
+      externalThreads: [{ platform: 'github', containerId: 'org/repo', threadId: 'pr#7', role: 'owner', boundAt: 1, updatedAt: 1, status: 'active' }],
+    }];
+    const statusChanged = mocks.listen.mock.calls.find(([name]) => name === 'task:status-changed')?.[1];
+    expect(statusChanged).toBeTypeOf('function');
+    statusChanged();
+    await waitFor(() => expect(container.querySelector('[data-project-gantt-row="task:proof"]')?.getAttribute('data-project-gantt-row-kind')).toBe('focus'));
+    fireEvent.click(screen.getByRole('tab', { name: '看板' }));
+    const note = '缺 1 项完成证据：线上验收 · github org/repo pr#7';
+    expect(container.querySelector('[data-kanban-column="waiting"]')?.textContent).toContain(note);
+    fireEvent.click(screen.getByText(note));
+    expect(screen.getAllByText(note)).toHaveLength(2);
   });
 
   it('auto-syncs live sessions and tasks when manual store is empty, jumps to live session, and hides auto items persistently', async () => {
@@ -379,7 +535,8 @@ describe('ProjectManagementPage', () => {
         sessionIds: ['sess-task-live'],
         createdAt: Date.now(),
         updatedAt: Date.now(),
-      } as unknown as Task,
+        executor: 'agent', executionMode: 'once', tags: [], statusHistory: [], dispatchOrigin: 'direct',
+      },
     ];
     // Simulate TaskStore-backed passive cronTasks duplicating task-live-run: must NOT be consumed.
     mocks.passiveCronTasks = [
@@ -421,6 +578,13 @@ describe('ProjectManagementPage', () => {
     const { container } = render(
       <ProjectManagementPage onOpenSession={onOpenSession} onOpenWorkspace={vi.fn()} />,
     );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+    });
+    // Enable background automation toggle so legacy cron appears alongside live task & session.
+    fireEvent.click(container.querySelector('[data-pm-automation-toggle]')!);
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
 
     await waitFor(() => {
       expect(container.querySelector('[data-project-gantt-bar="session:sess-live-wait"]')).not.toBeNull();
@@ -490,11 +654,15 @@ describe('ProjectManagementPage', () => {
     );
 
     await waitFor(() => {
+      expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+
+    await waitFor(() => {
       expect(container.querySelector('[data-project-gantt-row="pm-waiting"]')).not.toBeNull();
     });
     expect(container.querySelector('[data-pm-kpi="attention"]')?.textContent).toContain('1');
-    expect(container.querySelector('[data-pm-kpi="in_progress"]')?.textContent).toContain('1');
-    expect(container.querySelector('[data-pm-kpi="pending"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-pm-kpi="in_progress"]')?.textContent).toContain('2');
     expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('1');
 
     // Completed rows are folded into a single bottom archive bar by default.
@@ -573,14 +741,19 @@ describe('ProjectManagementPage', () => {
     );
 
     await waitFor(() => {
+      expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+
+    await waitFor(() => {
       expect(container.querySelector('[data-project-gantt-bar="session:sess-run-running"]')).not.toBeNull();
       expect(container.querySelector('[data-project-gantt-bar="session:sess-wait-waiting"]')).not.toBeNull();
     });
     expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
     expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('1');
 
-    const coreOnlyToggle = container.querySelector('[data-pm-core-only-toggle]') as HTMLElement;
-    expect(coreOnlyToggle.getAttribute('aria-pressed')).toBe('true');
+    const automationToggle = container.querySelector('[data-pm-automation-toggle]') as HTMLElement;
+    expect(automationToggle.getAttribute('aria-checked')).toBe('false');
 
     // Focus done + expand archive: only the manual done item remains visible.
     const doneKpi = container.querySelector('[data-pm-kpi="done"]') as HTMLElement;
@@ -590,17 +763,17 @@ describe('ProjectManagementPage', () => {
     });
     expect(container.querySelector('[data-project-gantt-row="session:sess-done-recent"]')).toBeNull();
 
-    // Turning the denoise toggle off restores the completed auto-session history.
-    fireEvent.click(coreOnlyToggle);
-    expect(coreOnlyToggle.getAttribute('aria-pressed')).toBe('false');
+    // Turning the automation toggle on restores the completed auto-session history.
+    fireEvent.click(automationToggle);
+    expect(automationToggle.getAttribute('aria-checked')).toBe('true');
     await waitFor(() => {
       expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('2');
       expect(container.querySelector('[data-project-gantt-row="session:sess-done-recent"]')).not.toBeNull();
     });
 
-    // Turning it back on hides only that done auto-session, never the manual item.
-    fireEvent.click(coreOnlyToggle);
-    expect(coreOnlyToggle.getAttribute('aria-pressed')).toBe('true');
+    // Turning it back off hides only that done auto-session, never the manual item.
+    fireEvent.click(automationToggle);
+    expect(automationToggle.getAttribute('aria-checked')).toBe('false');
     await waitFor(() => {
       expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('1');
       expect(container.querySelector('[data-project-gantt-row="session:sess-done-recent"]')).toBeNull();
@@ -665,15 +838,20 @@ describe('ProjectManagementPage', () => {
     );
 
     await waitFor(() => {
+      expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+
+    await waitFor(() => {
       expect(container.querySelector('[data-project-gantt-bar="session:sess-hist-run"]')).not.toBeNull();
       expect(container.querySelector('[data-project-gantt-bar="session:sess-hist-wait"]')).not.toBeNull();
       expect(container.querySelector('[data-project-gantt-bar="session:sess-hist-error"]')).not.toBeNull();
     });
     // Default denoise must not swallow live work hidden behind a persisted done override.
-    expect(container.querySelector('[data-pm-core-only-toggle]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(container.querySelector('[data-pm-kpi="done"]')?.textContent?.startsWith('0')).toBe(true);
-    expect(container.querySelector('[data-pm-kpi="attention"]')?.textContent?.startsWith('2')).toBe(true);
-    expect(container.querySelector('[data-pm-kpi="in_progress"]')?.textContent?.startsWith('1')).toBe(true);
+    expect(container.querySelector('[data-pm-automation-toggle]')?.getAttribute('aria-checked')).toBe('false');
+    expect(container.querySelector('[data-pm-kpi="done"]')?.textContent).toContain('0');
+    expect(container.querySelector('[data-pm-kpi="attention"]')?.textContent).toContain('2');
+    expect(container.querySelector('[data-pm-kpi="in_progress"]')?.textContent).toContain('1');
 
     // The waiting session still surfaces its live blocker note in the detail drawer.
     fireEvent.click(container.querySelector('[data-project-gantt-bar="session:sess-hist-wait"]')!);
@@ -684,7 +862,7 @@ describe('ProjectManagementPage', () => {
     const style = document.createElement('style');
     style.textContent = `
       .text-xs { font-size: 12px; }
-      .font-semibold { font-weight: 600; }
+      .font-medium { font-weight: 500; }
       .px-2 { padding-left: 8px; padding-right: 8px; }
       .border { border-left-width: 1px; border-right-width: 1px; border-style: solid; }
       html[data-font-size='xl'] .text-xs { font-size: 14px; }
@@ -717,6 +895,11 @@ describe('ProjectManagementPage', () => {
       const { container } = render(
         <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
       );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+      });
+      fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
 
       // 12px: "活动W" is wider than the 30px inner width (48 - 8*2 - 1*2)
       // even though a fixed 6.5px/12px character estimate would call it fitting.
@@ -775,6 +958,11 @@ describe('ProjectManagementPage', () => {
     );
 
     await waitFor(() => {
+      expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+
+    await waitFor(() => {
       expect(container.querySelector('[data-project-gantt-bar="pm-short"]')?.textContent).toContain('55%');
     });
     const shortBar = container.querySelector('[data-project-gantt-bar="pm-short"]')!;
@@ -796,7 +984,6 @@ describe('ProjectManagementPage', () => {
     const style = document.createElement('style');
     style.textContent = `
       .text-xs { font-size: 12px; }
-      .font-semibold { font-weight: 600; }
       .font-medium { font-weight: 500; }
       .px-2 { padding-left: 8px; padding-right: 8px; }
       .border { border-left-width: 1px; border-right-width: 1px; border-style: solid; }
@@ -826,6 +1013,11 @@ describe('ProjectManagementPage', () => {
       );
 
       await waitFor(() => {
+        expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+      });
+      fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+
+      await waitFor(() => {
         expect(container.querySelector('[data-project-gantt-bar="pm-right-gap"]')?.textContent).toContain('55%');
       });
       const external = container.querySelector(
@@ -840,9 +1032,579 @@ describe('ProjectManagementPage', () => {
       style.remove();
     }
   });
+
+  it('hides dead session jump button when an auto-synced task points to a deleted session', async () => {
+    const now = Date.now();
+    const recentIso = new Date(now - 10 * 60_000).toISOString();
+    mocks.items = [];
+    mocks.sessions = [
+      {
+        id: 'sess-other-live',
+        agentDir: '/work/atm',
+        title: '其他存活会话',
+        createdAt: recentIso,
+        lastActiveAt: recentIso,
+      },
+    ];
+    mocks.liveTasks = [
+      {
+        id: 'task-dead-link',
+        name: '原对话已删除的任务',
+        description: '',
+        status: 'running',
+        workspaceId: 'proj-atm',
+        workspacePath: '/work/atm',
+        sessionIds: ['sess-deleted-gone'],
+        createdAt: now - 60 * 60_000,
+        updatedAt: now - 5 * 60_000,
+        executor: 'agent',
+        executionMode: 'once',
+        tags: [],
+        statusHistory: [],
+        dispatchOrigin: 'direct',
+      },
+    ];
+
+    const onOpenSession = vi.fn();
+    const onOpenWorkspace = vi.fn();
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={onOpenSession} onOpenWorkspace={onOpenWorkspace} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-list-view]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: '时间轴' }));
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-project-gantt-bar="task:task-dead-link"]')).not.toBeNull();
+    });
+
+    fireEvent.click(container.querySelector('[data-project-gantt-bar="task:task-dead-link"]')!);
+    const drawer = container.querySelector('[data-project-detail-drawer="task:task-dead-link"]') as HTMLElement;
+    expect(drawer).not.toBeNull();
+    expect(within(drawer).queryByRole('button', { name: /跳去对应对话|跳去负责人对话/ })).toBeNull();
+    expect(onOpenSession).not.toHaveBeenCalled();
+  });
+
+  it('hides background recurring tasks by default and reveals them via the automation switch', async () => {
+    const now = Date.now();
+    mocks.items = [makeItem({ id: 'pm-core', title: '核心里程碑', status: 'in_progress', dueDate: formatLocalDateIso(new Date(now + 3 * 86_400_000)) })];
+    mocks.liveTasks = [
+      {
+        id: 'task-bg-cron',
+        name: '后台巡检守护',
+        description: '',
+        status: 'running',
+        workspaceId: 'proj-atm',
+        workspacePath: '/work/atm',
+        sessionIds: [],
+        createdAt: now - 3600_000,
+        updatedAt: now - 60_000,
+        executor: 'agent',
+        executionMode: 'recurring',
+        cronExpression: '*/15 * * * *',
+        tags: [],
+        statusHistory: [],
+        dispatchOrigin: 'direct',
+      },
+    ];
+
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="pm-core"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-pm-list-row="task:task-bg-cron"]')).toBeNull();
+    expect(container.querySelector('[data-pm-hidden-automation-note]')?.textContent).toContain('1');
+
+    const toggle = container.querySelector('[data-pm-automation-toggle]') as HTMLElement;
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="task:task-bg-cron"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-pm-hidden-automation-note]')).toBeNull();
+  });
+
+  it('delivers inline decision via real session API, runs 4x5 Warm Paper Shatter with cleanup, updates counts, and advances stack', async () => {
+    const now = Date.now();
+    const dueIso = formatLocalDateIso(new Date(now + 2 * 86_400_000));
+    mocks.items = [
+      makeItem({
+        id: 'pm-dec-1',
+        title: '拍板方案一',
+        status: 'waiting_user',
+        targetSessionId: 'sess-atm-leader',
+        workspacePath: '/work/atm',
+        blockerNote: '请选择发布策略：\nA. 立即灰度 20%\nB. 明日全量发布',
+        dueDate: dueIso,
+      }),
+      makeItem({
+        id: 'pm-dec-2',
+        title: '拍板方案二',
+        status: 'waiting_user',
+        targetSessionId: 'sess-atm-leader',
+        workspacePath: '/work/atm',
+        blockerNote: '确认是否合并文档',
+        dueDate: dueIso,
+      }),
+    ];
+
+    // Mock Web Animations API so 4x5=20 shard animations resolve deterministically in jsdom.
+    let shardsSeenDuringAnim = 0;
+    const origAnimate = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = vi.fn(function mockAnimate(this: HTMLElement) {
+      if (this.hasAttribute('data-pm-paper-shard')) {
+        shardsSeenDuringAnim += 1;
+      }
+      return {
+        finished: Promise.resolve(),
+        cancel: vi.fn(),
+      } as unknown as Animation;
+    });
+
+    try {
+      const { container } = render(
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-pm-decision-card="pm-dec-1"]')).not.toBeNull();
+      });
+      expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('2');
+      expect(container.querySelector('[data-pm-stack-counter]')?.textContent).toBe('1 / 2');
+
+      // Structured options extracted and selectable.
+      const optionA = screen.getByRole('radio', { name: /A\. 立即灰度 20%/ });
+      fireEvent.click(optionA);
+      expect(optionA.getAttribute('aria-checked')).toBe('true');
+
+      // Add inline note and submit.
+      const input = container.querySelector('[data-pm-decision-input]') as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: '先看监控指标' } });
+      fireEvent.click(container.querySelector('[data-pm-decision-submit]')!);
+
+      await waitFor(() => {
+        expect(mocks.deliverProjectDecisionReply).toHaveBeenCalledWith({
+          sessionId: 'sess-atm-leader',
+          workspacePath: '/work/atm',
+          text: 'A. 立即灰度 20%\n先看监控指标',
+        });
+      });
+
+      // Wait for Shatter exit to finish, advance to card 2, and clean up all 20 temporary shards.
+      await waitFor(() => {
+        expect(container.querySelector('[data-pm-decision-card="pm-dec-2"]')).not.toBeNull();
+      });
+      expect(shardsSeenDuringAnim).toBe(20);
+      expect(container.querySelectorAll('[data-pm-paper-shard]')).toHaveLength(0);
+      expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
+      expect(container.querySelector('[data-pm-stack-counter]')?.textContent).toBe('1 / 1');
+      expect(container.querySelector('[data-pm-list-row="pm-dec-1"]')?.getAttribute('data-pm-list-group')).toBe('active');
+    } finally {
+      HTMLElement.prototype.animate = origAnimate;
+    }
+  });
+
+  it('keeps decision card intact and surfaces error when real session delivery fails', async () => {
+    mocks.deliverProjectDecisionReply.mockRejectedValueOnce(new Error('Sidecar unavailable'));
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-decision-card="pm-waiting"]')).not.toBeNull();
+    });
+
+    const input = container.querySelector('[data-pm-decision-input]') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '同意方案' } });
+    fireEvent.click(container.querySelector('[data-pm-decision-submit]')!);
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-decision-error]')?.textContent).toContain('Sidecar unavailable');
+    });
+    expect(container.querySelector('[data-pm-decision-card="pm-waiting"]')).not.toBeNull();
+    expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
+  });
+
+  it('degrades Shatter to reduced-motion fade, clears to empty state, and preserves light/dark theme tokens', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const { container } = render(
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-pm-decision-card="pm-waiting"]')).not.toBeNull();
+      });
+
+      // Light/dark theme variable classes & 28px safe boundary classes present.
+      const pageEl = container.querySelector('[data-project-management-page]') as HTMLElement;
+      expect(pageEl.className).toContain('bg-[var(--paper)]');
+      expect(pageEl.className).toContain('text-[var(--ink)]');
+      expect(container.querySelector('header')?.className).toContain('px-7');
+
+      // Submit via Enter key under reduced motion.
+      const input = container.querySelector('[data-pm-decision-input]') as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: '按默认执行' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-pm-decision-empty]')).not.toBeNull();
+      });
+      expect(container.querySelectorAll('[data-pm-paper-shard]')).toHaveLength(0);
+      expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('0');
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it('disables inline reply and hides open-session link when waiting item has only a project workspace and no live session', async () => {
+    const now = Date.now();
+    mocks.items = [
+      makeItem({
+        id: 'pm-no-session',
+        title: '无存活会话的待拍板项',
+        teamAgentId: 'agent-course',
+        teamName: 'AI教学课',
+        workspacePath: '/work/course',
+        targetSessionId: undefined,
+        status: 'waiting_user',
+        blockerNote: '需要确认方案',
+        dueDate: formatLocalDateIso(new Date(now + 2 * 86_400_000)),
+      }),
+    ];
+
+    const { container } = render(
+      <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-decision-card="pm-no-session"]')).not.toBeNull();
+    });
+
+    // P1-2: open-session button must NOT appear when only project exists without a live sessionId.
+    expect(container.querySelector('[data-pm-open-session]')).toBeNull();
+
+    // P1-1: inline reply is explicitly unavailable & disabled, never silently marking in_progress.
+    expect(container.querySelector('[data-pm-decision-unavailable]')?.textContent).toContain('原会话不可用');
+    const input = container.querySelector('[data-pm-decision-input]') as HTMLTextAreaElement;
+    const submit = container.querySelector('[data-pm-decision-submit]') as HTMLButtonElement;
+    expect(input.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(submit);
+    expect(mocks.deliverProjectDecisionReply).not.toHaveBeenCalled();
+    expect(mocks.acknowledgeProjectManagementItem).not.toHaveBeenCalled();
+    expect(mocks.updateProjectManagementItem).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
+  });
+
+describe('Project Management sidebar badge', () => {
+  const now = Date.now();
+  const futureDue = formatLocalDateIso(new Date(now + 2 * 86_400_000));
+
+  function makeRunningRecurringTask(overrides: Partial<Task> = {}): Task {
+    return {
+      id: 'task-bg-cron',
+      name: '后台巡检守护',
+      description: '',
+      status: 'running',
+      workspaceId: 'proj-atm',
+      workspacePath: '/work/atm',
+      sessionIds: [],
+      createdAt: now - 10 * 86_400_000,
+      updatedAt: now - 60_000,
+      executor: 'agent',
+      executionMode: 'recurring',
+      cronExpression: '*/15 * * * *',
+      endConditions: { deadline: now - 3 * 86_400_000, aiCanExit: false },
+      tags: [],
+      statusHistory: [],
+      dispatchOrigin: 'direct',
+      ...overrides,
+    };
+  }
+
+  function makeRunningLegacyCron(overrides: Partial<CronTask> = {}): CronTask {
+    return {
+      id: 'cron-bg-legacy',
+      name: '旧版后台定时',
+      workspacePath: '/work/atm',
+      sessionId: 'sess-legacy-cron',
+      prompt: '巡检旧项目状态',
+      intervalMinutes: 60,
+      endConditions: { aiCanExit: false },
+      runMode: 'single_session',
+      status: 'running',
+      executionCount: 12,
+      createdAt: new Date(now - 10 * 86_400_000).toISOString(),
+      updatedAt: new Date(now - 10 * 86_400_000).toISOString(),
+      nextExecutionAt: new Date(now - 3 * 86_400_000).toISOString(),
+      notifyEnabled: false,
+      ...overrides,
+    };
+  }
+
+  it('excludes hidden background automation from the sidebar badge and matches the right-panel active core count', async () => {
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-wait',
+        title: '核心待拍板事项',
+        status: 'waiting_user',
+        dueDate: futureDue,
+      }),
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+      makeItem({
+        id: 'pm-core-done',
+        title: '核心已完成事项',
+        status: 'done',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [
+      makeRunningRecurringTask(),
+      makeRunningRecurringTask({ id: 'task-archived', name: '已归档任务', status: 'archived' }),
+    ];
+    mocks.legacyCronTasks = [makeRunningLegacyCron()];
+
+    const { container } = render(
+      <>
+        <ProjectManagementBadgeProbe />
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="pm-core-wait"]')).not.toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-pm-badge').textContent).not.toBe('0');
+    });
+
+    // Default view: hidden background recurring task + legacy cron, archived task skipped.
+    expect(container.querySelector('[data-pm-list-row="task:task-bg-cron"]')).toBeNull();
+    expect(container.querySelector('[data-pm-list-row="cron:cron-bg-legacy"]')).toBeNull();
+    expect(container.querySelector('[data-pm-list-row="task:task-archived"]')).toBeNull();
+    expect(container.querySelector('[data-pm-hidden-automation-note]')?.textContent).toContain('2');
+
+    const rightAttention = readCapsuleCount(container, 'attention');
+    const rightInProgress = readCapsuleCount(container, 'in_progress');
+    const rightDone = readCapsuleCount(container, 'done');
+    expect(rightAttention).toBe(1);
+    expect(rightInProgress).toBe(1);
+    expect(rightDone).toBe(1);
+
+    // Sidebar badge must equal right-panel active core items (attention + in_progress).
+    expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe(String(rightAttention + rightInProgress));
+    expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+  });
+
+  it('keeps the sidebar badge on the default-view active core count after revealing automation', async () => {
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-wait',
+        title: '核心待拍板事项',
+        status: 'waiting_user',
+        dueDate: futureDue,
+      }),
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [makeRunningRecurringTask()];
+    mocks.legacyCronTasks = [makeRunningLegacyCron()];
+
+    const { container } = render(
+      <>
+        <ProjectManagementBadgeProbe />
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-hidden-automation-note]')?.textContent).toContain('2');
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+    });
+
+    fireEvent.click(container.querySelector('[data-pm-automation-toggle]')!);
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="task:task-bg-cron"]')).not.toBeNull();
+      expect(container.querySelector('[data-pm-list-row="cron:cron-bg-legacy"]')).not.toBeNull();
+    });
+    // Revealed overdue automation lands in the right-panel attention capsule,
+    // but the sidebar badge stays pinned to the default-view active core count.
+    expect(readCapsuleCount(container, 'attention')).toBe(3);
+    expect(readCapsuleCount(container, 'in_progress')).toBe(1);
+    expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+  });
+
+  it('counts background automation explicitly waiting for user, matching the right panel default view', async () => {
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [
+      makeRunningRecurringTask({
+        id: 'task-bg-approval',
+        name: '需人工审批的后台任务',
+        missingEvidence: ['ev-approval'],
+      }),
+    ];
+
+    const { container } = render(
+      <>
+        <ProjectManagementBadgeProbe />
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="task:task-bg-approval"]')).not.toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+    });
+
+    expect(container.querySelector('[data-pm-hidden-automation-note]')).toBeNull();
+    const rightAttention = readCapsuleCount(container, 'attention');
+    const rightInProgress = readCapsuleCount(container, 'in_progress');
+    expect(rightAttention).toBe(1);
+    expect(rightInProgress).toBe(1);
+    expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe(String(rightAttention + rightInProgress));
+  });
+
+  it('refreshes the sidebar badge in real time on task:status-changed and cleans up the listener on unmount', async () => {
+    const onceTask: Task = {
+      id: 'task-live-once',
+      name: '核心交付任务',
+      description: '',
+      status: 'running',
+      workspaceId: 'proj-atm',
+      workspacePath: '/work/atm',
+      sessionIds: [],
+      createdAt: now - 3600_000,
+      updatedAt: now - 60_000,
+      executor: 'agent',
+      executionMode: 'once',
+      tags: [],
+      statusHistory: [],
+      dispatchOrigin: 'direct',
+    };
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [onceTask];
+
+    // The hook guards its Tauri event subscription with isTauriEnvironment();
+    // simulate a desktop runtime for this test and restore jsdom afterwards.
+    const originalTauriInternals = Object.getOwnPropertyDescriptor(window, '__TAURI_INTERNALS__');
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true, writable: true });
+    try {
+      const { container, unmount } = render(
+        <>
+          <ProjectManagementBadgeProbe />
+          <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+        </>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-pm-list-row="task:task-live-once"]')).not.toBeNull();
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+      });
+      expect(readCapsuleCount(container, 'in_progress')).toBe(2);
+
+      const taskStatusHandlers = () =>
+        mocks.listen.mock.calls.filter(([name]) => name === 'task:status-changed');
+      await waitFor(() => {
+        // One listener from ProjectManagementPage, one from useProjectManagementReminders.
+        expect(taskStatusHandlers().length).toBeGreaterThanOrEqual(2);
+      });
+
+      // Task completes: right panel updates from the task:status-changed event;
+      // the sidebar badge must follow immediately (no 60s poll lag).
+      mocks.liveTasks = [{ ...onceTask, status: 'done', updatedAt: Date.now(), lastExecutedAt: Date.now() }];
+      await act(async () => {
+        for (const [, handler] of taskStatusHandlers()) {
+          handler();
+        }
+      });
+
+      await waitFor(() => {
+        expect(readCapsuleCount(container, 'done')).toBe(1);
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('1');
+      });
+      expect(readCapsuleCount(container, 'in_progress')).toBe(1);
+
+      const signals = taskStatusHandlers().map(([, , signal]) => signal as AbortSignal);
+      expect(signals.every((signal) => !signal.aborted)).toBe(true);
+      unmount();
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    } finally {
+      if (originalTauriInternals) {
+        Object.defineProperty(window, '__TAURI_INTERNALS__', originalTauriInternals);
+      } else {
+        delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+      }
+    }
+  });
+});
 });
 
 describe('dispatchProjectManagementReminders', () => {
+  it('uses the current project name in the actual notification payload', async () => {
+    const invokeFn = vi.fn(async () => undefined);
+    const items = aggregateProjectManagementItems({
+      projects: [{ id: 'p', providerId: 'default', permissionMode: 'auto', name: 'ATM修改', displayName: '当前团队', path: '/work/atm', agentId: 'agent-atm' }],
+      manualItems: [makeItem()], sessions: [], tasks: [], employees: [], sessionActivity: new Map(),
+    });
+    await dispatchProjectManagementReminders({
+      items, nowMs: Date.parse('2026-12-15T12:00:00Z'), osNotificationsEnabled: true,
+      isTauri: true, invokeFn: invokeFn as never, markNotifiedFn: vi.fn(async () => undefined),
+    });
+    expect(invokeFn).toHaveBeenCalledWith('cmd_show_notification', expect.objectContaining({
+      body: '当前团队｜需要你拍板最终色值',
+    }));
+  });
+
   it('fires cmd_show_notification with paired sessionId+workspacePath and deduplicates repeat sweeps', async () => {
     const invokeFn = vi.fn(async () => undefined);
     const markNotifiedFn = vi.fn(async () => undefined);

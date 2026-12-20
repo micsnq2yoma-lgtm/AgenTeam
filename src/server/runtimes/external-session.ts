@@ -2388,6 +2388,10 @@ async function ensureExternalSessionMetadataForRealUserTurn(params: {
     title,
     origin: params.birthOrigin,
   });
+  if (params.birthOrigin?.kind === 'agent-channel' && params.birthOrigin.imGroup !== undefined
+    && (scenario.type === 'im' || scenario.type === 'agent-channel')) {
+    meta.source = `${scenario.platform}_${scenario.sourceType}`;
+  }
   if (pendingBirth?.runtimeSessionId) {
     meta.runtimeSessionId = pendingBirth.runtimeSessionId;
   }
@@ -2553,13 +2557,15 @@ function refreshWatchdogTimeout(): void {
   externalWatchdog.setTimeoutMs(nextDecision.timeoutMs);
   if (!timeoutChanged) return;
 
-  const minutes = Math.round(nextDecision.timeoutMs / 60_000);
+  const budgetLabel = Number.isFinite(nextDecision.timeoutMs)
+    ? `${Math.round(nextDecision.timeoutMs / 60_000)} minutes`
+    : 'unlimited';
   const tokens = observedContextTokens(usageForBudget);
   const toolSuffix = nextDecision.activeToolName
     ? ` tool=${nextDecision.activeToolName}`
     : '';
   console.log(
-    `[external-session] Watchdog: timeout adjusted to ${minutes} minutes for ${runtimeType} reason=${nextDecision.reason}${toolSuffix} contextTokens=${tokens}`,
+    `[external-session] Watchdog: timeout adjusted to ${budgetLabel} for ${runtimeType} reason=${nextDecision.reason}${toolSuffix} contextTokens=${tokens}`,
   );
 }
 

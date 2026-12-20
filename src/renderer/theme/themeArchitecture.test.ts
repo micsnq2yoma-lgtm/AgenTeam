@@ -96,9 +96,8 @@ describe('Theme architecture guardrails', () => {
       .sort();
 
     expect(consumers).toEqual([
-      'src/renderer/components/CustomTitleBar.tsx',
       'src/renderer/components/global-sidebar/GlobalSidebar.tsx',
-      // Standalone session popout window's App Shell titlebar mirrors CustomTitleBar.
+      // Standalone session popout window's App Shell titlebar keeps warm-paper sidebar tint.
       'src/renderer/components/popout/PopoutTitleBar.tsx',
       // The account entry is a row of the sidebar footer (beside the Bell).
       'src/renderer/features/account/AccountEntry.tsx',
@@ -291,7 +290,7 @@ describe('Theme architecture guardrails', () => {
     expect(unvalidatedAccentHoverViolations).toEqual([]);
 
     for (const primaryAction of [
-      'src/renderer/components/chat-input/SimpleChatInput.tsx',
+      'src/renderer/pages/settings/components/ProviderCardShell.tsx',
       'src/renderer/components/task-center/editors/PanelChrome.tsx',
     ]) {
       const contents = source(primaryAction);

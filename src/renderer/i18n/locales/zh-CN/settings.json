@@ -965,6 +965,9 @@
       "saveSuccess": "{{file}} 已保存"
     },
     "employees": {
+      "guardrails": "总控护栏",
+      "forbidDirectCodeWrites": "禁直写业务仓",
+      "noWaitDispatch": "异步派发",
       "title": "智能体名册",
       "add": "新建智能体",
       "createTitle": "新建智能体",
@@ -986,6 +989,7 @@
       "deleteMessage": "确定要删除智能体「{{name}}」吗？"
     },
     "basics": {
+      "defaultConfig": "默认配置",
       "basicInfo": "基础信息",
       "name": "名称",
       "workspace": "团队",
@@ -1055,10 +1059,10 @@
       "smartAuto": "智能批准",
       "plan": "规划模式",
       "fullAgency": "完全自主",
-      "autoDescription": "项目内行动，使用工具需审批",
-      "smartAutoDescription": "自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认",
-      "planDescription": "Agent 仅研究信息并与你讨论规划",
-      "fullAgencyDescription": "无限制使用电脑与互联网，无需审批"
+      "autoDescription": "文件直改，终端命令需确认",
+      "smartAutoDescription": "常规放行，高危操作前询问",
+      "planDescription": "先出方案，确认后再执行",
+      "fullAgencyDescription": "全程免审，自主读写与执行"
     },
     "reasoning": {
       "descriptions": {
@@ -1163,7 +1167,7 @@
     "knowledge": {
       "title": "知识库",
       "subtitle": "选择此 Agent 新建会话时默认绑定的知识库。修改不会影响已有会话的绑定。",
-      "empty": "还没有知识库。在启动页切换到「知识库」即可创建并导入资料。",
+      "empty": "还没有知识库。在启动页切换到「知识库管理」即可创建并导入资料。",
       "saveFailed": "未能保存知识库绑定，请重试"
     },
     "agentList": {
@@ -2474,18 +2478,20 @@
     "checkUpdates": "检查更新",
     "downloadingVersion": "发现新版本 v{{version}}，正在下载{{progress}}",
     "updateReady": "发现新版本 v{{version}}",
-    "updateReadyBeta": "内测版 v{{version}}",
-    "downloadingVersionBeta": "内测版 v{{version}}，正在下载{{progress}}",
-    "channelLabel": "更新通道",
-    "channelStable": "稳定版",
-    "channelBeta": "内测版",
     "errorRevoked": "此版本已撤回",
     "errorIntegrity": "更新文件无效",
-    "errorRetry": "稍后重试",
+    "errorOffline": "网络连接异常，请稍后重试",
+    "errorServer": "更新服务暂时不可用，请稍后重试",
+    "errorEgressBlocked": "网络出站限制已拦截检查更新",
+    "errorVersionMismatch": "更新信息异常，请稍后重试",
     "installing": "安装中…",
     "restartInstall": "重启安装",
-    "labTitle": "实验室",
-    "cliRegistryTitle": "CLI 工具注册表",
+    "downloadAndUpdate": "下载并更新",
+    "downloadingShort": "下载中…",
+    "skipVersion": "跳过此版本",
+    "autoCheckTitle": "自动检查更新",
+    "skippedVersionLabel": "已跳过 v{{version}}",
+    "updateAnyway": "仍要更新",
     "enableAction": "启用",
     "disableAction": "关闭",
     "helperTitle": "ATM 助理",
@@ -2588,6 +2594,28 @@
     }
   },
   "mailAccounts": {
+    "accessPolicy": {
+      "title": "只读访问授权",
+      "allowPrivateIm": "允许本人 1v1 私聊 IM 访问（仅只读）",
+      "allowSameTeamDelegation": "允许同团队受托跨会话访问（仅只读）",
+      "allowSafeAttachments": "允许在已授权私聊/受托会话落盘安全附件（PDF/OFD/图片）"
+    },
+    "authorizedTasks": {
+      "title": "已授权定时任务",
+      "add": "添加授权任务",
+      "authorize": "授权",
+      "reauthorize": "重新授权",
+      "revoke": "撤销",
+      "noCandidates": "暂无可授权的定时任务",
+      "confirmTitle": "授权定时任务访问邮箱",
+      "confirmMessage": "确认授权「{{name}}」只读检索邮箱并落盘安全附件（PDF/OFD/图片）？任务内容变更后授权自动失效。",
+      "confirmButton": "确认授权",
+      "status": {
+        "active": "生效中",
+        "stale": "任务内容已变更，需重新授权",
+        "missing": "任务已删除"
+      }
+    },
     "intro": "连接邮箱后，开启了「邮箱」工具的 Agent 可以在你的桌面对话里检索、阅读邮件并在原账号草稿箱保存回复草稿。AgenTeam 不发送、不删除、不移动邮件，也不标记已读；草稿由你在邮箱里检查后自己发送。授权码只保存在系统钥匙串，Agent 无法读取。",
     "networkNote": "邮件连接遵守限制模式。仅配置 HTTP 代理时，IMAP 连接可能不经过同一出口；如需严格保证，请使用全局代理或 TUN 模式。",
     "listTitle": "已连接的邮箱",

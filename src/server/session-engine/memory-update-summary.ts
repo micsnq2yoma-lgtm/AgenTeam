@@ -60,8 +60,13 @@ function timestampMs(message: SessionMessage): number | undefined {
  */
 export function buildMemoryUpdateTranscriptSummary(
   messages: readonly SessionMessage[],
-  options: { since?: string | null; maxChars?: number } = {},
+  options: { source?: string; since?: string | null; maxChars?: number } = {},
 ): MemoryUpdateTranscriptSummary {
+  // A group's assistant output may quote other participants. Exclude the
+  // whole origin, including legacy sessions identified only by message rows.
+  if (options.source?.endsWith('_group') || messages.some(row => row.metadata?.source?.endsWith('_group'))) {
+    return { text: '', messageCount: 0 };
+  }
   const sinceMs = options.since ? Date.parse(options.since) : undefined;
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
 
@@ -131,4 +136,17 @@ export function buildMemoryUpdateTranscriptSummary(
   }
 
   return { text: kept.join('\n'), coveredThrough, messageCount: entries.length };
+}
+
+/** Admission for POST /api/memory/update. Manual updates never read another transcript. */
+export async function resolveMemoryUpdateInput(
+  auto: boolean,
+  readOrigin: () => Promise<{ source?: string; messages: readonly SessionMessage[] } | null | undefined>,
+  since?: string,
+): Promise<MemoryUpdateTranscriptSummary | { status: 'skipped'; reason: string }> {
+  if (!auto) return { text: '', messageCount: 0 };
+  const origin = await readOrigin();
+  if (!origin) return { status: 'skipped', reason: 'origin_session_not_found' };
+  const summary = buildMemoryUpdateTranscriptSummary(origin.messages, { source: origin.source, since });
+  return summary.text ? summary : { status: 'skipped', reason: 'no_incremental_transcript' };
 }

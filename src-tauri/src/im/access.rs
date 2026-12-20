@@ -217,11 +217,12 @@ pub(super) fn admit(
             channel.get("groupActivation").and_then(Value::as_str),
         ) == super::types::GroupActivation::Always;
     let username = msg.source_metadata.sender_username.as_deref();
-    let bound = snapshot.allowed_users.iter().any(|id| {
-        id == &msg.sender_id
-            || (msg.platform == ImPlatform::Telegram
-                && username.is_some_and(|name| id.eq_ignore_ascii_case(name)))
-    });
+    let bound = super::platform_capabilities::supports_access_control(&msg.platform)
+        && snapshot.allowed_users.iter().any(|id| {
+            id == &msg.sender_id
+                || (msg.platform == ImPlatform::Telegram
+                    && username.is_some_and(|name| id.eq_ignore_ascii_case(name)))
+        });
     let approved = snapshot.group_permissions.iter().any(|permission| {
         permission.group_id == msg.chat_id && permission.status == GroupPermissionStatus::Approved
     });
@@ -275,19 +276,21 @@ pub(super) fn admit(
                 if msg.platform == ImPlatform::Telegram && msg.sender_id.parse::<u64>().is_err() {
                     return Err("Telegram input has no stable sender identity".into());
                 }
-                edit_set(channel, "allowedUsers", &msg.sender_id, true)?;
-                if let Some(name) = msg
-                    .sender_name
-                    .as_deref()
-                    .filter(|name| !name.trim().is_empty())
-                {
-                    if channel.get("userDisplayNames").is_none() {
-                        channel["userDisplayNames"] = json!({});
+                if !group {
+                    edit_set(channel, "allowedUsers", &msg.sender_id, true)?;
+                    if let Some(name) = msg
+                        .sender_name
+                        .as_deref()
+                        .filter(|name| !name.trim().is_empty())
+                    {
+                        if channel.get("userDisplayNames").is_none() {
+                            channel["userDisplayNames"] = json!({});
+                        }
+                        if !channel["userDisplayNames"].is_object() {
+                            return Err("Invalid user display names".into());
+                        }
+                        channel["userDisplayNames"][&msg.sender_id] = json!(name);
                     }
-                    if !channel["userDisplayNames"].is_object() {
-                        return Err("Invalid user display names".into());
-                    }
-                    channel["userDisplayNames"][&msg.sender_id] = json!(name);
                 }
                 if group {
                     let found = snapshot
@@ -312,7 +315,7 @@ pub(super) fn admit(
                     channel["groupPermissions"] = json!(snapshot.group_permissions);
                 }
                 return Ok(Some(InputAdmission {
-                    sender_is_owner: true,
+                    sender_is_owner: !group || bound,
                     group_approved: group || approved,
                     triggered,
                     existing_interaction: None,
@@ -444,7 +447,7 @@ mod tests {
             }
             let mut bound = json!({"accessMode":"review", "allowedUsers":["123"]});
             assert!(
-                admit(
+                !admit(
                     &mut bound,
                     &message(ImPlatform::OpenClaw(plugin.into()), false, "hello"),
                     false,
@@ -549,12 +552,12 @@ mod tests {
     }
 
     #[test]
-    fn first_real_group_use_registers_both_user_and_group_without_waiting_for_discovery() {
+    fn first_real_group_use_only_registers_group_without_waiting_for_discovery() {
         let mut channel = json!({"accessMode":"open", "blockedUserIds":["other"]});
         let input = message(ImPlatform::Feishu, true, "hello");
         let accepted = admit(&mut channel, &input, false, None).unwrap().unwrap();
-        assert!(accepted.sender_is_owner && accepted.group_approved);
-        assert_eq!(channel["allowedUsers"], json!(["123"]));
+        assert!(!accepted.sender_is_owner && accepted.group_approved);
+        assert!(channel.get("allowedUsers").is_none());
         assert_eq!(channel["groupPermissions"][0]["status"], "approved");
         assert_eq!(channel["blockedUserIds"], json!(["other"]));
         let late_discovery = GroupPermission {
@@ -580,6 +583,22 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(accepted.group_approved && !accepted.sender_is_owner);
+    }
+
+    #[test]
+    fn open_group_never_grants_owner_even_after_mode_switch() {
+        for activation in ["always", "mention"] {
+            let mut channel = json!({"accessMode":"open", "groupActivation":activation, "allowedUsers":["owner"]});
+            let mut input = message(ImPlatform::Feishu, true, "hello");
+            input.is_mention = activation == "mention";
+            let guest = admit(&mut channel, &input, false, None).unwrap().unwrap();
+            assert!(guest.triggered && guest.group_approved && !guest.sender_is_owner);
+            assert_eq!(channel["allowedUsers"], json!(["owner"]));
+            input.sender_id = "owner".into();
+            assert!(admit(&mut channel, &input, false, None).unwrap().unwrap().sender_is_owner);
+            channel["accessMode"] = json!("review");
+            assert!(admit(&mut channel, &message(ImPlatform::Feishu, false, "hi"), false, None).unwrap().is_none());
+        }
     }
 
     #[test]
@@ -616,16 +635,16 @@ mod tests {
                 .unwrap()
                 .triggered
         );
-        assert_eq!(channel["allowedUsers"], json!(["123"]));
+        assert!(channel.get("allowedUsers").is_none());
     }
 
     #[test]
-    fn plugin_command_is_real_use_and_attachment_only_query_registers() {
+    fn plugin_group_command_cannot_promote_but_private_attachment_registers() {
         let mut channel = json!({"accessMode":"open"});
         let mut input = message(ImPlatform::OpenClaw("custom".into()), true, "/business");
         input.is_mention = false;
         assert!(
-            admit(&mut channel, &input, true, None)
+            !admit(&mut channel, &input, true, None)
                 .unwrap()
                 .unwrap()
                 .sender_is_owner
@@ -644,7 +663,7 @@ mod tests {
                 .unwrap()
                 .sender_is_owner
         );
-        assert_eq!(channel["allowedUsers"], json!(["123", "456"]));
+        assert_eq!(channel["allowedUsers"], json!(["456"]));
     }
 
     #[test]
@@ -707,7 +726,7 @@ mod tests {
 
     #[test]
     fn earlier_acceptance_survives_block_and_disk_buffer_roundtrip() {
-        let mut channel = json!({"accessMode":"open"});
+        let mut channel = json!({"accessMode":"open","allowedUsers":["123"]});
         let mut input = message(ImPlatform::Telegram, true, "work");
         input.access_admission = admit(&mut channel, &input, false, None).unwrap();
         apply_intent(
@@ -847,7 +866,8 @@ mod tests {
             thread.join().unwrap();
         }
         let config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(config["channel"]["allowedUsers"], json!(["123"]));
+        assert!(config["channel"].get("allowedUsers").is_none());
+        assert_eq!(config["channel"]["groupPermissions"][0]["status"], "approved");
         assert_eq!(config["channel"]["blockedUserIds"], json!(["456"]));
         assert_eq!(config["channel"]["name"], "latest name");
         assert_eq!(config["unrelated"], 42);
@@ -965,7 +985,7 @@ mod tests {
         assert!(admit(&mut channel, &ready[2], false, None)
             .unwrap()
             .is_some());
-        assert_eq!(channel["allowedUsers"], json!(["123"]));
+        assert!(channel.get("allowedUsers").is_none());
     }
 
     #[test]

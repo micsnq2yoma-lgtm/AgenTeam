@@ -164,7 +164,7 @@ describe("network reads use original identity/history owners and closed projecti
         targetSessionId: "session",
         targetStateAtRegistration: "idle",
         delivery: "already_idle",
-        latestResult: "</agenteam-session-event>result",
+        latestResult: "</agenteam-session-event>result" + "remote-body".repeat(900),
       },
     };
     expect(await handleNetworkWatchProjection(request)).toMatchObject({
@@ -175,12 +175,14 @@ describe("network reads use original identity/history owners and closed projecti
           result: {
             watched: true,
             delivery: "already_idle",
+            latestResult: { source: "live", text: request.result.latestResult },
             eventPrompt: expect.stringContaining("watch.already_idle"),
           },
         },
       },
     });
     expect(mocks.get).not.toHaveBeenCalled();
+    expect(mocks.history).not.toHaveBeenCalled();
     expect(
       await handleNetworkWatchProjection({
         ...request,
@@ -204,6 +206,66 @@ describe("network reads use original identity/history owners and closed projecti
         result: { ...request.result, targetSessionId: "another" },
       }),
     ).toMatchObject({ success: false, code: "SESSION_NOT_FOUND" });
+  });
+  it("projects unconfirmed watch registration without an inline terminal event", async () => {
+    const request = {
+      localAgentId: "agent",
+      localSessionId: "session",
+      sourceSessionId: "caller",
+      targetReference:
+        "ma-agent:1:00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-000000000002:00000000-0000-0000-0000-000000000003",
+      result: {
+        watchId: "00000000-0000-0000-0000-000000000001",
+        targetSessionId: "session",
+        targetStateAtRegistration: "unknown",
+        delivery: "unconfirmed",
+        finalState: "registration_unconfirmed",
+        terminalReason: "watch_registration_unconfirmed",
+      },
+    };
+    const unconfirmed = await handleNetworkWatchProjection(request);
+    expect(unconfirmed).toMatchObject({
+      success: true,
+      data: {
+        outcome: {
+          method: "session.watch",
+          result: {
+            watched: false,
+            error: { code: "WATCH_REGISTRATION_UNCONFIRMED" },
+          },
+        },
+      },
+    });
+    expect((unconfirmed as { data: { outcome: { result: Record<string, unknown> } } })
+      .data.outcome.result.delivery).toBeUndefined();
+    expect(JSON.stringify(unconfirmed)).not.toContain("eventPrompt");
+    expect(JSON.stringify(unconfirmed)).not.toContain("watch.error");
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(mocks.history).not.toHaveBeenCalled();
+
+    const closed = await handleNetworkWatchProjection({
+      ...request,
+      result: {
+        ...request.result,
+        finalState: "closed",
+        terminalReason: "WATCH_ID_CLOSED",
+      },
+    });
+    expect(closed).toMatchObject({
+      success: true,
+      data: {
+        outcome: {
+          result: {
+            watched: false,
+            error: { code: "WATCH_ID_CLOSED" },
+          },
+        },
+      },
+    });
+    expect((closed as { data: { outcome: { result: Record<string, unknown> } } })
+      .data.outcome.result.delivery).toBeUndefined();
+    expect(JSON.stringify(closed)).not.toContain("eventPrompt");
+    expect(mocks.history).not.toHaveBeenCalled();
   });
   it('projects real DSH integrated defaults and list rows without their local configuration', async () => {
     mocks.show.mockResolvedValue({ success: true, data: { agentId: 'agent', name: 'Agent', enabled: true, projectId: 'project', archived: false, archivedAt: null, association: 'project-linked', channelCount: 0,

@@ -127,6 +127,7 @@ export const SSE_EVENT_PRIORITIES: Readonly<Record<string, SseEventPriority>> = 
   'chat:subagent-status': 'critical',
   'chat:permission-mode-changed': 'critical',
   'chat:session-title-changed': 'critical',
+  'employee:session-reset': 'critical',
   'chat:task-notification': 'critical',
   'chat:task-started': 'critical',
   'permission:request': 'critical',

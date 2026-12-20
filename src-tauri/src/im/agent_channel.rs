@@ -6,6 +6,30 @@ static CHANNEL_LIFECYCLE_LOCKS: std::sync::LazyLock<
     std::sync::Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
+// Resolve the identity afresh on both live and replayed turns. Only the public
+// role travels to the channel. Never send the employee's session or grants.
+async fn group_employee_label(link: &SharedAgentLink) -> Option<String> {
+    let owner = link.read().await.clone()?;
+    let root = crate::app_dirs::agenteam_data_dir()?;
+    tokio::task::spawn_blocking(move || {
+        group_employee_label_in_dir(&root, &owner.agent_id, &owner.channel_id)
+    }).await.ok().flatten()
+}
+
+pub(crate) fn group_employee_label_in_dir(
+    root: &std::path::Path,
+    team: &str,
+    channel_id: &str,
+) -> Option<String> {
+    let channels = config_store::read_channel_discovery_configs(&root.join("config.json")).ok()?;
+    let channel = channels.into_iter().find(|c|
+        c.agent_id.as_deref() == Some(team) && c.id == channel_id)?;
+    let bound = channel.bound_employee_id.as_deref()?.trim();
+    let employees = crate::employee_store::read_employees_snapshot_in_dir(root);
+    let employee = employees.iter().find(|e| e.team_agent_id == team && e.id == bound)?;
+    Some(serde_json::json!({"name":employee.name,"role":employee.role_title}).to_string())
+}
+
 fn short_session_id(value: &str) -> String {
     value.chars().take(8).collect()
 }
@@ -738,6 +762,33 @@ async fn abort_immediate_reply<A: adapter::ImStreamAdapter>(
             .await.map(|_| ());
     }
     adapter.send_message(&msg.chat_id, text).await
+}
+
+pub(super) async fn handle_enqueue_error<A: adapter::ImStreamAdapter>(
+    router: &reply_router::SharedReplyRouter,
+    adapter: &A,
+    channel_id: &str,
+    msg: &ImMessage,
+    error: &super::router::RouteError,
+) {
+    if error.admission_is_unknown() {
+        router.lock().await.finish_admission(&msg.request_id);
+        return;
+    }
+    router.lock().await.unregister(&msg.request_id).await;
+    let detail = match error {
+        super::router::RouteError::Response(_, body) => body.clone(),
+        _ => error.to_string(),
+    };
+    let _ = abort_immediate_reply(
+        adapter,
+        channel_id,
+        msg,
+        "sidecar_enqueue_failed",
+        &format!("⚠️ {detail}"),
+    )
+    .await;
+    adapter.ack_clear(&msg.chat_id, &msg.message_id).await;
 }
 
 async fn accept_approval_callback(
@@ -2375,6 +2426,11 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     let is_dingtalk_bind = text.starts_with("BIND_") && msg.platform == ImPlatform::Dingtalk;
                     let is_openclaw_bind = text.starts_with("BIND_") && matches!(msg.platform, ImPlatform::OpenClaw(_));
                     if is_telegram_bind || is_feishu_bind || is_dingtalk_bind || is_openclaw_bind {
+                        // Binding codes must never authorize a group participant.
+                        if msg.source_type == ImSourceType::Group {
+                            complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg).await;
+                            continue;
+                        }
                         // Admission captured the disk-current qualification for this input.
                         if msg.access_admission.as_ref().is_some_and(|admission| admission.sender_is_owner) {
                             complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg).await;
@@ -2442,23 +2498,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     }
 
                     let command = model_commands::management_command(&text);
-                    if msg.source_type == ImSourceType::Group && command.is_some() {
-                        // Owner management commands stay silent in groups, except
-                        // `/team`: explain that switching is private-only instead
-                        // of silently dropping the request.
-                        if command == Some("/team") {
-                            let _ = send_immediate_reply(
-                                adapter_for_reply.as_ref(),
-                                &msg,
-                                team_commands::GROUP_PRIVATE_ONLY_ERROR,
-                            )
-                            .await;
-                        } else {
-                            complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg)
-                                .await;
-                        }
-                        continue;
-                    }
+                    include!("management_group_gate.inc.rs");
                     if matches!(command, Some("/provider" | "/mode")) {
                         let reply = if command == Some("/provider") { "/provider 已移除，请发送 /model 按供应商查看并选择模型。" } else { "/mode 已移除，IM 会话使用无需审批的权限策略。" };
                         let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, reply).await;
@@ -2523,9 +2563,20 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 .clone()
                         };
                         let _peer_guard = peer_lock.lock().await;
+                        let link = agent_link_for_loop.read().await.clone();
+                        let ownership = match link {
+                            Some(link) => config_store::check_private_turn(&session_key, &link.agent_id, &link.channel_id),
+                            None => Ok(()),
+                        };
+                        if let Err(error) = ownership {
+                            drop(_peer_guard);
+                            adapter_for_reply.ack_clear(&chat_id, &message_id).await;
+                            let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
+                            continue;
+                        }
                         let runtime = runtime_for_loop.read().await.clone();
                         let (client, workspace) = { let router = router_clone.lock().await; (router.http_client().clone(), router.peer_session_workspace(&session_key).unwrap_or_else(|| router.default_workspace_path())) };
-                        let result = match model_commands::birth_im_session(&client, &manager_clone, &workspace.to_string_lossy()).await {
+                        let result = match model_commands::birth_im_session(&client, &manager_clone, &workspace.to_string_lossy(), &session_key).await {
                             Ok(target_id) => rotate_peer_binding_for_new_command(&session_key, &runtime, &router_clone, &health_clone, &manager_clone, &target_id, &im_consumers_for_loop).await,
                             Err(error) => Err(error),
                         };
@@ -3135,56 +3186,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         }
                     }
 
-                    if command == Some("/model") {
-                        let arg = text.split_once(char::is_whitespace).map(|(_, arg)| arg.trim()).unwrap_or("");
-                        let link = agent_link_for_loop.read().await.clone();
-                        let Some(link) = link else {
-                            let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, "当前渠道未绑定 Agent，无法选择模型。").await;
-                            continue;
-                        };
-                        let (client, session_id, workspace) = {
-                            let router = router_clone.lock().await;
-                            (router.http_client().clone(), router.get_peer_session(&session_key).filter(|peer| peer.metadata_indexed).map(|peer| peer.session_id.clone()), router.peer_session_workspace(&session_key).unwrap_or_else(|| router.default_workspace_path()).to_string_lossy().to_string())
-                        };
-                        if arg.is_empty() {
-                            if session_id.is_some() {
-                                let lock = { let mut locks = peer_locks_for_loop.lock().await; locks.entry(session_key.clone()).or_insert_with(|| Arc::new(Mutex::new(()))).clone() };
-                                let fence = lock.lock().await;
-                                let result = model_commands::ensure_peer_snapshot(&router_clone, &health_clone, &manager_clone, &session_key).await;
-                                drop(fence);
-                                if let Err(error) = result {
-                                    let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await;
-                                    continue;
-                                }
-                            }
-                            match model_commands::read_menu(&client, &manager_clone, &link.agent_id, session_id.as_deref()).await {
-                                Ok((menu, reply)) => {
-                                    if send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await.is_ok() {
-                                        interaction_menus_for_loop.lock().await.model_menus.insert(session_key.clone(), menu);
-                                    }
-                                }
-                                Err(error) => { let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await; }
-                            }
-                        } else {
-                            let existing_model_menu = interaction_menus_for_loop.lock().await.model_menus.get(&session_key).cloned();
-                            let result = match existing_model_menu {
-                                Some(menu) => match model_commands::resolve_menu_option(&menu, arg) {
-                                    Ok(option) => model_commands::select_model(model_commands::SelectionContext {
-                                        app: &app_clone, manager: &manager_clone, router: &router_clone, health: &health_clone,
-                                        peer_locks: &peer_locks_for_loop, session_key: &session_key, agent_id: &link.agent_id,
-                                        channel_id: &link.channel_id, workspace: &workspace,
-                                    }, &menu, &option).await,
-                                    Err(error) => Err(error),
-                                },
-                                None => Err("请先发送 /model 查看列表，再按序号选择模型。".to_string()),
-                            };
-                            interaction_menus_for_loop.lock().await.model_menus.remove(&session_key);
-                            let reply = result.unwrap_or_else(|error| format!("模型操作未完全成功：{error}"));
-                            let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await;
-                        }
-                        continue;
-                    }
-
+                    include!("model_command.inc.rs");
                     // ── Text-based approval commands (fallback for platforms without card callbacks) ──
                     let approval_decision = match text.as_str() {
                         "允许" | "同意" | "approve" => Some("allow_once"),
@@ -3363,6 +3365,13 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     if is_bridge_platform {
                         if let AnyAdapter::Bridge(ref bridge) = *adapter_for_reply {
                             if let Some((cmd_name, cmd_args)) = bridge.match_command(&text) {
+                                // Plugin commands run outside the Sidecar's tool hooks.
+                                if msg.source_type == ImSourceType::Group
+                                    && !msg.access_admission.as_ref().is_some_and(|a| a.sender_is_owner)
+                                {
+                                    complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg).await;
+                                    continue;
+                                }
                                 ulog_info!("[im] Plugin command /{} from {} (args: {:?})", cmd_name, msg.sender_id, cmd_args);
                                 let bridge_clone = adapter_for_reply.clone();
                                 let chat_id_clone = chat_id.clone();
@@ -3500,6 +3509,22 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             let _ = abort_immediate_reply(task_adapter.as_ref(),
                                     &task_bot_id, &msg, "session_snapshot_unavailable", &error).await;
                             return;
+                        }
+
+                        // Run once behind the peer fence, after access and commands, before
+                        // buffering. A replay must never become a second wake event.
+                        if msg.source_metadata.thread_id.is_some() || msg.source_metadata.parent_id.is_some() {
+                            let workspace = {
+                                let router = task_router.lock().await;
+                                router.peer_session_workspace(&session_key)
+                                    .unwrap_or_else(|| router.default_workspace().clone())
+                            };
+                            if super::thread_task::dispatch(&mut msg, &workspace, &task_bot_id).await {
+                                // The original Task owns this turn. Do not also start a chat turn.
+                                task_adapter.ack_clear(&chat_id, &message_id).await;
+                                complete_immediate_without_reply(task_adapter.as_ref(), &msg).await;
+                                return;
+                            }
                         }
 
                         // The per-peer fence stays held; process readiness must
@@ -3773,6 +3798,23 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     task_buffer.lock().await.push(&buf_msg);
                                     break;
                                 }
+                                // Replay retains the admission snapshot but must also honor
+                                // the current group deny list, just like live delivery.
+                                let replay_group = if buf_msg.source_type == ImSourceType::Group {
+                                    Some(GroupStreamContext {
+                                        employee_label: group_employee_label(&task_agent_link).await,
+                                        group_name: buf_msg.hint_group_name.clone().unwrap_or_else(|| buf_msg.chat_id.clone()),
+                                        platform: buf_msg.platform.clone(),
+                                        activation: task_group_activation.read().await.clone(),
+                                        is_first_turn: false,
+                                        pending_history: None,
+                                        tools_deny: task_group_tools_deny.read().await.clone(),
+                                        is_mention: buf_msg.is_mention,
+                                        message_count: 0,
+                                    })
+                                } else {
+                                    None
+                                };
                                 let result = enqueue_to_sidecar(
                                     &task_stream_client,
                                     port,
@@ -3780,7 +3822,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     None,
                                     Some(&task_bot_id),
                                     task_bot_name.as_deref(),
-                                    None,
+                                    replay_group.as_ref(),
                                     buf_metadata_birth_pending,
                                     Some(&allowed_snapshot_buf),
                                     bridge_ctx_buf,
@@ -3814,14 +3856,12 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                             "[im] Buffer replay failed requestId={} session_key={} err={}",
                                             buf_request_id, session_key, e,
                                         );
+                                        handle_enqueue_error(
+                                            &reply_router_arc, task_adapter.as_ref(), &task_bot_id, &buf_msg, &e,
+                                        ).await;
                                         if e.admission_is_unknown() {
-                                            // An ambiguous HTTP result is not rejection. Reconcile this
-                                            // exact request; never replay a possibly accepted task.
-                                            reply_router_arc.lock().await.finish_admission(&buf_request_id);
-                                        } else {
-                                            reply_router_arc.lock().await.unregister(&buf_request_id).await;
+                                            break;
                                         }
-                                        break;
                                     }
                                 }
                             }
@@ -3865,6 +3905,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     .unwrap_or_else(|| msg.chat_id.clone())
                             };
                             Some(GroupStreamContext {
+                                employee_label: group_employee_label(&task_agent_link).await,
                                 group_name,
                                 platform: msg.platform.clone(),
                                 activation,
@@ -3985,27 +4026,9 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     "[im] Enqueue failed requestId={} session_key={} err={}",
                                     request_id, session_key, e,
                                 );
-                                if e.admission_is_unknown() {
-                                    reply_router_arc.lock().await.finish_admission(&request_id);
-                                    return; // outcome reconciliation owns uncertain admission
-                                }
-                                reply_router_arc.lock().await.unregister(&request_id).await;
-                                let e_str = format!("{}", e);
-                                let user_msg = if e_str.starts_with("Sidecar returned ") {
-                                    let inner = e_str.splitn(2, ": ").nth(1).unwrap_or(&e_str);
-                                    format!("⚠️ {}", inner)
-                                } else {
-                                    format!("⚠️ {}", e)
-                                };
-                                let _ = abort_immediate_reply(
-                                    task_adapter.as_ref(),
-                                    &task_bot_id,
-                                    &msg,
-                                    "sidecar_enqueue_failed",
-                                    &user_msg,
-                                )
-                                .await;
-                                task_adapter.ack_clear(&chat_id, &message_id).await;
+                                handle_enqueue_error(
+                                    &reply_router_arc, task_adapter.as_ref(), &task_bot_id, &msg, &e,
+                                ).await;
                                 drop(_permit);
                                 drop(_peer_guard);
                                 drop(peer_lock);
@@ -5171,3 +5194,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "model_command_tests.rs"]
+mod model_command_tests;

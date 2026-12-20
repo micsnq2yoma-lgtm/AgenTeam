@@ -77,17 +77,17 @@ export function PermissionModeIcon({
 }) {
   switch (resolvePermissionModeIconKind(value, runtime)) {
     case 'plan':
-      return <ClipboardListIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <ClipboardListIcon aria-hidden="true" className={className} />;
     case 'ask':
-      return <HandIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <HandIcon aria-hidden="true" className={className} />;
     case 'auto':
-      return <ShieldCheckIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <ShieldCheckIcon aria-hidden="true" className={className} />;
     case 'full_access':
-      return <ZapIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <ZapIcon aria-hidden="true" className={className} />;
     case 'dontAsk':
-      return <BanIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <BanIcon aria-hidden="true" className={className} />;
     case 'custom':
-      return <WrenchIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+      return <WrenchIcon aria-hidden="true" className={className} />;
     default:
       return fallback ? <span>{fallback}</span> : null;
   }
@@ -125,7 +125,7 @@ export function PermissionModeMenuContent({
           </button>
         )}
       </div>
-      <div className="py-1">
+      <div className="space-y-0.5 px-2 py-1">
         {items.map(item => {
           const selected = selectedValue === item.value;
           return (
@@ -137,37 +137,39 @@ export function PermissionModeMenuContent({
                 event.stopPropagation();
                 onSelect(item.value);
               }}
-              className={`flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors ${
+              className={`flex w-full items-center gap-[11px] rounded-[10px] px-2 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/40 ${
                 selected ? 'bg-[var(--accent)]/10' : 'hover:bg-[var(--hover-bg)]'
               }`}
             >
               <span
                 data-permission-mode-icon-tray={selected ? 'selected' : 'default'}
-                className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md transition-colors ${
+                className={`flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] transition-colors ${
                   selected
-                    ? 'bg-[var(--paper-elevated)] text-[var(--accent)]'
-                    : 'bg-[var(--paper)] text-[var(--ink-muted)]'
+                    ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-[var(--theme-shadow-sm)]'
+                    : 'bg-[color-mix(in_srgb,var(--paper-inset)_45%,var(--paper-elevated))] text-[var(--ink-secondary)]'
                 }`}
               >
                 <PermissionModeIcon
                   value={item.value}
                   runtime={runtime}
                   fallback={item.icon}
-                  className="h-3.5 w-3.5 shrink-0"
+                  className="h-[18px] w-[18px] shrink-0"
                 />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className={`block truncate text-sm font-medium ${
+              <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+                <span className={`block truncate text-sm font-medium leading-tight ${
                   selected ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
                 }`}>
                   {item.label}
                 </span>
-                <span className="mt-0.5 block text-xs text-[var(--ink-muted)]">{item.description}</span>
+                <span className="block truncate whitespace-nowrap text-xs leading-tight text-[var(--ink-muted)]">
+                  {item.description}
+                </span>
               </span>
               {selected && (
                 <CheckIcon
                   aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                  className="h-4 w-4 shrink-0 text-[var(--accent)]"
                 />
               )}
             </button>

@@ -1,3 +1,4 @@
+import { i18n } from '@/i18n';
 /**
  * Pure real-time aggregator that derives live Project Management items from
  * active team sessions, session activity states, and Task Center tasks, then
@@ -25,9 +26,45 @@ import {
   type ProjectItemStatus,
 } from '../../../shared/types/projectManagement';
 import type { Task } from '../../../shared/types/task';
+import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
+import {
+  createTeamOwnershipContext,
+  employeeTeamId,
+  isSessionOwnedByTeam,
+} from '../../../shared/teamOwnership';
+
+type TeamAgent = { id: string; name: string };
+
+const defaultTranslate = i18n.getFixedT(null, 'task');
+
+export function projectTeamName(project: Project, agents?: readonly TeamAgent[]): string {
+  return resolveTeamDisplayName({
+    project,
+    agent: agents?.find((agent) => agent.id === project.agentId),
+  });
+}
+
+/** Never rebind a deleted team to an unrelated project that reused its path. */
+export function findItemProject(item: ProjectItem, projects: readonly Project[]): Project | undefined {
+  const byId = item.teamId && projects.find((p) => p.id === item.teamId);
+  if (byId) return byId;
+  if (item.teamAgentId || item.teamId) {
+    // Both `project.agentId` and the durable `project.id` are legal team identities
+    // (parity with Rust live_agent_ids); a project stays live under either alias.
+    const aliases = [item.teamAgentId, item.teamId].filter(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0,
+    );
+    return projects.find((p) =>
+      aliases.includes(p.agentId ?? '') || aliases.includes(p.id),
+    );
+  }
+  if (item.workspacePath) return projects.find((p) => workspacePathsEqual(p.path, item.workspacePath));
+  return undefined;
+}
 
 export interface AutoSyncAggregateInput {
+  agents?: readonly TeamAgent[];
   projects: readonly Project[];
   employees: readonly EmployeeRecord[];
   sessions: readonly SessionMetadata[];
@@ -140,8 +177,31 @@ function isWithinRecentWindow(value: string | number | undefined | null, nowMs: 
   return nowMs - parsed <= windowDays * DAY_MS;
 }
 
+function isBackgroundAutomationTask(task: Task): boolean {
+  return (
+    task.executionMode === 'recurring'
+    || task.executionMode === 'scheduled'
+    || task.executionMode === 'loop'
+    || Boolean(task.cronExpression?.trim())
+    || (typeof task.intervalMinutes === 'number' && task.intervalMinutes > 0)
+  );
+}
+
+function hasExplicitUserApprovalBlocker(task: Task, liveSessionAct?: SessionActivity): boolean {
+  if ((task.missingEvidence ?? []).length > 0) return true;
+  if (
+    task.completionEvidence?.some(
+      (entry) => entry.required && entry.status === 'pending' && entry.kind === 'human_approval',
+    )
+  ) {
+    return true;
+  }
+  return liveSessionAct === 'waiting_for_user';
+}
+
 export function aggregateProjectManagementItems({
   projects,
+  agents,
   employees,
   sessions,
   sessionActivity,
@@ -152,29 +212,42 @@ export function aggregateProjectManagementItems({
   hiddenAutoKeys = [],
   nowMs = Date.now(),
   recentCompletedWindowDays = 7,
-}: AutoSyncAggregateInput): ProjectItem[] {
+}: AutoSyncAggregateInput, t = defaultTranslate): ProjectItem[] {
   const nowDate = new Date(nowMs);
   const todayIso = formatLocalDateIso(nowDate);
   const hiddenSet = new Set(hiddenAutoKeys);
 
   const visibleProjects = projects.filter((p) => !p.hidden && !p.internal);
+  const ownershipContext = createTeamOwnershipContext(projects, employees);
+  const liveEmployees = employees.filter((emp) => {
+    const teamId = employeeTeamId(emp);
+    return !teamId || ownershipContext.liveTeamIds.has(teamId);
+  });
   const findProjectByPath = (path?: string | null): Project | undefined => {
     if (!path?.trim()) return undefined;
     return visibleProjects.find((p) => workspacePathsEqual(p.path, path));
   };
-  const findProjectById = (id?: string | null): Project | undefined => {
-    if (!id?.trim()) return undefined;
-    return visibleProjects.find((p) => p.id === id);
-  };
 
   const employeeById = new Map<string, EmployeeRecord>();
   const activeEmployeeSessionIds = new Set<string>();
-  for (const emp of employees) {
+  for (const emp of liveEmployees) {
     employeeById.set(emp.id, emp);
     if (emp.activeSessionId) {
       activeEmployeeSessionIds.add(emp.activeSessionId);
     }
   }
+
+  const liveSessionIds = new Set<string>();
+  for (const session of sessions) {
+    if (session.id) liveSessionIds.add(session.id);
+  }
+  const archivedEmployeeSessionIds = collectArchivedEmployeeSessionIds(liveEmployees);
+  const isLiveTargetSession = (sessionId?: string | null): sessionId is string =>
+    Boolean(
+      sessionId
+      && liveSessionIds.has(sessionId)
+      && !archivedEmployeeSessionIds.has(sessionId),
+    );
 
   const claimedSessionIds = new Set<string>();
   const taskIds = new Set<string>();
@@ -187,34 +260,67 @@ export function aggregateProjectManagementItems({
     if (task.status === 'archived') continue;
 
     const autoKey = `task:${task.id}`;
-    const targetSessionId =
+    const rawTargetSessionId =
       task.lastExecution?.sessionId
       ?? task.preselectedSessionId
       ?? task.sessionIds[0];
 
-    if (targetSessionId) {
-      claimedSessionIds.add(targetSessionId);
+    if (rawTargetSessionId) {
+      claimedSessionIds.add(rawTargetSessionId);
     }
+    const targetSessionId = isLiveTargetSession(rawTargetSessionId)
+      ? rawTargetSessionId
+      : undefined;
+    const hasDeadSessionRef = Boolean(rawTargetSessionId && !targetSessionId);
+    const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
+    const isBackgroundAuto = isBackgroundAutomationTask(task);
 
-    if (hiddenSet.has(autoKey)) continue;
+    const missing = task.missingEvidence ?? [];
+    if (hiddenSet.has(autoKey) && !missing.length) continue;
 
-    const matchedProject =
-      findProjectByPath(task.workspacePath)
-      ?? findProjectById(task.workspaceId);
-
-    // Skip tasks belonging exclusively to a hidden/internal project that is not an independent automation task.
-    const rawProject =
-      projects.find((p) => (task.workspacePath && workspacePathsEqual(p.path, task.workspacePath)) || p.id === task.workspaceId);
+    // The captured path may have been reused since the task was created.
+    // Never fall back to path matching when the task names a workspace that
+    // no longer matches the project owning its captured path: that is a
+    // deleted team's leftover task. When the path belongs to no loaded project
+    // (e.g. an external workspace or project list not yet hydrated), keep the
+    // task visible as an unbound automation item instead of dropping it.
+    const byWorkspaceId = projects.find(
+      (p) => p.id === task.workspaceId || (Boolean(p.agentId) && p.agentId === task.workspaceId),
+    );
+    const byPath = task.workspacePath
+      ? projects.find((p) => workspacePathsEqual(p.path, task.workspacePath))
+      : undefined;
+    if (!byWorkspaceId && task.workspaceId?.trim() && byPath) continue;
+    const rawProject = byWorkspaceId ?? (!task.workspaceId?.trim() ? byPath : undefined);
     if (rawProject?.internal) continue;
+    const matchedProject = rawProject?.hidden ? undefined : rawProject;
 
     let status: ProjectItemStatus;
     let progressPercent: number;
     let blockerNote: string | undefined;
 
-    if (task.status === 'blocked') {
+    const sources = task.externalThreads?.filter((thread) => thread.status !== 'revoked')
+      .map((thread) => [thread.platform, thread.containerId, thread.threadId].join(' ')).join(' · ');
+    if (missing.length) {
       status = 'waiting_user';
-      progressPercent = 75;
-      blockerNote = task.lastExecution?.error?.trim() || '任务处于阻塞状态，需要你处理';
+      progressPercent = 85;
+      const labels = missing.map((id) => task.completionEvidence?.find((entry) => entry.id === id)?.label ?? id);
+      blockerNote = t('projectManagement.missing', { total: missing.length, labels: labels.join(t('projectManagement.separator')) });
+    } else if (task.dormant && task.status === 'done') {
+      status = 'done';
+      progressPercent = 100;
+      blockerNote = t('projectManagement.sleep');
+    } else if (task.status === 'blocked') {
+      const explicitApproval = hasExplicitUserApprovalBlocker(task, liveSessionAct);
+      if ((isBackgroundAuto && !explicitApproval) || (hasDeadSessionRef && !explicitApproval)) {
+        status = 'paused';
+        progressPercent = 75;
+        blockerNote = task.lastExecution?.error?.trim() || t('projectManagement.blocked');
+      } else {
+        status = 'waiting_user';
+        progressPercent = 75;
+        blockerNote = task.lastExecution?.error?.trim() || t('projectManagement.blocked');
+      }
     } else if (task.status === 'running') {
       status = 'in_progress';
       progressPercent = 55;
@@ -240,14 +346,18 @@ export function aggregateProjectManagementItems({
       progressPercent = 100;
     }
 
-    // Elevate to waiting_user if its active session is currently waiting_for_user or errored.
-    const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
-    if (liveSessionAct === 'waiting_for_user' && status !== 'done') {
-      status = 'waiting_user';
-      blockerNote = blockerNote ?? '任务会话正在等待你确认';
-    } else if (liveSessionAct === 'error' && status !== 'done') {
-      status = 'waiting_user';
-      blockerNote = blockerNote ?? '任务最近一次执行出错';
+    // Only live active tasks (never stopped/paused or done) can be elevated by live session activity.
+    // Background recurring/scheduled/loop tasks only elevate on explicit waiting_for_user, never on transient error.
+    if (!task.dormant && status !== 'done' && status !== 'paused') {
+      if (liveSessionAct === 'waiting_for_user') {
+        status = 'waiting_user';
+        blockerNote = blockerNote ?? t('projectManagement.taskWait');
+      } else if (liveSessionAct === 'error') {
+        if (!isBackgroundAuto) {
+          status = 'waiting_user';
+        }
+        blockerNote = blockerNote ?? t('projectManagement.taskError');
+      }
     }
 
     const rawStart = toLocalDateOrFallback(task.lastExecutedAt ?? task.createdAt, todayIso);
@@ -262,9 +372,11 @@ export function aggregateProjectManagementItems({
       id: autoKey,
       autoKey,
       source: 'auto-task',
-      title: task.name?.trim() || '未命名自动化任务',
+      ...(isBackgroundAuto ? { isBackgroundAutomation: true } : {}),
+      title: task.name?.trim() || t('projectManagement.unnamed'),
       ...(matchedProject?.agentId ? { teamAgentId: matchedProject.agentId } : {}),
-      teamName: matchedProject?.name || '自动化任务',
+      teamId: matchedProject?.id,
+      teamName: matchedProject ? projectTeamName(matchedProject, agents) : t('projectManagement.automation'),
       ...(matchedProject?.path
         ? { workspacePath: matchedProject.path }
         : task.workspacePath
@@ -285,7 +397,13 @@ export function aggregateProjectManagementItems({
       updatedAt: toIsoTimestamp(task.updatedAt, nowDate.toISOString()),
     };
 
-    autoItems.push(applyAutoOverride(derived, autoOverrides[autoKey]));
+    const projected = applyAutoOverride(derived, autoOverrides[autoKey]);
+    if (missing.length || task.dormant) {
+      Object.assign(projected, { status, progressPercent, blockerNote });
+    }
+    if (task.dormant) projected.title += ' · ' + t('projectManagement.sleep');
+    if (sources) projected.blockerNote = [projected.blockerNote, sources].filter(Boolean).join(' · ');
+    autoItems.push(projected);
   }
 
   // 1b. Unmigrated Legacy CronTasks -> auto-cron
@@ -294,10 +412,13 @@ export function aggregateProjectManagementItems({
     if (cron.managedKind || isManagedScheduledJob(cron)) continue;
 
     const autoKey = `cron:${cron.id}`;
-    const targetSessionId = cron.internalSessionId || cron.sessionId || undefined;
-    if (targetSessionId) {
-      claimedSessionIds.add(targetSessionId);
+    const rawTargetSessionId = cron.internalSessionId || cron.sessionId || undefined;
+    if (rawTargetSessionId) {
+      claimedSessionIds.add(rawTargetSessionId);
     }
+    const targetSessionId = isLiveTargetSession(rawTargetSessionId)
+      ? rawTargetSessionId
+      : undefined;
 
     if (hiddenSet.has(autoKey)) continue;
 
@@ -326,10 +447,11 @@ export function aggregateProjectManagementItems({
     const liveSessionAct = targetSessionId ? sessionActivity.get(targetSessionId) : undefined;
     if (liveSessionAct === 'waiting_for_user' && status !== 'done') {
       status = 'waiting_user';
-      blockerNote = blockerNote ?? '定时任务会话正在等待你确认';
+      blockerNote = blockerNote ?? t('projectManagement.cronWait');
     } else if (liveSessionAct === 'error' && status !== 'done') {
-      status = 'waiting_user';
-      blockerNote = cron.lastError?.trim() || '定时任务最近一次执行出错';
+      // Legacy cron tasks are background periodic automations: surface error context
+      // without falsely elevating them into waiting_user.
+      blockerNote = cron.lastError?.trim() || t('projectManagement.cronError');
     }
 
     const rawStart = toLocalDateOrFallback(cron.lastExecutedAt ?? cron.createdAt, todayIso);
@@ -344,9 +466,11 @@ export function aggregateProjectManagementItems({
       id: autoKey,
       autoKey,
       source: 'auto-cron',
-      title: cron.name?.trim() || cron.prompt?.trim().slice(0, 60) || '未命名定时任务',
+      isBackgroundAutomation: true,
+      title: cron.name?.trim() || cron.prompt?.trim().slice(0, 60) || t('projectManagement.untitledCron'),
       ...(matchedProject?.agentId ? { teamAgentId: matchedProject.agentId } : {}),
-      teamName: matchedProject?.name || '定时任务',
+      teamId: matchedProject?.id,
+      teamName: matchedProject ? projectTeamName(matchedProject, agents) : t('projectManagement.cron'),
       ...(matchedProject?.path
         ? { workspacePath: matchedProject.path }
         : cron.workspacePath
@@ -376,7 +500,7 @@ export function aggregateProjectManagementItems({
   // 2. Active / Recent Team Sessions -> auto-session
   const sessionVisibilityPolicy = {
     showAutomationSessions: false,
-    archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(employees),
+    archivedEmployeeSessionIds,
   };
 
   for (const session of sessions) {
@@ -386,6 +510,7 @@ export function aggregateProjectManagementItems({
 
     const matchedProject = findProjectByPath(session.agentDir);
     if (!matchedProject) continue;
+    if (!isSessionOwnedByTeam(session, matchedProject, ownershipContext)) continue;
 
     const autoKey = `session:${session.id}`;
     if (hiddenSet.has(autoKey)) continue;
@@ -404,11 +529,11 @@ export function aggregateProjectManagementItems({
     } else if (activity === 'waiting_for_user') {
       status = 'waiting_user';
       progressPercent = 80;
-      blockerNote = '该会话正在等待你确认或输入';
+      blockerNote = t('projectManagement.sessionWait');
     } else if (activity === 'error') {
       status = 'waiting_user';
       progressPercent = 70;
-      blockerNote = '该会话上次运行出错，请查看处理';
+      blockerNote = t('projectManagement.sessionError');
     } else if (activity === 'completed' && isRecent) {
       status = 'done';
       progressPercent = 100;
@@ -425,7 +550,7 @@ export function aggregateProjectManagementItems({
       session.title?.trim()
       || session.lastMessagePreview?.trim()
       || emp?.name
-      || '未命名会话';
+      || t('projectManagement.unnamedChat');
 
     const rawStart = toLocalDateOrFallback(session.createdAt ?? session.lastActiveAt, todayIso);
     const startDate = status === 'done'
@@ -444,7 +569,8 @@ export function aggregateProjectManagementItems({
       source: 'auto-session',
       title: rawTitle,
       ...(matchedProject.agentId ? { teamAgentId: matchedProject.agentId } : {}),
-      teamName: matchedProject.name,
+      teamId: matchedProject.id,
+      teamName: projectTeamName(matchedProject, agents),
       workspacePath: matchedProject.path,
       targetSessionId: session.id,
       status,
@@ -468,10 +594,21 @@ export function aggregateProjectManagementItems({
   const manualAutoKeys = new Set<string>();
   const normalizedManual = manualItems.map((item) => {
     if (item.autoKey) manualAutoKeys.add(item.autoKey);
-    return {
+    const project = findItemProject(item, visibleProjects);
+    const hasDeadManualTarget = Boolean(
+      sessions.length > 0
+      && item.targetSessionId?.trim()
+      && !isLiveTargetSession(item.targetSessionId.trim()),
+    );
+    const normalized: ProjectItem = {
       ...item,
+      ...(project ? { teamId: project.id, teamName: projectTeamName(project, agents) } : {}),
       source: item.source ?? ('manual' as const),
     };
+    if (hasDeadManualTarget) {
+      delete normalized.targetSessionId;
+    }
+    return normalized;
   });
 
   const merged = [

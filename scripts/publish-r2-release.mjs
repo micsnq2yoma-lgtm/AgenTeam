@@ -803,6 +803,7 @@ export async function verifyPublicManifest({
   expectedVersion,
   expectedInstallerUrl,
   expectedSignature,
+  expectedNotes,
   platformKey,
   publicBaseUrl,
   expectedCacheControl = LATEST_CACHE_CONTROL,
@@ -846,14 +847,16 @@ export async function verifyPublicManifest({
           baseUrl: publicBaseUrl,
         });
         const entry = json?.platforms?.[platformKey];
+        const notesMatch = expectedNotes === undefined || json?.notes === expectedNotes;
         if (
           json?.version === expectedVersion
           && entry?.url === expectedInstallerUrl
           && entry?.signature === expectedSignature
+          && notesMatch
         ) {
           return json;
         }
-        lastDetail = `Manifest mismatch (${platformKey}): version=${json?.version} (expected ${expectedVersion}), url=${entry?.url}`;
+        lastDetail = `Manifest mismatch (${platformKey}): version=${json?.version} (expected ${expectedVersion}), url=${entry?.url}, notesMatch=${notesMatch}`;
       } else {
         lastDetail = `HTTP ${res.status}`;
       }
@@ -1443,6 +1446,7 @@ export async function publishReleaseToR2(directory, options = {}) {
     expectedVersion: version,
     expectedInstallerUrl,
     expectedSignature: signature,
+    ...(manifest.notes !== undefined ? { expectedNotes: manifest.notes } : {}),
     platformKey: 'windows-x86_64',
     publicBaseUrl,
     fetchImpl,
@@ -1724,6 +1728,7 @@ export async function publishMacosReleaseToR2(directory, options = {}) {
     expectedVersion: version,
     expectedInstallerUrl: expectedTarUrl,
     expectedSignature: signature,
+    ...(manifest.notes !== undefined ? { expectedNotes: manifest.notes } : {}),
     platformKey: 'darwin-aarch64',
     publicBaseUrl,
     fetchImpl,

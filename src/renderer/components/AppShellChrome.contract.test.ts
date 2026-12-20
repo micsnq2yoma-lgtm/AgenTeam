@@ -263,16 +263,18 @@ describe('App Shell chrome contract', () => {
     expect(sidebar).toContain(
       '[--global-sidebar-surface:var(--global-sidebar-bg)]',
     );
-    expect(titlebar).toContain('bg-[var(--global-sidebar-bg)]');
+    expect(titlebar).toContain('bg-[var(--paper-elevated)]');
     expect(titlebar).toContain('global-titlebar');
-    expect(titlebar).toContain('h-11');
+    expect(titlebar).toContain("isWindows ? 'h-6' : 'h-11'");
     expect(titlebar).not.toContain('border-b border-[var(--line)]');
     expect(styles).toContain('.custom-titlebar.global-titlebar');
     expect(styles).toContain('.custom-titlebar[data-global-sidebar-titlebar-spacer]');
-    expect(styles).toContain('box-shadow: inset 0 -1px 0 var(--line-strong);');
-    // Keep the top drag bar a continuous 44px (h-11) band across sidebar + titlebar on both
-    // Windows and macOS so the sidebar brand row and collapse toggle sit cleanly underneath.
-    expect(sidebar).toContain('className="custom-titlebar h-11 shrink-0"');
+    expect(styles).toContain('background-image: none;');
+    expect(styles).toContain('box-shadow: none;');
+    expect(styles).toContain('.global-titlebar-win-btn');
+    // Plan 2: Windows expanded uses seamless 24px (h-6) breathing band; macOS and
+    // Windows collapsed rail preserve 44px (h-11) for traffic lights / toggle slot.
+    expect(sidebar).toContain("className={`custom-titlebar ${isWindows && expanded ? 'h-6' : 'h-11'} shrink-0`}");
     expect(sidebar).not.toContain("isWindows && expanded ? 'h-2' : 'h-11'");
     expect(sidebar).toContain(
       'data-global-sidebar-motion={sidebarMotion ?? undefined}',
@@ -312,11 +314,13 @@ describe('App Shell chrome contract', () => {
     expect(styles).toContain('--global-sidebar-tab-content-shift: calc(var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width) - var(--global-sidebar-tabbar-toggle-inset) + 8px);');
     expect(styles).toContain('--global-sidebar-content-center-shift: calc((var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width)) / 2);');
     expect(app).toContain('data-app-shell');
-    expect(styles).toContain('--global-sidebar-brand-icon-size: 40px;');
+    expect(styles).toContain('--global-sidebar-brand-icon-size: 38px;');
     expect(styles).toContain('--global-sidebar-brand-icon-left: 22px;');
     expect(styles).toContain('.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark-tail {');
     expect(styles).not.toContain('.global-sidebar-copy .agenteam-wordmark');
-    expect(styles).toMatch(/\.global-sidebar-mode-btn\s*\{[^}]*display:\s*block;/s);
+    expect(styles).toMatch(/\.global-sidebar-mode-segmented\s*\{[^}]*display:\s*grid;/s);
+    expect(styles).toMatch(/\.global-sidebar-nav-stream\s*\{[^}]*gap:\s*2px;/s);
+    expect(styles).toMatch(/\.global-sidebar-nav-row\s*\{[^}]*height:\s*32px;[^}]*border-radius:\s*8px;/s);
   });
 
   it('mirrors real Chat workspace disclosure edges without replaying them for reveal navigation', () => {

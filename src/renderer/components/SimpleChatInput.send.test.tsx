@@ -73,7 +73,7 @@ vi.mock('@/api/unifiedPlugins', () => ({
 }));
 
 vi.mock('@/config/useConfigData', () => ({
-  useConfigData: () => ({ config: { chatSendShortcut: 'enter' }, projects: [], managedCodexModelCatalogStatus: workspaceMocks.modelCatalogStatus }),
+  useConfigData: () => ({ config: { chatSendShortcut: 'enter' }, projects: [{ id: "advisor", path: "/other/advisor", name: "advisor" }], managedCodexModelCatalogStatus: workspaceMocks.modelCatalogStatus }),
 }));
 
 vi.mock('@/hooks/useWorkspaceFileService', () => ({
@@ -326,6 +326,27 @@ describe('SimpleChatInput send paths', () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('query', undefined, undefined, undefined, expect.any(Function)));
   });
 
+  it.each(['', '继续', ' 继续', '，继续'])('pads a Chinese mention before %j and sends its bound session', async (tail) => {
+    const spy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
+      { id: 'platform-agent', agentDir: '/ws', title: '平台与生态助理', createdAt: '', lastActiveAt: '' },
+    ]);
+    try {
+      const onSend = vi.fn().mockResolvedValue(false);
+      renderInput({ workspacePath: '/ws', onSend });
+      const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: '且@' + tail, selectionStart: 2 } });
+      fireEvent.click(await screen.findByText('平台与生态助理'));
+      const prefix = '且 @平台与生态助理 ';
+      expect(input.value).toBe(prefix + tail.trimStart());
+      await waitFor(() => expect(input.selectionStart).toBe(prefix.length));
+      expect(screen.getByTestId('chat-input-mention-backdrop').querySelector('[data-session-mention="platform-agent"]')).toBeTruthy();
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(onSend.mock.calls[0]?.[0]).toBe(('且 @Session-id:platform-agent ' + tail.trimStart()).trim()));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('replaces the exact @ fragment with readable @AgentName + chip, preserves tail/caret, and sends @Session-id token', async () => {
     await i18n.changeLanguage('zh-CN');
     const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
@@ -338,7 +359,7 @@ describe('SimpleChatInput send paths', () => {
       input.focus(); input.setSelectionRange(7, 7);
       fireEvent.change(input, { target: { value: 'before @ after', selectionStart: 8 } });
       fireEvent.click(await screen.findByText('Review Agent'));
-      await waitFor(() => expect(input.value).toBe('before @Review Agent  after'));
+      await waitFor(() => expect(input.value).toBe('before @Review Agent after'));
       await waitFor(() => expect(input.selectionStart).toBe('before @Review Agent '.length));
       // Chip strip shows the agent icon + readable name
       const chips = screen.getByTestId('chat-input-file-mention-chips');
@@ -349,8 +370,8 @@ describe('SimpleChatInput send paths', () => {
 
       fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
       await waitFor(() => expect(onSend).toHaveBeenCalled());
-      expect(onSend).toHaveBeenLastCalledWith('before @Session-id:session-review  after', undefined, undefined, undefined, expect.any(Function));
-      expect(input.value).toBe('before @Review Agent  after');
+      expect(onSend).toHaveBeenLastCalledWith('before @Session-id:session-review after', undefined, undefined, undefined, expect.any(Function));
+      expect(input.value).toBe('before @Review Agent after');
       fireEvent.change(input, { target: { value: 'no mention' } });
       fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
       await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
@@ -480,6 +501,56 @@ describe('SimpleChatInput send paths', () => {
 
   it.each([
     {
+      locale: 'zh-CN' as const,
+      triggerTitle: '切换执行模式',
+      descriptions: [
+        '先出方案，确认后再执行',
+        '文件直改，终端命令需确认',
+        '常规放行，高危操作前询问',
+        '全程免审，自主读写与执行',
+      ],
+    },
+    {
+      locale: 'en-US' as const,
+      triggerTitle: 'Switch execution mode',
+      descriptions: [
+        'Plan first, then execute',
+        'Edit files; confirm commands',
+        'Routine pass; ask on high risk',
+        'No prompts; read, write, run',
+      ],
+    },
+  ])('renders the four builtin session modes with $locale single-line descriptions and an inverted selected badge', async ({ locale, triggerTitle, descriptions }) => {
+    const language = i18n.language;
+    try {
+      await i18n.changeLanguage(locale);
+      const user = userEvent.setup();
+      const onPermissionModeChange = vi.fn();
+      renderInput({ runtime: 'builtin', permissionMode: 'plan', onPermissionModeChange });
+
+      await user.click(screen.getByTitle(triggerTitle));
+      const menu = document.querySelector('.composer-toolbar-menu-enter') as HTMLElement;
+      const rows = within(menu).getAllByRole('button');
+      expect(rows).toHaveLength(4);
+      expect(rows.map(row => row.querySelector('.text-xs')?.textContent)).toEqual(descriptions);
+      for (const row of rows) {
+        expect(row.querySelector('.text-xs')).toHaveClass('truncate', 'whitespace-nowrap');
+      }
+      expect(rows[0]).toHaveAttribute('aria-current', 'true');
+      expect(rows[0].querySelector('[data-permission-mode-icon-tray="selected"]'))
+        .toHaveClass('bg-[var(--accent)]', 'text-[var(--on-accent)]');
+      expect(rows[1].querySelector('[data-permission-mode-icon-tray="default"]'))
+        .toHaveClass('text-[var(--ink-secondary)]');
+
+      await user.click(rows[3]);
+      expect(onPermissionModeChange).toHaveBeenCalledWith('fullAgency');
+    } finally {
+      await act(async () => { await i18n.changeLanguage(language); });
+    }
+  });
+
+  it.each([
+    {
       name: 'Claude Code',
       runtime: 'claude-code' as const,
       modes: CC_PERMISSION_MODES,
@@ -556,7 +627,7 @@ describe('SimpleChatInput send paths', () => {
     const user = userEvent.setup();
     renderInput({ runtime: 'builtin', provider: { id: 'codex-sub', name: 'Codex' } as Provider, permissionMode: 'auto' });
     await user.click(screen.getByTitle('切换执行模式'));
-    expect(screen.getByText('由 Codex 自动审查审批请求，仅潜在不安全操作需确认')).toBeInTheDocument();
+    expect(screen.getAllByText('常规放行，高危操作前询问')).toHaveLength(2);
     expect(screen.getByText('规划模式')).toBeInTheDocument();
     expect(screen.getByText('完全自主')).toBeInTheDocument();
   });
@@ -1264,6 +1335,7 @@ describe('SimpleChatInput send paths', () => {
       provider: subscriptionProvider,
       providers: [subscriptionProvider],
       providerAvailable: true,
+      providerVerifyStatus: { 'anthropic-sub': { status: 'valid', verifiedAt: new Date().toISOString() } },
       availableProviderIds: ['anthropic-sub'],
       selectedModel: 'claude-sonnet-4-6',
     });
@@ -1379,7 +1451,7 @@ describe('SimpleChatInput send paths', () => {
   it('opens Model Providers from the builtin AgentSDK model menu', async () => {
     const user = userEvent.setup();
     const provider = {
-      id: 'codex-sub',
+      id: 'codex-sub', runtimeReady: true,
       name: 'Codex (订阅)',
       vendor: 'OpenAI',
       cloudProvider: '模型官方',
@@ -1549,7 +1621,7 @@ describe('SimpleChatInput send paths', () => {
     await user.click(screen.getByTitle('Switch execution mode'));
     expect(screen.getByText('Session mode')).toBeInTheDocument();
     expect(screen.getAllByText('Ask').length).toBeGreaterThan(0);
-    expect(screen.getByText('Work in the project; ask before using tools')).toBeInTheDocument();
+    expect(screen.getByText('Edit files; confirm commands')).toBeInTheDocument();
   });
 
   it('accepts pasted image attachments without routing through workspace file IO for external runtimes', async () => {
@@ -2021,6 +2093,7 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
       runtime: 'builtin',
       provider: sampleApiProvider,
       providers: [sampleApiProvider, forbiddenLegacyProvider],
+      providerVerifyStatus: { 'anthropic-sub': { status: 'valid', verifiedAt: new Date().toISOString() } },
       availableProviderIds: ['anthropic-sub', 'antigravity-sub'],
       selectedModel: 'claude-sonnet-4-6',
       antigravityCatalog: { readiness: 'not_installed', models: [] },
@@ -2031,62 +2104,38 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
     expect(screen.queryByText('Legacy Antigravity Proxy')).not.toBeInTheDocument();
   });
 
-  it('renders minimal inline update CTA for protocol_outdated and triggers onUpdate', async () => {
-    await i18n.changeLanguage('zh-CN');
-    const onUpdate = vi.fn();
-    renderInput({
-      runtime: 'builtin',
-      provider: sampleApiProvider,
-      providers: [sampleApiProvider],
-      availableProviderIds: ['anthropic-sub'],
-      selectedModel: 'claude-sonnet-4-6',
-      antigravityCatalog: { readiness: 'protocol_outdated', models: [], onUpdate },
-    });
-    fireEvent.click(screen.getByTitle('切换模型'));
-    await waitFor(() => expect(screen.getByText('需更新')).toBeVisible());
-    expect(screen.getByText('Antigravity')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '更新' }));
-    expect(onUpdate).toHaveBeenCalledOnce();
-  });
-
-  it('renders retry row (never Login) when the Antigravity catalogue is unavailable', async () => {
-    await i18n.changeLanguage('zh-CN');
-    const onRetry = vi.fn();
-    const onLogin = vi.fn();
-    renderInput({
-      runtime: 'builtin',
-      provider: sampleApiProvider,
-      providers: [sampleApiProvider],
-      availableProviderIds: ['anthropic-sub'],
-      selectedModel: 'claude-sonnet-4-6',
-      antigravityCatalog: { readiness: 'unavailable', models: [], error: true, onRetry, onLogin },
-    });
-    fireEvent.click(screen.getByTitle('切换模型'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
-    await waitFor(() => expect(screen.getByText('暂时无法加载模型列表。')).toBeVisible());
-    expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
-    expect(onRetry).toHaveBeenCalledOnce();
-    expect(onLogin).not.toHaveBeenCalled();
-  });
-
-  it('renders single-line not-signed-in row with primary Login button for auth_required', async () => {
-    await i18n.changeLanguage('zh-CN');
-    const onLogin = vi.fn();
-    renderInput({
-      runtime: 'builtin',
-      provider: sampleApiProvider,
-      providers: [sampleApiProvider],
-      availableProviderIds: ['anthropic-sub'],
-      selectedModel: 'claude-sonnet-4-6',
-      antigravityCatalog: { readiness: 'auth_required', models: [], onLogin },
-    });
-    fireEvent.click(screen.getByTitle('切换模型'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
-    await waitFor(() => expect(screen.getByText('未登录')).toBeVisible());
-    fireEvent.click(screen.getByRole('button', { name: '登录' }));
-    expect(onLogin).toHaveBeenCalledOnce();
-  });
+  it.each(['anthropic-sub', 'xai-sub', 'codex-sub', 'antigravity-cli'])(
+    'hides unavailable %s despite saved session evidence and restores it when ready', async id => {
+      await i18n.changeLanguage('zh-CN');
+      const api = { ...sampleApiProvider, id: 'key', type: 'api' as const, name: 'Key provider' };
+      const input = (ready: boolean) => (
+        <ToastProvider><ImagePreviewProvider>
+          <SimpleChatInput runtime="builtin" isLoading={false} onSend={vi.fn()}
+            provider={api} selectedModel={api.primaryModel}
+            providers={id === 'antigravity-cli' ? [api] : [api, {
+              ...(id === 'codex-sub' ? MANAGED_CODEX_PROVIDER : sampleApiProvider),
+              id, name: 'Subscription', runtimeReady: ready, models: sampleApiProvider.models,
+            }]}
+            apiKeys={{ key: 'valid' }} availableProviderIds={['key', id]}
+            providerVerifyStatus={{ [id]: { status: ready ? 'valid' : 'invalid',
+              accountEmail: 'old@example.org', verifiedAt: '2026-01-01T00:00:00Z' } }}
+            antigravityCatalog={id === 'antigravity-cli' ? {
+              readiness: ready ? 'ready' : 'auth_required', models: poc4RawModels,
+            } : null}
+          />
+        </ImagePreviewProvider></ToastProvider>
+      );
+      const view = render(input(false));
+      fireEvent.click(screen.getByTitle('切换模型'));
+      await screen.findByRole('button', { name: 'Key provider' });
+      const name = id === 'antigravity-cli' ? 'Antigravity' : 'Subscription';
+      expect(screen.queryByRole('button', { name })).toBeNull();
+      view.rerender(input(true));
+      expect(await screen.findByRole('button', { name })).toBeVisible();
+      view.rerender(input(false));
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    },
+  );
 
   it('folds Antigravity models into families and hides reasoning effort for 0-tier Orchestrator while keeping 4-tier/3-tier', async () => {
     await i18n.changeLanguage('zh-CN');
@@ -2300,6 +2349,7 @@ describe('Quota card switch-model integration', () => {
       runtime: 'builtin',
       provider: claudeSubProvider,
       providers: [claudeSubProvider],
+      providerVerifyStatus: { 'anthropic-sub': { status: 'valid', verifiedAt: new Date().toISOString() } },
       availableProviderIds: ['anthropic-sub'],
       selectedModel: 'claude-opus-4-6',
       onModelChange,
@@ -2677,77 +2727,7 @@ describe('Mention popup auto-dismiss and compact sizing', () => {
   });
 });
 
-describe('SimpleChatInput send wave animation', () => {
-  it('mounts the top-focused send wave on accepted send, increments generation on rapid re-sends, and cleans up automatically', async () => {
-    vi.useFakeTimers();
-    try {
-      const onSend = renderInput({
-        mode: 'chat',
-        runtime: 'codex',
-        usesExternalRuntimeControls: false,
-        provider: { ...MANAGED_CODEX_PROVIDER, runtimeReady: true },
-        selectedModel: 'saved-codex-model',
-      });
-      const textbox = screen.getByRole('textbox');
-
-      // Empty input must not trigger the wave.
-      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
-      expect(onSend).not.toHaveBeenCalled();
-      expect(screen.queryByTestId('composer-send-wave')).not.toBeInTheDocument();
-
-      // First valid send mounts generation 1.
-      fireEvent.change(textbox, { target: { value: 'hello wave 1' } });
-      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(onSend).toHaveBeenCalledTimes(1);
-      const firstWave = screen.getByTestId('composer-send-wave');
-      expect(firstWave).toHaveAttribute('data-wave-generation', '1');
-      expect(firstWave).toHaveAttribute('aria-hidden', 'true');
-
-      // Rapid second send before cleanup increments generation without stacking DOM nodes.
-      act(() => {
-        vi.advanceTimersByTime(200);
-      });
-      fireEvent.change(textbox, { target: { value: 'hello wave 2' } });
-      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(onSend).toHaveBeenCalledTimes(2);
-      const allWaves = screen.getAllByTestId('composer-send-wave');
-      expect(allWaves).toHaveLength(1);
-      expect(allWaves[0]).toHaveAttribute('data-wave-generation', '2');
-
-      // Auto-unmounts after the animation duration elapses.
-      act(() => {
-        vi.advanceTimersByTime(800);
-      });
-      expect(screen.queryByTestId('composer-send-wave')).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('does not trigger the send wave when onSend explicitly rejects submission', async () => {
-    const onSend = vi.fn().mockResolvedValue(false);
-    renderInput({
-      mode: 'chat',
-      runtime: 'codex',
-      usesExternalRuntimeControls: false,
-      provider: { ...MANAGED_CODEX_PROVIDER, runtimeReady: true },
-      selectedModel: 'saved-codex-model',
-      onSend,
-    });
-    const textbox = screen.getByRole('textbox');
-
-    fireEvent.change(textbox, { target: { value: 'rejected send' } });
-    fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(screen.queryByTestId('composer-send-wave')).not.toBeInTheDocument();
-  });
-
+describe('SimpleChatInput composer input behavior', () => {
   it('keeps textarea auto-resize working for multiline drafts while egress send is blocked', () => {
     const blockedSpy = vi.spyOn(EgressRestriction, 'useEgressSendBlocked').mockReturnValue(true);
     const onSend = vi.fn();

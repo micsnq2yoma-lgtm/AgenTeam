@@ -72,6 +72,7 @@ const JSON_EVENTS = new Set([
     'chat:api-retry', // SDK API retry status (v0.2.77+) — rate limit / transient error retrying
     'chat:permission-mode-changed', // Backend permission mode changed (plan/auto/etc.) — sync frontend UI
     'chat:session-title-changed', // #296 — backend Title Service applied an AI title; carries {sessionId,title,titleSource}
+    'employee:session-reset', // ISS-027-01 — employee turn reset committed; carries {employeeId,teamAgentId,name,previousSessionId,activeSessionId,occurredAt}
     'chat:context-usage', // PRD 0.2.32 — 归一化的当前 context 窗口用量快照（ContextUsage）；builtin 每轮末 / Codex 亚轮流式
     'chat:agent-plan-update', // Codex turn/plan/updated → AgentStatusPanel todo snapshot
     // (Phase E PRD 0.2.7: `workspace:files-changed` SSE event removed —

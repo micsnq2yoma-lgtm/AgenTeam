@@ -45,8 +45,13 @@ pub enum DeliverOutcome {
     Delivered { message_id: String },
     /// Target session 不存在或不健康(sidecar 没起 / dead state)
     SessionNotFound,
-    /// HTTP 投递失败(网络/sidecar 5xx 等)
-    DeliveryFailed { reason: String },
+    /// HTTP 投递失败(网络/sidecar 5xx 等)。`ambiguous` 仅在请求可能已到达目标、
+    /// 但未确认结果时为 true；确定未送达的失败必须保持 false 供上层安全重试。
+    DeliveryFailed {
+        reason: String,
+        #[serde(default)]
+        ambiguous: bool,
+    },
     /// Request may have reached the target, but no valid acknowledgement was read.
     Unconfirmed { reason: String },
     /// Target sidecar 拒绝接收(例如 external runtime busy)
@@ -64,6 +69,7 @@ fn drain_outcome(message_id: &str, response: Result<DrainResponse, String>) -> D
         },
         Err(error) => DeliverOutcome::DeliveryFailed {
             reason: format!("invalid drain acknowledgement: {error}"),
+            ambiguous: true,
         },
     }
 }
@@ -71,6 +77,8 @@ fn drain_outcome(message_id: &str, response: Result<DrainResponse, String>) -> D
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FreshSessionStartRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_mode: Option<super::types::InboxResultMode>,
     pub agent_id: String,
     pub workspace_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,36 +171,55 @@ async fn http_post_drain(port: u16, message: &PendingInboxMessage, network_hando
             match &outcome {
                 DeliverOutcome::Delivered { .. } => ulog_info!("[inbox] delivered msg_id={} (port {})", message_id, port),
                 DeliverOutcome::Rejected { reason } => ulog_warn!("[inbox] target rejected message {} with HTTP {}: {}", message_id, status.as_u16(), reason),
-                DeliverOutcome::Unconfirmed { reason } | DeliverOutcome::DeliveryFailed { reason } => ulog_warn!("[inbox] {} (msg_id={})", reason, message_id),
+                DeliverOutcome::Unconfirmed { reason } | DeliverOutcome::DeliveryFailed { reason, .. } => ulog_warn!("[inbox] {} (msg_id={})", reason, message_id),
                 DeliverOutcome::SessionNotFound => {}
             }
             outcome
         }
         Err(e) => {
             let reason = format!("network error: {}", e);
+            let ambiguous = send_error_is_ambiguous(&e);
             ulog_error!(
                 "[inbox] HTTP POST to {} failed: {} (msg_id={})",
                 url,
                 e,
                 message_id
             );
-            ambiguous_handoff_outcome(message, reason, network_handoff)
+            ambiguous_handoff_outcome(message, reason, network_handoff, ambiguous)
         }
     }
 }
 
-#[cfg(test)]
-fn ambiguous_delivery_outcome(message: &PendingInboxMessage, reason: String) -> DeliverOutcome {
-    ambiguous_handoff_outcome(message, reason, false)
+/// Classify a reqwest send failure structurally instead of matching free-form
+/// error text. Connect failures (including connect timeouts) and invalid
+/// builder errors happen before any request bytes can be sent, so they are
+/// definite failures and stay safe to retry. Any other transport failure may
+/// have reached the target and is ambiguous.
+pub(crate) fn send_error_is_ambiguous(error: &reqwest::Error) -> bool {
+    send_error_flags_are_ambiguous(error.is_connect(), error.is_builder())
 }
 
-fn ambiguous_handoff_outcome(message: &PendingInboxMessage, reason: String, network_handoff: bool) -> DeliverOutcome {
+fn send_error_flags_are_ambiguous(is_connect: bool, is_builder: bool) -> bool {
+    !(is_connect || is_builder)
+}
+
+#[cfg(test)]
+fn ambiguous_delivery_outcome(message: &PendingInboxMessage, reason: String) -> DeliverOutcome {
+    ambiguous_handoff_outcome(message, reason, false, true)
+}
+
+fn ambiguous_handoff_outcome(
+    message: &PendingInboxMessage,
+    reason: String,
+    network_handoff: bool,
+    ambiguous: bool,
+) -> DeliverOutcome {
     let channel_handoff = message.session_event.as_ref().is_some_and(|event|
         event["type"] == "send.request" && event["channelHandoff"].is_object());
     if network_handoff || channel_handoff || message.source_kind == InboxSourceKind::ExternalCli {
         DeliverOutcome::Unconfirmed { reason }
     } else {
-        DeliverOutcome::DeliveryFailed { reason }
+        DeliverOutcome::DeliveryFailed { reason, ambiguous }
     }
 }
 
@@ -218,11 +245,18 @@ fn drain_ack_outcome_for_handoff(message: &PendingInboxMessage, status: u16, ack
                 message_id: message.message_id.clone(),
             }
         }
-        Ok(_) | Err(_) => ambiguous_handoff_outcome(
-            message,
-            format!("delivery acknowledgement was not confirmed (HTTP {status})"),
-            network_handoff,
-        ),
+        Ok(_) | Err(_) => {
+            // 4xx responses are an explicit target-side rejection of the
+            // request shape/auth, so no message was admitted. 2xx/5xx and
+            // other statuses may follow admission and remain ambiguous.
+            let ambiguous = !(400..500).contains(&status);
+            ambiguous_handoff_outcome(
+                message,
+                format!("delivery acknowledgement was not confirmed (HTTP {status})"),
+                network_handoff,
+                ambiguous,
+            )
+        }
     }
 }
 
@@ -468,6 +502,16 @@ pub(crate) async fn prepare_fresh_session(
     if let Some(id) = network_message_id {
         message.message_id = id;
     }
+    if let Some(mode) = request.result_mode {
+        message.session_event = Some(serde_json::json!({
+            "version": 1, "type": "send.request", "eventId": message.message_id,
+            "sourceSessionId": message.from_session_id, "sourceKind": request.source_kind,
+            "sourceLabel": message.from_label, "targetSessionId": message.to_session_id,
+            "createdAt": chrono::Utc::now().to_rfc3339(), "payload": message.text,
+            "sourceNotification": if request.reply_back { "auto" } else { "none" },
+            "resultMode": mode,
+        }));
+    }
     let owner_id = format!("inbox-start-{}", uuid::Uuid::new_v4());
     let transient_owner = SidecarOwner::Agent(owner_id);
     let lifecycle =
@@ -633,6 +677,17 @@ pub async fn deliver_with_resume(
     message: PendingInboxMessage,
     resume_workspace_path: Option<std::path::PathBuf>,
 ) -> DeliverOutcome {
+    deliver_with_resume_and_delegation(app_handle, manager, message, resume_workspace_path, None)
+        .await
+}
+
+pub(crate) async fn deliver_with_resume_and_delegation(
+    app_handle: &AppHandle,
+    manager: &ManagedSidecarManager,
+    message: PendingInboxMessage,
+    resume_workspace_path: Option<std::path::PathBuf>,
+    delegation: Option<crate::session_activity::DelegationProvenance>,
+) -> DeliverOutcome {
     let tracked = record_inbox_work_before_dispatch(&message, resume_workspace_path.as_ref());
     let outcome = deliver_with_resume_policy(
         app_handle,
@@ -640,6 +695,7 @@ pub async fn deliver_with_resume(
         message,
         resume_workspace_path,
         SessionBirthPolicy::AllowBirth,
+        delegation,
         |_| true,
     )
     .await;
@@ -662,6 +718,7 @@ pub async fn deliver_existing_session_with_resume(
         message,
         resume_workspace_path,
         SessionBirthPolicy::ExistingOnly,
+        None,
         |session_id| {
             crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(session_id)
                 .is_some()
@@ -689,12 +746,13 @@ async fn deliver_with_resume_policy<F>(
     message: PendingInboxMessage,
     resume_workspace_path: Option<std::path::PathBuf>,
     birth_policy: SessionBirthPolicy,
+    delegation: Option<crate::session_activity::DelegationProvenance>,
     session_metadata_exists: F,
 ) -> DeliverOutcome
 where
     F: FnOnce(&str) -> bool,
 {
-    match prepare_delivery(app_handle,manager,message,resume_workspace_path,birth_policy,session_metadata_exists).await {
+    match prepare_delivery(app_handle,manager,message,resume_workspace_path,birth_policy,delegation,session_metadata_exists).await {
         Ok(prepared)=>prepared.admit(app_handle,None,||Ok(())).await,
         Err(outcome)=>outcome,
     }
@@ -711,6 +769,7 @@ pub(crate) struct PreparedDelivery {
     owner:Option<SidecarOwner>,
     lifecycle:Option<std::sync::Arc<crate::sidecar::SessionLifecycleGuard>>,
     birth_policy:SessionBirthPolicy,
+    delegation:Option<crate::session_activity::DelegationProvenance>,
 }
 impl Drop for PreparedDelivery {
     fn drop(&mut self) {
@@ -738,6 +797,9 @@ impl PreparedDelivery {
         if crate::employee_store::is_session_deleted(&to_sid) {
             return DeliverOutcome::Rejected {reason:"SESSION_DELETED".into()};
         }
+        if let Err(reason)=super::archive_guard::check_delivery(&self.message) {
+            return DeliverOutcome::Rejected {reason};
+        }
         // Re-read durable identity after a network wait; an owner token keeps
         // a process alive but cannot authorize recreating a deleted Session.
         if self.birth_policy==SessionBirthPolicy::ExistingOnly
@@ -751,7 +813,43 @@ impl PreparedDelivery {
         // Last local handoff: the original Inbox must finish its true ACK and
         // BackgroundCompletion transfer even if its network caller disappears.
         tauri::async_runtime::spawn(async move {
+            let is_request = self.message.kind == InboxMessageKind::Request;
+            let message_id = self.message.message_id.clone();
+            let attached_delegation = if is_request && !network_handoff {
+                let verified = self.delegation.as_ref().and_then(|delegation| {
+                    let target_ws = self
+                        .manager
+                        .lock()
+                        .ok()
+                        .and_then(|state| state.session_owners_and_workspace(&to_sid))
+                        .map(|(_, ws)| ws)?;
+                    let target_team =
+                        crate::im::config_store::project_agent_for_workspace(&target_ws)
+                            .ok()
+                            .flatten()?;
+                    (target_team == delegation.origin_team_agent_id).then(|| delegation.clone())
+                });
+                if let Some(delegation) = verified {
+                    self.manager.lock().ok().is_some_and(|mut state| {
+                        state.register_session_delegation(
+                            &to_sid,
+                            self.process_generation,
+                            message_id.clone(),
+                            delegation,
+                        )
+                    })
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
             let outcome=http_post_drain(self.port,&self.message,network_handoff).await;
+            if attached_delegation && !should_start_headless_completion(&outcome) {
+                if let Ok(mut state) = self.manager.lock() {
+                    state.remove_session_delegation(&to_sid, self.process_generation, &message_id);
+                }
+            }
             start_headless_completion_if_admitted(&app,&self.manager,&to_sid,&outcome);
             if let Some(owner)=self.owner.take(){release_transient_owner(&self.manager,&to_sid,&owner).await;}
             self.lifecycle.take();outcome
@@ -760,7 +858,7 @@ impl PreparedDelivery {
 }
 pub(crate) async fn prepare_existing_delivery(app:&AppHandle,manager:&ManagedSidecarManager,message:PendingInboxMessage,
     path:std::path::PathBuf)->Result<PreparedDelivery,DeliverOutcome> {
-    prepare_delivery(app,manager,message,Some(path),SessionBirthPolicy::ExistingOnly,|session|
+    prepare_delivery(app,manager,message,Some(path),SessionBirthPolicy::ExistingOnly,None,|session|
         crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(session).is_some()).await
 }
 /// Deliver only into a Session whose Sidecar is already running. Unlike
@@ -770,15 +868,18 @@ pub(crate) async fn prepare_existing_delivery(app:&AppHandle,manager:&ManagedSid
 /// is an answer, not a reason to start a process.
 pub(crate) async fn prepare_live_only_delivery(app:&AppHandle,manager:&ManagedSidecarManager,message:PendingInboxMessage)
     ->Result<PreparedDelivery,DeliverOutcome> {
-    prepare_delivery(app,manager,message,None,SessionBirthPolicy::ExistingOnly,|session|
+    prepare_delivery(app,manager,message,None,SessionBirthPolicy::ExistingOnly,None,|session|
         crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(session).is_some()).await
 }
 async fn prepare_delivery<F:FnOnce(&str)->bool>(app:&AppHandle,manager:&ManagedSidecarManager,message:PendingInboxMessage,
-    path:Option<std::path::PathBuf>,birth_policy:SessionBirthPolicy,metadata_exists:F)->Result<PreparedDelivery,DeliverOutcome> {
+    path:Option<std::path::PathBuf>,birth_policy:SessionBirthPolicy,delegation:Option<crate::session_activity::DelegationProvenance>,metadata_exists:F)->Result<PreparedDelivery,DeliverOutcome> {
     let to_sid=message.to_session_id.clone();
     let lifecycle=std::sync::Arc::new(crate::sidecar::acquire_session_lifecycle(&[&to_sid]).await);
     if crate::employee_store::is_session_deleted(&to_sid) {
         return Err(DeliverOutcome::Rejected {reason:"SESSION_DELETED".into()});
+    }
+    if let Err(reason)=super::archive_guard::check_delivery(&message) {
+        return Err(DeliverOutcome::Rejected {reason});
     }
     if !session_target_is_eligible(birth_policy,||manager.lock().is_ok_and(|state|state.session_has_owners(&to_sid))||metadata_exists(&to_sid)) {
         return Err(DeliverOutcome::SessionNotFound);
@@ -786,7 +887,7 @@ async fn prepare_delivery<F:FnOnce(&str)->bool>(app:&AppHandle,manager:&ManagedS
     let owner=SidecarOwner::Agent(format!("inbox-deliver-{}",uuid::Uuid::new_v4()));
     // Install the RAII owner before an await that can be cancelled.
     let mut prepared=PreparedDelivery {message,manager:manager.clone(),port:0,process_generation:0,
-        owner:Some(owner.clone()),lifecycle:Some(lifecycle.clone()),birth_policy};
+        owner:Some(owner.clone()),lifecycle:Some(lifecycle.clone()),birth_policy,delegation};
     let healthy=manager.lock().ok().and_then(|mut state| {
         state.attach_owner_to_healthy_session(&to_sid,owner.clone()).map(|port|(port,state.generation_for(&to_sid).expect("attached live session")))
     });
@@ -794,7 +895,7 @@ async fn prepare_delivery<F:FnOnce(&str)->bool>(app:&AppHandle,manager:&ManagedS
         let path=path.ok_or(DeliverOutcome::SessionNotFound)?;
         let result=crate::sidecar::ensure_session_sidecar_with_runtime_identity_override_lifecycle_held(
             lifecycle,app.clone(),manager.clone(),to_sid,path,owner,None,None).await
-            .map_err(|_|DeliverOutcome::DeliveryFailed {reason:"TARGET_PREPARATION_FAILED".into()})?;
+            .map_err(|_|DeliverOutcome::DeliveryFailed {reason:"TARGET_PREPARATION_FAILED".into(), ambiguous:false})?;
         (result.port,result.generation)
     };
     prepared.port=port;prepared.process_generation=generation;
@@ -877,6 +978,7 @@ mod tests {
     #[test]
     fn fresh_start_request_uses_the_camel_case_management_contract() {
         let request = FreshSessionStartRequest {
+            result_mode: None,
             agent_id: "agent-1".to_string(),
             workspace_path: "/workspace".to_string(),
             from_session_id: Some("source-session".to_string()),
@@ -906,6 +1008,7 @@ mod tests {
     #[test]
     fn fresh_start_request_serializes_optional_session_overrides() {
         let request = FreshSessionStartRequest {
+            result_mode: Some(crate::inbox::types::InboxResultMode::Receipt),
             agent_id: "agent-1".to_string(),
             workspace_path: "/workspace".to_string(),
             from_session_id: Some("source-session".to_string()),
@@ -931,6 +1034,7 @@ mod tests {
                 "title": "Gemini 员工四号",
                 "model": "gemini-4-neon",
                 "reasoningEffort": "high",
+                "resultMode": "receipt",
             })
         );
     }
@@ -938,6 +1042,7 @@ mod tests {
     #[test]
     fn fresh_external_start_has_no_source_session_or_reply_channel() {
         let request = FreshSessionStartRequest {
+            result_mode: None,
             agent_id: "agent-1".to_string(),
             workspace_path: "/workspace".to_string(),
             from_session_id: None,
@@ -1051,7 +1156,7 @@ mod tests {
         );
         assert!(matches!(
             ambiguous_delivery_outcome(&internal, "ack lost".to_string()),
-            DeliverOutcome::DeliveryFailed { .. }
+            DeliverOutcome::DeliveryFailed { ambiguous: true, .. }
         ));
         assert!(should_start_headless_completion(
             &DeliverOutcome::Unconfirmed {
@@ -1146,7 +1251,57 @@ mod tests {
                 serde_json::from_value::<DrainResponse>(serde_json::json!({ "success": true }))
                     .map_err(|error| error.to_string()),
             ),
-            DeliverOutcome::DeliveryFailed { .. }
+            DeliverOutcome::DeliveryFailed { ambiguous: true, .. }
         ));
+    }
+
+    #[test]
+    fn reqwest_send_error_classification_is_positive_not_prefix_based() {
+        assert!(!send_error_flags_are_ambiguous(true, false));
+        assert!(!send_error_flags_are_ambiguous(false, true));
+        assert!(!send_error_flags_are_ambiguous(true, true));
+        assert!(send_error_flags_are_ambiguous(false, false));
+    }
+
+    #[test]
+    fn definite_and_ambiguous_delivery_failures_are_structurally_distinct() {
+        let message = PendingInboxMessage::new_request(
+            "source".to_string(),
+            "Source".to_string(),
+            "target".to_string(),
+            "work".to_string(),
+            true,
+        );
+        let rejection = drain_ack_outcome(&message, 401, Err("unauthorized body".to_string()));
+        assert!(matches!(
+            rejection,
+            DeliverOutcome::DeliveryFailed { ambiguous: false, .. }
+        ));
+        let lost_ack = drain_ack_outcome(&message, 200, Err("body lost".to_string()));
+        assert!(matches!(
+            lost_ack,
+            DeliverOutcome::DeliveryFailed { ambiguous: true, .. }
+        ));
+        let server_failure = drain_ack_outcome(&message, 503, Err("unavailable body".to_string()));
+        assert!(matches!(
+            server_failure,
+            DeliverOutcome::DeliveryFailed { ambiguous: true, .. }
+        ));
+
+        let legacy: DeliverOutcome = serde_json::from_value(serde_json::json!({
+            "status": "delivery_failed",
+            "reason": "legacy sender"
+        }))
+        .unwrap();
+        assert!(matches!(
+            legacy,
+            DeliverOutcome::DeliveryFailed { ambiguous: false, .. }
+        ));
+        let serialized = serde_json::to_value(DeliverOutcome::DeliveryFailed {
+            reason: "connection refused".to_string(),
+            ambiguous: false,
+        })
+        .unwrap();
+        assert_eq!(serialized["ambiguous"], serde_json::Value::Bool(false));
     }
 }

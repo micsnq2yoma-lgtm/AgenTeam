@@ -331,6 +331,7 @@ mod tests {
                     &manager,
                     &source,
                     "tab",
+                    uuid::Uuid::new_v4().to_string(),
                     (
                         key.into(),
                         router.clone(),
@@ -570,6 +571,7 @@ pub(crate) async fn new_channel_desktop_session<R: Runtime>(
     manager: &ManagedSidecarManager,
     old_session_id: &str,
     tab_id: &str,
+    target: &str,
 ) -> Result<Option<crate::sidecar::session_lifecycle::NewDesktopSessionResult>, String> {
     let binding = match desktop_channel_binding(app, old_session_id).await {
         Ok(Some(binding)) => binding,
@@ -587,7 +589,7 @@ pub(crate) async fn new_channel_desktop_session<R: Runtime>(
             .map(Some)
         }
     };
-    new_channel_desktop_session_with_binding(app, manager, old_session_id, tab_id, binding).await
+    new_channel_desktop_session_with_binding(app, manager, old_session_id, tab_id, target.to_owned(), binding).await
 }
 
 async fn new_channel_desktop_session_with_binding<R: Runtime>(
@@ -595,6 +597,7 @@ async fn new_channel_desktop_session_with_binding<R: Runtime>(
     manager: &ManagedSidecarManager,
     old_session_id: &str,
     tab_id: &str,
+    target: String,
     (session_key, router_arc, health, peer_locks): DesktopChannelBinding,
 ) -> Result<Option<crate::sidecar::session_lifecycle::NewDesktopSessionResult>, String> {
     // Keep the established peer → projection → Router → lifecycle order,
@@ -630,7 +633,7 @@ async fn new_channel_desktop_session_with_binding<R: Runtime>(
         // lock; it still checks the exact Tab owner and any remaining bindings.
         return Ok(None);
     };
-    let target = uuid::Uuid::new_v4().to_string();
+
     let Some(_lifecycle) = crate::sidecar::session_lifecycle::try_acquire_session_lifecycle(&[
         old_session_id,
         &target,

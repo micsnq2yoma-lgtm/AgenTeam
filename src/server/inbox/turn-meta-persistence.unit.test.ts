@@ -74,6 +74,7 @@ describe('InboxTurnMeta atomic persistence across restart', () => {
       fromSessionId: 'sess-caller-1',
       fromLabel: '内核与渠道助理',
       replyBack: true,
+      resultMode: 'receipt',
       originalMessageId: 'evt-req-1',
       originalSnippet: '请修复重启后回调断链',
     };
@@ -102,6 +103,7 @@ describe('InboxTurnMeta atomic persistence across restart', () => {
 
     expect(recovered.map((m) => m.originalMessageId)).toEqual(['evt-req-1', 'evt-req-2']);
     expect(recovered[0]).toMatchObject({
+      resultMode: 'receipt',
       fromSessionId: 'sess-caller-1',
       fromLabel: '内核与渠道助理',
       replyBack: true,
@@ -124,6 +126,7 @@ describe('InboxTurnMeta atomic persistence across restart', () => {
       fromSessionId: 'sess-caller-ext',
       fromLabel: '项目负责人',
       replyBack: true,
+      resultMode: 'ref',
       originalMessageId: 'evt-ext-2',
       originalSnippet: '追加说明',
     };
@@ -139,6 +142,7 @@ describe('InboxTurnMeta atomic persistence across restart', () => {
     const { inboxMetas } = snapshotExternalTurnReplyState();
 
     expect(inboxMetas.map((m) => m.originalMessageId)).toEqual(['evt-ext-1', 'evt-ext-2']);
+    expect(inboxMetas[1]?.resultMode).toBe('ref');
     expect(inboxMetas[0]?.networkReturn).toEqual({ opId: 'op-1', returnRouteId: 'route-1' });
   });
 

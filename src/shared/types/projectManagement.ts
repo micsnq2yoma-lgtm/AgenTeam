@@ -45,6 +45,10 @@ export interface ProjectItem {
   source?: ProjectItemSource;
   /** Stable deterministic key for auto-synced items (e.g. `session:<id>`, `task:<id>`, `cron:<id>`). */
   autoKey?: string;
+  /** True when derived from background scheduled/recurring/loop automation or completed auto history noise. */
+  isBackgroundAutomation?: boolean;
+  /** Stable project ID. Older snapshots may only have teamAgentId or workspacePath. */
+  teamId?: string;
   teamAgentId?: string;
   teamName: string;
   workspacePath?: string;
@@ -79,6 +83,8 @@ export interface ProjectManagementDocument {
 
 export interface CreateProjectItemInput {
   title: string;
+  /** Stable project ID. Older snapshots may only have teamAgentId or workspacePath. */
+  teamId?: string;
   teamAgentId?: string;
   teamName: string;
   workspacePath?: string;
@@ -96,6 +102,7 @@ export interface CreateProjectItemInput {
 
 export interface UpdateProjectItemInput {
   title?: string;
+  teamId?: string | null;
   teamAgentId?: string | null;
   teamName?: string;
   workspacePath?: string | null;
@@ -225,6 +232,59 @@ export function countProjectManagementAlerts(items: readonly ProjectItem[], now:
   let count = 0;
   for (const item of items) {
     if (isProjectItemAlertable(item, now)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * True when an item is hidden from the Project Management default view:
+ * - completed auto-synced chat-session history, OR
+ * - background automation (recurring/scheduled/loop Task or legacy Cron)
+ *   that is not explicitly waiting for the user.
+ */
+export function isProjectItemHiddenInDefaultView(item: ProjectItem): boolean {
+  if (item.source === 'auto-session' && item.status === 'done') return true;
+  if (item.isBackgroundAutomation && item.status !== 'waiting_user') return true;
+  return false;
+}
+
+/** True when an item is an active core item visible in the default view (not hidden noise, not done). */
+export function isProjectItemActiveCore(item: ProjectItem): boolean {
+  return !isProjectItemHiddenInDefaultView(item) && item.status !== 'done';
+}
+
+export interface ProjectManagementDefaultViewPartition {
+  visibleItems: ProjectItem[];
+  hiddenAutomationCount: number;
+}
+
+/** Split aggregated items into the default-view visible list and the hidden background/bot noise count. */
+export function partitionProjectManagementDefaultView(
+  items: readonly ProjectItem[],
+): ProjectManagementDefaultViewPartition {
+  const visibleItems: ProjectItem[] = [];
+  let hiddenAutomationCount = 0;
+  for (const item of items) {
+    if (isProjectItemHiddenInDefaultView(item)) {
+      hiddenAutomationCount += 1;
+    } else {
+      visibleItems.push(item);
+    }
+  }
+  return { visibleItems, hiddenAutomationCount };
+}
+
+/**
+ * Count active core items shown in the default Project Management view (attention + in_progress).
+ * Single source of truth for the GlobalSidebar "项目管理" badge so it matches the right panel
+ * and never counts hidden background automation or completed items.
+ */
+export function countProjectManagementActiveCoreItems(items: readonly ProjectItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (isProjectItemActiveCore(item)) {
       count += 1;
     }
   }

@@ -20,6 +20,7 @@ import {
   RefreshIcon,
   UndoIcon,
   SlidersIcon,
+  SquarePenIcon,
   StarIcon,
   TrashIcon,
   CloseIcon,
@@ -103,12 +104,14 @@ import { Popover } from '@/components/ui/Popover';
 import { isLeaderEmployee } from './leaderEmployee';
 import {
   CODEX_SUBSCRIPTION_PROVIDER_ID,
+  DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID,
   isProjectActiveForUser,
   isProjectArchived,
   isProjectVisibleToUser,
   isSystemPresetProject,
   type Project,
 } from '@/config/types';
+import { knowledgeClient } from '@/features/knowledge/knowledgeClient';
 import {
   getAgentById,
   setAgentEnabledForLifecycle,
@@ -129,6 +132,7 @@ import { useConfig } from '@/hooks/useConfig';
 import {
   applyOptimisticEmployeeNameForSession,
   refreshEmployees,
+  useDeletedEmployeeSessions,
   useEmployees,
 } from '@/hooks/useEmployees';
 import { toggleShowAutomationSessions, useShowAutomationSessions } from '@/hooks/useShowAutomationSessions';
@@ -142,6 +146,12 @@ import { isSupportedLocale } from '../../../shared/i18n';
 import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
 import { normalizeWorkspacePathIdentity, workspacePathsEqual } from '../../../shared/workspacePath';
 import {
+  createTeamOwnershipContext,
+  employeeTeamId,
+  isSessionOwnedByTeam,
+  projectIdentityIds,
+} from '../../../shared/teamOwnership';
+import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
   GLOBAL_SIDEBAR_BUTTON_TRANSITION_MS,
   GLOBAL_SIDEBAR_DRAG_TRANSITION_MS,
@@ -150,6 +160,7 @@ import {
   loadSidebarWorkspaceMode,
   pruneRemovedWorkspaceKeys,
   resolveGlobalSidebarMode,
+  resolveSidebarWorkspaceModeForView,
   saveGlobalSidebarPreference,
   saveSidebarWorkspaceMode,
   resolveExpandedTeamCardKeys,
@@ -157,6 +168,7 @@ import {
   type GlobalSidebarPreferenceV1,
   type SidebarWorkspaceMode,
 } from '@/utils/globalSidebarPreference';
+import { isGroupPeer } from '../../../shared/imGroupPeer';
 import { collectArchivedEmployeeSessionIds, isSessionVisible } from '@/utils/sessionVisibility';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { openSessionPopoutWindow } from '@/utils/popoutWindow';
@@ -215,12 +227,20 @@ function sessionTime(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Sidebar-only order: pins first, then each partition's own canonical time. */
-export function sortWorkspaceSessions(sessions: readonly SessionMetadata[]): SessionMetadata[] {
+/** Sidebar-only order: pins first, then running sessions, then each partition's own canonical time. */
+export function sortWorkspaceSessions(
+  sessions: readonly SessionMetadata[],
+  activity?: ReadonlyMap<string, SessionActivity>,
+): SessionMetadata[] {
   return [...sessions].sort((a, b) => {
     const aPinned = Boolean(a.pinnedAt);
     const bPinned = Boolean(b.pinnedAt);
     if (aPinned !== bPinned) return bPinned ? 1 : -1;
+    if (!aPinned && activity) {
+      const aRunning = activity.get(a.id) === 'running';
+      const bRunning = activity.get(b.id) === 'running';
+      if (aRunning !== bRunning) return bRunning ? 1 : -1;
+    }
     const primary = aPinned
       ? sessionTime(b.pinnedAt) - sessionTime(a.pinnedAt)
       : sessionTime(b.lastActiveAt) - sessionTime(a.lastActiveAt);
@@ -294,15 +314,19 @@ interface GlobalSidebarProps {
   /** 智能体团队: the pixel office of every project. */
   onOpenTeamOffice?: () => void;
   /** 智能体会议: resident multi-agent group chat. */
-  onOpenMeeting?: () => void;
+  onOpenMeeting?: () => void | boolean | Promise<void | boolean>;
   /** Switch back to 智能体会话 mode (leaves meeting view when currently on it). */
   onSwitchToChatMode?: () => void;
   /** 知识库: Launcher knowledge manager surface. */
   onOpenKnowledge?: () => void;
   /** 项目管理: Gantt / Kanban board & reminder workspace. */
   onOpenProjectManagement?: () => void;
-  /** Dynamic badge count of waiting_user / due_soon / overdue project items. */
+  /** Dynamic badge count of active core project items visible in the default Project Management view. */
   projectManagementAlertCount?: number;
+  /** Optional override for running scheduled tasks micro-indicator. */
+  runningTaskCount?: number;
+  /** Optional override for knowledge center document/item count micro-indicator. */
+  knowledgeItemCount?: number;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
   /** 聊天机器人: its own page, not a Settings section. */
@@ -540,6 +564,8 @@ export default memo(function GlobalSidebar({
   onOpenKnowledge,
   onOpenProjectManagement,
   projectManagementAlertCount = 0,
+  runningTaskCount: runningTaskCountProp,
+  knowledgeItemCount: knowledgeItemCountProp,
   onOpenCapabilities,
   onOpenSettings,
   onNewTaskInWorkspace,
@@ -565,6 +591,7 @@ export default memo(function GlobalSidebar({
     projects,
     isLoading: projectsLoading,
     error: projectsError,
+    addProject,
     removeProject,
     patchProject,
     touchProject,
@@ -667,12 +694,49 @@ export default memo(function GlobalSidebar({
   const [pendingDeleteSession, setPendingDeleteSession] = useState<SessionMetadata | null>(null);
   const [statsSession, setStatsSession] = useState<SessionMetadata | null>(null);
   const [createMemberProject, setCreateMemberProject] = useState<Project | null>(null);
-  const [workspaceMode, setWorkspaceMode] = useState<SidebarWorkspaceMode>(() => loadSidebarWorkspaceMode());
+  const activeView = activeTab?.view;
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
+  const [workspaceMode, setWorkspaceMode] = useState<SidebarWorkspaceMode>(() => (
+    activeView !== undefined
+      ? resolveSidebarWorkspaceModeForView(activeView)
+      : loadSidebarWorkspaceMode()
+  ));
+  const workspaceModeRef = useRef(workspaceMode);
+  workspaceModeRef.current = workspaceMode;
+  const prevActiveViewRef = useRef<string | undefined>(activeView);
+  const modeToggleSeqRef = useRef(0);
   const [isModeFlipping, setIsModeFlipping] = useState(false);
   const modeFlipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const triggerModeFlip = useCallback(() => {
+    setIsModeFlipping(true);
+    if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
+    modeFlipTimerRef.current = setTimeout(() => {
+      setIsModeFlipping(false);
+      modeFlipTimerRef.current = null;
+    }, 620);
+  }, []);
   useEffect(() => () => {
     if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
   }, []);
+  useEffect(() => {
+    if (activeView === undefined) return;
+    const derivedMode = resolveSidebarWorkspaceModeForView(activeView);
+    if (prevActiveViewRef.current === activeView) {
+      // Reconcile stale persisted mode on startup when the real active tab disagrees.
+      if (loadSidebarWorkspaceMode() !== derivedMode) {
+        saveSidebarWorkspaceMode(derivedMode);
+      }
+      return;
+    }
+    prevActiveViewRef.current = activeView;
+    modeToggleSeqRef.current += 1;
+    if (workspaceModeRef.current === derivedMode) return;
+    workspaceModeRef.current = derivedMode;
+    setWorkspaceMode(derivedMode);
+    saveSidebarWorkspaceMode(derivedMode);
+    triggerModeFlip();
+  }, [activeView, triggerModeFlip]);
   const [searchExpandedWorkspaceKey, setSearchExpandedWorkspaceKey] = useState<string | null>(null);
   const pinInFlightRef = useRef(new Set<string>());
   const archiveInFlightRef = useRef(new Set<string>());
@@ -958,22 +1022,52 @@ export default memo(function GlobalSidebar({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [forceRail, handleToggleMode]);
 
-  const handleToggleWorkspaceMode = useCallback(() => {
-    const nextMode: SidebarWorkspaceMode = workspaceMode === 'chat' ? 'meeting' : 'chat';
+  const handleSelectWorkspaceMode = useCallback((nextMode: SidebarWorkspaceMode) => {
+    if (workspaceModeRef.current === nextMode) {
+      if (nextMode === 'meeting' && activeViewRef.current !== 'meeting') {
+        void onOpenMeeting?.();
+      } else if (nextMode === 'chat' && activeViewRef.current === 'meeting') {
+        onSwitchToChatMode?.();
+      }
+      return;
+    }
+    const toggleSeq = modeToggleSeqRef.current + 1;
+    modeToggleSeqRef.current = toggleSeq;
+    workspaceModeRef.current = nextMode;
     setWorkspaceMode(nextMode);
     saveSidebarWorkspaceMode(nextMode);
-    setIsModeFlipping(true);
-    if (modeFlipTimerRef.current !== null) clearTimeout(modeFlipTimerRef.current);
-    modeFlipTimerRef.current = setTimeout(() => {
-      setIsModeFlipping(false);
-      modeFlipTimerRef.current = null;
-    }, 620);
+    triggerModeFlip();
     if (nextMode === 'meeting') {
-      onOpenMeeting?.();
+      const rollbackIfStaleFailure = () => {
+        if (modeToggleSeqRef.current !== toggleSeq) return;
+        if (activeViewRef.current === 'meeting') return;
+        workspaceModeRef.current = 'chat';
+        setWorkspaceMode('chat');
+        saveSidebarWorkspaceMode('chat');
+        triggerModeFlip();
+      };
+      const outcome = onOpenMeeting?.();
+      if (outcome === false) {
+        rollbackIfStaleFailure();
+      } else if (outcome && typeof (outcome as Promise<void | boolean>).then === 'function') {
+        void (outcome as Promise<void | boolean>).then(
+          (opened) => {
+            if (opened === false) rollbackIfStaleFailure();
+          },
+          () => {
+            rollbackIfStaleFailure();
+          },
+        );
+      }
     } else {
       onSwitchToChatMode?.();
     }
-  }, [onOpenMeeting, onSwitchToChatMode, workspaceMode]);
+  }, [onOpenMeeting, onSwitchToChatMode, triggerModeFlip]);
+
+  const handleToggleWorkspaceMode = useCallback(() => {
+    const nextMode: SidebarWorkspaceMode = workspaceMode === 'chat' ? 'meeting' : 'chat';
+    handleSelectWorkspaceMode(nextMode);
+  }, [handleSelectWorkspaceMode, workspaceMode]);
 
   const handleToggleWorkspace = useCallback((project: Project) => {
     const key = normalizeWorkspacePathIdentity(project.path);
@@ -1157,10 +1251,16 @@ export default memo(function GlobalSidebar({
       if (onBeforeRemoveProject) {
         await onBeforeRemoveProject(target).catch(() => {});
       }
-      await removeProject(target.id);
+      // "Remove from list" keeps local data so a later re-import can restore
+      // the original Project/Agent identity; managed folder deletion starts
+      // fresh and must not reuse the dead team's identity.
+      await removeProject(target.id, { preserveIdentity: !shouldDeleteLocalFolder });
       if (shouldDeleteLocalFolder) {
         try {
-          await invoke('cmd_remove_bot_workspace', { workspacePath: target.path });
+          await invoke('cmd_remove_bot_workspace', {
+            workspacePath: target.path,
+            teamAgentId: target.agentId ?? target.id,
+          });
         } catch (error) {
           console.error('[GlobalSidebar] Failed to clean up managed team folder:', error);
           toastRef.current.warning(tLauncher('toasts.removeWorkspaceFolderFailed'));
@@ -1180,6 +1280,100 @@ export default memo(function GlobalSidebar({
     tLauncher,
   ]);
 
+  const [createTeamPickerOpen, setCreateTeamPickerOpen] = useState(false);
+  const createTeamPickerRef = useRef<HTMLDivElement | null>(null);
+  const createSessionBtnRef = useRef<HTMLButtonElement | null>(null);
+  const creatingDefaultTeamRef = useRef(false);
+  const [fetchedKnowledgeCount, setFetchedKnowledgeCount] = useState(0);
+
+  const defaultCreateTeam = useMemo<Project | null>(() => {
+    if (activeProjects.length === 0) return null;
+    if (activeWorkspacePath) {
+      const activeMatch = activeProjects.find((project) => workspacePathsEqual(project.path, activeWorkspacePath));
+      if (activeMatch) return activeMatch;
+    }
+    const configuredDefault = config?.defaultWorkspacePath;
+    if (configuredDefault) {
+      const configuredMatch = activeProjects.find((project) => workspacePathsEqual(project.path, configuredDefault));
+      if (configuredMatch) return configuredMatch;
+    }
+    return activeProjects[0] ?? null;
+  }, [activeProjects, activeWorkspacePath, config?.defaultWorkspacePath]);
+
+  const defaultCreateTeamName = defaultCreateTeam
+    ? resolveTeamDisplayName({ project: defaultCreateTeam })
+    : t('globalSidebar.defaultTeamFallback');
+
+  const runningTaskCount = useMemo(() => {
+    if (typeof runningTaskCountProp === 'number') {
+      return Math.max(0, runningTaskCountProp);
+    }
+    const cronTasks = taskCenterData.cronTasks ?? [];
+    return cronTasks.filter((task) => task.status === 'running').length;
+  }, [runningTaskCountProp, taskCenterData.cronTasks]);
+
+  useEffect(() => {
+    if (typeof knowledgeItemCountProp === 'number' || !isTauriEnvironment()) return;
+    let cancelled = false;
+    void knowledgeClient
+      .list()
+      .then(async (bases) => {
+        if (cancelled) return;
+        if (!Array.isArray(bases) || bases.length === 0) {
+          setFetchedKnowledgeCount(0);
+          return;
+        }
+        const counts = await Promise.all(
+          bases.map((base) =>
+            knowledgeClient
+              .stats(base.id)
+              .then((stats) => (typeof stats?.sourceCount === 'number' ? stats.sourceCount : 0))
+              .catch(() => 0),
+          ),
+        );
+        if (cancelled) return;
+        const totalSources = counts.reduce((sum, count) => sum + count, 0);
+        setFetchedKnowledgeCount(totalSources > 0 ? totalSources : bases.length);
+      })
+      .catch(() => {
+        // Silent fallback: keep 0 when knowledge backend is unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [knowledgeItemCountProp, activeTab?.id]);
+
+  const knowledgeItemCount = typeof knowledgeItemCountProp === 'number'
+    ? Math.max(0, knowledgeItemCountProp)
+    : fetchedKnowledgeCount;
+
+  useEffect(() => {
+    if (!createTeamPickerOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        createTeamPickerRef.current?.contains(target)
+        || createSessionBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setCreateTeamPickerOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setCreateTeamPickerOpen(false);
+        createSessionBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [createTeamPickerOpen]);
+
   const handleNewTaskInWorkspace = useCallback(async (project: Project) => {
     const sourceActiveTabId = activeTabIdRef.current;
     const interactionGeneration = resourceSurfaceInteractionGenerationRef.current;
@@ -1196,6 +1390,61 @@ export default memo(function GlobalSidebar({
       }
     }
   }, [closeFlyout, onNewTaskInWorkspace, onOpenWorkspace, touchProject]);
+
+  const handleCreateSessionInProject = useCallback(async (project: Project) => {
+    setCreateTeamPickerOpen(false);
+    if (workspaceModeRef.current !== 'chat') {
+      handleSelectWorkspaceMode('chat');
+    }
+    await handleNewTaskInWorkspace(project);
+    window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.FOCUS_LAUNCHER_INPUT));
+  }, [handleNewTaskInWorkspace, handleSelectWorkspaceMode]);
+
+  const handleCreateDefaultTeamAndSession = useCallback(async () => {
+    if (creatingDefaultTeamRef.current) return;
+    creatingDefaultTeamRef.current = true;
+    try {
+      const displayName = t('globalSidebar.defaultTeamFallback');
+      const managedRoot = await resolveManagedProjectsRoot().catch(() => null);
+      const baseRoot = managedRoot ? managedRoot.replace(/[\\/]+$/, '') : '/Users/me/.agenteam/projects';
+      const separator = baseRoot.includes('\\') ? '\\' : '/';
+      const destPath = `${baseRoot}${separator}default-team-${Date.now()}`;
+      if (isTauriEnvironment()) {
+        await invoke('cmd_prepare_team_folder', {
+          destPath,
+          adoptExisting: false,
+          assistantTemplateId: DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID,
+        });
+      }
+      const createdProject = await addProject(destPath, {
+        displayName,
+        templateId: DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID,
+        templateSource: 'builtin',
+        agentDefaults: { permissionMode: 'fullAgency' },
+      });
+      if (createdProject) {
+        await handleCreateSessionInProject(createdProject);
+      }
+    } catch (error) {
+      console.error('[GlobalSidebar] Failed to auto-create default team:', error);
+      toastRef.current.error(t('globalSidebar.createDefaultTeamFailed'));
+    } finally {
+      creatingDefaultTeamRef.current = false;
+    }
+  }, [addProject, handleCreateSessionInProject, t]);
+
+  const handleCreateSessionClick = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (event.shiftKey && activeProjects.length > 0) {
+      setCreateTeamPickerOpen((open) => !open);
+      return;
+    }
+    setCreateTeamPickerOpen(false);
+    if (defaultCreateTeam) {
+      void handleCreateSessionInProject(defaultCreateTeam);
+      return;
+    }
+    void handleCreateDefaultTeamAndSession();
+  }, [activeProjects.length, defaultCreateTeam, handleCreateDefaultTeamAndSession, handleCreateSessionInProject]);
 
   const handleOpenWorkspace = useCallback(async (
     project: Project,
@@ -1258,7 +1507,7 @@ export default memo(function GlobalSidebar({
     const teamAgentId = project.agentId ?? project.id;
     const trimmedName = payload.name.trim();
 
-    if (findDuplicateEmployeeInTeam(employees, teamAgentId, trimmedName)) {
+    if (findDuplicateEmployeeInTeam(employees, projectIdentityIds(project), trimmedName)) {
       throw new Error(formatDuplicateEmployeeNameError(trimmedName));
     }
 
@@ -1417,6 +1666,7 @@ export default memo(function GlobalSidebar({
           })
         : await setSessionAsTeamLeader({
             teamAgentId,
+            teamAgentIds: projectIdentityIds(project),
             session,
             existingEmployee: employee ?? null,
             teamEmployees: employees,
@@ -1472,7 +1722,6 @@ export default memo(function GlobalSidebar({
     setSearchOpen(true);
   }, [closeFlyout, historyTagIntent]);
 
-  const activeView = activeTab?.view;
   const isKnowledgeActive = activeTab?.view === 'launcher'
     && (activeTab.launcherMode === 'knowledge' || activeTab.navigationIntent?.mode === 'knowledge');
   const isProjectManagementActive = activeView === 'projectmanagement';
@@ -1579,7 +1828,7 @@ export default memo(function GlobalSidebar({
         />
         <div className="relative shrink-0" data-global-sidebar-header>
           <div
-            className="custom-titlebar h-11 shrink-0"
+            className={`custom-titlebar ${isWindows && expanded ? 'h-6' : 'h-11'} shrink-0`}
             data-global-sidebar-titlebar-spacer
             data-tauri-drag-region
           />
@@ -1663,53 +1912,130 @@ export default memo(function GlobalSidebar({
           data-global-sidebar-primary-nav
         >
           {expanded ? (
-            <div className="global-sidebar-nav-tray flex flex-col gap-2" data-global-sidebar-nav-tray>
-              <div className="global-sidebar-mode-switch-wrap">
+            <div className="global-sidebar-nav-tray flex flex-col" data-global-sidebar-nav-tray>
+              <div
+                role="tablist"
+                aria-label={t('globalSidebar.modeSwitchLabel')}
+                data-global-sidebar-mode-switch
+                data-workspace-mode={workspaceMode}
+                className={`global-sidebar-mode-segmented w-full ${isModeFlipping ? 'is-flipping' : ''}`}
+              >
+                <span
+                  aria-hidden="true"
+                  data-global-sidebar-mode-slider
+                  data-workspace-mode={workspaceMode}
+                  className="global-sidebar-mode-seg-slider pointer-events-none motion-reduce:transition-none"
+                  style={{ transform: workspaceMode === 'meeting' ? 'translateX(100%)' : 'translateX(0%)' }}
+                />
                 <button
                   type="button"
-                  onClick={handleToggleWorkspaceMode}
-                  aria-current={workspaceMode === 'meeting' && activeView === 'meeting' ? 'page' : undefined}
-                  aria-label={workspaceMode === 'chat' ? t('globalSidebar.meeting') : t('globalSidebar.agentChat')}
-                  data-global-sidebar-nav-button
-                  data-global-sidebar-meeting-button
-                  data-global-sidebar-mode-switch
-                  data-workspace-mode={workspaceMode}
-                  className={`global-sidebar-mode-btn w-full text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                    isModeFlipping ? 'is-flipping' : ''
-                  }`}
+                  role="tab"
+                  aria-selected={workspaceMode === 'chat'}
+                  onClick={() => handleSelectWorkspaceMode('chat')}
+                  data-global-sidebar-mode-tab="chat"
+                  className="global-sidebar-mode-seg-btn text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <span className="global-sidebar-mode-btn-inner">
-                    <span
-                      className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-front"
-                      data-global-sidebar-mode-face="front"
-                      aria-hidden={workspaceMode === 'meeting'}
-                    >
-                      <span
-                        className="global-sidebar-mode-btn-badge global-sidebar-mode-btn-badge-front flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
-                        aria-hidden="true"
-                      >
-                        <TeamIcon className="h-3.5 w-3.5" />
-                      </span>
-                      <span className="min-w-0 truncate">{t('globalSidebar.meeting')}</span>
-                    </span>
-                    <span
-                      className="global-sidebar-mode-btn-face global-sidebar-mode-btn-face-back"
-                      data-global-sidebar-mode-face="back"
-                      aria-hidden={workspaceMode === 'chat'}
-                    >
-                      <span
-                        className="global-sidebar-mode-btn-badge global-sidebar-mode-btn-badge-back flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md"
-                        aria-hidden="true"
-                      >
-                        <MessageCircleIcon className="h-3.5 w-3.5" />
-                      </span>
-                      <span className="min-w-0 truncate">{t('globalSidebar.agentChat')}</span>
-                    </span>
-                  </span>
+                  <MessageCircleIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('globalSidebar.modeChatShort')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceMode === 'meeting'}
+                  aria-current={workspaceMode === 'meeting' && activeView === 'meeting' ? 'page' : undefined}
+                  onClick={() => handleSelectWorkspaceMode('meeting')}
+                  data-global-sidebar-meeting-button
+                  data-global-sidebar-mode-tab="meeting"
+                  className="global-sidebar-mode-seg-btn text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <TeamIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('globalSidebar.modeMeetingShort')}</span>
                 </button>
               </div>
 
-              <div className="global-sidebar-nav-row-3 grid grid-cols-3 gap-1.5" data-global-sidebar-nav-cards>
+              <div
+                aria-label={t('globalSidebar.primaryNavLabel')}
+                className="global-sidebar-nav-stream mt-1.5"
+                data-global-sidebar-nav-cards
+              >
+                <button
+                  ref={createSessionBtnRef}
+                  type="button"
+                  onClick={handleCreateSessionClick}
+                  aria-label={t('globalSidebar.createSession')}
+                  aria-haspopup={activeProjects.length > 0 ? 'menu' : undefined}
+                  aria-expanded={activeProjects.length > 0 ? createTeamPickerOpen : undefined}
+                  title={t('globalSidebar.createSessionHint')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-nav-card="create-session"
+                  className="global-sidebar-nav-row is-create text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <SquarePenIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{t('globalSidebar.createSession')}</span>
+                  <span
+                    className="global-sidebar-nav-meta text-xs"
+                    data-global-sidebar-create-target
+                  >
+                    {defaultCreateTeamName}
+                  </span>
+                </button>
+
+                {createTeamPickerOpen && activeProjects.length > 0 && (
+                  <div
+                    ref={createTeamPickerRef}
+                    role="menu"
+                    aria-label={t('globalSidebar.pickTeamHeading')}
+                    data-global-sidebar-create-team-picker
+                    className="global-sidebar-shift-popover"
+                  >
+                    <div className="flex items-center justify-between px-2 pb-1.5 pt-1 text-xs font-semibold text-[var(--ink-muted)]">
+                      <span>{t('globalSidebar.pickTeamHeading')}</span>
+                      <span>{t('globalSidebar.pickTeamShiftHint')}</span>
+                    </div>
+                    <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+                      {activeProjects.map((project) => (
+                        <button
+                          key={project.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => { void handleCreateSessionInProject(project); }}
+                          data-global-sidebar-pick-team={project.id}
+                          className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                        >
+                          <WorkspaceIcon icon={project.icon} size={14} className="shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">{resolveTeamDisplayName({ project })}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onOpenProjectManagement?.()}
+                  disabled={!onOpenProjectManagement}
+                  aria-current={isProjectManagementActive ? 'page' : undefined}
+                  aria-label={t('globalSidebar.projectManagement')}
+                  title={t('globalSidebar.projectManagement')}
+                  data-global-sidebar-nav-button
+                  data-global-sidebar-nav-card="project-management"
+                  className={`global-sidebar-nav-row text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    !onOpenProjectManagement ? 'cursor-not-allowed opacity-45' : ''
+                  }`}
+                >
+                  <GanttIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{t('globalSidebar.projectManagement')}</span>
+                  {projectManagementAlertCount > 0 && (
+                    <span
+                      className="global-sidebar-nav-meta text-xs"
+                      data-global-sidebar-pm-badge
+                    >
+                      <span className="global-sidebar-nav-dot global-sidebar-nav-dot-accent" aria-hidden="true" />
+                      <span>{projectManagementAlertCount > 99 ? '99+' : projectManagementAlertCount}</span>
+                    </span>
+                  )}
+                </button>
+
                 <button
                   type="button"
                   onClick={handleOpenTaskCenter}
@@ -1718,13 +2044,19 @@ export default memo(function GlobalSidebar({
                   title={t('globalSidebar.tasks')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="tasks"
-                  className="global-sidebar-nav-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="global-sidebar-nav-row text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
-                    <TasksIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
-                  </span>
-                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.tasksShort')}</span>
-                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.tasks')}</span>
+                  <TasksIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{t('globalSidebar.tasks')}</span>
+                  {runningTaskCount > 0 && (
+                    <span
+                      className="global-sidebar-nav-meta text-xs"
+                      data-global-sidebar-tasks-badge
+                    >
+                      <span className="global-sidebar-nav-dot global-sidebar-nav-dot-success" aria-hidden="true" />
+                      <span>{runningTaskCount > 99 ? '99+' : runningTaskCount}</span>
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -1736,41 +2068,18 @@ export default memo(function GlobalSidebar({
                   title={t('globalSidebar.knowledge')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="knowledge"
-                  className={`global-sidebar-nav-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  className={`global-sidebar-nav-row text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     !onOpenKnowledge ? 'cursor-not-allowed opacity-45' : ''
                   }`}
                 >
-                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
-                    <BookIcon className="global-sidebar-nav-card-icon h-[13px] w-[13px]" />
-                  </span>
-                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.knowledgeShort')}</span>
-                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenProjectManagement?.()}
-                  disabled={!onOpenProjectManagement}
-                  aria-current={isProjectManagementActive ? 'page' : undefined}
-                  aria-label={t('globalSidebar.projectManagement')}
-                  title={t('globalSidebar.projectManagement')}
-                  data-global-sidebar-nav-button
-                  data-global-sidebar-nav-card="project-management"
-                  className={`global-sidebar-pm-card global-sidebar-nav-adaptive-cell flex w-full min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                    !onOpenProjectManagement ? 'cursor-not-allowed opacity-45' : ''
-                  }`}
-                >
-                  <span className="global-sidebar-nav-adaptive-icon shrink-0 items-center justify-center" aria-hidden="true">
-                    <GanttIcon className="global-sidebar-pm-icon h-[13px] w-[13px]" />
-                  </span>
-                  <span className="global-sidebar-nav-label-short min-w-0 truncate">{t('globalSidebar.projectManagementShort')}</span>
-                  <span className="global-sidebar-nav-label-full min-w-0 truncate">{t('globalSidebar.projectManagement')}</span>
-                  {projectManagementAlertCount > 0 && (
+                  <BookIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
+                  {knowledgeItemCount > 0 && (
                     <span
-                      className="global-sidebar-pm-badge shrink-0"
-                      data-global-sidebar-pm-badge
+                      className="global-sidebar-nav-meta text-xs"
+                      data-global-sidebar-knowledge-badge
                     >
-                      {projectManagementAlertCount > 99 ? '99+' : projectManagementAlertCount}
+                      {knowledgeItemCount > 999 ? '999+' : knowledgeItemCount}
                     </span>
                   )}
                 </button>
@@ -1787,6 +2096,27 @@ export default memo(function GlobalSidebar({
               />
               <SidebarNavButton
                 expanded={false}
+                active={false}
+                icon={<SquarePenIcon className="h-4 w-4" />}
+                label={t('globalSidebar.createSession')}
+                onClick={() => {
+                  if (defaultCreateTeam) {
+                    void handleCreateSessionInProject(defaultCreateTeam);
+                  } else {
+                    void handleCreateDefaultTeamAndSession();
+                  }
+                }}
+              />
+              <SidebarNavButton
+                expanded={false}
+                active={isProjectManagementActive}
+                disabled={!onOpenProjectManagement}
+                icon={<GanttIcon className="h-4 w-4" />}
+                label={t('globalSidebar.projectManagement')}
+                onClick={() => onOpenProjectManagement?.()}
+              />
+              <SidebarNavButton
+                expanded={false}
                 active={activeView === 'taskcenter'}
                 icon={<TasksIcon className="h-4 w-4" />}
                 label={t('globalSidebar.tasks')}
@@ -1799,14 +2129,6 @@ export default memo(function GlobalSidebar({
                 icon={<BookIcon className="h-4 w-4" />}
                 label={t('globalSidebar.knowledge')}
                 onClick={() => onOpenKnowledge?.()}
-              />
-              <SidebarNavButton
-                expanded={false}
-                active={isProjectManagementActive}
-                disabled={!onOpenProjectManagement}
-                icon={<GanttIcon className="h-4 w-4" />}
-                label={t('globalSidebar.projectManagement')}
-                onClick={() => onOpenProjectManagement?.()}
               />
             </>
           )}
@@ -1968,7 +2290,7 @@ export default memo(function GlobalSidebar({
                   data-global-sidebar-settings-trigger
                   data-global-sidebar-footer-button={expanded ? '' : undefined}
                 >
-                  <SettingsIcon className={expanded ? 'sidebar-island-settings-icon h-4 w-4' : 'h-4 w-4'} />
+                  <SettingsIcon className={expanded ? 'sidebar-island-settings-icon h-[18px] w-[18px]' : 'h-[18px] w-[18px]'} />
                 </button>
               </Tip>
             </div>
@@ -2252,17 +2574,17 @@ function WorkspaceSessionBranch({
           classicLayout ? (
             leaderContent ? (
               <>
-                <div className="ml-2 space-y-1 pt-0.5" data-global-sidebar-leader-section>
+                <div className="ml-2 flex flex-col gap-0.5 pt-0.5" data-global-sidebar-leader-section>
                   {leaderContent}
                 </div>
                 {hasTreeContent && (
-                  <div className="ml-6 mt-[5px] border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
+                  <div className="ml-6 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
                     {children}
                   </div>
                 )}
               </>
             ) : (
-              <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
+              <div className="ml-6 flex flex-col gap-0.5 border-l border-[var(--line-subtle)] pl-1.5">
                 {children}
               </div>
             )
@@ -2270,17 +2592,17 @@ function WorkspaceSessionBranch({
             <div className="global-sidebar-team-sublist" data-global-sidebar-team-sublist>
               {leaderContent ? (
                 <>
-                  <div className="space-y-0.5" data-global-sidebar-leader-section>
+                  <div className="flex flex-col gap-0.5" data-global-sidebar-leader-section>
                     {leaderContent}
                   </div>
                   {hasTreeContent && (
-                    <div className="mt-1 border-t border-[var(--line-subtle)] pt-1" data-global-sidebar-member-tree>
+                    <div className="flex flex-col gap-0.5 mt-0.5 border-t border-[var(--line-subtle)]" data-global-sidebar-member-tree>
                       {children}
                     </div>
                   )}
                 </>
               ) : (
-                <div>
+                <div className="flex flex-col gap-0.5">
                   {children}
                 </div>
               )}
@@ -2357,24 +2679,55 @@ function WorkspaceTree({
   const viewMenuRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRefs = useRef(new Map<string, HTMLDivElement>());
 
+  const ownershipContext = useMemo(
+    () => createTeamOwnershipContext(projects, employees),
+    [employees, projects],
+  );
+
+  const deletedSessions = useDeletedEmployeeSessions();
+  const ownedSessions = useMemo(() => {
+    const projectByPath = new Map<string, typeof projects[number]>();
+    for (const project of projects) {
+      const pathKey = normalizeWorkspacePathIdentity(project.path);
+      if (pathKey && !projectByPath.has(pathKey)) projectByPath.set(pathKey, project);
+    }
+    return taskCenterData.sessions.filter((session) => {
+      const project = projectByPath.get(normalizeWorkspacePathIdentity(session.agentDir));
+      if (!project) return false;
+      return isSessionOwnedByTeam(session, project, ownershipContext, deletedSessions);
+    });
+  }, [deletedSessions, ownershipContext, projects, taskCenterData.sessions]);
+
   const { employeesByActiveSessionId, archivedEmployeeSessionIds } = useMemo(() => {
     const byActive = new Map<string, EmployeeRecord>();
-    for (const emp of employees) {
-      if (emp.activeSessionId) {
-        byActive.set(emp.activeSessionId, emp);
+    const liveEmployees = employees.filter((emp) => {
+      const teamId = employeeTeamId(emp);
+      return !teamId || ownershipContext.liveTeamIds.has(teamId);
+    });
+    const ambiguous = new Set<string>();
+    for (const emp of liveEmployees) {
+      const sid = emp.activeSessionId;
+      if (!sid || ambiguous.has(sid)) continue;
+      if (byActive.has(sid)) {
+        byActive.delete(sid);
+        ambiguous.add(sid);
+      } else {
+        byActive.set(sid, emp);
       }
     }
     return {
       employeesByActiveSessionId: byActive,
-      archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(employees),
+      archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(liveEmployees),
     };
-  }, [employees]);
+  }, [employees, ownershipContext]);
 
   const sessionsByWorkspace = useMemo(() => {
     const map = new Map<string, SessionMetadata[]>();
     const visibilityPolicy = { showAutomationSessions, archivedEmployeeSessionIds };
-    for (const session of taskCenterData.sessions) {
+    for (const session of ownedSessions) {
       if (!isSessionVisible(session, visibilityPolicy)) continue;
+      const owner = employeesByActiveSessionId.get(session.id);
+      if (isGroupPeer(session) && !owner) continue;
       if (sessionView === 'favorites' && !session.favorite) continue;
       const key = normalizeWorkspacePathIdentity(session.agentDir);
       const list = map.get(key) ?? [];
@@ -2382,17 +2735,17 @@ function WorkspaceTree({
       map.set(key, list);
     }
     for (const [key, list] of map) {
-      map.set(key, sortWorkspaceSessions(list));
+      map.set(key, sortWorkspaceSessions(list, activity));
     }
     return map;
-  }, [archivedEmployeeSessionIds, sessionView, showAutomationSessions, taskCenterData.sessions]);
+  }, [activity, employeesByActiveSessionId, archivedEmployeeSessionIds, ownedSessions, sessionView, showAutomationSessions]);
 
   const activityByWorkspace = useMemo(() => {
     const workspaceBySession = new Map<string, string>();
     for (const tab of tabs) {
       if (tab.view === 'chat' && tab.sessionId) workspaceBySession.set(tab.sessionId, tab.agentDir);
     }
-    for (const session of taskCenterData.sessions) {
+    for (const session of ownedSessions) {
       workspaceBySession.set(session.id, session.agentDir);
     }
     const summary = new Map<string, { running: boolean; waiting: number; completed: boolean }>();
@@ -2407,7 +2760,7 @@ function WorkspaceTree({
       summary.set(key, current);
     }
     return summary;
-  }, [activity, tabs, taskCenterData.sessions]);
+  }, [activity, ownedSessions, tabs]);
 
   const activeWorkspaceKey = activeWorkspacePath
     ? normalizeWorkspacePathIdentity(activeWorkspacePath)
@@ -2612,7 +2965,7 @@ function WorkspaceTree({
               hasTreeContent={hasTreeContent}
             >
               {isLoadingEmpty ? (
-                <div className="space-y-1 py-1" data-global-sidebar-session-placeholder>
+                <div className="flex flex-col gap-0.5 py-1" data-global-sidebar-session-placeholder>
                   {[0, 1, 2].map((item) => (
                     <div key={item} className="h-8" aria-hidden="true" />
                   ))}
@@ -2636,7 +2989,7 @@ function WorkspaceTree({
                     </div>
                   )}
                   {sessions.length === 0 && !workspaceSessionState?.error ? (
-                    <p className="px-3 py-2 text-xs text-[var(--ink-muted)]/70">
+                    <p className="px-3 py-2 text-xs text-[var(--ink-muted)]">
                       {sessionView === 'favorites'
                         ? tLauncher('rightRail.emptyFavorites')
                         : t('globalSidebar.emptyWorkspaceSessions')}
@@ -2682,7 +3035,7 @@ function WorkspaceTree({
                             </span>
                           </button>
                           {earlierExpanded && (
-                            <div data-global-sidebar-earlier-list>
+                            <div className="flex flex-col gap-0.5" data-global-sidebar-earlier-list>
                               {memberEarlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
                               {earlierLimit < memberEarlier.length && (
                                 <button
@@ -2724,7 +3077,7 @@ function WorkspaceTree({
               <ArchiveIcon className="h-4 w-4" />
             </SidebarDisclosureSlot>
             <span className="global-sidebar-label min-w-0 flex-1 truncate text-left">{t('globalSidebar.archived')}</span>
-            <span className="text-xs tabular-nums text-[var(--ink-subtle)]">{archivedProjects.length}</span>
+            <span className="text-xs tabular-nums text-[var(--ink-muted)]">{archivedProjects.length}</span>
           </button>
           {archivedExpanded && (
             <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
@@ -3526,8 +3879,8 @@ function SessionRow({
       role="treeitem"
       aria-current={active ? 'page' : undefined}
       className={
-        isLeader
-          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-[7px] pr-[3px] text-[var(--ink)]'
+        isLeader && !active
+          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-8 select-none items-center gap-1.5 pl-[7px] pr-[3px] text-[var(--ink)]'
           : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-1 transition-colors ${
               active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
             }`

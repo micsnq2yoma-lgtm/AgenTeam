@@ -1,3 +1,4 @@
+import { SubscriptionReportContext, useLiveSubscriptionStatus } from './useLiveSubscriptionStatus';
 // ConfigProvider — single source of truth for app config state
 // Dual Context pattern: data (changes often) vs actions (stable references)
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -64,6 +65,7 @@ import {
     removeOrHideProject as removeOrHideProjectService,
     touchProject as touchProjectService,
     type AddProjectExistingPolicy,
+    type RemoveOrHideProjectOptions,
 } from './services/projectService';
 import {
     configureMemoryAutoUpdateTaskForAgent,
@@ -252,7 +254,7 @@ export interface ConfigActionsValue {
     addProject: (path: string, options?: AddProjectOptions) => Promise<Project>;
     updateProject: (project: Project) => Promise<void>;
     patchProject: (projectId: string, updates: Partial<Omit<Project, 'id'>>) => Promise<void>;
-    removeProject: (projectId: string) => Promise<void>;
+    removeProject: (projectId: string, options?: RemoveOrHideProjectOptions) => Promise<void>;
     touchProject: (projectId: string) => Promise<void>;
     // Providers
     addCustomProvider: (provider: Provider) => Promise<void>;
@@ -1101,8 +1103,8 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         }
     }, [acceptLocalDiskWrite]);
 
-    const removeProject = useCallback(async (projectId: string) => {
-        const result = await removeOrHideProjectService(projectId);
+    const removeProject = useCallback(async (projectId: string, options?: RemoveOrHideProjectOptions) => {
+        const result = await removeOrHideProjectService(projectId, options);
         if (!result) return;
 
         if (acceptLocalDiskWrite()) {
@@ -1298,12 +1300,13 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
 
     // ============= Memoized Context Values =============
 
+    const { status: liveStatus, report } = useLiveSubscriptionStatus(providerVerifyStatus);
     const data = useMemo<ConfigDataValue>(() => ({
         config,
         projects,
         providers,
         apiKeys,
-        providerVerifyStatus,
+        providerVerifyStatus: liveStatus,
         isLoading,
         error,
         managedCodexRuntimeUpdateInFlight,
@@ -1313,7 +1316,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         projects,
         providers,
         apiKeys,
-        providerVerifyStatus,
+        liveStatus,
         isLoading,
         error,
         managedCodexRuntimeUpdateInFlight,
@@ -1341,7 +1344,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     return (
         <ConfigActionsContext.Provider value={actions}>
             <ConfigDataContext.Provider value={data}>
-                {children}
+                <SubscriptionReportContext.Provider value={report}>{children}</SubscriptionReportContext.Provider>
             </ConfigDataContext.Provider>
         </ConfigActionsContext.Provider>
     );

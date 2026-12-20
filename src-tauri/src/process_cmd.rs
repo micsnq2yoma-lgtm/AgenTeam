@@ -926,15 +926,34 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn wait_until_unix_group_exits(pgid: i32, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if !unix_group_exists(pgid) {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            std::thread::sleep(
+                CHILD_SETTLEMENT_POLL_INTERVAL.min(deadline.saturating_duration_since(now)),
+            );
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn kill_detached_process_group_sigkills_independent_cli_pgid() {
-        use std::os::unix::process::CommandExt;
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
 
         assert!(kill_detached_process_group(0).is_err());
         assert!(kill_detached_process_group(-1).is_err());
 
         let mut cmd = new("sh");
-        cmd.args(["-c", "sleep 60"])
+        // Make the group leader become `sleep` itself: no forked grandchild
+        // whose zombie could outlive `child.wait()` with no local reaper.
+        cmd.args(["-c", "exec sleep 60"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -950,7 +969,12 @@ mod tests {
         let mut child = cmd.spawn().expect("spawn detached process group leader");
         let pgid = child.id() as i32;
         kill_detached_process_group(pgid).expect("SIGKILL detached pgid");
-        let _ = child.wait();
+        let status = child.wait().expect("reap detached process group leader");
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        assert!(
+            wait_until_unix_group_exits(-pgid, Duration::from_secs(5)),
+            "detached process group {pgid} still exists after SIGKILL and leader reap"
+        );
         assert!(!unix_group_exists(-pgid));
     }
 }

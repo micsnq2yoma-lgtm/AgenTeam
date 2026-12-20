@@ -22,12 +22,10 @@ vi.mock('@/pages/Settings', () => ({
 }));
 
 const updater = {
-  updateReady: false, updateVersion: null, updateChannel: 'stable' as const,
-  updateSelectedChannel: 'stable' as const, updateBetaAllowed: false, updateErrorCode: null,
+  updateReady: false, updateVersion: null,
+  updateErrorCode: null,
   updateProgress: null, updateChecking: false, updateDownloading: false,
   updateInstalling: false, updatePreparing: false,
-  onUpdateChannelChange: async () => {},
-  onCheckUpdaterEligibility: async () => null,
   onCheckForUpdate: async () => 'up-to-date' as const,
   onRestartAndUpdate: () => {},
 };

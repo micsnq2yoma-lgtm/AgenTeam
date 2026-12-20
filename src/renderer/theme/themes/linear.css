@@ -5,10 +5,10 @@ html[data-theme-id='linear'] {
   --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Monaco', 'Fira Code', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', monospace;
   --theme-radius-base: 4px;
   --theme-radius-sm: 6px;
-  --theme-radius-md: 9px;
+  --theme-radius-md: 8px;
   --theme-radius-lg: 12px;
-  --theme-radius-xl: 14px;
-  --theme-radius-2xl: 18px;
+  --theme-radius-xl: 16px;
+  --theme-radius-2xl: 20px;
   --theme-radius-full: 9999px;
   --duration-fast: 150ms;
   --duration-normal: 200ms;
@@ -129,13 +129,10 @@ html[data-theme-id='linear'][data-color-scheme='light'] {
   --code-header-bg: #eaeaf0;
   --code-text: #333337;
   --code-line-number: #85858e;
-  --theme-body-background:
-    radial-gradient(1200px 700px at 82% -10%, #dfe1fb 0%, rgb(223 225 251 / 0) 55%),
-    radial-gradient(900px 600px at -10% 110%, #dcebea 0%, rgb(220 235 234 / 0) 55%),
-    #fcfcfd;
-  --theme-body-texture: radial-gradient(rgb(27 27 27 / 0.08) 0.7px, transparent 0.7px);
-  --theme-body-texture-opacity: 0.08;
-  --theme-body-texture-blend: multiply;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
 }
 
 html[data-theme-id='linear'][data-color-scheme='dark'] {
@@ -252,13 +249,10 @@ html[data-theme-id='linear'][data-color-scheme='dark'] {
   --code-header-bg: #18181b;
   --code-text: #e3e4e6;
   --code-line-number: #8b8c96;
-  --theme-body-background:
-    radial-gradient(1200px 700px at 82% -10%, #20233c 0%, rgb(32 35 60 / 0) 55%),
-    radial-gradient(900px 600px at -10% 110%, #162a2a 0%, rgb(22 42 42 / 0) 55%),
-    #0f0f11;
-  --theme-body-texture: radial-gradient(rgb(227 228 230 / 0.08) 0.7px, transparent 0.7px);
-  --theme-body-texture-opacity: 0.04;
-  --theme-body-texture-blend: screen;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
 }
 
 html[data-theme-id='linear'] .theme-product-wordmark {

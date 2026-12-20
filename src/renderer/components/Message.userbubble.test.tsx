@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Message as MessageType } from '@/types/chat';
@@ -25,10 +25,39 @@ function userMsg(
 
 describe('Message — user bubble spacing', () => {
   it.each(['sending', 'failed'] as const)('keeps a %s user bubble visible without native rewind', status => {
-    const { container } = render(<Message message={userMsg('hello', { deliveryStatus: status })} onRewind={vi.fn()} />);
+    const onDeleteFailedMessage = vi.fn();
+    const { container } = render(
+      <Message
+        message={userMsg('hello', { deliveryStatus: status })}
+        onRewind={vi.fn()}
+        onDeleteFailedMessage={onDeleteFailedMessage}
+      />,
+    );
     expect(container.querySelector('article')).toHaveTextContent('hello');
     expect(container.querySelector('[data-rewind-btn]')).toBeNull();
-    if (status === 'failed') expect(screen.getByText('发送失败')).toBeInTheDocument();
+    if (status === 'failed') {
+      expect(screen.getByText('发送失败')).toBeInTheDocument();
+      const deleteBtn = container.querySelector<HTMLButtonElement>('[data-delete-failed-message="u1"]');
+      expect(deleteBtn).not.toBeNull();
+      expect(deleteBtn).toHaveClass('failed-message-delete-pill');
+      expect(deleteBtn).toHaveTextContent('删除');
+      fireEvent.click(deleteBtn!);
+      expect(onDeleteFailedMessage).toHaveBeenCalledTimes(1);
+      expect(onDeleteFailedMessage).toHaveBeenCalledWith('u1');
+    } else {
+      expect(container.querySelector('[data-delete-failed-message]')).toBeNull();
+    }
+  });
+
+  it('never renders failed-message delete pill on normal user bubbles and styles pill with semantic error tokens', () => {
+    const { container } = render(
+      <Message message={userMsg('正常发送的消息')} onDeleteFailedMessage={vi.fn()} />,
+    );
+    expect(container.querySelector('[data-delete-failed-message]')).toBeNull();
+    expect(container.querySelector('[data-send-failed-label]')).toBeNull();
+
+    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    expect(indexCss).toMatch(/\.failed-message-delete-pill\s*\{[\s\S]*?color:\s*var\(--error\);[\s\S]*?background-color:\s*var\(--error-bg\);/);
   });
 
   it('keeps background task notifications hidden from the chat flow', () => {

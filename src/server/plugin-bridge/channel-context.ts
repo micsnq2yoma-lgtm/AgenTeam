@@ -7,6 +7,8 @@ export function normalizePluginMessage(
 ) {
   const str = (value: unknown): string | null =>
     typeof value === "string" && value ? value : null;
+  const anchor = (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) ? String(value) : str(value);
   const wx = pluginId === "openclaw-weixin" || pluginId === "weixin";
   const qq = pluginId === "qqbot";
   const lark = pluginId === "feishu" || pluginId === "openclaw-lark";
@@ -146,6 +148,10 @@ export function normalizePluginMessage(
       };
     }
   }
+  const replyId = anchor(ctx.ReplyToId ?? ctx.replyToMessageId);
+  if (replyId && !contextData.reply?.messageId) {
+    contextData.reply = { sender: null, sentAt: null, text: null, ...contextData.reply, messageId: replyId };
+  }
   return {
     text,
     senderId,
@@ -198,8 +204,8 @@ export function normalizePluginMessage(
         typeof ctx.AgenTeamReplyToSelf === "boolean"
           ? ctx.AgenTeamReplyToSelf
           : null,
-      threadId: str(ctx.MessageThreadId ?? ctx.threadId),
-      parentId: qq ? str(ctx.QQGuildId) : null,
+      threadId: anchor(ctx.MessageThreadId ?? ctx.threadId),
+      parentId: qq ? anchor(ctx.QQGuildId) : anchor(ctx.RootId ?? ctx.rootId ?? ctx.ParentId),
     },
   };
 }

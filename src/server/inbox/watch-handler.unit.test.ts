@@ -4,7 +4,13 @@ const mocks = vi.hoisted(() => ({ metadata: vi.fn(), data: vi.fn(), fetch: vi.fn
 vi.mock('../SessionStore', () => ({ getSessionMetadata: mocks.metadata, getSessionData: mocks.data }));
 vi.mock('../utils/cancellation', () => ({ cancellableFetch: mocks.fetch }));
 import { handleAdminSessionWatch, projectSessionWatchManagement } from './watch-handler';
-import { clearPendingSessionWatchesForTest, manageLocalSessionWatches, registerPendingSessionWatch } from './watch-registry';
+import {
+  claimPendingSessionWatch,
+  clearPendingSessionWatchesForTest,
+  listPendingSessionWatches,
+  manageLocalSessionWatches,
+  registerPendingSessionWatch,
+} from './watch-registry';
 
 beforeEach(() => {
   vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '31500');
@@ -12,7 +18,10 @@ beforeEach(() => {
   mocks.data.mockReset().mockResolvedValue(null);
   mocks.fetch.mockReset();
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  clearPendingSessionWatchesForTest();
+  vi.unstubAllEnvs();
+});
 
 describe('cross-process Session watch existence', () => {
   it('watches an accepted live target whose V2 metadata is unpublished in the caller process', async () => {
@@ -32,6 +41,59 @@ describe('cross-process Session watch existence', () => {
     expect(await handleAdminSessionWatch('caller', { targetSessionId: 'deleted' })).toMatchObject({
       status: 404, response: { watched: false, error: { code: 'session_not_found' } },
     });
+  });
+
+  it('does not inline watch.error when registration is unconfirmed and leaves the target watch as sole owner', async () => {
+    mocks.fetch.mockImplementation(async (_url: string, init: RequestInit) => {
+      const { watchId } = JSON.parse(String(init.body)) as { watchId: string };
+      registerPendingSessionWatch({ watchId, watcherSessionId: 'caller',
+        targetSessionId: 'target', targetLabel: 'Target', targetStateAtRegistration: 'running',
+        registeredAt: 'now', turnId: 'turn' });
+      return new Response(JSON.stringify({ ok: true, result: {
+        watchId, targetSessionId: 'target', targetStateAtRegistration: 'unknown',
+        delivery: 'unconfirmed', finalState: 'registration_unconfirmed',
+        terminalReason: 'watch_registration_unconfirmed',
+      } }));
+    });
+    const outcome = await handleAdminSessionWatch('caller', { targetSessionId: 'target' });
+    const requestedWatchId = JSON.parse(String(mocks.fetch.mock.calls[0][1].body)).watchId as string;
+    expect(requestedWatchId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(outcome).toMatchObject({
+      status: 502,
+      response: {
+        watched: false,
+        watchId: requestedWatchId,
+        delivery: 'unconfirmed',
+        error: { code: 'watch_registration_unconfirmed' },
+      },
+    });
+    expect(outcome.response.eventPrompt).toBeUndefined();
+    expect(mocks.data).not.toHaveBeenCalled();
+    expect(listPendingSessionWatches().map(watch => watch.watchId)).toEqual([requestedWatchId]);
+    expect(claimPendingSessionWatch(requestedWatchId)?.watchId).toBe(requestedWatchId);
+  });
+
+  it('returns an explicit watch_id_closed rejection for a closed ID without an inline terminal', async () => {
+    mocks.fetch.mockImplementation(async (_url: string, init: RequestInit) => {
+      const { watchId } = JSON.parse(String(init.body)) as { watchId: string };
+      return new Response(JSON.stringify({ ok: true, result: {
+        watchId, targetSessionId: 'target', targetStateAtRegistration: 'running',
+        delivery: 'unconfirmed', finalState: 'closed', terminalReason: 'WATCH_ID_CLOSED',
+      } }));
+    });
+    const outcome = await handleAdminSessionWatch('caller', { targetSessionId: 'target' });
+    const requestedWatchId = JSON.parse(String(mocks.fetch.mock.calls[0][1].body)).watchId as string;
+    expect(outcome).toMatchObject({
+      status: 409,
+      response: {
+        watched: false,
+        watchId: requestedWatchId,
+        delivery: 'unconfirmed',
+        error: { code: 'watch_id_closed' },
+      },
+    });
+    expect(outcome.response.eventPrompt).toBeUndefined();
+    expect(mocks.data).not.toHaveBeenCalled();
   });
 });
 

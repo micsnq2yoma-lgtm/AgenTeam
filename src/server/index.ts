@@ -245,7 +245,7 @@ import {
   buildMemoryUpdateReminder,
   MEMORY_UPDATE_COMPLETION_MARKER,
 } from './utils/memory-update-reminder';
-import { buildMemoryUpdateTranscriptSummary } from './session-engine/memory-update-summary';
+import { resolveMemoryUpdateInput } from './session-engine/memory-update-summary';
 import { setImCronContext } from './tools/im-cron-tool';
 // admin-api module (~2900 lines, depends on zod + full config/session/cron surface)
 // is lazy-loaded on first /api/admin/* hit to shave ~150ms off sidecar cold
@@ -258,7 +258,8 @@ import { setImMediaContext } from './tools/im-media-tool';
 import { ensureImBridgeToolSurface } from './tools/im-bridge-tools';
 import {
   normalizeHostInteractionCapability,
-  resolveImGroupToolsDeny,
+  imGroupPolicy,
+  requiresBuiltinGate,
 } from './host-interaction';
 import { getBuiltinMcpInstance } from './tools/builtin-mcp-registry';
 // NOTE: builtin MCP META is auto-registered when agent-session.ts side-effect-imports
@@ -499,7 +500,6 @@ import {
   initializeAgent,
   scheduleBackgroundInitialTranscriptLoad,
   getMcpServers,
-  setGroupToolsDeny,
   setSidecarPort,
   hasActiveBridge,
   getSessionModel,
@@ -1319,6 +1319,13 @@ async function routeAdminApi(
   // Strip the prefix for matching
   const route = pathname.replace('/api/admin/', '');
   const sourceKind = caller.kind === 'external-cli' ? 'external-cli' : 'internal-session';
+  if (payload.resultMode !== undefined && ['employee/hire', 'employee/send', 'session/start', 'session/send', 'session/watch'].includes(route)) {
+    const { isInboxResultMode } = await import('../shared/inboxResultMode');
+    if (!isInboxResultMode(payload.resultMode) || sourceKind === 'external-cli' || payload.replyBack === false
+      || (route === 'employee/hire' && !(typeof payload.prompt === 'string' && payload.prompt.trim()))) {
+      return { success: false, code: 'ARGUMENT_INVALID', error: 'resultMode requires an internal result-bearing request.' };
+    }
+  }
   if (['agent/show', 'session/list', 'session/get', 'session/start', 'session/send', 'session/watch', 'session/state'].includes(route)) {
     const { routeNetworkRequest } = await import('./agent-network/source');
     const networkResult = await routeNetworkRequest(route, payload, sourceKind, signal);
@@ -1767,6 +1774,7 @@ async function routeAdminApi(
   // Task Center — thoughts + tasks (v0.1.69)
   const taskWorkspaceFailure = externalTaskWorkspaceFailure(caller, route, payload);
   if (taskWorkspaceFailure) return taskWorkspaceFailure;
+  if (route === 'task/worktree') return await api.handleTaskWorktree(payload);
   if (route === 'task/list')
     return await api.handleTaskList(
       payload as Parameters<typeof api.handleTaskList>[0],
@@ -1911,6 +1919,10 @@ async function routeAdminApi(
     const { handleEmployeeShow } = await import('./employees/admin-handlers');
     return await handleEmployeeShow(payload as { employeeId?: string; id?: string });
   }
+  if (route === 'employee/guardrails') {
+    const { handleEmployeeGuardrails } = await import('./employees/admin-handlers');
+    return handleEmployeeGuardrails(payload);
+  }
   if (route === 'employee/hire') {
     const { handleEmployeeHire } = await import('./employees/admin-handlers');
     const result = await handleEmployeeHire(payload, {
@@ -1940,7 +1952,14 @@ async function routeAdminApi(
   if (route === 'employee/send') {
     const { handleEmployeeSend } = await import('./employees/admin-handlers');
     return await handleEmployeeSend(
-      payload as { employeeId?: string; id?: string; prompt?: string; replyBack?: boolean },
+      payload as {
+        employeeId?: string;
+        id?: string;
+        prompt?: string;
+        replyBack?: boolean;
+        resultMode?: import('../shared/inboxResultMode').InboxResultMode;
+        messageId?: string;
+      },
       {
         callerSessionId: getRuntimeSessionIdForRequest(),
         sourceKind,
@@ -1949,11 +1968,26 @@ async function routeAdminApi(
   }
   if (route === 'employee/reset') {
     const { handleEmployeeReset } = await import('./employees/admin-handlers');
+    const { acquireEmployeeResetLease } = await import('./inbox/delivery-guard');
+    const { getEmployeeById } = await import('./employees/employee-store');
     const result = await handleEmployeeReset(
-      payload as { employeeId?: string; id?: string },
+      payload as { employeeId?: string; id?: string; teamAgentId?: string; previousSessionId?: string },
       {
         callerSessionId: getRuntimeSessionIdForRequest(),
         sourceKind,
+        acquireResetLease: (employeeId, options) =>
+          acquireEmployeeResetLease(employeeId, { homeDir: options.homeDir }),
+        emitReset: (event) => {
+          const employeeName = getEmployeeById(event.employeeId)?.name ?? '';
+          broadcast('employee:session-reset', {
+            employeeId: event.employeeId,
+            teamAgentId: event.teamAgentId,
+            name: employeeName,
+            previousSessionId: event.previousSessionId,
+            activeSessionId: event.activeSessionId,
+            occurredAt: event.occurredAt,
+          });
+        },
       },
     );
     if (result.success) {
@@ -1973,6 +2007,16 @@ async function routeAdminApi(
       }
     }
     return result;
+  }
+  if (route === 'employee/update') {
+    const { handleEmployeeUpdate } = await import('./employees/admin-handlers');
+    return await handleEmployeeUpdate(
+      payload as Record<string, unknown>,
+      {
+        callerSessionId: getRuntimeSessionIdForRequest(),
+        sourceKind,
+      },
+    );
   }
   if (route === 'employee/rename') {
     const { handleEmployeeRename } = await import('./employees/admin-handlers');
@@ -2067,6 +2111,14 @@ async function routeAdminApi(
     const { handleAdminSessionUpdate } = await import(
       './inbox/update-admin-handler'
     );
+    const resolveProviderProtocol = (
+      providerId: string | undefined,
+    ): 'anthropic' | 'openai' | undefined => {
+      if (!providerId) return undefined;
+      const env = resolveProviderEnv(providerId, loadConfig());
+      if (!env) return undefined;
+      return env.apiProtocol === 'openai' ? 'openai' : 'anthropic';
+    };
     const result = await handleAdminSessionUpdate(payload, {
       currentSessionId: getRuntimeSessionIdForRequest(),
       isSystemMaintenanceSession,
@@ -2075,6 +2127,10 @@ async function routeAdminApi(
           | AgentConfig
           | undefined;
         const freezeConfig = loadConfig();
+        const providerEnv = resolveProviderEnv(
+          meta.providerId ?? agent?.providerId ?? '',
+          freezeConfig,
+        );
         return {
           agent,
           managedCodexProviderReady: isManagedCodexProviderReady(freezeConfig),
@@ -2082,10 +2138,51 @@ async function routeAdminApi(
             meta.agentDir,
             freezeConfig,
           ),
+          ...(providerEnv
+            ? {
+                providerApiProtocol: providerEnv.apiProtocol === 'openai'
+                  ? 'openai' as const
+                  : 'anthropic' as const,
+              }
+            : {}),
         };
       },
+      resolveProviderApiProtocol: resolveProviderProtocol,
       notifySessionMetadataChanged: (payload) =>
         notifySessionMetadataChanged(payload),
+      getSessionActivity: async (targetSessionId) => {
+        const currentSid = getRuntimeSessionIdForRequest();
+        if (currentSid && currentSid === targetSessionId) {
+          const [{ projectSessionActivity }, { hasPendingInboxDeliveries }] =
+            await Promise.all([
+              import('./session-engine/observation'),
+              import('./inbox/delivery-tracker'),
+            ]);
+          const engine = getSessionEngine();
+          let state = projectSessionActivity(engine.getLiveSessionState());
+          if (state === 'idle') {
+            const queued = engine.getQueuedWorkSnapshot?.();
+            if (queued && queued.length > 0) state = 'running';
+          }
+          if (state === 'idle' && hasPendingInboxDeliveries()) {
+            state = 'running';
+          }
+          return state;
+        }
+        try {
+          const { readSessionActivity } = await import('./session-observation');
+          const observed = await readSessionActivity(targetSessionId);
+          return observed.state;
+        } catch (error) {
+          // Fail closed: owner-starting, timeout, owner-scope mismatch, or any
+          // unreadable activity state must reject the switch, never look idle.
+          console.warn(
+            `[session-update] activity probe unavailable for ${targetSessionId}:`,
+            error,
+          );
+          return 'unavailable';
+        }
+      },
       syncCurrentSidecar: async (syncPayload) => {
         const engine = getSessionEngine();
         if (syncPayload.title !== undefined) {
@@ -2113,12 +2210,29 @@ async function routeAdminApi(
   }
   if (route === 'session/send') {
     const { handleAdminInbox } = await import('./inbox/admin-handler');
+    const { readEmployees } = await import('./employees/employee-store');
+    const toSessionId =
+      typeof payload.toSessionId === 'string' ? payload.toSessionId : '';
+    const trimmedTargetSessionId = toSessionId.trim();
+    const activeOwners = trimmedTargetSessionId
+      ? readEmployees({ readOnly: true }).filter(
+          (employee) => employee.activeSessionId.trim() === trimmedTargetSessionId,
+        )
+      : [];
+    const expectedOwnerEmployeeId =
+      activeOwners.length === 1 ? activeOwners[0]!.id : undefined;
+    const messageId =
+      typeof payload.messageId === 'string' && payload.messageId.trim()
+        ? payload.messageId.trim()
+        : undefined;
     const sessionRequest = {
-      toSessionId:
-        typeof payload.toSessionId === 'string' ? payload.toSessionId : '',
+      resultMode: payload.resultMode as import('../shared/inboxResultMode').InboxResultMode | undefined,
+      toSessionId,
       prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
       replyBack:
         caller.kind === 'external-cli' ? false : payload.replyBack !== false,
+      ...(expectedOwnerEmployeeId ? { expectedOwnerEmployeeId } : {}),
+      ...(messageId ? { messageId } : {}),
     };
     const result = await handleAdminInbox(
       getRuntimeSessionIdForRequest(),
@@ -2179,6 +2293,7 @@ async function routeAdminApi(
     const result = await handleAdminSessionWatch(
       getRuntimeSessionIdForRequest(),
       {
+        resultMode: payload.resultMode as import('../shared/inboxResultMode').InboxResultMode | undefined,
         targetSessionId:
           typeof payload.targetSessionId === 'string'
             ? payload.targetSessionId
@@ -3960,6 +4075,8 @@ async function main() {
           materializationSourceSessionId?: string;
           /** Cross-Runtime continuation: the Session this birth continues. */
           continuationOfSessionId?: unknown;
+          /** Bound Employee desk owning this birth (continuation or in-place rebind). */
+          employeeId?: unknown;
           /** Team AI peer birth template, stored opaquely by Rust. */
           peerProfile?: unknown;
         };
@@ -4226,6 +4343,15 @@ async function main() {
               ? payload.materializationSourceSessionId.trim()
               : undefined;
         }
+        if (payload.employeeId !== undefined) {
+          const employeeId = typeof payload.employeeId === 'string' ? payload.employeeId.trim() : '';
+          const { getEmployeeById } = await import('./employees/employee-store');
+          const employee = employeeId ? getEmployeeById(employeeId) : undefined;
+          if (!employee) {
+            return jsonResponse({ success: false, error: 'employeeId must name an existing Employee.' }, 400);
+          }
+          baseSnapshot.employeeId = employee.id;
+        }
         if (payload.continuationOfSessionId !== undefined) {
           const predecessorId =
             typeof payload.continuationOfSessionId === 'string'
@@ -4239,6 +4365,12 @@ async function main() {
             );
           }
           Object.assign(baseSnapshot, continuationBirthFields(predecessor, new Date().toISOString()));
+          if (!baseSnapshot.employeeId) {
+            const { findEmployeeByActiveSessionId } = await import('./employees/employee-store');
+            const ownerId = predecessor.employeeId
+              ?? findEmployeeByActiveSessionId(predecessor.id, { readOnly: true })?.id;
+            if (ownerId) baseSnapshot.employeeId = ownerId;
+          }
         }
         if (pathname === '/api/session/birth') {
           const engine = getSessionEngine();
@@ -10315,11 +10447,22 @@ async function main() {
           // Reconciliation can also seal an absent request before a delayed POST.
           const existingRequest = existingImRequestResponse(payload.requestId, productSessionId);
           if (existingRequest) return existingRequest;
+          const groupPolicy = imGroupPolicy(payload);
+          // Plugin identifiers can themselves contain underscores.
+          const imPlatform = payload.source.slice(0, payload.source.lastIndexOf('_')) as 'telegram' | 'feishu';
+          const imSourceType = groupPolicy ? 'group' : 'private';
+          if (engine.kind !== 'builtin' && requiresBuiltinGate(groupPolicy)) {
+            return jsonResponse({
+              success: false,
+              error: 'This runtime cannot enforce restricted group tools. Use the builtin runtime.',
+            }, 403);
+          }
           const requestEntry = imRequestRegistry.register(
             payload.requestId,
             productSessionId || null,
             payload.source,
           );
+          requestEntry.groupPolicy = groupPolicy;
           const sidForConfigAuthority = productSessionId;
           const snapshotMetaForConfig = sidForConfigAuthority
             ? getSessionMetadata(sidForConfigAuthority)
@@ -10370,12 +10513,11 @@ async function main() {
                 usesProductProviderConfiguration(effectiveRuntime);
               const imCronModel = snapshotResolvedConfig.model;
               const imProviderId = snapshotMetaForConfig?.providerId ?? snapshotResolvedConfig.providerEnv?.providerId;
-              const parsedImSourceType = payload.source.endsWith('_group') ? 'group' : 'private';
               setImCronContext({
                 botId: payload.botId,
                 chatId: payload.sourceId,
-                platform: payload.source.split('_')[0],
-                sourceType: parsedImSourceType,
+                platform: imPlatform,
+                sourceType: imSourceType,
                 workspacePath: agentDir,
                 model: imCronModel,
                 permissionMode: snapshotResolvedConfig.permissionMode,
@@ -10389,20 +10531,17 @@ async function main() {
               setImMediaContext({
                 botId: payload.botId,
                 chatId: payload.sourceId,
-                platform: payload.source.split('_')[0],
+                platform: imPlatform,
                 workspacePath: agentDir,
               });
               let bridgeSurfaceChanged = false;
               if (payload.bridgePort && payload.bridgePluginId) {
-                const bridgeSourceType = payload.source?.split('_')[1] as
-                  | string
-                  | undefined;
                 const imBridgeTurnContext = {
                   senderId: payload.senderId,
                   chatId: payload.sourceId,
                   isOwner: payload.senderIsOwner ?? false,
                   accountId: payload.accountId,
-                  sourceType: bridgeSourceType,
+                  sourceType: imSourceType,
                   hostInteraction: normalizeHostInteractionCapability(
                     payload.hostInteraction,
                   ),
@@ -10470,10 +10609,6 @@ async function main() {
             }
 
             // Build the IM interaction scenario after any Builtin-only MCP sync.
-            const [imPlatform, imSourceType] = payload.source.split('_') as [
-              'telegram' | 'feishu',
-              'private' | 'group',
-            ];
             const hostInteraction = normalizeHostInteractionCapability(
               payload.hostInteraction,
             );
@@ -10487,21 +10622,13 @@ async function main() {
             const imTurnOrigin: SessionOrigin = {
               kind: 'agent-channel',
               surface: 'channel_message',
+              imGroup: imSourceType === 'group',
             };
 
             // Source facts are stored per request; execution/mode is added by
             // the Runtime owner at dispatch, after any queue wait.
             requestEntry.channelInbound = normalizeImInbound(payload);
             const finalMessage = payload.message || '';
-
-            if (engine.kind === 'builtin') {
-              setGroupToolsDeny(
-                resolveImGroupToolsDeny(
-                  payload.sourceType,
-                  payload.groupToolsDeny,
-                ),
-              );
-            }
 
             const metadata = {
               source: payload.source as SessionSource,
@@ -10584,7 +10711,7 @@ async function main() {
                 metadataBirthPending: payload.metadataBirthPending === true,
                 metadata,
                 analyticsOrigin: imTurnOrigin,
-                turnBoundaryOnly: bridgeSurfaceRequiresTurnBoundary,
+                turnBoundaryOnly: !!groupPolicy || bridgeSurfaceRequiresTurnBoundary,
               });
               if (!result.success) {
                 imRequestRegistry.unregister(payload.requestId);
@@ -11191,22 +11318,10 @@ description: >
             return jsonResponse({ status: 'skipped', reason: 'session_busy' });
           }
 
-          let transcriptSummary: ReturnType<typeof buildMemoryUpdateTranscriptSummary> = {
-            text: '',
-            messageCount: 0,
-          };
-          if (isAuto) {
-            const originSession = await getSessionData(originSessionId);
-            if (!originSession) {
-              return jsonResponse({ status: 'skipped', reason: 'origin_session_not_found' });
-            }
-            transcriptSummary = buildMemoryUpdateTranscriptSummary(originSession.messages, {
-              since: summarySince,
-            });
-            if (!transcriptSummary.text) {
-              return jsonResponse({ status: 'skipped', reason: 'no_incremental_transcript' });
-            }
-          }
+          const transcriptSummary = await resolveMemoryUpdateInput(
+            isAuto, () => getSessionData(originSessionId), summarySince,
+          );
+          if ('status' in transcriptSummary) return jsonResponse(transcriptSummary);
 
           // Read UPDATE_MEMORY.md from workspace root
           const updateMdPath = join(currentAgentDir, 'UPDATE_MEMORY.md');
@@ -11708,6 +11823,11 @@ description: >
                 ? { permissionModeOverride }
                 : {}),
               ...(employeeId !== undefined ? { employeeId } : {}),
+              resolveProviderApiProtocol: (providerId: string) => {
+                const env = resolveProviderEnv(providerId, loadConfig());
+                if (!env) return undefined;
+                return env.apiProtocol === 'openai' ? 'openai' as const : 'anthropic' as const;
+              },
             },
             (text, options) =>
               engine.enqueueInboxMessage({

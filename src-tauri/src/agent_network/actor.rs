@@ -633,6 +633,45 @@ pub(crate) fn start(
         }
     });
 }
+fn watch_result_expects_return(result: &Value) -> bool {
+    (result["watched"] == true
+        && result["delivery"] == "registered"
+        && result["coalesced"] != true)
+        || result["delivery"] == "unconfirmed"
+        || result["error"]["code"] == "WATCH_REGISTRATION_UNCONFIRMED"
+}
+
+fn outcome_expects_return(outcome: &Outcome) -> bool {
+    match outcome {
+        Outcome::Start { result } => result["replyBack"] == true && result["accepted"] != false,
+        Outcome::Send { result } => {
+            result["replyBack"] == true
+                && (result["delivered"] == true || result["unconfirmed"] == true)
+        }
+        Outcome::Watch { result } => watch_result_expects_return(result),
+        _ => false,
+    }
+}
+
+fn executed_work(
+    op_id: String,
+    return_route_id: Option<String>,
+    outcome: Outcome,
+    allocation: Option<Allocation>,
+) -> Work {
+    // The protocol watch receipt only allows registered/already_idle/error, so
+    // a network-unconfirmed registration is projected as watched=false with a
+    // nested WATCH_REGISTRATION_UNCONFIRMED error and no delivery field. It
+    // still owns a target return route until the target terminal or an explicit
+    // WATCH_ID_CLOSED rejection. Retaining the route also keeps the main loop
+    // from cancelling the target watch and sending READ_COMPLETED.
+    let return_route_id = if outcome_expects_return(&outcome) {
+        None
+    } else {
+        return_route_id
+    };
+    Work::Executed { op_id, return_route_id, outcome, allocation }
+}
 fn settle_owner_work(work: Work, source: &mut SourceReturns, target: &mut TargetReturns) {
     if let Work::Executed {
         op_id,
@@ -1057,12 +1096,7 @@ async fn connect(
                                     } else { match local_owner::read(&manager,&invocation.operation,memory).await {
                                         Ok((outcome, reserved)) => { allocation=Some(reserved); outcome }, Err(error) => error_outcome(error)
                                     }};
-                                    let expects_return=match &outcome {
-                                        Outcome::Start {result}=>result["replyBack"]==true&&result["accepted"]!=false,
-                                        Outcome::Send {result}=>result["replyBack"]==true&&(result["delivered"]==true||result["unconfirmed"]==true),
-                                        Outcome::Watch {result}=>result["watched"]==true&&result["delivery"]=="registered"&&result["coalesced"]!=true,_=>false,
-                                    };
-                                    Work::Executed {op_id,return_route_id:if expects_return {None} else {return_route_id},outcome,allocation}
+                                    executed_work(op_id,return_route_id,outcome,allocation)
                                 }.boxed();
                                 if retained {owner_work.push(execution);} else {work.push(execution);}
                             }
@@ -1529,5 +1563,272 @@ mod metadata_response_tests {
                 "ACCOUNT_BINDING_CHANGED"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod watch_route_tests {
+    use super::*;
+    use crate::agent_network::returns::Correlation;
+    use agenteam_agent_network_protocol::{
+        AgentReference, ConnectionScope, DeviceScope, Invocation, Operation, ReturnEvent,
+        ReturnSettlement, ServerMessage, VerifiedCaller, WatchParams,
+    };
+
+    fn id(n: u32) -> String {
+        format!("00000000-0000-0000-0000-{n:012}")
+    }
+    fn device(n: u32) -> DeviceScope {
+        DeviceScope {
+            service_id: id(1),
+            environment: "development".into(),
+            network_id: id(2),
+            principal_id: "account".into(),
+            device_id: id(n),
+            key_generation: 1,
+        }
+    }
+    fn scope() -> ConnectionScope {
+        ConnectionScope {
+            service_id: id(1),
+            network_id: id(2),
+            boot_epoch: id(5),
+            connection_epoch: id(6),
+        }
+    }
+    fn source_watch() -> SourceReturns {
+        let mut source = SourceReturns::default();
+        source
+            .reserve(
+                &id(21),
+                ReturnIntent {
+                    source_session: "caller-session".into(),
+                    source_agent: "caller-agent".into(),
+                    target_session: Some("target-session".into()),
+                    target_agent: Some(AgentReference {
+                        service_id: id(1),
+                        network_id: id(2),
+                        mount_id: id(11),
+                    }),
+                    correlation: Correlation::Watch(id(20)),
+                    peer_label: None,
+                },
+            )
+            .unwrap();
+        source
+            .route(&ServerMessage::RouteOpened {
+                scope: scope(),
+                return_route_id: id(22),
+                op_id: id(21),
+                source: device(3),
+                target: device(4),
+                source_connection_epoch: id(6),
+                target_connection_epoch: id(7),
+                target_mount_id: id(11),
+                recoverable: false,
+            })
+            .unwrap();
+        source
+    }
+    fn target_watch() -> TargetReturns {
+        let mut target = TargetReturns::default();
+        let invocation = Invocation {
+            version: 1,
+            op_id: id(21),
+            request_id: id(24),
+            sender_sequence: 1,
+            source: device(3),
+            caller: VerifiedCaller::Internal {
+                source_session_id: "caller-session".into(),
+                source_agent_id: "caller-agent".into(),
+                label: "Caller".into(),
+            },
+            target_mount_id: id(11),
+            return_route_id: Some(id(22)),
+            operation: Operation::Watch(WatchParams {
+                local_agent_id: "target-agent".into(),
+                local_session_id: "target-session".into(),
+                watch_id: id(20),
+            }),
+        };
+        let permit = ServerMessage::Permit {
+            scope: scope(),
+            op_id: id(21),
+            attempt_id: id(14),
+            permit_id: id(15),
+            source: device(3),
+            target: device(4),
+            source_connection_epoch: id(6),
+            target_connection_epoch: id(7),
+            target_mount_id: id(11),
+            membership_revision: 1,
+            enable_revision: 1,
+            freshness_ms: 5000,
+            recoverable: false,
+            return_route_id: id(22),
+        };
+        assert!(target
+            .register(&invocation, &permit, Some("target-session"))
+            .unwrap());
+        target
+    }
+    fn unconfirmed_outcome() -> Outcome {
+        // Exact target.ts projection after the protocol rejects a delivery field:
+        // watched=false, no delivery, error.code carries the unconfirmed reason.
+        Outcome::Watch {
+            result: serde_json::json!({
+                "watched": false,
+                "watchId": id(20),
+                "targetSessionId": "target-session",
+                "targetStateAtRegistration": "unknown",
+                "error": {
+                    "code": "WATCH_REGISTRATION_UNCONFIRMED",
+                    "message": "Watch registration could not be confirmed"
+                }
+            }),
+        }
+    }
+    fn terminal_event() -> ReturnEvent {
+        ReturnEvent {
+            version: 1,
+            op_id: id(21),
+            return_route_id: id(22),
+            sender_sequence: 3,
+            source: device(3),
+            target: device(4),
+            target_local_session_id: "target-session".into(),
+            event: serde_json::json!({
+                "version": 1,
+                "type": "watch.completed",
+                "eventId": id(23),
+                "watchId": id(20),
+                "sourceSessionId": "target-session",
+                "sourceLabel": "Target",
+                "targetSessionId": "caller-session",
+                "targetStateAtRegistration": "running",
+                "createdAt": "2026-10-01T00:00:00Z",
+                "latestResult": "same result",
+                "turnId": "actual-turn",
+                "requestEventIds": [id(10)]
+            }),
+        }
+    }
+    fn admit(source: &mut SourceReturns, event: &ReturnEvent) -> ReturnAdmission {
+        source
+            .event(event, &device(4), &id(7), &device(3), &id(6))
+            .unwrap()
+    }
+
+    #[test]
+    fn outcome_return_expectation_matches_network_watch_receipts() {
+        let outcome = |result: Value| Outcome::Watch { result };
+        assert!(outcome_expects_return(&outcome(serde_json::json!({
+            "watched": true, "delivery": "registered", "turnId": "turn"
+        }))));
+        assert!(!outcome_expects_return(&outcome(serde_json::json!({
+            "watched": true, "delivery": "registered", "coalesced": true
+        }))));
+        assert!(outcome_expects_return(&unconfirmed_outcome()));
+        assert!(outcome_expects_return(&outcome(serde_json::json!({
+            "watched": false, "delivery": "unconfirmed", "watchId": id(20)
+        }))));
+        assert!(!outcome_expects_return(&outcome(serde_json::json!({
+            "watched": false,
+            "watchId": id(20),
+            "targetSessionId": "target-session",
+            "targetStateAtRegistration": "unknown",
+            "error": {
+                "code": "WATCH_ID_CLOSED",
+                "message": "Watch ID is already closed"
+            }
+        }))));
+    }
+
+    #[test]
+    fn network_unconfirmed_watch_keeps_target_return_and_delivers_exactly_one_terminal() {
+        let mut source = source_watch();
+        let mut target = target_watch();
+        let alive = target.watch_lifetime(&id(21)).unwrap();
+        let outcome = unconfirmed_outcome();
+        source.response(&id(21), &outcome).unwrap();
+        assert!(!source.is_empty(), "unconfirmed source context must survive the receipt");
+
+        let work = executed_work(id(21), Some(id(22)), outcome, None);
+        // Both Work::Executed consumers cancel/close only when return_route_id
+        // is Some; retaining the route sets it to None.
+        match &work {
+            Work::Executed { return_route_id, .. } => {
+                assert!(return_route_id.is_none());
+            }
+            _ => panic!("watch execution must produce Work::Executed"),
+        }
+        settle_owner_work(work, &mut source, &mut target);
+        // TargetReturns::complete is the only remove_network_watch caller and
+        // clears the watch lifetime/context, so these assertions prove no
+        // cancellation occurred.
+        assert!(alive.load(Ordering::Acquire));
+        assert!(target.watch_lifetime(&id(21)).is_some());
+        assert!(!target.is_empty(), "target return context must remain alive");
+
+        let event = terminal_event();
+        let (reply, _reply_rx) = tokio::sync::oneshot::channel();
+        assert!(target
+            .enqueue(
+                Callback {
+                    allocation: None,
+                    target_session: "target-session".into(),
+                    reference: crate::inbox::types::NetworkReturnReference {
+                        connection_id: None,
+                        op_id: uuid::Uuid::parse_str(&id(21)).unwrap(),
+                        return_route_id: uuid::Uuid::parse_str(&id(22)).unwrap(),
+                    },
+                    event: event.event.clone(),
+                    reply,
+                    queued_at: Instant::now(),
+                },
+                0,
+            )
+            .is_ok());
+        assert!(matches!(admit(&mut source, &event), ReturnAdmission::Deliver(_)));
+        let mut duplicate = event.clone();
+        duplicate.sender_sequence += 1;
+        assert!(matches!(
+            admit(&mut source, &duplicate),
+            ReturnAdmission::Pending
+        ));
+        source
+            .finish(&id(21), &id(23), ReturnSettlement::Delivered)
+            .unwrap();
+        assert!(matches!(
+            admit(&mut source, &duplicate),
+            ReturnAdmission::Cached(ReturnSettlement::Delivered)
+        ));
+    }
+
+    #[test]
+    fn network_closed_watch_still_releases_target_return_route() {
+        let mut target = target_watch();
+        let alive = target.watch_lifetime(&id(21)).unwrap();
+        let outcome = Outcome::Watch {
+            result: serde_json::json!({
+                "watched": false,
+                "watchId": id(20),
+                "targetSessionId": "target-session",
+                "targetStateAtRegistration": "unknown",
+                "error": {
+                    "code": "WATCH_ID_CLOSED",
+                    "message": "Watch ID is already closed"
+                }
+            }),
+        };
+        let work = executed_work(id(21), Some(id(22)), outcome, None);
+        assert!(matches!(
+            &work,
+            Work::Executed { return_route_id: Some(route), .. } if route == &id(22)
+        ));
+        let mut source = SourceReturns::default();
+        settle_owner_work(work, &mut source, &mut target);
+        assert!(!alive.load(Ordering::Acquire));
+        assert!(target.is_empty());
     }
 }

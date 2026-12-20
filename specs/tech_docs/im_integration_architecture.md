@@ -147,7 +147,7 @@ IM Channel 的串行边界只到**入站接管**：上一条消息进入 Rust bo
 
 普通 Desktop 与 IM 手动输入共用 `chatQueueResponseMode` 和 Runtime 实际 steer 能力；该偏好属于 AppConfig，不是 Session 独立快照。Builtin IM 也读取同一偏好；Goal、工具面 replacement 等显式 `turnBoundaryOnly` 约束优先，Inbox 仍固定 realtime。外部 Runtime 的多个 IM 输入只有在 native consumption receipt 后才加入当前 turn 的 request 集合：第一条请求保留唯一可见回复，其余请求在同一终态收到空 `finalPayloads`，各自释放 ReplySlot/lease。没有文本输出的显式空 terminal 是结算回执，原生与 OpenClaw 通道均不制造第二条占位回复；未提供 `finalPayloads` 的 legacy terminal 保留原行为。未确认消费的输入不取得当前 turn 的回复权，取消由未消费输入 owner 裁决，明确未接纳继续复用原 queue identity 等下一轮。
 
-IM 请求的结束通知在所属 operation 上只消费一次；Runtime 停止后先结束未确认消费的 IM 请求，再释放临时上下文。DSH 已持久化的 input journal 仍由原生回执核对，用于恢复消息投影，不延续已停止请求的回复占用。实时输入在串行发送中尚未开始原生投递时，也可按 requestId 撤销。
+IM 请求的结束通知在所属 operation 上只消费一次；Runtime 停止后先结束未确认消费的 IM 请求，再释放临时上下文。实时输入在串行发送中尚未开始原生投递时，也可按 requestId 撤销。
 
 ### 4.2 Session key 与 owner
 
@@ -276,7 +276,7 @@ builtin/external各自在真实turn owner中capture完整text block，成功term
 
 ## 6. 权限与结构化提问
 
-Node 消息、Heartbeat 与 Memory route 只能用 `engine.kind === 'builtin'` 区分 Claude Agent SDK 特有逻辑；其它 engine 一律走 SessionEngine 的非 builtin 配置路径。特别是 DSH 的 kind 是 `integrated`，不能再用历史判断 `engine.kind === 'external'`，否则会丢失模型、权限、reasoning 配置，甚至误入 builtin enqueue。
+Node 消息、Heartbeat 与 Memory route 只能用 `engine.kind === 'builtin'` 区分 Claude Agent SDK 特有逻辑；其它 engine 一律走 SessionEngine 的非 builtin 配置路径。不能再用历史判断 `engine.kind === 'external'`，否则会丢失模型、权限、reasoning 配置，甚至误入 builtin enqueue。
 
 ### 6.1 Permission request
 

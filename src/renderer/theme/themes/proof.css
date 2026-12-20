@@ -5,10 +5,10 @@ html[data-theme-id='proof'] {
   --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Monaco', 'Fira Code', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', monospace;
   --theme-radius-base: 4px;
   --theme-radius-sm: 6px;
-  --theme-radius-md: 9px;
-  --theme-radius-lg: 13px;
-  --theme-radius-xl: 17px;
-  --theme-radius-2xl: 21px;
+  --theme-radius-md: 8px;
+  --theme-radius-lg: 12px;
+  --theme-radius-xl: 16px;
+  --theme-radius-2xl: 20px;
   --theme-radius-full: 9999px;
   --duration-fast: 150ms;
   --duration-normal: 200ms;
@@ -129,13 +129,10 @@ html[data-theme-id='proof'][data-color-scheme='light'] {
   --code-header-bg: #e1ded5;
   --code-text: #454941;
   --code-line-number: #7e857b;
-  --theme-body-background:
-    radial-gradient(1200px 700px at 82% -10%, #d8e4d8 0%, rgb(216 228 216 / 0) 55%),
-    radial-gradient(900px 600px at -10% 110%, #e7dfce 0%, rgb(231 223 206 / 0) 55%),
-    #f5f3ed;
-  --theme-body-texture: radial-gradient(rgb(47 49 45 / 0.08) 0.7px, transparent 0.7px);
-  --theme-body-texture-opacity: 0.12;
-  --theme-body-texture-blend: multiply;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
 }
 
 html[data-theme-id='proof'][data-color-scheme='dark'] {
@@ -252,13 +249,10 @@ html[data-theme-id='proof'][data-color-scheme='dark'] {
   --code-header-bg: #222b26;
   --code-text: #e8ebe5;
   --code-line-number: #929e93;
-  --theme-body-background:
-    radial-gradient(1200px 700px at 82% -10%, #203a2d 0%, rgb(32 58 45 / 0) 55%),
-    radial-gradient(900px 600px at -10% 110%, #282d20 0%, rgb(40 45 32 / 0) 55%),
-    #18201c;
-  --theme-body-texture: radial-gradient(rgb(232 235 229 / 0.08) 0.7px, transparent 0.7px);
-  --theme-body-texture-opacity: 0.06;
-  --theme-body-texture-blend: screen;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
 }
 
 html[data-theme-id='proof'] .theme-product-wordmark {

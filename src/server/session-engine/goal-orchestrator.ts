@@ -215,18 +215,23 @@ function goalContext(goal: SessionGoal, text: string, firstUserTurn: boolean): s
   });
 }
 
-function goalContinuationScenario(sessionId: string): import('../system-prompt').InteractionScenario {
-  const metadata = getSessionMetadata(sessionId);
+function goalContinuationScenario(metadata: ReturnType<typeof getSessionMetadata>): import('../system-prompt').InteractionScenario | null {
   const origin = normalizeSessionOrigin(metadata?.origin);
-  if (origin?.kind !== 'agent-channel') return { type: 'desktop' };
-  const parts = (typeof metadata?.source === 'string' ? metadata.source : '')
+  const source = typeof metadata?.source === 'string' ? metadata.source : '';
+  // Legacy group rows may predate origin. This signal restricts execution only.
+  if (origin?.kind !== 'agent-channel' && !source.endsWith('_group')) return { type: 'desktop' };
+  const parts = source
     .split('_')
     .filter(Boolean);
   const tail = parts[parts.length - 1];
+  const group = (origin?.kind === 'agent-channel' && origin.imGroup === true) || tail === 'group';
+  // Channel birth alone says nothing about privacy. Require a platform before the suffix.
+  const privateSource = source.endsWith('_private') && parts.length > 1 && !/\s/.test(source);
+  if (!group && origin?.kind === 'agent-channel' && origin.imGroup !== false && !privateSource) return null;
   return {
     type: 'agent-channel',
     platform: parts.length > 1 ? parts.slice(0, -1).join('_') : (parts[0] || 'unknown'),
-    sourceType: tail === 'group' ? 'group' : 'private',
+    sourceType: group ? 'group' : 'private',
   };
 }
 
@@ -525,7 +530,7 @@ export function createGoalOrchestrator(client: ManagementClient = managementApi)
     },
 
     async runScheduledTurn(
-      engine: Pick<SessionEngine, 'prepareScheduledTurn' | 'runInjectedTurn' | 'getLiveSessionState'>,
+      engine: Pick<SessionEngine, 'kind' | 'prepareScheduledTurn' | 'runInjectedTurn' | 'getLiveSessionState'>,
       request: {
         goal: SessionGoal;
         queueId: string;
@@ -549,8 +554,22 @@ export function createGoalOrchestrator(client: ManagementClient = managementApi)
         };
         if (workPending()) return deferredResult;
         clearCronTaskContext();
-        const scenario = goalContinuationScenario(request.goal.sessionId);
         const metadata = getSessionMetadata(request.goal.sessionId);
+        const scenario = goalContinuationScenario(metadata);
+        if (!scenario) {
+          return {
+            success: false, enqueued: false, status: 403, sessionId: request.goal.sessionId,
+            error: 'Cannot determine whether this channel Goal belongs to a group or a private chat.',
+          };
+        }
+        // Scheduled turns have neither an authenticated sender nor a current deny list.
+        // External engines cannot enforce the missing-policy denial at tool execution.
+        if (scenario.type === 'agent-channel' && scenario.sourceType === 'group' && engine.kind !== 'builtin') {
+          return {
+            success: false, enqueued: false, status: 403, sessionId: request.goal.sessionId,
+            error: 'This runtime cannot enforce restricted group tools. Use the builtin runtime.',
+          };
+        }
         const turnOrigin = normalizeSessionOrigin(metadata?.origin)
           ?? { kind: 'desktop' as const, surface: 'unknown' as const };
         const channelDeliveryExpected = turnOrigin.kind === 'agent-channel';

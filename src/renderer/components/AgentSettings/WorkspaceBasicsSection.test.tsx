@@ -5,12 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project, Provider } from '@/config/types';
 import type { AgentConfig } from '@/../shared/types/agent';
 import WorkspaceBasicsSection from './WorkspaceBasicsSection';
+import { resolveAgentConfigMutation } from '../../../shared/agentConfigMutation';
+import { translatePermissionModeBetweenRuntimes } from '../../../shared/runtimeBirthFields';
 
 const mocks = vi.hoisted(() => ({
   patch: vi.fn(),
   patchAgent: vi.fn(),
   refresh: vi.fn(),
   projects: [] as Project[],
+  extraProviders: [] as Provider[],
+  readiness: 'ready',
+  openExternal: vi.fn(),
   runtimeModels: [] as Array<{ value: string; displayName: string; isDefault?: boolean }>,
   providers: [{
     id: 'test-provider', name: 'Test Provider', vendor: 'Test', cloudProvider: 'Test',
@@ -25,18 +30,25 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/hooks/useConfig', () => ({ useConfig: () => ({
   config: {  },
   projects: mocks.projects,
-  providers: mocks.providers,
-  apiKeys: { 'test-provider': 'test-only-placeholder' },
+  providers: [...mocks.providers, ...mocks.extraProviders],
+  apiKeys: { 'test-provider': 'test-only-placeholder', 'antigravity-sub': 'fixture', empty: 'fixture' },
   providerVerifyStatus: {},
   patchProject: vi.fn(),
   refreshConfig: mocks.refresh,
 }) }));
-vi.mock('@/config/configService', () => ({
-  getAllMcpServers: async () => [{ id: 'test-tool', name: 'Test Tool', type: 'stdio', isBuiltin: false }],
-  getEnabledMcpServerIds: async () => ['test-tool'],
+vi.mock('@/hooks/useRuntimeDetections', () => ({
+  useRuntimeDetections: () => ({ detections: {
+    'claude-code': { installed: true }, codex: { installed: true }, antigravity: { installed: true },
+  } }),
 }));
 vi.mock('@/config/services/agentConfigService', () => ({
   patchAgentConfig: mocks.patchAgent, patchAgentProjectConfig: mocks.patch,
+}));
+vi.mock('@/utils/openExternal', () => ({ openExternal: mocks.openExternal }));
+vi.mock('@/hooks/useAntigravityCatalog', () => ({
+  useAntigravityCatalog: () => ({
+    readiness: mocks.readiness, models: mocks.runtimeModels, loading: false, error: false, refresh: vi.fn(),
+  }),
 }));
 vi.mock('@/hooks/useRuntimeModelCatalog', () => ({
   useRuntimeModelCatalog: () => ({
@@ -63,6 +75,9 @@ const agent: AgentConfig = {
 describe('Workspace basics menus', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.runtimeModels = [];
+    mocks.extraProviders = [];
+    mocks.readiness = 'ready';
     mocks.projects = [project];
     // jsdom has no layout. Supply a viewport and distinct row positions while
     // exercising the real shared Popover and Floating UI positioning code.
@@ -71,7 +86,7 @@ describe('Workspace basics menus', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const name = this.textContent;
       const top = this.tagName === 'BUTTON'
-        ? name === 'Test Provider / Test Model' ? 100 : name === '默认' ? 200 : name === '未启用工具' ? 300 : 0
+        ? name === 'Test Provider / Test Model' ? 100 : 0
         : 0;
       return new DOMRect(this.tagName === 'BUTTON' ? 200 : 0, top, 320, this.tagName === 'BUTTON' ? 32 : 140);
     });
@@ -85,8 +100,6 @@ describe('Workspace basics menus', () => {
 
   it.each([
     ['Test Provider / Test Model', 'Test Model', 140],
-    ['默认', 'high', 236],
-    ['未启用工具', 'Test Tool', 336],
   ] as const)('opens %s below its own row and keeps the trigger usable', async (triggerName, optionName, top) => {
     const user = userEvent.setup();
     const { container } = render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
@@ -122,21 +135,43 @@ describe('Workspace basics menus', () => {
       { providerId: 'test-provider', model: 'test-model-2', reasoningEffort: 'high' }, 'test-project', expect.anything());
   });
 
-  it('switches between rows and keeps tools open for multiple selections until an outside click', async () => {
+  it('keeps defaults open and moves between product and CLI models atomically', async () => {
     const user = userEvent.setup();
-    render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
-    const model = screen.getByRole('button', { name: 'Test Provider / Test Model' });
-    const tools = screen.getByRole('button', { name: '未启用工具' });
-    await user.click(model);
-    await user.click(tools);
-    expect(model).toHaveAttribute('aria-expanded', 'false');
-    await user.click(await screen.findByRole('checkbox', { name: 'Test Tool' }));
-    expect(tools).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith(
-      'test-agent', { mcpEnabledServers: ['test-tool'] }, 'test-project', { mcpEnabledServers: ['test-tool'] },
-    ));
-    fireEvent.mouseDown(document.body);
-    expect(tools).toHaveAttribute('aria-expanded', 'false');
+    mocks.runtimeModels = [
+      { value: 'gemini-4-neon-low', displayName: 'Gemini 4 Neon (Low)' },
+      { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+    ];
+    const view = render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
+    for (const label of ['默认配置', '模型', '权限']) expect(screen.getByText(label)).toBeVisible();
+    for (const label of ['运行环境', '推理强度', '工具', '插件', '网络代理']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole('button', { name: 'Test Provider / Test Model' }));
+    for (const label of ['Test Provider', 'Claude Code', 'Codex CLI', 'Antigravity CLI']) {
+      expect(await screen.findByTitle(label)).toBeVisible();
+    }
+    await user.click(screen.getByTitle('Antigravity CLI'));
+    await user.click(await screen.findByRole('button', { name: /Gemini 4 Neon/ }));
+    await user.click(await screen.findByRole('button', { name: '高' }));
+    await waitFor(() => expect(mocks.patchAgent).toHaveBeenCalledTimes(1));
+    expect(mocks.patch).not.toHaveBeenCalled();
+    const cli = { ...agent, ...resolveAgentConfigMutation(agent, mocks.patchAgent.mock.calls[0][1]) };
+    expect(cli).toMatchObject({ runtime: 'antigravity', runtimeConfig: {
+      source: 'system-cli', model: 'gemini-4-neon', reasoningEffort: 'high',
+      permissionMode: translatePermissionModeBetweenRuntimes('plan', 'builtin', 'antigravity'),
+    } });
+    expect(screen.queryByTitle('Claude Code')).not.toBeInTheDocument();
+    view.rerender(<WorkspaceBasicsSection project={project} agent={cli} agentDir={project.path} />);
+    expect(screen.getByText('网络代理')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /Antigravity CLI.*Gemini 4 Neon/ }));
+    await user.click(await screen.findByTitle('Test Provider'));
+    await user.click(await screen.findByRole('button', { name: 'Test Model 2' }));
+    await user.click(await screen.findByRole('button', { name: '低' }));
+    await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
+    expect(resolveAgentConfigMutation(cli, mocks.patch.mock.calls[0][1])).toMatchObject({
+      runtime: 'builtin', providerId: 'test-provider', model: 'test-model-2', reasoningEffort: 'low',
+      permissionMode: translatePermissionModeBetweenRuntimes(cli.runtimeConfig?.permissionMode as string, 'antigravity', 'builtin'),
+    });
   });
 
   it('blocks renaming to another existing project displayName and saves unique names', async () => {
@@ -169,6 +204,60 @@ describe('Workspace basics menus', () => {
     mocks.projects = [project, duplicateLegacy];
     render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each(['antigravity', 'codex'] as const)('shows saved %s effort before opening the empty catalog', runtime => {
+    const external: AgentConfig = {
+      ...agent, runtime, runtimePreference: undefined,
+      runtimeConfig: { source: 'system-cli', model: 'saved-model', reasoningEffort: 'high' },
+    };
+    render(<WorkspaceBasicsSection project={project} agent={external} agentDir={project.path} />);
+    const trigger = screen.getByRole('button', { name: /saved-model/i });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveTextContent('高');
+  });
+
+  it('omits blocked and empty providers even if credentialed', async () => {
+    mocks.extraProviders = [
+      { ...mocks.providers[0], id: 'antigravity-sub', name: 'Blocked' },
+      { ...mocks.providers[0], id: 'empty', name: 'Empty', models: [] },
+    ];
+    render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
+    await userEvent.click(screen.getByRole('button', { name: /Test Provider/ }));
+    expect(await screen.findByTitle('Test Provider')).toBeVisible();
+    expect(screen.queryByTitle('Blocked')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Empty')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])('suppresses system Codex alongside Managed Codex unless selected (%s)', async selected => {
+    mocks.extraProviders = [{ ...mocks.providers[0], id: 'codex-sub', name: 'Managed Codex', runtimeReady: true }];
+    mocks.runtimeModels = [{ value: 'gpt-codex', displayName: 'GPT Codex' }];
+    const current: AgentConfig = selected
+      ? { ...agent, runtime: 'codex', runtimePreference: undefined, runtimeConfig: { source: 'system-cli', model: 'gpt-codex' } }
+      : agent;
+    render(<WorkspaceBasicsSection project={project} agent={current} agentDir={project.path} />);
+    await userEvent.click(screen.getByRole('button', { name: selected ? /Codex CLI/ : /Test Provider/ }));
+    expect(await screen.findByTitle('Managed Codex')).toBeVisible();
+    expect(Boolean(screen.queryByTitle('Codex CLI'))).toBe(selected);
+  });
+
+  it.each([
+    ['auth_required', '未登录', '登录'],
+    ['protocol_outdated', '需更新', '更新'],
+  ])('keeps the saved Antigravity icon but hides actions for %s without offering stale models', async (state, status, action) => {
+    mocks.readiness = state;
+    mocks.runtimeModels = [{ value: 'stale', displayName: 'Stale model' }];
+    const current: AgentConfig = {
+      ...agent, runtime: 'antigravity', runtimePreference: undefined, runtimeConfig: { source: 'system-cli' },
+    };
+    render(<WorkspaceBasicsSection project={project} agent={current} agentDir={project.path} />);
+    const trigger = screen.getByRole('button', { name: /Antigravity CLI/ });
+    expect(trigger.querySelector('[data-vendor="orchestrator"]')).toBeTruthy();
+    await userEvent.click(trigger);
+    expect(screen.queryByText(status)).toBeNull();
+    expect(screen.queryByText('Stale model')).toBeNull();
+    expect(screen.queryByRole('button', { name: action })).toBeNull();
+    expect(mocks.patchAgent).not.toHaveBeenCalled();
   });
 
   it('allows changing reasoning effort inside the Antigravity model picker and displays it on the model button', async () => {
@@ -239,8 +328,8 @@ describe('Workspace basics menus', () => {
       },
     };
     render(<WorkspaceBasicsSection project={project} agent={agyAgent} agentDir={project.path} />);
-    await user.click(screen.getByRole('button', { name: 'Antigravity Orchestrator' }));
-    expect(document.querySelector('[data-reasoning-column]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /Antigravity Orchestrator/ }));
+    expect(document.querySelector('[data-reasoning-column]')).toHaveAttribute('data-reasoning-state', 'unavailable');
     expect(screen.queryByRole('button', { name: '高' })).not.toBeInTheDocument();
   });
 });

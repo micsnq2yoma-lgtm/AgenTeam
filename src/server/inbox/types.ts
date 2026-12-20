@@ -41,6 +41,7 @@ export interface PendingInboxMessage {
 /// Critical: this is **per-turn**, not session-level singleton — bind on
 /// dequeue, read at result handler, never mutate during the turn.
 export interface InboxTurnMeta {
+  resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
   /** Caller session id (used as target for reply) */
   fromSessionId: string;
   /** Caller label (forwarded to AI in `send.result` session event) */
@@ -68,7 +69,7 @@ export interface DrainResponse {
 export type DeliverOutcome =
   | { status: 'delivered'; message_id: string }
   | { status: 'session_not_found' }
-  | { status: 'delivery_failed'; reason: string }
+  | { status: 'delivery_failed'; reason: string; ambiguous?: boolean }
   | { status: 'unconfirmed'; reason: string }
   | { status: 'rejected'; reason: string };
 

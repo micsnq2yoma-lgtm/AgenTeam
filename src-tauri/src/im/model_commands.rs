@@ -19,7 +19,40 @@ pub(super) fn management_command(text: &str) -> Option<&str> {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+tokio::task_local! {
+    pub(super) static MODEL_TEST_PORT: u16;
+}
+#[cfg(all(test, target_os = "linux"))]
+tokio::task_local! {
+    pub(super) static MODEL_OPTION_READS: std::cell::Cell<usize>;
+}
+
+// In the scoped Linux command fixture only, use its loopback endpoint for
+// the indexed peer too. Never let a failed health check launch a Sidecar.
+#[cfg(all(test, target_os = "linux"))]
+async fn ensure_sidecar_port_for_command<R: Runtime>(
+    router: &Arc<Mutex<SessionRouter>>,
+    key: &str,
+    runtime: &str,
+    source: Option<&str>,
+    app: &AppHandle<R>,
+    manager: &ManagedSidecarManager,
+    health: &Arc<HealthManager>,
+) -> Result<u16, String> {
+    if let Ok(port) = MODEL_TEST_PORT.try_with(|p| *p) {
+        assert_eq!(router.lock().await.get_peer_session(key).unwrap().sidecar_port, port);
+        return Ok(port);
+    }
+    assert!(std::env::var_os("AT_MODEL_TEST_CHILD").is_none());
+    super::ensure_sidecar_port_for_command(router, key, runtime, source, app, manager, health).await
+}
+
 pub(super) fn global_port(manager: &ManagedSidecarManager) -> Result<u16, String> {
+    #[cfg(all(test, target_os = "linux"))]
+    if let Ok(port) = MODEL_TEST_PORT.try_with(|p| *p) {
+        return Ok(port);
+    }
     manager
         .lock()
         .map_err(|_| "Sidecar manager unavailable".to_string())?
@@ -73,11 +106,12 @@ pub(super) async fn birth_im_session(
     client: &Client,
     manager: &ManagedSidecarManager,
     workspace: &str,
+    session_key: &str,
 ) -> Result<String, String> {
     let birth = json!({
         "agentDir": workspace,
         "seedMaxPermission": true,
-        "origin": { "kind": "agent-channel", "surface": "channel_message" }
+        "origin": { "kind": "agent-channel", "surface": "channel_message", "imGroup": router::parse_session_key(session_key).0 == ImSourceType::Group }
     });
     create_birth(client, manager, &birth).await
 }
@@ -175,6 +209,8 @@ pub(super) fn resolve_menu_option(
     menu: &ModelMenu,
     arg: &str,
 ) -> Result<serde_json::Value, String> {
+    #[cfg(all(test, target_os = "linux"))]
+    let _ = MODEL_OPTION_READS.try_with(|count| count.set(count.get() + 1));
     if let Ok(index) = arg.parse::<usize>() {
         return index
             .checked_sub(1)
@@ -268,6 +304,12 @@ pub(super) async fn select_model<R: Runtime>(
             .clone()
     };
     let mut fence = lock.lock_owned().await;
+    let check = |peer: Option<&str>| {
+        config_store::check_private_model_turn(
+            context.session_key, context.agent_id, context.channel_id, peer,
+        )
+    };
+    check(menu.session_id.as_deref())?;
     let selection_path = "/api/im/model-selection";
     let (client, prior) = {
         let router = context.router.lock().await;
@@ -280,6 +322,7 @@ pub(super) async fn select_model<R: Runtime>(
         .as_ref()
         .filter(|peer| peer.metadata_indexed)
         .map(|peer| peer.session_id.as_str());
+    check(current_id)?;
     if current_id != menu.session_id.as_deref() {
         return Err("会话已变化，请重新发送 /model".to_string());
     }
@@ -296,18 +339,24 @@ pub(super) async fn select_model<R: Runtime>(
             context.health,
         )
         .await?;
+        check(Some(session_id))?;
         call(&client, port, selection_path, Some(&json!({ "agentId": context.agent_id, "sessionId": session_id, "configSnapshotAt": menu.snapshot_at, "snapshotObservation": menu.observation, "selection": option["selection"], "allowNewSession": option["requiresNewSession"].as_bool().unwrap_or(false) }))).await?
     } else {
         let plan = call(
             &client,
             global_port(context.manager)?,
             "/api/im/model-options",
-            Some(&json!({ "agentId": context.agent_id, "selection": option["selection"] })),
+            Some(&json!({
+                "agentId": context.agent_id,
+                "selection": option["selection"],
+                "imGroup": router::parse_session_key(context.session_key).0 == ImSourceType::Group,
+            })),
         )
         .await?;
         json!({ "requiresNewSession": true, "birth": plan["birth"] })
     };
     let result = if result["requiresNewSession"].as_bool().unwrap_or(false) {
+        check(current_id)?;
         let target_id = create_birth(&client, context.manager, &result["birth"]).await?;
         let expected_source = if let Some(prior) = prior {
             prior.session_id
@@ -316,6 +365,7 @@ pub(super) async fn select_model<R: Runtime>(
             let transition = router.stage_new_session_binding(context.session_key);
             transition.target_session_id().to_string()
         };
+        check(Some(&target_id))?;
         let (handover, returned_fence, _, _) = handover::handover_session_to_channel(
             context.app.clone(),
             target_id.clone(),
@@ -332,6 +382,7 @@ pub(super) async fn select_model<R: Runtime>(
             return Err("当前会话已接管，但绑定保存失败，请查看当前状态".to_string());
         }
         transferred = true;
+        check(Some(&target_id))?;
         let (target_menu, _) =
             read_menu(&client, context.manager, context.agent_id, Some(&target_id)).await?;
         let port = context
@@ -341,6 +392,7 @@ pub(super) async fn select_model<R: Runtime>(
             .get_peer_session(context.session_key)
             .map(|peer| peer.sidecar_port)
             .ok_or_else(|| "绑定结果未确认".to_string())?;
+        check(Some(&target_id))?;
         let selected = call(&client, port, selection_path, Some(&json!({ "agentId": context.agent_id, "sessionId": target_id, "configSnapshotAt": target_menu.snapshot_at, "snapshotObservation": target_menu.observation, "selection": option["selection"] }))).await?;
         final_session = Some(target_id);
         selected
@@ -764,7 +816,7 @@ pub(super) async fn ensure_peer_snapshot(
                     session_key,
                     router,
                 )
-                .await
+                .await?
             {
                 if employee_active_id != peer.session_id {
                     let check = client
@@ -836,7 +888,7 @@ pub(super) async fn ensure_peer_snapshot(
                 session_key,
                 router,
             )
-            .await
+            .await?
             {
                 let check = client
                     .get(format!(
@@ -879,7 +931,7 @@ pub(super) async fn ensure_peer_snapshot(
     let mut target = if let Some(default_id) = target_from_default.clone() {
         default_id
     } else {
-        birth_im_session(&client, manager, &workspace.to_string_lossy()).await?
+        birth_im_session(&client, manager, &workspace.to_string_lossy(), session_key).await?
     };
 
     // Guard against two concurrent private peers claiming the same defaultSessionId.
@@ -898,7 +950,7 @@ pub(super) async fn ensure_peer_snapshot(
                 target,
                 session_key
             );
-            target = birth_im_session(&client, manager, &workspace.to_string_lossy()).await?;
+            target = birth_im_session(&client, manager, &workspace.to_string_lossy(), session_key).await?;
             target_from_default = None;
         }
     }

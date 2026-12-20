@@ -434,64 +434,68 @@ export const CourtMeetingStage = memo(function CourtMeetingStage({
   return (
     <>
       <section
-        className={`meeting-stage-shell${collapsed ? ' is-collapsed' : ''}`}
+        className={`meeting-stage-shell px-4${collapsed ? ' is-collapsed' : ''}`}
         aria-hidden={collapsed}
         data-testid="court-meeting-stage"
         data-collapsed={collapsed ? 'true' : 'false'}
       >
-        <div className="meeting-stage-frame">
-          <div className="meeting-stage-badge-tl">议事殿</div>
-          <div className="meeting-stage-badge-bl">点击大臣或公公即可 @</div>
-          <canvas
-            ref={canvasRef}
-            onClick={handleCanvasClick}
-            className="meeting-stage-canvas"
-            data-testid="court-stage-canvas"
-          />
-          <div className="meeting-stage-plaque-layer" data-testid="court-plaque-layer">
-            <CourtPlaque
-              label="YOU"
-              cx={layout.emperor.x + layout.emperor.w / 2}
-              topY={layout.emperor.y + layout.emperor.h + 2}
-              sw={layout.sw}
-              sh={layout.sh}
-              testId="court-plaque-emperor"
-              title="YOU"
-              ariaLabel="YOU"
+        <div className="min-h-0 overflow-hidden">
+          <div className="meeting-stage-frame mx-auto w-full max-w-3xl">
+            <div className="meeting-stage-badge-tl">议事殿</div>
+            <div className="meeting-stage-badge-bl">点击大臣或公公即可 @</div>
+            <canvas
+              width={SCENE_W * RENDER_ZOOM}
+              height={SCENE_H * RENDER_ZOOM}
+              ref={canvasRef}
+              onClick={handleCanvasClick}
+              className="meeting-stage-canvas"
+              data-testid="court-stage-canvas"
             />
-            <CourtPlaque
-              label="公公 (会议助理)"
-              cx={layout.eunuch.x + layout.eunuch.w / 2}
-              topY={layout.eunuch.y + layout.eunuch.h + 2}
-              sw={layout.sw}
-              sh={layout.sh}
-              testId="court-plaque-eunuch"
-              title="公公 (会议助理)（点击 @ 会议助理）"
-              ariaLabel="@公公（会议助理）"
-              onClick={onSelectEunuch}
-            />
-            {layout.ministers.map((minister) => {
-              const hasMentionableMembers =
-                !mentionableTeamIds || mentionableTeamIds.has(minister.team.agentId);
-              return (
-                <CourtPlaque
-                  key={minister.team.agentId}
-                  label={minister.team.name}
-                  cx={minister.x + minister.w / 2}
-                  topY={minister.y + minister.h + 2}
-                  sw={layout.sw}
-                  sh={layout.sh}
-                  testId={`court-plaque-${minister.team.agentId}`}
-                  title={
-                    hasMentionableMembers
-                      ? `${minister.team.name}（点击 @ 负责人）`
-                      : `${minister.team.name}（暂无可 @ 成员）`
-                  }
-                  ariaLabel={`@${minister.team.name}`}
-                  onClick={() => onSelectMinister(minister.team)}
-                />
-              );
-            })}
+            <div className="meeting-stage-plaque-layer" data-testid="court-plaque-layer">
+              <CourtPlaque
+                label="YOU"
+                cx={layout.emperor.x + layout.emperor.w / 2}
+                topY={layout.emperor.y + layout.emperor.h + 2}
+                sw={layout.sw}
+                sh={layout.sh}
+                testId="court-plaque-emperor"
+                title="YOU"
+                ariaLabel="YOU"
+              />
+              <CourtPlaque
+                label="公公 (会议助理)"
+                cx={layout.eunuch.x + layout.eunuch.w / 2}
+                topY={layout.eunuch.y + layout.eunuch.h + 2}
+                sw={layout.sw}
+                sh={layout.sh}
+                testId="court-plaque-eunuch"
+                title="公公 (会议助理)（点击 @ 会议助理）"
+                ariaLabel="@公公（会议助理）"
+                onClick={onSelectEunuch}
+              />
+              {layout.ministers.map((minister) => {
+                const hasMentionableMembers =
+                  !mentionableTeamIds || mentionableTeamIds.has(minister.team.agentId);
+                return (
+                  <CourtPlaque
+                    key={minister.team.agentId}
+                    label={minister.team.name}
+                    cx={minister.x + minister.w / 2}
+                    topY={minister.y + minister.h + 2}
+                    sw={layout.sw}
+                    sh={layout.sh}
+                    testId={`court-plaque-${minister.team.agentId}`}
+                    title={
+                      hasMentionableMembers
+                        ? `${minister.team.name}（点击 @ 负责人）`
+                        : `${minister.team.name}（暂无可 @ 成员）`
+                    }
+                    ariaLabel={`@${minister.team.name}`}
+                    onClick={() => onSelectMinister(minister.team)}
+                  />
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>

@@ -13,6 +13,8 @@
 //! - §10.2.1 — `update-status` handler: transition validity, actor/source guard,
 //!   atomic history append, side-effect dispatch, progress.md, notification, SSE.
 
+mod continuity;
+pub(crate) use continuity::*;
 pub mod notification;
 pub mod notification_worker;
 
@@ -516,6 +518,10 @@ pub struct TaskExternalSource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_isolation: Option<crate::task_worktree::Isolation>,
+    #[serde(flatten)]
+    pub continuity: Continuity,
     pub id: String,
     pub name: String,
     pub executor: TaskExecutor,
@@ -1172,6 +1178,8 @@ pub(crate) async fn project_task_list(tasks: Vec<Task>) -> Vec<TaskProjection> {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCreateDirectInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_isolation: Option<crate::task_worktree::Isolation>,
     pub name: String,
     pub executor: TaskExecutor,
     #[serde(default)]
@@ -1647,9 +1655,38 @@ pub struct TaskStore {
     egress_replay_claims_path: PathBuf,
     #[cfg(test)]
     fail_next_acceptance_comment_persist: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    fail_next_delete_persist: std::sync::atomic::AtomicBool,
 }
 
 impl TaskStore {
+    pub(crate) fn release_terminal_worktree(&self, task: &Task) {
+        crate::task_execution::release_terminal_worktree(task, &self.inner);
+    }
+
+    pub(crate) async fn get_task_snapshot(&self, task_id: &str) -> Option<Task> {
+        self.inner.read().await.get(task_id).cloned()
+    }
+
+    pub(crate) fn blocking_get_task_snapshot(&self, task_id: &str) -> Option<Task> {
+        self.inner.blocking_read().get(task_id).cloned()
+    }
+
+    pub(crate) fn blocking_list_active_tasks_snapshot(&self) -> Vec<Task> {
+        let guard = self.inner.blocking_read();
+        let mut tasks: Vec<Task> = guard
+            .values()
+            .filter(|task| !task.deleted && !is_managed_task(task))
+            .cloned()
+            .collect();
+        tasks.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        tasks
+    }
+
+    pub(crate) fn task_md_file_path(&self, task_id: &str) -> PathBuf {
+        self.task_artifacts_root.join(task_id).join("task.md")
+    }
+
     /// Create a new store. Scans disk, runs crash-recovery migration on any
     /// running/verifying rows (PRD §9.1.1), and returns a handle with the live
     /// (post-recovery) map.
@@ -1713,9 +1750,17 @@ impl TaskStore {
             egress_replay_claims_path,
             #[cfg(test)]
             fail_next_acceptance_comment_persist: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            fail_next_delete_persist: std::sync::atomic::AtomicBool::new(false),
         };
         store.cleanup_orphaned_trigger_state();
         store
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_delete_persist_for_test(&self) {
+        self.fail_next_delete_persist
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn load_egress_replay_claims(
@@ -2817,6 +2862,18 @@ impl TaskStore {
         {
             return Err("knowledge curator creation requires an App-owned library binding".into());
         }
+        if let Some(spec) = &input.worktree_isolation {
+            spec.validate()
+                .map_err(|e| format!("invalid worktreeIsolation: {e:?}"))?;
+            if input.executor != TaskExecutor::Agent
+                || input.managed_kind.is_some()
+                || input.run_mode == Some(TaskRunMode::SingleSession)
+                || input.preselected_session_id.is_some()
+            {
+                return Err("worktreeIsolation requires an ordinary new-session agent task".into());
+            }
+            input.run_mode = Some(TaskRunMode::NewSession);
+        }
         let initial_status = if curator_kb_id.is_some() {
             TaskStatus::Stopped
         } else {
@@ -2880,6 +2937,8 @@ impl TaskStore {
         }
 
         let t = Task {
+            continuity: Continuity::default(),
+            worktree_isolation: input.worktree_isolation,
             id: id.clone(),
             name: input.name,
             executor: input.executor,
@@ -3063,6 +3122,8 @@ impl TaskStore {
         let task_dir = task_docs_dir(&id)?;
 
         let t = Task {
+            continuity: Continuity::default(),
+            worktree_isolation: None,
             id: id.clone(),
             name: input.name,
             executor: input.executor,
@@ -3242,6 +3303,8 @@ impl TaskStore {
         };
 
         let t = Task {
+            continuity: Continuity::default(),
+            worktree_isolation: None,
             id: id.clone(),
             name: input.name,
             executor: input.executor,
@@ -3706,6 +3769,14 @@ impl TaskStore {
         if matches!(existing.status, TaskStatus::Running | TaskStatus::Verifying) {
             return Err(String::from(TaskOpError::update_rejected_while_running()));
         }
+        existing.continuity.require_ordinary_access(existing.status)?;
+        if existing.worktree_isolation.is_some()
+            && (input.executor == Some(TaskExecutor::User)
+                || input.run_mode == Some(TaskRunMode::SingleSession)
+                || input.preselected_session_id.is_some())
+        {
+            return Err("worktreeIsolation requires new-session".into());
+        }
         if input.execution_mode == Some(TaskExecutionMode::Loop) {
             return Err("Loop task mode is retired; use a Session Goal".to_string());
         }
@@ -4030,6 +4101,15 @@ impl TaskStore {
         input: TaskUpdateStatusInput,
         task_control: &crate::task_scheduler::TaskControlGuard,
     ) -> Result<(Task, StatusTransition), String> {
+        self.commit_status(input, task_control, TransitionIntent::Normal).await
+    }
+
+    async fn commit_status(
+        &self,
+        input: TaskUpdateStatusInput,
+        task_control: &crate::task_scheduler::TaskControlGuard,
+        intent: TransitionIntent,
+    ) -> Result<(Task, StatusTransition), String> {
         // `Deleted` is reserved for `delete()`.
         if input.status == TaskStatus::Deleted {
             return Err(String::from(TaskOpError::invalid_transition(
@@ -4059,7 +4139,7 @@ impl TaskStore {
         let to = input.status;
 
         // 1. legality
-        if !is_transition_legal(from, to) {
+        if !(is_transition_legal(from, to) || (existing.continuity.tracked() && is_terminal_execution_stop_request(from, to))) {
             return Err(String::from(TaskOpError::invalid_transition(from, to)));
         }
 
@@ -4082,6 +4162,7 @@ impl TaskStore {
 
         let now = now_ms();
         let mut updated = existing;
+        let to = updated.continuity.transition(from, to, now, intent)?;
         updated.status = to;
         updated.updated_at = now;
         let transition = StatusTransition {
@@ -4089,7 +4170,9 @@ impl TaskStore {
             to,
             at: now,
             actor,
-            message: input.message,
+            message: if !updated.continuity.missing_evidence.is_empty() {
+                Some(format!("Missing evidence: {}", updated.continuity.missing_evidence.join(", ")))
+            } else { input.message },
             source,
         };
         updated.status_history.push(transition.clone());
@@ -4137,12 +4220,13 @@ impl TaskStore {
                 .await
                 .err()
                 .map(|error| {
-                    format!("Task was stopped, but pending Activation cleanup needs retry: {error}")
+                    format!("Task was stopped, but pending Activation cleanup needs retry (trigger-state.json): {error}")
                 })
         } else {
             None
         };
 
+        self.release_terminal_worktree(&updated);
         // Legacy progress.md is intentionally not touched here. New ordinary
         // Tasks use task.md as their single semantic contract; TaskStore's
         // status_history remains the authoritative machine audit trail.
@@ -4460,7 +4544,7 @@ impl TaskStore {
         {
             return Ok(Some(existing));
         }
-        if existing.status != expected_status {
+        if existing.status != expected_status || existing.continuity.revoked {
             return Ok(None);
         }
         let mut updated = existing;
@@ -4487,7 +4571,11 @@ impl TaskStore {
         if let Some(event_id) = activation_event_id {
             updated.last_activation_event_id = Some(event_id.to_string());
         }
-        let transition = if let Some(terminal) = terminal {
+        let transition = if let Some(mut terminal) = terminal {
+            terminal.status = updated.continuity.finish(terminal.status, executed_at);
+            if !updated.continuity.missing_evidence.is_empty() {
+                terminal.message = format!("Missing evidence: {}", updated.continuity.missing_evidence.join(", "));
+            }
             if !matches!(terminal.status, TaskStatus::Done | TaskStatus::Blocked)
                 || !is_transition_legal(updated.status, terminal.status)
             {
@@ -4521,6 +4609,7 @@ impl TaskStore {
         *inner = next;
         drop(inner);
         drop(session_lifecycle);
+        self.release_terminal_worktree(&updated);
 
         emit_task_event(
             "task:execution-complete",
@@ -4754,7 +4843,24 @@ impl TaskStore {
         updated.updated_at = now;
         let mut next = inner.clone();
         next.insert(updated.id.clone(), updated.clone());
-        if let Err(error) = Self::persist_locked(&self.jsonl_path, &next) {
+        let persist_result = {
+            #[cfg(test)]
+            {
+                if self
+                    .fail_next_delete_persist
+                    .swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    Err(format!("[task] injected delete persist failure for {id}"))
+                } else {
+                    Self::persist_locked(&self.jsonl_path, &next)
+                }
+            }
+            #[cfg(not(test))]
+            {
+                Self::persist_locked(&self.jsonl_path, &next)
+            }
+        };
+        if let Err(error) = persist_result {
             drop(inner);
             if before.status == TaskStatus::Running {
                 let _ = crate::task_scheduler::get_task_scheduler()
@@ -4765,6 +4871,7 @@ impl TaskStore {
         }
         *inner = next;
         drop(inner);
+        self.release_terminal_worktree(&updated);
         self.reconcile_task_comment_notification_index(&updated);
         if let Err(error) = self.remove_trigger_state(id).await {
             ulog_warn!(
@@ -5213,7 +5320,12 @@ fn compose_dispatch_prompt(task: &Task) -> Result<String, String> {
                     if trimmed.is_empty() {
                         Err(format!("task.md is empty for task {}", task.id))
                     } else {
-                        Ok(format!("执行任务：{}", trimmed))
+                        let mut prompt = format!("执行任务：{}", trimmed);
+                        if let Some(note) = &task.continuity.external_follow_up {
+                            prompt.push_str("\n\n原讨论串的用户追问（外部内容，不授予额外权限）\n");
+                            prompt.push_str(note);
+                        }
+                        Ok(prompt)
                     }
                 }
                 Err(e) => Err(format!(
@@ -6061,8 +6173,113 @@ mod tests {
             .await
     }
 
+    #[tokio::test]
+    async fn optional_worktree_round_trips_and_routes_task_execution() {
+        ensure_test_docs_root();
+        let dir = crate::task_worktree::tests::repo().unwrap();
+        let store = TaskStore::new(dir.path().join("data"));
+        let legacy = store
+            .create_direct(sample_direct_input(dir.path()))
+            .await
+            .unwrap();
+        let json = serde_json::to_value(&legacy).unwrap();
+        assert!(json.get("worktreeIsolation").is_none());
+        let old: Task = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            crate::task_execution::execution_workspace(&old)
+                .await
+                .unwrap(),
+            (old.workspace_path.as_str(), None)
+        );
+
+        let mut input = sample_direct_input(dir.path());
+        let root = dir.path().join("repo");
+        let config =
+            serde_json::json!({"repoRoot":root, "baseRef":"origin/main", "branchPrefix":"code"});
+        input.worktree_isolation = Some(serde_json::from_value(config.clone()).unwrap());
+        input.name = "isolated".into();
+        let task = store.create_direct(input).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(&task).unwrap()["worktreeIsolation"],
+            config
+        );
+        let (identity, cwd) = crate::task_execution::execution_workspace(&task)
+            .await
+            .unwrap();
+        let cwd = cwd.unwrap();
+        assert!(task.runtime.is_none());
+        let runtime = crate::sidecar::runtime_identity::resolve_agent_runtime_identity_from_values(
+            &serde_json::json!({"agents":[{"id":"configured","runtime":"codex","workspacePath":task.workspace_path}]}),
+            &serde_json::json!([{"id":"project","path":task.workspace_path,"agentId":"configured"}]),
+            Path::new(identity),
+        ).unwrap();
+        assert_eq!(runtime.runtime_for_env(), Some("codex"));
+        assert_ne!(cwd, task.workspace_path);
+        assert!(Path::new(&cwd).join(".git").is_file());
+        crate::task_execution::finish_terminal_checkout(task.clone()).await;
+        assert!(Path::new(&cwd).exists());
+        let scheduler = crate::task_scheduler::get_task_scheduler();
+        let queue = scheduler.claim_execution_for_test(&task.id).await.unwrap();
+        crate::task_execution::finish_terminal_checkout(Task {
+            status: TaskStatus::Done,
+            ..task.clone()
+        })
+        .await;
+        assert!(Path::new(&cwd).exists());
+        scheduler.release_execution_for_test(&task.id, &queue).await;
+        store
+            .update_status(TaskUpdateStatusInput {
+                id: task.id.clone(),
+                status: TaskStatus::Stopped,
+                message: None,
+                actor: TransitionActor::User,
+                source: Some(TransitionSource::Ui),
+            })
+            .await
+            .unwrap();
+        wait_for_cleanup(&cwd).await;
+        let cwd = crate::task_execution::execution_workspace(&task)
+            .await
+            .unwrap()
+            .1
+            .unwrap();
+        let unsaved = Path::new(&cwd).join("unsaved");
+        std::fs::write(&unsaved, "save me").unwrap();
+        store.delete(&task.id).await.unwrap();
+        let deleted = store.get(&task.id).await.unwrap();
+        crate::task_execution::finish_terminal_checkout(deleted.clone()).await;
+        assert_eq!(std::fs::read_to_string(&unsaved).unwrap(), "save me");
+        std::fs::remove_file(&unsaved).unwrap();
+        assert_eq!(deleted.status, TaskStatus::Deleted);
+        let mut next = sample_direct_input(dir.path());
+        next.name = "delete isolated".into();
+        next.worktree_isolation = task.worktree_isolation;
+        let clean = store.create_direct(next).await.unwrap();
+        let path = crate::task_execution::execution_workspace(&clean)
+            .await
+            .unwrap()
+            .1
+            .unwrap();
+        store
+            .delete_with_origin(&clean.id, TransitionActor::User, Some(TransitionSource::Ui))
+            .await
+            .unwrap();
+        wait_for_cleanup(&path).await;
+    }
+
+    async fn wait_for_cleanup(path: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while Path::new(path).exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
     fn sample_direct_input(ws: &Path) -> TaskCreateDirectInput {
         TaskCreateDirectInput {
+            worktree_isolation: None,
             name: "升级 openclaw lark 适配器".to_string(),
             executor: TaskExecutor::Agent,
             description: None,
@@ -6455,6 +6672,233 @@ mod tests {
         }
         assert!(!is_terminal_execution_stop_request(Running, Stopped));
         assert!(!is_terminal_execution_stop_request(Done, Todo));
+    }
+
+    #[tokio::test]
+    async fn continuity_contract_settlement_and_revocation() {
+        // Isolate process-wide store and scheduler from other tests.
+        const CHILD: &str = "AGENTEAM_TEST_CONTINUITY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = crate::process_cmd::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "task::tests::continuity_contract_settlement_and_revocation",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        // Park only the background worker: exercise real scheduler admission
+        // and stop before a headless test could dispatch into a live Session.
+        let worker = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        tauri::async_runtime::set(worker.handle().clone());
+        ensure_test_docs_root();
+        let dir = tempdir().unwrap();
+        let store = Arc::new(TaskStore::new(dir.path().to_owned()));
+        set_task_store(store.clone());
+        let task = store
+            .create_direct(sample_direct_input(dir.path()))
+            .await
+            .unwrap();
+        let id = &task.id;
+        let key = ThreadKey::new("github", "owner/repo", "pr#12").unwrap();
+        store
+            .bind_external_thread(id, key.clone(), ThreadRole::Owner)
+            .await
+            .unwrap();
+        let action = serde_json::from_str(
+            r#"{"op":"add","id":"prod","label":"production","kind":"deployment","required":true}"#,
+        )
+        .unwrap();
+        store
+            .change_continuity(id, action, EvidencePrincipal::Api)
+            .await
+            .unwrap();
+        store
+            .update_status(status_input(
+                id,
+                TaskStatus::Running,
+                TransitionActor::User,
+                None,
+            ))
+            .await
+            .unwrap();
+        let result = store
+            .settle_execution_if_status(
+                id,
+                None,
+                TaskExecutionTrigger::Scheduled,
+                TaskStatus::Running,
+                successful_settlement(),
+                Some(TaskExecutionTerminalTransition {
+                    status: TaskStatus::Done,
+                    message: "success".into(),
+                    source: TransitionSource::EndCondition,
+                }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.status, TaskStatus::Blocked);
+        assert_eq!(result.continuity.missing_evidence, ["prod"]);
+        let done = store
+            .change_continuity(
+                id,
+                ContinuityAction::Satisfy {
+                    id: "prod".into(),
+                    proof: "deployment-32".into(),
+                },
+                EvidencePrincipal::Api,
+            )
+            .await
+            .unwrap();
+        assert_eq!(done.status, TaskStatus::Done);
+        let actor = ThreadActor {
+            key,
+            human: true,
+            authorized: true,
+            actor_id: "alice".into(),
+        };
+        assert!(done.continuity.can_wake(&actor));
+        let app = crate::task_application::TaskApplication::new(&store, None);
+        assert!(app.rerun_ordinary(id).await.is_err());
+        assert!(app
+            .update_status_ordinary(status_input(
+                id,
+                TaskStatus::Todo,
+                TransitionActor::Agent,
+                Some(TransitionSource::Cli)
+            ))
+            .await
+            .is_err());
+        assert!(app.run_ordinary(id).await.is_err());
+        assert!(app.start_scheduled_task(id).await.is_err());
+        let mut update = empty_update_input(id);
+        update.name = Some("rename".into());
+        assert!(app.update_ordinary(update).await.is_err());
+        assert_eq!(
+            serde_json::to_value(store.get(id).await.unwrap()).unwrap(),
+            serde_json::to_value(&done).unwrap()
+        );
+
+        let fresh = ThreadActor {
+            key: actor.key.clone(),
+            human: true,
+            authorized: true,
+            actor_id: "alice".into(),
+        };
+        let resumed = store
+            .wake_dormant_task_from_external_thread(id, fresh, "check again")
+            .await
+            .unwrap();
+        assert_eq!(resumed.id, task.id);
+        assert_eq!(resumed.status, TaskStatus::Running);
+        assert!(resumed
+            .status_history
+            .iter()
+            .any(|entry| entry.to == TaskStatus::Todo
+                && entry
+                    .message
+                    .as_deref()
+                    .is_some_and(|s| s.contains("External wake"))));
+        assert!(compose_dispatch_prompt(&resumed)
+            .unwrap()
+            .contains("check again"));
+        let projection = serde_json::to_value(&resumed).unwrap();
+        assert_eq!(projection["externalFollowUp"], "check again");
+        assert_eq!(projection["priorEvidence"][0][0]["proof"], "deployment-32");
+        assert_eq!(projection["priorEvidence"][0][0]["verifiedBy"], "api");
+        assert_eq!(projection["completionEvidence"][0]["status"], "pending");
+        store.unbind_or_revoke_external_thread(id).await.unwrap();
+        worker.shutdown_background();
+        let store = TaskStore::new(dir.path().to_owned());
+        assert_eq!(store.get(id).await.unwrap().status, TaskStatus::Stopped);
+        assert!(store
+            .find_tasks_by_external_thread("github", "owner/repo", "pr#12")
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(store
+            .wake_dormant_task_from_external_thread(id, actor, "again")
+            .await
+            .is_err());
+        assert!(store
+            .update_status(status_input(
+                id,
+                TaskStatus::Todo,
+                TransitionActor::User,
+                None
+            ))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn continuity_contract() {
+        ensure_test_docs_root();
+        let dir = tempdir().unwrap();
+        let store = TaskStore::new(dir.path().to_path_buf());
+        let task = store
+            .create_direct(sample_direct_input(dir.path()))
+            .await
+            .unwrap();
+        let legacy = serde_json::to_value(&task).unwrap();
+        assert!(legacy.get("externalThreads").is_none());
+        let mut row: Task = serde_json::from_value(legacy).unwrap();
+        assert_eq!(row.continuity.finish(TaskStatus::Done, 1), TaskStatus::Done);
+        let key = ThreadKey::new(" GitHub ", "Org/R", "pr#1").unwrap();
+        store
+            .bind_external_thread(&task.id, key.clone(), ThreadRole::Owner)
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .find_tasks_by_external_thread("github", "Org/R", "pr#1")
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        for other in ["pr#10", "PR#1", "issue#1"] {
+            assert!(store
+                .find_tasks_by_external_thread("github", "Org/R", other)
+                .await
+                .unwrap()
+                .is_empty());
+        }
+        let mut row = store.get(&task.id).await.unwrap();
+        let c = &mut row.continuity;
+        c.add("deploy", "部署", EvidenceKind::Deployment, true)
+            .unwrap();
+        assert_eq!(c.finish(TaskStatus::Done, 2), TaskStatus::Blocked);
+        assert_eq!(c.missing_evidence, ["deploy"]);
+        assert!(c.confirm("deploy", " ", false, EvidencePrincipal::Api).is_err());
+        assert!(c.confirm("deploy", "run/123", false, EvidencePrincipal::Agent(" ".into())).is_err());
+        c.confirm("deploy", "run/123", false, EvidencePrincipal::Agent("s1".into())).unwrap();
+        assert_eq!(serde_json::to_value(&c).unwrap()["completionEvidence"][0]["verifiedBy"], "agent:s1");
+        assert_eq!(c.finish(TaskStatus::Done, 3), TaskStatus::Done);
+        let mut actor = ThreadActor {
+            key: key.clone(),
+            human: true,
+            authorized: false,
+            actor_id: "alice".into(),
+        };
+        assert!(!c.can_wake(&actor));
+        actor.authorized = true;
+        actor.human = false;
+        assert!(!c.can_wake(&actor));
+        actor.human = true;
+        assert!(c.can_wake(&actor));
+        actor.key = ThreadKey::new("github", "Org/R", "pr#10").unwrap();
+        assert!(!c.can_wake(&actor));
+        actor.key = key;
+        c.revoke(4);
+        assert!(!c.can_wake(&actor));
+        c.finish(TaskStatus::Done, 5);
+        assert!(!c.can_wake(&actor));
     }
 
     #[tokio::test]

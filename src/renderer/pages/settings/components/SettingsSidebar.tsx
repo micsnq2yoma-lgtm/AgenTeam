@@ -53,11 +53,13 @@ export function SettingsSidebar({
           return (
             <button
               key={item.section}
+              type="button"
               onClick={() => setActiveSection(item.section)}
-              className={`w-full rounded-lg px-3 py-2.5 text-left text-base font-medium transition-colors ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`w-full rounded-md px-3 py-2.5 text-left text-base transition-colors ${
                 isActive
-                  ? 'settings-nav-active bg-[var(--hover-bg)] text-[var(--ink)]'
-                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  ? 'settings-nav-active bg-[var(--paper-inset)] font-semibold text-[var(--ink)]'
+                  : 'font-medium text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
               }`}
             >
               {t(item.labelKey)}

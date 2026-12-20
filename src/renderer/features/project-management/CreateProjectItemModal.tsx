@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useEffect, useState, type FormEvent } from 'react';
 import CustomSelect from '@/components/CustomSelect';
 import {
@@ -6,14 +7,6 @@ import {
   type CreateProjectItemInput,
   type ProjectItemStatus,
 } from '../../../shared/types/projectManagement';
-
-const STATUS_SELECT_OPTIONS = [
-  { value: 'waiting_user', label: '⏳ 待我处理' },
-  { value: 'in_progress', label: '🔥 进行中' },
-  { value: 'due_soon', label: '⚡ 临期' },
-  { value: 'paused', label: '⏸ 暂缓' },
-  { value: 'done', label: '✅ 已完成' },
-];
 
 export interface TeamOption {
   id: string;
@@ -38,6 +31,14 @@ export function CreateProjectItemModal({
   onClose,
   onSubmit,
 }: CreateProjectItemModalProps) {
+  const { t } = useTranslation('task');
+  const STATUS_SELECT_OPTIONS = [
+    { value: 'waiting_user', label: '⏳ ' + t('projectManagement.waiting') },
+    { value: 'in_progress', label: '🔥 ' + t('projectManagement.progress') },
+    { value: 'due_soon', label: '⚡ ' + t('projectManagement.soon') },
+    { value: 'paused', label: '⏸ ' + t('projectManagement.paused') },
+    { value: 'done', label: '✅ ' + t('projectManagement.done') },
+  ];
   const today = formatLocalDateIso();
   const [title, setTitle] = useState('');
   const [selectedTeamId, setSelectedTeamId] = useState(() => teams[0]?.id ?? '');
@@ -68,17 +69,18 @@ export function CreateProjectItemModal({
     event.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
-      setError('请填写事项标题');
+      setError(t('projectManagement.required'));
       return;
     }
     const effectiveTeamId = selectedTeamId || teams[0]?.id || '';
     const matchedTeam = teams.find((t) => t.id === effectiveTeamId);
-    const resolvedTeamName = matchedTeam?.name ?? (customTeamName.trim() || '未分配团队');
+    const resolvedTeamName = matchedTeam?.name ?? (customTeamName.trim() || t('projectManagement.unassigned'));
 
     setError(null);
     try {
       await onSubmit({
         title: trimmedTitle,
+        teamId: matchedTeam?.id,
         teamAgentId: matchedTeam?.agentId,
         teamName: resolvedTeamName,
         workspacePath: matchedTeam?.workspacePath,
@@ -94,7 +96,7 @@ export function CreateProjectItemModal({
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '创建失败，请重试');
+      setError(err instanceof Error ? err.message : t('projectManagement.failed'));
     }
   };
 
@@ -103,7 +105,7 @@ export function CreateProjectItemModal({
       data-create-project-item-modal
       role="dialog"
       aria-modal="true"
-      aria-label="新建项目事项"
+      aria-label={t('projectManagement.newItem')}
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) {
           onClose();
@@ -116,12 +118,12 @@ export function CreateProjectItemModal({
         className="flex max-h-[90%] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5 shadow-2xl"
       >
         <div className="mb-3.5 flex shrink-0 items-center justify-between">
-          <h3 className="text-sm font-bold text-[var(--ink)]">新建项目事项</h3>
+          <h3 className="text-sm font-medium text-[var(--ink)]">{t('projectManagement.newItem')}</h3>
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            aria-label="关闭弹窗"
+            aria-label={t('projectManagement.close')}
             className="rounded-lg p-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
           >
             ✕
@@ -136,11 +138,11 @@ export function CreateProjectItemModal({
           )}
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="font-semibold text-[var(--ink-secondary)]">事项标题 *</span>
+          <span className="font-medium text-[var(--ink-secondary)]">{t('projectManagement.itemTitle')}</span>
           <input
             type="text"
             required
-            placeholder="例如：评审 V2 首页交互方案"
+            placeholder={t('projectManagement.example')}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="h-9 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
@@ -149,7 +151,7 @@ export function CreateProjectItemModal({
 
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-[var(--ink-secondary)]">所属团队</span>
+            <span className="font-medium text-[var(--ink-secondary)]">{t('projectManagement.team')}</span>
             {teams.length > 0 ? (
               <CustomSelect
                 value={selectedTeamId || teams[0].id}
@@ -160,7 +162,7 @@ export function CreateProjectItemModal({
             ) : (
               <input
                 type="text"
-                placeholder="输入团队名称"
+                placeholder={t('projectManagement.teamName')}
                 value={customTeamName}
                 onChange={(e) => setCustomTeamName(e.target.value)}
                 className="h-9 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
@@ -169,7 +171,7 @@ export function CreateProjectItemModal({
           </div>
 
           <div className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-[var(--ink-secondary)]">初始状态</span>
+            <span className="font-medium text-[var(--ink-secondary)]">{t('projectManagement.initial')}</span>
             <CustomSelect
               value={status}
               options={STATUS_SELECT_OPTIONS}
@@ -181,7 +183,7 @@ export function CreateProjectItemModal({
 
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-[var(--ink-secondary)]">开始日期</span>
+            <span className="font-medium text-[var(--ink-secondary)]">{t('projectManagement.start')}</span>
             <input
               type="date"
               value={startDate}
@@ -190,7 +192,7 @@ export function CreateProjectItemModal({
             />
           </label>
           <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-[var(--ink-secondary)]">截止日期</span>
+            <span className="font-medium text-[var(--ink-secondary)]">{t('projectManagement.deadline')}</span>
             <input
               type="date"
               value={dueDate}
@@ -201,10 +203,10 @@ export function CreateProjectItemModal({
         </div>
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="font-semibold text-[var(--ink-secondary)]">卡点 / 备注（可选）</span>
+          <span className="font-medium text-[var(--ink-secondary)]">{t('projectManagement.notes')}</span>
           <textarea
             rows={2}
-            placeholder="需要你确认的关键决策或当前阻塞点…"
+            placeholder={t('projectManagement.notesHint')}
             value={blockerNote}
             onChange={(e) => setBlockerNote(e.target.value)}
             className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
@@ -219,10 +221,10 @@ export function CreateProjectItemModal({
               onChange={(e) => setReminderEnabled(e.target.checked)}
               className="h-4 w-4 accent-[var(--accent)]"
             />
-            开启防遗忘桌面弹窗提醒
+            {t('projectManagement.enable')}
           </label>
           <div className="flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
-            <span>超时</span>
+            <span>{t('projectManagement.after')}</span>
             <input
               type="number"
               min={1}
@@ -231,15 +233,15 @@ export function CreateProjectItemModal({
               onChange={(e) => setRemindAfterHours(Number(e.target.value) || 2)}
               className="h-7 w-14 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2 text-center text-xs text-[var(--ink)]"
             />
-            <span>小时提醒</span>
+            <span>{t('projectManagement.hours')}</span>
           </div>
         </div>
 
         <label className="flex flex-col gap-1 text-xs">
-          <span className="font-semibold text-[var(--ink-secondary)]">关联产物路径（可选）</span>
+          <span className="font-medium text-[var(--ink-secondary)]">{t('projectManagement.path')}</span>
           <input
             type="text"
-            placeholder="例如：drafts/design-v2.png"
+            placeholder={t('projectManagement.pathHint')}
             value={artifactPath}
             onChange={(e) => setArtifactPath(e.target.value)}
             className="h-8 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
@@ -255,14 +257,14 @@ export function CreateProjectItemModal({
             onClick={onClose}
             className="h-8 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
           >
-            取消
+            {t('projectManagement.cancel')}
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="h-8 rounded-lg bg-[var(--ink)] px-4 text-xs font-semibold text-[var(--paper)] hover:opacity-90 disabled:opacity-50"
+            className="h-8 rounded-lg bg-[var(--ink)] px-4 text-xs font-medium text-[var(--paper)] hover:opacity-90 disabled:opacity-50"
           >
-            {submitting ? '创建中…' : '创建事项'}
+            {submitting ? t('projectManagement.creating') : t('projectManagement.create')}
           </button>
         </div>
       </form>

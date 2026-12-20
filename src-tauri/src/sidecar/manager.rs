@@ -281,9 +281,55 @@ pub(crate) struct SessionProcessSource {
     pub(crate) interactive: bool,
     /// Only desktop surfaces hold the Sidecar: see [`owners_are_attended_desktop`].
     pub(crate) attended_desktop: bool,
+    /// Only a transient `BackgroundCompletion` (with optional desktop surfaces)
+    /// and ZERO unattended (`Task`/`Goal`/`Agent`) owners hold the Sidecar:
+    /// see [`owners_are_background_desktop_completion`].
+    pub(crate) background_desktop_completion: bool,
     /// Authoritative origin of the currently executing turn, reported by the
     /// host Sidecar over the activity-token channel (`None` when idle or unreported).
     pub(crate) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
+    /// Server-authoritative 1-hop same-team delegation provenance attached by
+    /// Rust during inbox delivery (`None` unless this turn is an admitted 1-hop delegation).
+    pub(crate) active_delegation: Option<crate::session_activity::DelegationProvenance>,
+    /// True only when this live Sidecar is executing the Builtin runtime
+    /// (capable of enforcing strict unattended tool-surface narrowing).
+    pub(crate) is_builtin_runtime: bool,
+    /// Authoritative scheduled Task ID owning the currently executing
+    /// `Automation` turn (`None` unless exactly one `SidecarOwner::Task` and no
+    /// `SidecarOwner::Goal` holds this Sidecar during an `Automation` turn).
+    pub(crate) active_task_id: Option<String>,
+    /// Execution turn ID reported over the activity-token channel (`None` when idle).
+    pub(crate) active_turn_id: Option<String>,
+}
+
+impl SessionProcessSource {
+    /// True when an authoritative `TurnOriginKind::Desktop` turn is attended by
+    /// a live desktop surface (`interactive`) OR is finishing as a headless
+    /// desktop `BackgroundCompletion` with zero unattended (`Task`/`Goal`/`Agent`)
+    /// owners sharing the process.
+    pub(crate) fn is_desktop_turn_attended(&self) -> bool {
+        self.interactive || self.background_desktop_completion
+    }
+}
+
+/// True when a Sidecar is held by a transient `BackgroundCompletion` owner
+/// (optionally alongside desktop surfaces) and zero unattended (`Task`, `Goal`,
+/// or `Agent`) owners. Used alongside authoritative `TurnOriginKind::Desktop`
+/// so an in-flight desktop turn that detached its Tab to finish headlessly can
+/// still complete mail reads and 1-hop same-team delegations without weakening
+/// isolation against shared Task/Goal/Agent processes.
+pub(crate) fn owners_are_background_desktop_completion<'a>(
+    owners: impl IntoIterator<Item = &'a SidecarOwner>,
+) -> bool {
+    let mut has_bg = false;
+    for owner in owners {
+        match owner {
+            SidecarOwner::BackgroundCompletion(_) => has_bg = true,
+            SidecarOwner::Tab(_) | SidecarOwner::Companion(_) => {}
+            SidecarOwner::Task(_) | SidecarOwner::Goal(_) | SidecarOwner::Agent(_) => return false,
+        }
+    }
+    has_bg
 }
 
 /// True when every owner of a Sidecar is a desktop surface the user is looking
@@ -682,8 +728,95 @@ impl SidecarManager {
                     matches!(owner, SidecarOwner::Tab(_) | SidecarOwner::Companion(_))
                 }),
                 attended_desktop: owners_are_attended_desktop(&sidecar.owners),
+                background_desktop_completion: owners_are_background_desktop_completion(
+                    &sidecar.owners,
+                ),
                 active_turn_origin: sidecar.activity_binding.active_turn_origin,
+                active_delegation: if sidecar.activity_binding.active_turn_origin
+                    == Some(crate::session_activity::TurnOriginKind::SessionInbox)
+                {
+                    sidecar
+                        .activity_binding
+                        .active_turn_id
+                        .as_deref()
+                        .and_then(|turn_id| {
+                            sidecar.activity_binding.pending_delegations.get(turn_id)
+                        })
+                        .cloned()
+                } else {
+                    None
+                },
+                is_builtin_runtime: sidecar
+                    .runtime
+                    .as_deref()
+                    .is_none_or(|rt| rt.is_empty() || rt == "builtin"),
+                active_task_id: if sidecar.activity_binding.active_turn_origin
+                    == Some(crate::session_activity::TurnOriginKind::Automation)
+                    && !sidecar
+                        .owners
+                        .iter()
+                        .any(|owner| matches!(owner, SidecarOwner::Goal(_)))
+                {
+                    let mut task_owners = sidecar.owners.iter().filter_map(|owner| match owner {
+                        SidecarOwner::Task(id) => Some(id.clone()),
+                        _ => None,
+                    });
+                    let first = task_owners.next();
+                    if task_owners.next().is_some() {
+                        None
+                    } else {
+                        first
+                    }
+                } else {
+                    None
+                },
+                active_turn_id: sidecar.activity_binding.active_turn_id.clone(),
             })
+    }
+
+    /// Bind Rust-authoritative delegation provenance to one exact inbox
+    /// message / turn ID on a live Session Sidecar generation. Never activates
+    /// on any other currently-running turn.
+    pub(crate) fn register_session_delegation(
+        &mut self,
+        session_id: &str,
+        generation: u64,
+        turn_id: String,
+        delegation: crate::session_activity::DelegationProvenance,
+    ) -> bool {
+        const MAX_PENDING_DELEGATIONS: usize = 64;
+        if turn_id.trim().is_empty() || !self.is_live(session_id, generation) {
+            return false;
+        }
+        let Some(sidecar) = self.sidecars.get_mut(session_id) else {
+            return false;
+        };
+        let map = &mut sidecar.activity_binding.pending_delegations;
+        if !map.contains_key(&turn_id) && map.len() >= MAX_PENDING_DELEGATIONS {
+            return false;
+        }
+        map.insert(turn_id, delegation);
+        true
+    }
+
+    /// Remove delegation provenance bound to one exact inbox message / turn ID.
+    pub(crate) fn remove_session_delegation(
+        &mut self,
+        session_id: &str,
+        generation: u64,
+        turn_id: &str,
+    ) -> bool {
+        if !self.is_live(session_id, generation) {
+            return false;
+        }
+        let Some(sidecar) = self.sidecars.get_mut(session_id) else {
+            return false;
+        };
+        sidecar
+            .activity_binding
+            .pending_delegations
+            .remove(turn_id)
+            .is_some()
     }
 
     /// The token is minted at spawn for this process only. Resolve both the
@@ -699,14 +832,29 @@ impl SidecarManager {
 
     /// Record a host-reported Session activity transition along with the
     /// authoritative origin of the currently executing turn.
+    #[cfg(test)]
     pub(crate) fn report_session_activity_with_origin(
         &mut self,
         token: &uuid::Uuid,
         report: crate::session_activity::ActivityReport,
         turn_origin: Option<crate::session_activity::TurnOriginKind>,
     ) -> bool {
+        self.report_session_activity_with_context(token, report, turn_origin, None)
+    }
+
+    /// Record a host-reported Session activity transition along with the
+    /// authoritative origin and execution turn ID of the currently executing turn.
+    pub(crate) fn report_session_activity_with_context(
+        &mut self,
+        token: &uuid::Uuid,
+        report: crate::session_activity::ActivityReport,
+        turn_origin: Option<crate::session_activity::TurnOriginKind>,
+        turn_id: Option<&str>,
+    ) -> bool {
         use crate::session_activity::ActivityReport;
-        let is_active_turn = matches!(report, ActivityReport::Running | ActivityReport::WaitingForUser);
+        let is_active_turn =
+            matches!(report, ActivityReport::Running | ActivityReport::WaitingForUser);
+        let normalized_turn_id = turn_id.map(str::trim).filter(|id| !id.is_empty());
         let matches = |other: &uuid::Uuid| {
             crate::external_cli::constant_time_eq(other.as_bytes(), token.as_bytes())
         };
@@ -718,10 +866,31 @@ impl SidecarManager {
             if matches(&binding.token) {
                 if let Some(&generation) = self.sidecar_generations.get(id) {
                     if is_active_turn {
+                        if let Some(new_id) = normalized_turn_id {
+                            if let Some(old_id) = binding.active_turn_id.as_deref() {
+                                if old_id != new_id {
+                                    let old_owned = old_id.to_owned();
+                                    binding.pending_delegations.remove(&old_owned);
+                                }
+                            }
+                            binding.active_turn_id = Some(new_id.to_owned());
+                        }
                         if let Some(origin) = turn_origin {
                             binding.active_turn_origin = Some(origin);
+                            if origin != crate::session_activity::TurnOriginKind::SessionInbox {
+                                if let Some(active_id) = binding.active_turn_id.as_deref() {
+                                    let active_owned = active_id.to_owned();
+                                    binding.pending_delegations.remove(&active_owned);
+                                }
+                            }
                         }
                     } else {
+                        if let Some(ended_id) = normalized_turn_id {
+                            binding.pending_delegations.remove(ended_id);
+                        }
+                        if let Some(active_id) = binding.active_turn_id.take() {
+                            binding.pending_delegations.remove(&active_id);
+                        }
                         binding.active_turn_origin = None;
                     }
                     self.session_activity.record(id, generation, report);
@@ -733,10 +902,31 @@ impl SidecarManager {
                 // Node can observe target activity after its mutation succeeds
                 // while Rust is still committing the product/channel binding.
                 if is_active_turn {
+                    if let Some(new_id) = normalized_turn_id {
+                        if let Some(old_id) = next.active_turn_id.as_deref() {
+                            if old_id != new_id {
+                                let old_owned = old_id.to_owned();
+                                next.pending_delegations.remove(&old_owned);
+                            }
+                        }
+                        next.active_turn_id = Some(new_id.to_owned());
+                    }
                     if let Some(origin) = turn_origin {
                         next.active_turn_origin = Some(origin);
+                        if origin != crate::session_activity::TurnOriginKind::SessionInbox {
+                            if let Some(active_id) = next.active_turn_id.as_deref() {
+                                let active_owned = active_id.to_owned();
+                                next.pending_delegations.remove(&active_owned);
+                            }
+                        }
                     }
                 } else {
+                    if let Some(ended_id) = normalized_turn_id {
+                        next.pending_delegations.remove(ended_id);
+                    }
+                    if let Some(active_id) = next.active_turn_id.take() {
+                        next.pending_delegations.remove(&active_id);
+                    }
                     next.active_turn_origin = None;
                 }
                 if !matches!(
@@ -797,6 +987,8 @@ impl SidecarManager {
             token,
             report: None,
             active_turn_origin: None,
+            active_turn_id: None,
+            pending_delegations: HashMap::new(),
         });
         Some((binding.token, token))
     }
@@ -2753,6 +2945,8 @@ impl SidecarManager {
             if let Some(ref binding) = replacement {
                 sidecar.activity_binding.token = binding.token;
                 sidecar.activity_binding.active_turn_origin = binding.active_turn_origin;
+                sidecar.activity_binding.active_turn_id = binding.active_turn_id.clone();
+                sidecar.activity_binding.pending_delegations = binding.pending_delegations.clone();
             }
             self.sidecars.insert(new_session_id.to_string(), sidecar);
             ulog_info!(
@@ -3510,6 +3704,145 @@ mod completion_claim_tests {
     }
 
     #[test]
+    fn active_delegation_binds_to_turn_id_without_cross_turn_bleed_or_premature_clear() {
+        use crate::session_activity::{
+            ActivityReport, DelegationProvenance, DelegationRootOrigin, TurnOriginKind,
+        };
+
+        let mut manager = SidecarManager::new();
+        manager.insert_test_ready_frontend_sidecar(
+            "mail-helper",
+            32011,
+            SidecarOwner::Tab("tab-a".to_owned()),
+        );
+        let generation = manager.generation_for("mail-helper").unwrap();
+        let management_id = manager.sidecars["mail-helper"].management_id.clone();
+        let token = manager.sidecars["mail-helper"].activity_binding.token;
+        let delegation = DelegationProvenance {
+            root_origin: DelegationRootOrigin::Desktop,
+            origin_team_agent_id: "team-butler".into(),
+            hop: 1,
+        };
+
+        // 1. Target is already executing an UNTRUSTED SessionInbox turn (`msg-untrusted`).
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::SessionInbox),
+            Some("msg-untrusted"),
+        ));
+        // A legitimate same-team delegation (`msg-delegated`) arrives and queues while busy.
+        assert!(manager.register_session_delegation(
+            "mail-helper",
+            generation,
+            "msg-delegated".into(),
+            delegation.clone(),
+        ));
+        // The currently running untrusted turn MUST NOT inherit `msg-delegated`'s grant.
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_delegation,
+            None,
+            "untrusted in-flight SessionInbox turn must not borrow a queued delegation"
+        );
+
+        // Old untrusted turn finishes and goes idle -> queued `msg-delegated` grant survives!
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Complete,
+            None,
+            Some("msg-untrusted"),
+        ));
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Idle,
+            None,
+            None,
+        ));
+
+        // 2. Now `msg-delegated` actually starts -> grant activates ONLY for `msg-delegated`.
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::SessionInbox),
+            Some("msg-delegated"),
+        ));
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_delegation,
+            Some(delegation.clone())
+        );
+
+        // `msg-delegated` completes -> grant is consumed and cleared, never leaks to next turn.
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Complete,
+            None,
+            Some("msg-delegated"),
+        ));
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::SessionInbox),
+            Some("msg-delegated"),
+        ));
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_delegation,
+            None,
+            "completed delegation must be consumed and not reusable"
+        );
+
+        // 3. Target busy with a non-inbox turn (Desktop) when `msg-queued-2` arrives and queues.
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::Desktop),
+            Some("turn-desktop"),
+        ));
+        assert!(manager.register_session_delegation(
+            "mail-helper",
+            generation,
+            "msg-queued-2".into(),
+            delegation.clone(),
+        ));
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_delegation,
+            None
+        );
+        // Desktop turn ends with Error -> does NOT clear queued `msg-queued-2`.
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Error,
+            None,
+            Some("turn-desktop"),
+        ));
+        // Queued `msg-queued-2` starts -> receives its delegation grant.
+        assert!(manager.report_session_activity_with_context(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::SessionInbox),
+            Some("msg-queued-2"),
+        ));
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_delegation,
+            Some(delegation)
+        );
+    }
+
+    #[test]
     fn refused_session_activity_rebind_preserves_the_current_proof() {
         use crate::session_activity::{ActivityReport, SessionActivity};
 
@@ -3769,6 +4102,77 @@ mod completion_claim_tests {
         }
         assert!(!owners_are_attended_desktop(&set(&[done])));
         assert!(!owners_are_attended_desktop(&set(&[])));
+    }
+
+    #[test]
+    fn background_desktop_completion_allows_headless_desktop_finish_and_rejects_unattended_owners() {
+        use std::collections::HashSet;
+        let set = |owners: &[SidecarOwner]| owners.iter().cloned().collect::<HashSet<_>>();
+        let tab = SidecarOwner::Tab("t".into());
+        let companion = SidecarOwner::Companion("c".into());
+        let done = SidecarOwner::BackgroundCompletion("s-desktop".into());
+
+        assert!(owners_are_background_desktop_completion(&set(
+            std::slice::from_ref(&done)
+        )));
+        assert!(owners_are_background_desktop_completion(&set(&[
+            tab.clone(),
+            done.clone()
+        ])));
+        assert!(owners_are_background_desktop_completion(&set(&[
+            companion,
+            done.clone()
+        ])));
+        assert!(!owners_are_background_desktop_completion(&set(&[tab])));
+        assert!(!owners_are_background_desktop_completion(&set(&[])));
+
+        for unattended in [
+            SidecarOwner::Task("task-1".into()),
+            SidecarOwner::Goal("goal-1".into()),
+            SidecarOwner::Agent("agent:a:feishu:dm:1".into()),
+        ] {
+            assert!(
+                !owners_are_background_desktop_completion(&set(&[
+                    done.clone(),
+                    unattended.clone()
+                ])),
+                "shared process with {unattended:?} must not qualify as background desktop completion"
+            );
+            assert!(!owners_are_background_desktop_completion(&set(&[
+                unattended
+            ])));
+        }
+
+        // End-to-end via SidecarManager::resolve_session_process_source
+        let mut manager = SidecarManager::new();
+        manager.insert_test_ready_frontend_sidecar("s-bg", 32109, done.clone());
+        let sidecar = manager.sidecars.get("s-bg").unwrap();
+        let mgmt_id = sidecar.management_id.clone();
+        let generation = *manager.sidecar_generations.get("s-bg").unwrap();
+
+        let source = manager
+            .resolve_session_process_source(&mgmt_id, generation)
+            .expect("background completion sidecar must resolve");
+        assert!(!source.interactive);
+        assert!(!source.attended_desktop);
+        assert!(source.background_desktop_completion);
+        assert!(source.is_desktop_turn_attended());
+
+        // Adding any unattended owner immediately revokes background_desktop_completion.
+        manager
+            .sidecars
+            .get_mut("s-bg")
+            .unwrap()
+            .owners
+            .insert(SidecarOwner::Task("task-1".into()));
+        let shared_source = manager
+            .resolve_session_process_source(&mgmt_id, generation)
+            .expect("shared sidecar must resolve");
+        assert!(!shared_source.interactive);
+        assert!(!shared_source.background_desktop_completion);
+        assert!(!shared_source.is_desktop_turn_attended());
+
+        drop(manager.remove_sidecar("s-bg"));
     }
 
     #[test]

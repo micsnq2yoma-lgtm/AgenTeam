@@ -41,6 +41,35 @@ describe('shipped capability catalog', () => {
     }
   });
 
+  it('pins Freefall to the reviewed repository and ships attribution and a guide', () => {
+    const entry = parseCapabilityCatalog(shippedCatalogJson()).entries.find(e => e.id === 'freefall');
+    expect(entry).toMatchObject({
+      askFirst: true, license: 'MIT', handoff: 'freefall',
+      source: { repository: 'https://github.com/walidboulanouar/freefall', version: '0.2.0', commit: 'e92774592e0f7502c630040acdf3fe2df6da1872' },
+    });
+    const payload = join(CATALOG_DIR, 'payloads/freefall');
+    expect(readFileSync(join(payload, 'LICENSE'), 'utf8')).toContain('Copyright (c) 2026 Freefall contributors');
+    expect(readFileSync(join(payload, 'SOURCE.md'), 'utf8')).toContain(entry!.source.commit);
+    expect(readFileSync(join(payload, 'SKILL.vendored.md'), 'utf8')).toContain('name: freefall');
+  });
+
+  it('rejects Freefall source drift, index fallback and extra arguments', () => {
+    const entry = parseCapabilityCatalog(shippedCatalogJson()).entries.find(e => e.id === 'freefall')!;
+    expect(entry).toBeDefined();
+    const [skill, mcp] = entry.install;
+    if (mcp.kind !== 'mcp') throw new Error('missing MCP');
+    for (const patch of [
+      { source: { ...entry.source, commit: 'a'.repeat(40) } },
+      { source: { ...entry.source, repository: 'https://github.com/other/freefall' } },
+      { askFirst: false },
+      { install: [skill, { ...mcp, command: 'uvx', args: ['freefall'] }] },
+      { install: [skill, { ...mcp, args: mcp.args.map(arg => arg.replace(entry.source.commit, 'main')) }] },
+      { install: [skill, { ...mcp, args: [...mcp.args, '--live'] }] },
+    ]) {
+      expect(() => parseCapabilityCatalog({ version: 1, entries: [{ ...entry, ...patch }] })).toThrow(CapabilityCatalogError);
+    }
+  });
+
   it('pins AutoClip to an exact MCP package version', () => {
     const autoclip = parseCapabilityCatalog(shippedCatalogJson()).entries.find(entry => entry.id === 'autoclip')!;
     const mcp = autoclip.install.find(step => step.kind === 'mcp');

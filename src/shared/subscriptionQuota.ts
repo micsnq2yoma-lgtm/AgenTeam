@@ -8,6 +8,7 @@
  * reads through the live runtime (Claude `get_usage`, Codex
  * `account/rateLimits/read`). See specs/tech_docs/subscription_quota.md.
  */
+import { modelLooksLikeRuntime } from './types/runtime';
 
 export type SubscriptionQuotaProvider = 'claude' | 'codex' | 'antigravity';
 
@@ -202,13 +203,14 @@ export function readingsFromAntigravityUsage(
 ): SubscriptionQuotaReading[] {
   if (!payload || typeof payload !== 'object') return [];
   const root = payload as Record<string, unknown>;
-  if (typeof root.status === 'string' && root.status.toUpperCase() !== 'SUCCESS') {
+  if (typeof root.status !== 'string' || root.status.toUpperCase() !== 'SUCCESS') {
     return [];
   }
   const command = root.command;
-  const data = command && typeof command === 'object'
-    ? (command as Record<string, unknown>).data
-    : undefined;
+  if (!command || typeof command !== 'object') return [];
+  // /quota aliases /usage and both answer as usage; anything else is not a quota reply.
+  if ((command as Record<string, unknown>).name !== 'usage') return [];
+  const data = (command as Record<string, unknown>).data;
   const groups = data && typeof data === 'object'
     ? (data as Record<string, unknown>).groups
     : undefined;
@@ -219,25 +221,27 @@ export function readingsFromAntigravityUsage(
 
   for (const group of groups) {
     if (!group || typeof group !== 'object') continue;
-    const buckets = (group as Record<string, unknown>).buckets;
+    const g = group as Record<string, unknown>;
+    if (typeof g.name !== 'string' || !g.name.trim()) continue;
+    const buckets = g.buckets;
     if (!Array.isArray(buckets)) continue;
 
     for (const bucket of buckets) {
       if (!bucket || typeof bucket !== 'object') continue;
       const b = bucket as Record<string, unknown>;
+      // Disabled means unmetered; drawing it as unused would invent headroom.
+      if (b.disabled === true) continue;
       const windowKey = typeof b.id === 'string' ? b.id.trim() : '';
       if (!windowKey || seenKeys.has(windowKey)) continue;
 
       const remaining = finite(b.remaining_fraction);
+      if (remaining === null) continue;
       const rawResetMs = isoMillis(b.reset_time);
       const resetsAt = rawResetMs !== null && rawResetMs > ANTIGRAVITY_SENTINEL_RESET_MAX_MS
         ? rawResetMs
         : null;
-      if (remaining === null && resetsAt === null) continue;
 
-      const utilization = remaining === null
-        ? null
-        : Math.round(Math.max(0, Math.min(100, (1 - remaining) * 100)) * 100) / 100;
+      const utilization = Math.round(Math.max(0, Math.min(100, (1 - remaining) * 100)) * 100) / 100;
 
       seenKeys.add(windowKey);
       readings.push({
@@ -288,12 +292,17 @@ export function compareQuotaReadings(a: SubscriptionQuotaReading, b: Subscriptio
   return (a.resetsAt ?? Number.MAX_SAFE_INTEGER) - (b.resetsAt ?? Number.MAX_SAFE_INTEGER);
 }
 
+// Keep the panel, ring and notices aligned even for cached CLI snapshots.
+function isVisibleQuotaWindow(reading: SubscriptionQuotaReading): boolean {
+  return reading.provider !== 'antigravity' || reading.windowKey.startsWith('gemini-');
+}
+
 export function tightestQuotaReading(
   readings: readonly SubscriptionQuotaReading[],
   provider: SubscriptionQuotaProvider,
   now: number,
 ): SubscriptionQuotaReading | null {
-  const own = readings.filter(reading => reading.provider === provider);
+  const own = readings.filter(reading => reading.provider === provider && isVisibleQuotaWindow(reading));
   if (own.length === 0) return null;
   return [...own].sort((a, b) => compareQuotaReadings(a, b, now))[0];
 }
@@ -305,11 +314,38 @@ export function quotaProvidersByPressure(
 ): { provider: SubscriptionQuotaProvider; windows: SubscriptionQuotaReading[] }[] {
   const groups = new Map<SubscriptionQuotaProvider, SubscriptionQuotaReading[]>();
   for (const reading of readings) {
+    if (!isVisibleQuotaWindow(reading)) continue;
     groups.set(reading.provider, [...(groups.get(reading.provider) ?? []), reading]);
   }
   return [...groups.entries()]
     .map(([provider, windows]) => ({ provider, windows: [...windows].sort((a, b) => compareQuotaReadings(a, b, now)) }))
     .sort((a, b) => compareQuotaReadings(a.windows[0], b.windows[0], now));
+}
+
+export function quotaProviderForProviderId(
+  providerId?: string | null,
+): SubscriptionQuotaProvider | null {
+  if (providerId === 'codex-sub' || providerId === 'codex-cli') return 'codex';
+  if (providerId === 'antigravity-cli') return 'antigravity';
+  if (providerId === 'anthropic-sub' || providerId === 'claude-code-cli') return 'claude';
+  return null;
+}
+
+/**
+ * A subscription quota panel is only truthful for models that belong to that
+ * runtime family. An empty/unknown model is allowed through; an obvious model
+ * from another family (for example `deepseek-*` under `claude-code`) is not.
+ */
+export function quotaProviderMatchesModel(
+  provider: SubscriptionQuotaProvider,
+  selectedModel?: string | null,
+): boolean {
+  const model = typeof selectedModel === 'string' ? selectedModel.trim() : '';
+  if (!model) return true;
+  if (provider === 'claude') return modelLooksLikeRuntime(model, 'claude-code');
+  if (provider === 'codex') return modelLooksLikeRuntime(model, 'codex');
+  if (provider === 'antigravity') return modelLooksLikeRuntime(model, 'antigravity');
+  return true;
 }
 
 /**
@@ -320,20 +356,44 @@ export function quotaProvidersByPressure(
  * user switches Launcher or Chat to Antigravity CLI while their previous
  * builtin default provider was `codex-sub`). Only when `runtime` is omitted or
  * `'builtin'` does `providerId` resolve the quota source.
+ *
+ * A stale `activeProviderGroupId` from an in-place external-runtime switch can
+ * never override the actual builtin `providerId` (DeepSeek, org, and custom
+ * API providers always resolve to null there). When `selectedModel` is known it
+ * must also belong to the resolved provider's family, so a residual DeepSeek
+ * model can never keep showing Claude/Codex/Antigravity quota.
  */
 export function subscriptionQuotaProviderFor(input: {
   runtime?: string | null;
   providerId?: string | null;
+  activeProviderGroupId?: string | null;
+  selectedModel?: string | null;
 }): SubscriptionQuotaProvider | null {
-  if (input.runtime === 'claude-code') return 'claude';
-  if (input.runtime === 'codex') return 'codex';
-  if (input.runtime === 'antigravity') return 'antigravity';
-  if (!input.runtime || input.runtime === 'builtin') {
-    if (input.providerId === 'codex-sub' || input.providerId === 'codex-cli') return 'codex';
-    if (input.providerId === 'antigravity-cli') return 'antigravity';
-    if (input.providerId === 'anthropic-sub' || input.providerId === 'claude-code-cli') return 'claude';
+  const isBuiltinRuntime = !input.runtime || input.runtime === 'builtin';
+  const runtimeQuota: SubscriptionQuotaProvider | null =
+    input.runtime === 'claude-code' ? 'claude'
+      : input.runtime === 'codex' ? 'codex'
+        : input.runtime === 'antigravity' ? 'antigravity'
+          : null;
+  let quota: SubscriptionQuotaProvider | null = runtimeQuota
+    ?? (isBuiltinRuntime ? quotaProviderForProviderId(input.providerId) : null);
+
+  const activeGroupId = input.activeProviderGroupId?.trim();
+  if (activeGroupId) {
+    const groupQuota = quotaProviderForProviderId(activeGroupId);
+    if (!groupQuota) {
+      quota = null;
+    } else if (isBuiltinRuntime && input.providerId) {
+      // Builtin runtime: the actual provider being displayed/used owns the
+      // quota, not a stale in-place target group from another session.
+      quota = quotaProviderForProviderId(input.providerId);
+    } else {
+      quota = groupQuota;
+    }
   }
-  return null;
+
+  if (!quota) return null;
+  return quotaProviderMatchesModel(quota, input.selectedModel) ? quota : null;
 }
 
 /**

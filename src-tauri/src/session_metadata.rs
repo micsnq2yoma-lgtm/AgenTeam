@@ -165,8 +165,12 @@ fn read_session_metadata(agent_dir: Option<String>) -> Result<Vec<Value>, String
         .map(crate::cron_task::normalize_path)
         .filter(|value| !value.is_empty());
 
+    let group_ids = crate::employee_store::group_peer_ids(path.parent().unwrap_or(Path::new(".")), &sessions);
     let mut out = Vec::with_capacity(sessions.len());
-    for session in sessions {
+    for mut session in sessions {
+        if session["origin"]["kind"] == "agent-channel" && session["origin"]["surface"] == "channel_message" {
+            session["origin"]["imGroup"] = Value::Bool(session["id"].as_str().is_some_and(|id| group_ids.contains(id)));
+        }
         if let Some(expected) = agent_dir_identity.as_deref() {
             let current = session
                 .get("agentDir")
@@ -202,6 +206,7 @@ type SessionProjectionSnapshot = HashMap<String, Value>;
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionMetadataChangedPayload {
+    employees_changed: bool,
     agent_dirs: Vec<String>,
 }
 
@@ -335,6 +340,7 @@ fn run_session_metadata_watcher(app_handle: AppHandle) -> Result<(), String> {
     if let Err(error) = app_handle.emit(
         SESSION_METADATA_CHANGED_EVENT,
         SessionMetadataChangedPayload {
+            employees_changed: true,
             agent_dirs: Vec::new(),
         },
     ) {
@@ -354,6 +360,20 @@ fn run_session_metadata_watcher(app_handle: AppHandle) -> Result<(), String> {
                 continue;
             }
         };
+        // CLI and other windows can retire a desk without changing sessions.json.
+        if events.iter().flat_map(|event| event.event.paths.iter()).any(|path| {
+            path.file_name().and_then(|name| name.to_str()) == Some("employees.json")
+        }) {
+            if let Err(error) = app_handle.emit(
+                SESSION_METADATA_CHANGED_EVENT,
+                SessionMetadataChangedPayload {
+                    employees_changed: true,
+                    agent_dirs: Vec::new(),
+                },
+            ) {
+                ulog_warn!("[session-metadata] roster event emit failed: {}", error);
+            }
+        }
         if !events
             .iter()
             .flat_map(|event| event.event.paths.iter())
@@ -380,7 +400,7 @@ fn run_session_metadata_watcher(app_handle: AppHandle) -> Result<(), String> {
 
         if let Err(error) = app_handle.emit(
             SESSION_METADATA_CHANGED_EVENT,
-            SessionMetadataChangedPayload { agent_dirs },
+            SessionMetadataChangedPayload { agent_dirs, employees_changed: false },
         ) {
             ulog_warn!("[session-metadata] projection event emit failed: {}", error);
         }

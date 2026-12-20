@@ -340,6 +340,27 @@ fn retired_tokendance_provider_no_longer_resolves_an_endpoint() {
     assert!(svc.resolve_active_endpoint().is_err());
 }
 
+#[test]
+fn retired_zenmux_provider_no_longer_resolves_an_endpoint() {
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string(&json!({
+            "providerApiKeys": { "zenmux": "stale-key" },
+            "embeddingModel": {
+                "enabled": true,
+                "providerId": "zenmux",
+                "model": "bytedance/doubao-seed-2.0-lite",
+                "dimensions": 1024
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let svc = KnowledgeEmbeddingService::new(dir.path().to_path_buf());
+    assert!(svc.resolve_active_endpoint().is_err());
+}
+
 #[tokio::test]
 async fn restricted_mode_rejects_embedding_batch_before_any_http_call() {
     let hits = Arc::new(AtomicUsize::new(0));

@@ -1,3 +1,4 @@
+import { SubscriptionReportContext } from '@/config/useLiveSubscriptionStatus';
 import { isProjectActiveForUser } from '@/config/types';
 import WorkspaceSelector, { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceSelector';
 import AgentFunctionSettings from './sections/AgentFunctionSettings';
@@ -26,13 +27,14 @@ import {
   PlayIcon,
 } from '@/components/icons';
 import { ExternalLink } from '@/components/ExternalLink';
+import Markdown from '@/components/Markdown';
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { brandSlogans } from '@/assets/brand/brand';
@@ -47,14 +49,7 @@ import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useEscapeCloseLayer } from '@/hooks/useEscapeCloseLayer';
 import {
   updaterErrorCopyKey,
-  type UpdaterChannel,
-  type UpdaterEligibilityResult,
-  type UpdaterErrorCode,
 } from '@/hooks/useUpdater';
-import {
-  getAccountSnapshot,
-  subscribeAccount,
-} from '@/features/account/accountStore';
 import { Z_CLASS, Z_LAYER } from '@/utils/zLayers';
 import { useTtsPreview, type TtsPreviewSettings } from './hooks/useTtsPreview';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
@@ -107,6 +102,7 @@ import {
   getManagedCodexProviderReadiness,
   isManagedCodexProviderGateEnabled,
   isOrgLlmProviderId,
+  isBuiltinSubscriptionProviderId,
   type ManagedCodexRuntimeInstallState,
   type ProxyProtocol,
 } from '@/config/types';
@@ -119,6 +115,7 @@ import {
   getMcpServerEnv,
   atomicModifyConfig,
   isImageUnderstandingSelectionAvailable,
+  isProviderAvailable,
   rebuildAndPersistAvailableProviders,
   saveProviderDefaultReasoningEffort,
   shouldInvalidateProviderAfterVerification,
@@ -371,94 +368,6 @@ function isSubscriptionLoginActiveStatus(
   return status === 'starting' || status === 'waiting';
 }
 
-export interface SettingsBetaChannelProps {
-  updateChannel?: UpdaterChannel;
-  updateSelectedChannel?: UpdaterChannel;
-  updateBetaAllowed?: boolean;
-  updateErrorCode?: UpdaterErrorCode | null;
-  updateProgress?: number | null;
-  onUpdateChannelChange?: (channel: UpdaterChannel) => void | Promise<void>;
-  onCheckUpdaterEligibility?: () => Promise<UpdaterEligibilityResult | null>;
-}
-
-export function UpdateChannelSegmentedControl({
-  value,
-  onChange,
-  disabled = false,
-}: {
-  value: UpdaterChannel;
-  onChange: (channel: UpdaterChannel) => void;
-  disabled?: boolean;
-}) {
-  const { t: tSettings } = useTranslation('settings');
-  const options: ReadonlyArray<{ value: UpdaterChannel; label: string }> = [
-    { value: 'stable', label: tSettings('about.channelStable') },
-    { value: 'beta', label: tSettings('about.channelBeta') },
-  ];
-
-  const handleKeyDown = (
-    event: React.KeyboardEvent<HTMLInputElement>,
-    current: UpdaterChannel,
-  ) => {
-    if (disabled) return;
-    const currentIndex = options.findIndex((option) => option.value === current);
-    let nextIndex: number | null = null;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-      nextIndex = (currentIndex + 1) % options.length;
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-      nextIndex = (currentIndex - 1 + options.length) % options.length;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = options.length - 1;
-    }
-    if (nextIndex === null) return;
-    event.preventDefault();
-    const next = options[nextIndex].value;
-    if (next !== value) onChange(next);
-  };
-
-  return (
-    <div
-      role="radiogroup"
-      aria-label={tSettings('about.channelLabel')}
-      data-update-channel-control="true"
-      className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--paper-inset)] p-0.5"
-    >
-      {options.map((option) => {
-        const checked = option.value === value;
-        return (
-          <label
-            key={option.value}
-            className={`cursor-pointer select-none rounded-md ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-          >
-            <input
-              type="radio"
-              name="settings-update-channel"
-              value={option.value}
-              checked={checked}
-              disabled={disabled}
-              onChange={() => {
-                if (!checked) onChange(option.value);
-              }}
-              onKeyDown={(event) => handleKeyDown(event, option.value)}
-              className="peer sr-only"
-            />
-            <span
-              className={`block rounded-md px-2 py-0.5 text-sm transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--accent)] ${
-                checked
-                  ? 'bg-[var(--paper-elevated)] font-medium text-[var(--ink)] shadow-sm'
-                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {option.label}
-            </span>
-          </label>
-        );
-      })}
-    </div>
-  );
-}
 
 export default function Settings({
   mode = 'settings',
@@ -469,35 +378,27 @@ export default function Settings({
   onSectionChange,
   isActive,
   updateReady: propUpdateReady,
+  updateAvailable = false,
+  updatePhase,
   updateVersion: propUpdateVersion,
-  updateChannel = 'stable',
-  updateSelectedChannel,
-  updateBetaAllowed = false,
+  updateNotes = null,
+  skippedVersion = null,
+  autoCheckEnabled = true,
   updateErrorCode = null,
   updateProgress = null,
-  onUpdateChannelChange,
-  onCheckUpdaterEligibility,
   updateChecking,
   updateDownloading,
   updateInstalling,
   updatePreparing,
   onCheckForUpdate,
+  onDownloadAvailable,
+  onSkipVersion,
+  onClearSkippedVersion,
+  onSetAutoCheck,
   onRestartAndUpdate,
-}: SettingsProps & SettingsBetaChannelProps) {
+}: SettingsProps) {
   const linuxDesktop = isLinuxDesktop();
   const settingsUpdateIssueKey = updaterErrorCopyKey(updateErrorCode);
-  const selectedUpdateChannel = updateSelectedChannel ?? updateChannel;
-  const accountSnapshot = useSyncExternalStore(
-    subscribeAccount,
-    getAccountSnapshot,
-    getAccountSnapshot,
-  );
-  const accountStatus = accountSnapshot.status;
-  const accountSignedIn = accountStatus?.state === 'signedIn';
-  const accountGeneration = accountSignedIn ? accountStatus.generation : null;
-  const eligibilityQueryKeyRef = useRef<string | null>(null);
-  const onCheckUpdaterEligibilityRef = useRef(onCheckUpdaterEligibility);
-  onCheckUpdaterEligibilityRef.current = onCheckUpdaterEligibility;
   const restrictEgress = useEgressRestrictionEnabled();
   const cliProxy = useCliProxyStatus();
   const {
@@ -601,23 +502,6 @@ export default function Settings({
     navigationNonce,
     onSectionChange,
   });
-  // §5.1: eligibility is queried on demand only when a signed-in user opens
-  // About (or manually checks). Normal/signed-out views stay zero-DOM and make
-  // zero beta requests.
-  useEffect(() => {
-    const aboutActive =
-      mode === 'settings' && activeSection === 'about' && isActive !== false;
-    if (!aboutActive || !accountSignedIn || accountGeneration === null) {
-      eligibilityQueryKeyRef.current = null;
-      return;
-    }
-    const key = String(accountGeneration);
-    if (eligibilityQueryKeyRef.current === key) return;
-    const check = onCheckUpdaterEligibilityRef.current;
-    if (!check) return;
-    eligibilityQueryKeyRef.current = key;
-    void Promise.resolve(check()).catch(() => null);
-  }, [mode, activeSection, isActive, accountSignedIn, accountGeneration]);
   useEffect(() => {
     if (mode !== 'capabilities') return;
     if (
@@ -944,6 +828,14 @@ export default function Settings({
   // Anthropic subscription status
   const [subscriptionStatus, setSubscriptionStatus] =
     useState<SubscriptionStatus | null>(null);
+  const reportSubscription = useContext(SubscriptionReportContext);
+  useEffect(() => {
+    if (subscriptionStatus && (!subscriptionStatus.available ||
+      subscriptionStatus.verifyStatus === 'invalid' || subscriptionStatus.verifyStatus === 'valid')) {
+      reportSubscription(SUBSCRIPTION_PROVIDER_ID,
+        subscriptionStatus.available && subscriptionStatus.verifyStatus === 'valid');
+    }
+  }, [subscriptionStatus, reportSubscription]);
   const [subscriptionVerifying, setSubscriptionVerifying] = useState(false);
   const [subscriptionLoginDialogOpen, setSubscriptionLoginDialogOpen] =
     useState(false);
@@ -1076,8 +968,20 @@ export default function Settings({
     void loadVisionModelCandidates();
   }, [loadVisionModelCandidates, providers, apiKeys, providerVerifyStatus]);
 
+  const managedCodexReadiness = useMemo(
+    () => getManagedCodexProviderReadiness(config),
+    [config],
+  );
+  const managedCodexVerified = managedCodexReadiness.selectable;
   const visionModelOptions = useMemo(
-    () => [...visionModelCandidates, ...visionRuntimeCandidates].map(candidate => {
+    () => [...visionModelCandidates, ...visionRuntimeCandidates].filter(candidate => {
+      const id = candidate.providerId;
+      if (candidate.runtimeSource === 'managed-provider' || id === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+        return managedCodexVerified;
+      }
+      if (!isBuiltinSubscriptionProviderId(id) && !isOrgLlmProviderId(id)) return true;
+      return providers.some(p => p.id === id && isProviderAvailable(p, apiKeys, providerVerifyStatus));
+    }).map(candidate => {
       const hint = candidate.capabilityConfidence === 'inferred' ? tSettings('toolbox.dialogs.vision.inferredBadge')
         : candidate.capabilityConfidence === 'unknown' ? tSettings('toolbox.dialogs.vision.confirmBadge') : '';
       const name = candidate.modelName || candidate.model;
@@ -1086,7 +990,7 @@ export default function Settings({
         label: `${candidate.providerName} / ${name}${hint ? ` · ${hint}` : ''}`,
       };
     }),
-    [tSettings, visionModelCandidates, visionRuntimeCandidates],
+    [tSettings, visionModelCandidates, visionRuntimeCandidates, providers, apiKeys, providerVerifyStatus, managedCodexVerified],
   );
 
   const savedVisionModelValue = useMemo(() => {
@@ -3032,12 +2936,6 @@ export default function Settings({
     provider.id !== ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID || showCliProxy), [providers, showCliProxy]);
   const managedCodexProviderGateEnabled =
     !linuxDesktop && isManagedCodexProviderGateEnabled(config);
-  const managedCodexReadiness = useMemo(
-    () => getManagedCodexProviderReadiness(config),
-    [config],
-  );
-  const managedCodexVerified =
-    providerVerifyStatus[CODEX_SUBSCRIPTION_PROVIDER_ID]?.status === 'valid';
   // Runtime-backed vision models are discovered only while the dialog is open.
   // Each runtime catalogue is cached server-side, and a runtime that is not
   // installed (or fails to answer) is simply absent from the picker.
@@ -5760,26 +5658,15 @@ export default function Settings({
                       Version {appVersion || '...'}
                     </p>
                     {!linuxDesktop &&
-                      updateBetaAllowed &&
-                      updateErrorCode !== 'BETA_NOT_ELIGIBLE' &&
-                      updateErrorCode !== 'UNAUTHORIZED' && (
-                        <UpdateChannelSegmentedControl
-                          value={selectedUpdateChannel}
-                          onChange={(next) => {
-                            void onUpdateChannelChange?.(next);
-                          }}
-                        />
-                      )}
-                    {!linuxDesktop && !propUpdateReady && !updateDownloading && (
+                      !propUpdateReady &&
+                      !updateDownloading &&
+                      !updateAvailable && (
                       <button
                         type="button"
                         onClick={async () => {
                           if (!onCheckForUpdate) {
                             toast.error(tSettings('about.desktopOnly'));
                             return;
-                          }
-                          if (accountSignedIn && onCheckUpdaterEligibility) {
-                            await onCheckUpdaterEligibility().catch(() => null);
                           }
                           const result = await onCheckForUpdate();
                           if (result === 'up-to-date') {
@@ -5790,9 +5677,15 @@ export default function Settings({
                             toast.error(tSettings('about.errorRevoked'));
                           } else if (result === 'integrity') {
                             toast.error(tSettings('about.errorIntegrity'));
-                          } else if (result === 'transient') {
-                            toast.error(tSettings('about.errorRetry'));
-                          } else if (result === 'error') {
+                          } else if (result === 'offline') {
+                            toast.error(tSettings('about.errorOffline'));
+                          } else if (result === 'server-error') {
+                            toast.error(tSettings('about.errorServer'));
+                          } else if (result === 'egress-blocked') {
+                            toast.error(tSettings('about.errorEgressBlocked'));
+                          } else if (result === 'version-mismatch') {
+                            toast.error(tSettings('about.errorVersionMismatch'));
+                          } else if (result === 'transient' || result === 'error') {
                             toast.error(tSettings('about.checkFailed'));
                           }
                         }}
@@ -5818,76 +5711,157 @@ export default function Settings({
                       {tSettings('about.manualLinuxUpdate')}
                     </p>
                   )}
-                  {!linuxDesktop && updateDownloading && propUpdateVersion && (
-                    <div className="mt-3 space-y-2">
-                      <div className="flex items-center gap-2 text-sm text-[var(--ink-secondary)]">
-                        <LoaderIcon className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                        <span>
-                          {updateChannel === 'beta'
-                            ? tSettings('about.downloadingVersionBeta', {
-                                version: propUpdateVersion,
-                                progress:
-                                  downloadProgress != null
-                                    ? `... ${downloadProgress}%`
-                                    : '...',
-                              })
-                            : tSettings('about.downloadingVersion', {
-                                version: propUpdateVersion,
-                                progress:
-                                  downloadProgress != null
-                                    ? `... ${downloadProgress}%`
-                                    : '...',
-                              })}
-                        </span>
-                      </div>
-                      {downloadProgress != null && (
-                        <div className="h-1.5 w-48 overflow-hidden rounded-full bg-[var(--paper-inset)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
-                            style={{ width: `${downloadProgress}%` }}
-                          />
+                  {!linuxDesktop &&
+                    propUpdateVersion &&
+                    (updateAvailable ||
+                      updateDownloading ||
+                      (propUpdateReady && !updatePreparing)) && (
+                      <div className="mt-4 w-full max-w-md rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-4 text-left">
+                        <div className="flex items-center justify-between gap-2">
+                          {updateDownloading ? (
+                            <div className="flex items-center gap-2 text-sm text-[var(--ink-secondary)]">
+                              <LoaderIcon className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
+                              <span>
+                                {tSettings('about.downloadingVersion', {
+                                      version: propUpdateVersion,
+                                      progress:
+                                        downloadProgress != null
+                                          ? `... ${downloadProgress}%`
+                                          : '...',
+                                    })}
+                              </span>
+                            </div>
+                          ) : (
+                            <span
+                              className={`text-sm font-medium ${
+                                propUpdateReady
+                                  ? 'text-[var(--success)]'
+                                  : 'text-[var(--ink)]'
+                              }`}
+                            >
+                              {tSettings('about.updateReady', {
+                                    version: propUpdateVersion,
+                                  })}
+                            </span>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
-                  {/* Hidden during silent replacement (updatePreparing) for the
-                                        same reason CustomTitleBar hides its button: pending bytes
-                                        are mid-replacement, click would hit inconsistent state. */}
-                  {!linuxDesktop && propUpdateReady && propUpdateVersion && !updatePreparing && (
-                    <div className="mt-3 flex items-center gap-2">
-                      <span className="text-sm text-[var(--success)]">
-                        {updateChannel === 'beta'
-                          ? tSettings('about.updateReadyBeta', {
-                              version: propUpdateVersion,
-                            })
-                          : tSettings('about.updateReady', {
-                              version: propUpdateVersion,
-                            })}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={
-                          updateInstalling ? undefined : onRestartAndUpdate
-                        }
-                        disabled={updateInstalling}
-                        className="rounded-lg bg-[var(--success)] px-3 py-1.5 text-xs font-medium text-[var(--on-success)] transition-colors hover:opacity-90 disabled:opacity-80 disabled:cursor-wait"
-                      >
-                        {updateInstalling
-                          ? tSettings('about.installing')
-                          : tSettings('about.restartInstall')}
-                      </button>
-                    </div>
-                  )}
+                        {updateNotes && updateNotes.trim().length > 0 && (
+                          <div className="mt-2.5 max-h-[180px] overflow-y-auto text-sm text-[var(--ink)]">
+                            <Markdown compact>{updateNotes.trim()}</Markdown>
+                          </div>
+                        )}
+                        {updateDownloading && downloadProgress != null && (
+                          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--paper-inset)]">
+                            <div
+                              className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+                              style={{ width: `${downloadProgress}%` }}
+                            />
+                          </div>
+                        )}
+                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--line-subtle)] pt-3">
+                          <button
+                            type="button"
+                            disabled={updateInstalling}
+                            onClick={() => void onSkipVersion?.(propUpdateVersion)}
+                            className="rounded-md px-1.5 py-1 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)] disabled:opacity-50"
+                          >
+                            {tSettings('about.skipVersion')}
+                          </button>
+                          {updateDownloading ? (
+                            <button
+                              type="button"
+                              disabled
+                              className="flex items-center gap-1.5 rounded-lg bg-[var(--success)] px-3 py-1.5 text-xs font-medium text-[var(--on-success)] opacity-80 cursor-wait"
+                            >
+                              <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+                              {tSettings('about.downloadingShort')}
+                            </button>
+                          ) : propUpdateReady ? (
+                            <button
+                              type="button"
+                              onClick={
+                                updateInstalling ? undefined : onRestartAndUpdate
+                              }
+                              disabled={updateInstalling}
+                              className="rounded-lg bg-[var(--success)] px-3 py-1.5 text-xs font-medium text-[var(--on-success)] transition-colors hover:opacity-90 disabled:opacity-80 disabled:cursor-wait"
+                            >
+                              {updateInstalling
+                                ? tSettings('about.installing')
+                                : tSettings('about.restartInstall')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void onDownloadAvailable?.()}
+                              className="rounded-lg bg-[var(--success)] px-3 py-1.5 text-xs font-medium text-[var(--on-success)] transition-colors hover:opacity-90"
+                            >
+                              {tSettings('about.downloadAndUpdate')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  {!linuxDesktop &&
+                    skippedVersion &&
+                    !updateAvailable &&
+                    !updateDownloading &&
+                    !propUpdateReady &&
+                    (!updatePhase || updatePhase === 'idle') && (
+                      <div className="mt-4 flex w-full max-w-md items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper)] px-4 py-2.5 text-left">
+                        <span className="text-xs text-[var(--ink-muted)]">
+                          {tSettings('about.skippedVersionLabel', {
+                            version: skippedVersion,
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void onClearSkippedVersion?.()}
+                          className="rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--paper-inset)]"
+                        >
+                          {tSettings('about.updateAnyway')}
+                        </button>
+                      </div>
+                    )}
                   {!linuxDesktop &&
                     settingsUpdateIssueKey &&
                     !propUpdateReady &&
-                    !updateDownloading && (
+                    !updateDownloading &&
+                    !updateAvailable && (
                       <p role="status" className="mt-3 text-xs text-[var(--error)]">
                         {tSettings(settingsUpdateIssueKey)}
                       </p>
                     )}
                 </div>
               </div>
+
+              {/* Auto-check updates toggle (minimalist: label + switch only) */}
+              {!linuxDesktop && (
+                <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-medium text-[var(--ink)]">
+                      {tSettings('about.autoCheckTitle')}
+                    </h3>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoCheckEnabled}
+                      aria-label={tSettings('about.autoCheckTitle')}
+                      onClick={() => void onSetAutoCheck?.(!autoCheckEnabled)}
+                      className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
+                        autoCheckEnabled
+                          ? 'bg-[var(--accent)]'
+                          : 'bg-[var(--line-strong)]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
+                          autoCheckEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Run logs: kept with the software version, where people look when reporting a problem */}
               <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
@@ -5937,42 +5911,6 @@ export default function Settings({
                         {tSettings('general.logsExport')}
                       </>
                     )}
-                  </button>
-                </div>
-              </div>
-
-              {/* 实验室 */}
-              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-                <h3 className="text-base font-medium text-[var(--ink)]">
-                  {tSettings('about.labTitle')}
-                </h3>
-
-                <div className="mt-4 flex items-center justify-between">
-                  <div className="flex-1 pr-4">
-                    <p className="text-sm font-medium text-[var(--ink)]">
-                      {tSettings('about.cliRegistryTitle')}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() =>
-                      updateConfig({
-                        cliToolRegistryEnabled:
-                          config.cliToolRegistryEnabled !== true,
-                      })
-                    }
-                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                      config.cliToolRegistryEnabled === true
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
-                  >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        config.cliToolRegistryEnabled === true
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
                   </button>
                 </div>
               </div>
