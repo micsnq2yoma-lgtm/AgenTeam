@@ -26,8 +26,9 @@ import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import type { CronTask } from '@/types/cronTask';
 import { isTauriEnvironment } from '@/utils/browserMock';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import {
-  countProjectManagementAlerts,
+  countProjectManagementActiveCoreItems,
   isProjectItemOverdue,
   isProjectItemReminderDue,
   type ProjectAutoOverride,
@@ -229,8 +230,19 @@ export function useProjectManagementReminders({
     const timer = window.setInterval(() => {
       void refresh();
     }, REMINDER_POLL_INTERVAL_MS);
+    // Mirror ProjectManagementPage's real-time Task Center refresh so the sidebar badge
+    // updates immediately when a core task completes or background automation flips to waiting_user,
+    // instead of lagging up to one 60s poll interval. Guard on the shared Tauri env check
+    // (same semantics as taskCenterAvailable) rather than calling the taskCenter mock surface.
+    const taskListenerController = new AbortController();
+    if (isTauriEnvironment()) {
+      void listenWithCleanup('task:status-changed', () => {
+        void refresh();
+      }, taskListenerController.signal);
+    }
 
     return () => {
+      taskListenerController.abort();
       unsubscribe();
       window.removeEventListener('focus', handleFocus);
       window.clearInterval(timer);
@@ -264,7 +276,9 @@ export function useProjectManagementReminders({
     });
   }, [items]);
 
-  const alertCount = useMemo(() => countProjectManagementAlerts(items), [items]);
+  // Sidebar badge mirrors the default Project Management view's active core items
+  // (hidden background automation and completed items are excluded via the shared helper).
+  const alertCount = useMemo(() => countProjectManagementActiveCoreItems(items), [items]);
 
   return { items, alertCount, refresh };
 }

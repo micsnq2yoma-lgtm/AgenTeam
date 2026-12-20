@@ -17,7 +17,10 @@ import {
 } from '../../../shared/types/projectManagement';
 import { aggregateProjectManagementItems } from './autoSyncAggregator';
 import ProjectManagementPage from './ProjectManagementPage';
-import { dispatchProjectManagementReminders } from './useProjectManagementReminders';
+import {
+  dispatchProjectManagementReminders,
+  useProjectManagementReminders,
+} from './useProjectManagementReminders';
 
 const mocks = vi.hoisted(() => ({
   displayName: '',
@@ -39,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   overrideAutoProjectManagementItem: vi.fn(),
   hideAutoProjectManagementItem: vi.fn(),
   deliverProjectDecisionReply: vi.fn(),
+  markProjectManagementItemNotified: vi.fn(async () => undefined),
   subscribeProjectManagementChanged: vi.fn(() => () => {}),
   taskCenterAvailable: vi.fn(() => true),
   taskList: vi.fn(),
@@ -55,6 +59,7 @@ vi.mock('@/api/projectManagement', () => ({
   overrideAutoProjectManagementItem: mocks.overrideAutoProjectManagementItem,
   hideAutoProjectManagementItem: mocks.hideAutoProjectManagementItem,
   deliverProjectDecisionReply: mocks.deliverProjectDecisionReply,
+  markProjectManagementItemNotified: mocks.markProjectManagementItemNotified,
   subscribeProjectManagementChanged: mocks.subscribeProjectManagementChanged,
 }));
 
@@ -138,6 +143,21 @@ function makeItem(overrides: Partial<ProjectItem> = {}): ProjectItem {
     updatedAt: '2026-12-13T01:00:00.000Z',
     ...overrides,
   };
+}
+
+function ProjectManagementBadgeProbe() {
+  const { alertCount } = useProjectManagementReminders({
+    osNotificationsEnabled: false,
+    projectManagementTabId: null,
+  });
+  return <span data-testid="sidebar-pm-badge">{alertCount}</span>;
+}
+
+function readCapsuleCount(container: HTMLElement, key: 'attention' | 'in_progress' | 'done'): number {
+  const text = container.querySelector(`[data-pm-kpi="${key}"]`)?.textContent ?? '';
+  const match = /(\d+)\s*$/.exec(text);
+  if (!match) throw new Error(`Unable to parse ${key} capsule count from "${text}"`);
+  return Number(match[1]);
 }
 
 beforeAll(async () => { await i18n.changeLanguage('zh-CN'); });
@@ -1294,6 +1314,279 @@ describe('ProjectManagementPage', () => {
     expect(mocks.updateProjectManagementItem).not.toHaveBeenCalled();
     expect(container.querySelector('[data-pm-waiting-count]')?.textContent).toBe('1');
   });
+
+describe('Project Management sidebar badge', () => {
+  const now = Date.now();
+  const futureDue = formatLocalDateIso(new Date(now + 2 * 86_400_000));
+
+  function makeRunningRecurringTask(overrides: Partial<Task> = {}): Task {
+    return {
+      id: 'task-bg-cron',
+      name: '后台巡检守护',
+      description: '',
+      status: 'running',
+      workspaceId: 'proj-atm',
+      workspacePath: '/work/atm',
+      sessionIds: [],
+      createdAt: now - 10 * 86_400_000,
+      updatedAt: now - 60_000,
+      executor: 'agent',
+      executionMode: 'recurring',
+      cronExpression: '*/15 * * * *',
+      endConditions: { deadline: now - 3 * 86_400_000, aiCanExit: false },
+      tags: [],
+      statusHistory: [],
+      dispatchOrigin: 'direct',
+      ...overrides,
+    };
+  }
+
+  function makeRunningLegacyCron(overrides: Partial<CronTask> = {}): CronTask {
+    return {
+      id: 'cron-bg-legacy',
+      name: '旧版后台定时',
+      workspacePath: '/work/atm',
+      sessionId: 'sess-legacy-cron',
+      prompt: '巡检旧项目状态',
+      intervalMinutes: 60,
+      endConditions: { aiCanExit: false },
+      runMode: 'single_session',
+      status: 'running',
+      executionCount: 12,
+      createdAt: new Date(now - 10 * 86_400_000).toISOString(),
+      updatedAt: new Date(now - 10 * 86_400_000).toISOString(),
+      nextExecutionAt: new Date(now - 3 * 86_400_000).toISOString(),
+      notifyEnabled: false,
+      ...overrides,
+    };
+  }
+
+  it('excludes hidden background automation from the sidebar badge and matches the right-panel active core count', async () => {
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-wait',
+        title: '核心待拍板事项',
+        status: 'waiting_user',
+        dueDate: futureDue,
+      }),
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+      makeItem({
+        id: 'pm-core-done',
+        title: '核心已完成事项',
+        status: 'done',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [
+      makeRunningRecurringTask(),
+      makeRunningRecurringTask({ id: 'task-archived', name: '已归档任务', status: 'archived' }),
+    ];
+    mocks.legacyCronTasks = [makeRunningLegacyCron()];
+
+    const { container } = render(
+      <>
+        <ProjectManagementBadgeProbe />
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="pm-core-wait"]')).not.toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-pm-badge').textContent).not.toBe('0');
+    });
+
+    // Default view: hidden background recurring task + legacy cron, archived task skipped.
+    expect(container.querySelector('[data-pm-list-row="task:task-bg-cron"]')).toBeNull();
+    expect(container.querySelector('[data-pm-list-row="cron:cron-bg-legacy"]')).toBeNull();
+    expect(container.querySelector('[data-pm-list-row="task:task-archived"]')).toBeNull();
+    expect(container.querySelector('[data-pm-hidden-automation-note]')?.textContent).toContain('2');
+
+    const rightAttention = readCapsuleCount(container, 'attention');
+    const rightInProgress = readCapsuleCount(container, 'in_progress');
+    const rightDone = readCapsuleCount(container, 'done');
+    expect(rightAttention).toBe(1);
+    expect(rightInProgress).toBe(1);
+    expect(rightDone).toBe(1);
+
+    // Sidebar badge must equal right-panel active core items (attention + in_progress).
+    expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe(String(rightAttention + rightInProgress));
+    expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+  });
+
+  it('keeps the sidebar badge on the default-view active core count after revealing automation', async () => {
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-wait',
+        title: '核心待拍板事项',
+        status: 'waiting_user',
+        dueDate: futureDue,
+      }),
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [makeRunningRecurringTask()];
+    mocks.legacyCronTasks = [makeRunningLegacyCron()];
+
+    const { container } = render(
+      <>
+        <ProjectManagementBadgeProbe />
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-hidden-automation-note]')?.textContent).toContain('2');
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+    });
+
+    fireEvent.click(container.querySelector('[data-pm-automation-toggle]')!);
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="task:task-bg-cron"]')).not.toBeNull();
+      expect(container.querySelector('[data-pm-list-row="cron:cron-bg-legacy"]')).not.toBeNull();
+    });
+    // Revealed overdue automation lands in the right-panel attention capsule,
+    // but the sidebar badge stays pinned to the default-view active core count.
+    expect(readCapsuleCount(container, 'attention')).toBe(3);
+    expect(readCapsuleCount(container, 'in_progress')).toBe(1);
+    expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+  });
+
+  it('counts background automation explicitly waiting for user, matching the right panel default view', async () => {
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [
+      makeRunningRecurringTask({
+        id: 'task-bg-approval',
+        name: '需人工审批的后台任务',
+        missingEvidence: ['ev-approval'],
+      }),
+    ];
+
+    const { container } = render(
+      <>
+        <ProjectManagementBadgeProbe />
+        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-pm-list-row="task:task-bg-approval"]')).not.toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+    });
+
+    expect(container.querySelector('[data-pm-hidden-automation-note]')).toBeNull();
+    const rightAttention = readCapsuleCount(container, 'attention');
+    const rightInProgress = readCapsuleCount(container, 'in_progress');
+    expect(rightAttention).toBe(1);
+    expect(rightInProgress).toBe(1);
+    expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe(String(rightAttention + rightInProgress));
+  });
+
+  it('refreshes the sidebar badge in real time on task:status-changed and cleans up the listener on unmount', async () => {
+    const onceTask: Task = {
+      id: 'task-live-once',
+      name: '核心交付任务',
+      description: '',
+      status: 'running',
+      workspaceId: 'proj-atm',
+      workspacePath: '/work/atm',
+      sessionIds: [],
+      createdAt: now - 3600_000,
+      updatedAt: now - 60_000,
+      executor: 'agent',
+      executionMode: 'once',
+      tags: [],
+      statusHistory: [],
+      dispatchOrigin: 'direct',
+    };
+    mocks.items = [
+      makeItem({
+        id: 'pm-core-progress',
+        title: '核心进行中事项',
+        status: 'in_progress',
+        dueDate: futureDue,
+      }),
+    ];
+    mocks.liveTasks = [onceTask];
+
+    // The hook guards its Tauri event subscription with isTauriEnvironment();
+    // simulate a desktop runtime for this test and restore jsdom afterwards.
+    const originalTauriInternals = Object.getOwnPropertyDescriptor(window, '__TAURI_INTERNALS__');
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true, writable: true });
+    try {
+      const { container, unmount } = render(
+        <>
+          <ProjectManagementBadgeProbe />
+          <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+        </>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-pm-list-row="task:task-live-once"]')).not.toBeNull();
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+      });
+      expect(readCapsuleCount(container, 'in_progress')).toBe(2);
+
+      const taskStatusHandlers = () =>
+        mocks.listen.mock.calls.filter(([name]) => name === 'task:status-changed');
+      await waitFor(() => {
+        // One listener from ProjectManagementPage, one from useProjectManagementReminders.
+        expect(taskStatusHandlers().length).toBeGreaterThanOrEqual(2);
+      });
+
+      // Task completes: right panel updates from the task:status-changed event;
+      // the sidebar badge must follow immediately (no 60s poll lag).
+      mocks.liveTasks = [{ ...onceTask, status: 'done', updatedAt: Date.now(), lastExecutedAt: Date.now() }];
+      await act(async () => {
+        for (const [, handler] of taskStatusHandlers()) {
+          handler();
+        }
+      });
+
+      await waitFor(() => {
+        expect(readCapsuleCount(container, 'done')).toBe(1);
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('1');
+      });
+      expect(readCapsuleCount(container, 'in_progress')).toBe(1);
+
+      const signals = taskStatusHandlers().map(([, , signal]) => signal as AbortSignal);
+      expect(signals.every((signal) => !signal.aborted)).toBe(true);
+      unmount();
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    } finally {
+      if (originalTauriInternals) {
+        Object.defineProperty(window, '__TAURI_INTERNALS__', originalTauriInternals);
+      } else {
+        delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+      }
+    }
+  });
+});
 });
 
 describe('dispatchProjectManagementReminders', () => {

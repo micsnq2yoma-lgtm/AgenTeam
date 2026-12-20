@@ -25,6 +25,7 @@ import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import type { CronTask } from '@/types/cronTask';
 import {
   isProjectItemAlertable,
+  partitionProjectManagementDefaultView,
   type CreateProjectItemInput,
   type ProjectAutoOverride,
   type ProjectItem,
@@ -47,16 +48,6 @@ export interface ProjectManagementPageProps extends ProjectManagementBinding {
 
 type ProjectViewMode = 'list' | 'board' | 'gantt';
 type FocusFilter = 'all' | 'attention' | 'in_progress' | 'done';
-
-/**
- * Hide background automation (recurring/scheduled/loop tasks & legacy crons unless explicitly
- * waiting for user) and completed auto-synced chat session history by default.
- */
-function isBackgroundNoiseItem(item: ProjectItem): boolean {
-  if (item.source === 'auto-session' && item.status === 'done') return true;
-  if (item.isBackgroundAutomation && item.status !== 'waiting_user') return true;
-  return false;
-}
 
 function matchesFocusFilter(item: ProjectItem, filter: FocusFilter): boolean {
   if (filter === 'all') return true;
@@ -221,16 +212,8 @@ export default function ProjectManagementPage({
     if (showBackgroundAutomation) {
       return { visibleSourceItems: items, hiddenAutomationCount: 0 };
     }
-    const visible: ProjectItem[] = [];
-    let hiddenCount = 0;
-    for (const item of items) {
-      if (isBackgroundNoiseItem(item)) {
-        hiddenCount += 1;
-      } else {
-        visible.push(item);
-      }
-    }
-    return { visibleSourceItems: visible, hiddenAutomationCount: hiddenCount };
+    const { visibleItems, hiddenAutomationCount: hidden } = partitionProjectManagementDefaultView(items);
+    return { visibleSourceItems: visibleItems, hiddenAutomationCount: hidden };
   }, [items, showBackgroundAutomation]);
 
   const focusCounts = useMemo(() => {
