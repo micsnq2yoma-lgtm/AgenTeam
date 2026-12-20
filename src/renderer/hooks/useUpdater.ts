@@ -111,6 +111,10 @@ export type CheckUpdateResult =
     | 'error'
     | 'revoked'
     | 'integrity'
+    | 'offline'
+    | 'server-error'
+    | 'egress-blocked'
+    | 'version-mismatch'
     | 'transient'
     | 'silent'
     | 'ahead';
@@ -252,7 +256,10 @@ export function isUpdaterEligibilityResult(
 export type UpdaterErrorCopyKey =
     | 'about.errorRevoked'
     | 'about.errorIntegrity'
-    | 'about.errorRetry';
+    | 'about.errorOffline'
+    | 'about.errorServer'
+    | 'about.errorEgressBlocked'
+    | 'about.errorVersionMismatch';
 
 export function updaterErrorCopyKey(
     code: UpdaterErrorCode | null | undefined,
@@ -263,15 +270,31 @@ export function updaterErrorCopyKey(
         case 'INTEGRITY_ERROR':
             return 'about.errorIntegrity';
         case 'OFFLINE':
+            return 'about.errorOffline';
         case 'SERVER_ERROR':
+            return 'about.errorServer';
         case 'EGRESS_BLOCKED':
+            return 'about.errorEgressBlocked';
         case 'VERSION_MISMATCH':
-            return 'about.errorRetry';
+            return 'about.errorVersionMismatch';
         case 'BETA_NOT_ELIGIBLE':
         case 'UNAUTHORIZED':
         default:
             return null;
     }
+}
+
+export type UpdaterErrorOrigin = 'manual' | 'background';
+
+// Security/policy failures always surface; recoverable failures only after a
+// manual user action and stay silent when discovered by background polling.
+export function isUpdaterErrorVisible(
+    code: UpdaterErrorCode | null | undefined,
+    origin: UpdaterErrorOrigin | null | undefined,
+): boolean {
+    if (updaterErrorCopyKey(code) === null) return false;
+    if (code === 'REVOKED' || code === 'INTEGRITY_ERROR') return true;
+    return origin === 'manual';
 }
 
 export function isSilentUpdaterErrorCode(
@@ -330,6 +353,9 @@ export interface UpdaterCoordinatorState {
     startupPromptDismissed: boolean;
     sessionDismissedVersion: string | null;
     transientErrorCode: UpdaterErrorCode | null;
+    errorOrigin: UpdaterErrorOrigin | null;
+    /** Set while a manual action is in flight so stale red copy disappears immediately. */
+    errorCleared: boolean;
 }
 
 export interface UpdateSurfaceView {
@@ -398,6 +424,8 @@ export function createInitialUpdateCoordinatorState(): UpdaterCoordinatorState {
         startupPromptDismissed: false,
         sessionDismissedVersion: null,
         transientErrorCode: null,
+        errorOrigin: null,
+        errorCleared: false,
     };
 }
 
@@ -427,7 +455,7 @@ function isStructurallyReady(snapshot: UpdaterSnapshot): boolean {
 export function applyUpdaterSnapshot(
     state: UpdaterCoordinatorState,
     rawSnapshot: UpdaterSnapshot,
-    options: { startup?: boolean } = {},
+    options: { startup?: boolean; errorOrigin?: UpdaterErrorOrigin } = {},
 ): UpdaterCoordinatorState {
     if (!isUpdaterSnapshot(rawSnapshot)) return state;
     const snapshot = normalizeUpdaterSnapshot(rawSnapshot);
@@ -493,6 +521,8 @@ export function applyUpdaterSnapshot(
         startupPromptDismissed,
         sessionDismissedVersion,
         transientErrorCode: null,
+        errorOrigin: snapshot.errorCode !== null ? (options.errorOrigin ?? 'background') : null,
+        errorCleared: false,
     };
 }
 
@@ -559,7 +589,7 @@ export function selectUpdaterSurface(
             : null;
 
     const errorCode =
-        pending !== null
+        pending !== null || state.errorCleared
             ? null
             : state.transientErrorCode ?? snapshot.errorCode;
     const aheadOfChannel =
@@ -609,7 +639,9 @@ export function selectUpdaterSurface(
         topbarPillVisible,
         startupPromptVisible,
         errorCode,
-        errorCopyKey: updaterErrorCopyKey(errorCode),
+        errorCopyKey: isUpdaterErrorVisible(errorCode, state.errorOrigin)
+            ? updaterErrorCopyKey(errorCode)
+            : null,
         aheadOfChannel,
     };
 }
@@ -628,6 +660,7 @@ export interface UpdaterCoordinatorPort {
 export class UpdaterCoordinator {
     private state: UpdaterCoordinatorState;
     private pendingOperation: symbol | null = null;
+    private manualScopes = 0;
     private disposed = false;
 
     constructor(
@@ -640,6 +673,33 @@ export class UpdaterCoordinator {
 
     getState(): UpdaterCoordinatorState {
         return this.state;
+    }
+
+    /** Mark an explicit user action (check/download/install) so its errors surface. */
+    beginManualAction(): () => void {
+        this.manualScopes += 1;
+        let active = true;
+        return () => {
+            if (!active) return;
+            active = false;
+            this.manualScopes = Math.max(0, this.manualScopes - 1);
+        };
+    }
+
+    /** Clear any stale error as soon as a manual check begins. */
+    clearErrorForManualCheck(): void {
+        if (this.disposed) return;
+        if (this.isBusy() || selectUpdaterSurface(this.state).topbarUpdateVisible) return;
+        this.commit({
+            ...this.state,
+            transientErrorCode: null,
+            errorOrigin: null,
+            errorCleared: true,
+        });
+    }
+
+    private currentErrorOrigin(): UpdaterErrorOrigin {
+        return this.manualScopes > 0 ? 'manual' : 'background';
     }
 
     private commit(next: UpdaterCoordinatorState): void {
@@ -668,7 +728,10 @@ export class UpdaterCoordinator {
 
     handleSnapshot(snapshot: UpdaterSnapshot): UpdaterCoordinatorState {
         if (this.disposed || !isUpdaterSnapshot(snapshot)) return this.state;
-        this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
+        this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+            startup: false,
+            errorOrigin: this.currentErrorOrigin(),
+        }));
         return this.state;
     }
 
@@ -684,18 +747,27 @@ export class UpdaterCoordinator {
 
     async checkNow(options: { manual?: boolean } = {}): Promise<UpdaterSnapshot> {
         if (this.disposed) return this.state.snapshot;
-        if (options.manual && this.state.sessionDismissedVersion !== null) {
+        const manual = options.manual === true;
+        if (manual && this.state.sessionDismissedVersion !== null) {
             this.commit({ ...this.state, sessionDismissedVersion: null });
         }
         if (this.isBusy() || selectUpdaterSurface(this.state).topbarUpdateVisible) return this.state.snapshot;
+        if (manual) {
+            this.clearErrorForManualCheck();
+        }
         const sequence = this.state.snapshot.sequence;
         const operation = Symbol();
         this.pendingOperation = operation;
+        const origin: UpdaterErrorOrigin = manual ? 'manual' : 'background';
+        const releaseManual = manual ? this.beginManualAction() : null;
         try {
-            const snapshot = await this.port.checkNow({ auto: options.manual !== true });
+            const snapshot = await this.port.checkNow({ auto: !manual });
             if (this.disposed) return this.state.snapshot;
             if (isUpdaterSnapshot(snapshot)) {
-                this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: origin,
+                }));
             }
             return this.state.snapshot;
         } catch (error) {
@@ -703,10 +775,13 @@ export class UpdaterCoordinator {
                 this.commit({
                     ...this.state,
                     transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: origin,
+                    errorCleared: false,
                 });
             }
             return this.state.snapshot;
         } finally {
+            releaseManual?.();
             if (this.pendingOperation === operation) this.pendingOperation = null;
         }
     }
@@ -717,11 +792,15 @@ export class UpdaterCoordinator {
         const sequence = this.state.snapshot.sequence;
         const operation = Symbol();
         this.pendingOperation = operation;
+        const releaseManual = this.beginManualAction();
         try {
             const snapshot = await this.port.downloadAvailable();
             if (this.disposed) return this.state.snapshot;
             if (isUpdaterSnapshot(snapshot)) {
-                this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: 'manual',
+                }));
             }
             return this.state.snapshot;
         } catch (error) {
@@ -729,10 +808,13 @@ export class UpdaterCoordinator {
                 this.commit({
                     ...this.state,
                     transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: 'manual',
+                    errorCleared: false,
                 });
             }
             return this.state.snapshot;
         } finally {
+            releaseManual();
             if (this.pendingOperation === operation) this.pendingOperation = null;
         }
     }
@@ -743,7 +825,10 @@ export class UpdaterCoordinator {
             const snapshot = await this.port.skipVersion(version);
             if (this.disposed) return this.state.snapshot;
             if (isUpdaterSnapshot(snapshot)) {
-                this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: 'manual',
+                }));
             }
             return this.state.snapshot;
         } catch (error) {
@@ -751,6 +836,8 @@ export class UpdaterCoordinator {
                 this.commit({
                     ...this.state,
                     transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: 'manual',
+                    errorCleared: false,
                 });
             }
             return this.state.snapshot;
@@ -766,7 +853,10 @@ export class UpdaterCoordinator {
             const snapshot = await this.port.clearSkippedVersion();
             if (this.disposed) return this.state.snapshot;
             if (isUpdaterSnapshot(snapshot)) {
-                this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: 'manual',
+                }));
             }
             return this.state.snapshot;
         } catch (error) {
@@ -774,6 +864,8 @@ export class UpdaterCoordinator {
                 this.commit({
                     ...this.state,
                     transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: 'manual',
+                    errorCleared: false,
                 });
             }
             return this.state.snapshot;
@@ -786,7 +878,10 @@ export class UpdaterCoordinator {
             const snapshot = await this.port.setAutoCheck(enabled);
             if (this.disposed) return this.state.snapshot;
             if (isUpdaterSnapshot(snapshot)) {
-                this.commit(applyUpdaterSnapshot(this.state, snapshot, { startup: false }));
+                this.commit(applyUpdaterSnapshot(this.state, snapshot, {
+                    startup: false,
+                    errorOrigin: 'manual',
+                }));
             }
             return this.state.snapshot;
         } catch (error) {
@@ -794,6 +889,8 @@ export class UpdaterCoordinator {
                 this.commit({
                     ...this.state,
                     transientErrorCode: parseUpdaterErrorCode(error) ?? 'SERVER_ERROR',
+                    errorOrigin: 'manual',
+                    errorCleared: false,
                 });
             }
             return this.state.snapshot;
@@ -885,6 +982,10 @@ function legacySurface(state: LegacyUpdaterState): UpdateSurfaceView {
 function checkResultFromErrorCode(code: UpdaterErrorCode | null): CheckUpdateResult {
     if (code === 'REVOKED') return 'revoked';
     if (code === 'INTEGRITY_ERROR') return 'integrity';
+    if (code === 'OFFLINE') return 'offline';
+    if (code === 'SERVER_ERROR') return 'server-error';
+    if (code === 'EGRESS_BLOCKED') return 'egress-blocked';
+    if (code === 'VERSION_MISMATCH') return 'version-mismatch';
     if (isSilentUpdaterErrorCode(code)) return 'silent';
     return 'transient';
 }
@@ -1271,11 +1372,13 @@ export function useUpdater(): UseUpdaterResult {
                 const coordinator = coordinatorRef.current;
                 if (!coordinator) return;
                 const state = coordinator.getState();
-                // Terminal error snapshots or user-disabled auto-check must never trigger a background check.
+                // Terminal errors or user-disabled auto-check must never trigger a background check.
+                // Recoverable background failures stay silent and wait for the next interval.
                 if (
                     !state.snapshot.autoCheckEnabled ||
-                    state.snapshot.errorCode !== null ||
-                    state.snapshot.phase === 'error'
+                    state.snapshot.errorCode === 'REVOKED' ||
+                    state.snapshot.errorCode === 'INTEGRITY_ERROR' ||
+                    state.errorOrigin === 'manual'
                 ) {
                     return;
                 }
@@ -1354,6 +1457,9 @@ export function useUpdater(): UseUpdaterResult {
             console.warn('[useUpdater] Manual check not available outside Tauri');
             return 'error';
         }
+        if (protocolRef.current !== 'legacy') {
+            coordinatorRef.current?.clearErrorForManualCheck();
+        }
         await waitForDetection();
         if (protocolRef.current === 'legacy') return runLegacyCheckForUpdate();
         if (protocolRef.current !== 'coordinator') return 'error';
@@ -1399,6 +1505,7 @@ export function useUpdater(): UseUpdaterResult {
             } else {
                 track('update_install');
             }
+            const releaseManual = coordinator.beginManualAction();
             try {
                 const result = await invoke<unknown>(UPDATER_COMMANDS.installReady);
                 if (isRecord(result) && result.started === true) {
@@ -1444,6 +1551,7 @@ export function useUpdater(): UseUpdaterResult {
                 console.error('[useUpdater] updater_install_ready failed:', err);
                 return 'error';
             } finally {
+                releaseManual();
                 installingRef.current = false;
                 patchLegacy({ installing: false });
             }
@@ -1585,7 +1693,7 @@ export function useUpdater(): UseUpdaterResult {
         updateChannel: surface.channel,
         updateSelectedChannel: surface.selectedChannel,
         updateBetaAllowed: surface.showChannelControl,
-        updateErrorCode: surface.errorCode,
+        updateErrorCode: surface.errorCopyKey !== null ? surface.errorCode : null,
         updateProgress: surface.progressPercent,
         restartAndUpdate,
         downloadAvailableUpdate,
