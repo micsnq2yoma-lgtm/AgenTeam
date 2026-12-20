@@ -14,6 +14,10 @@ RecordingManager 持有应用唯一录音槽、媒体时钟、来源权限、暂
 - 托盘只消费 `RecordingManager` projection：录音中 icon 增加状态圆点，菜单出现“正在录音...”，点击打开 exact Record Tab。托盘不拥有录音状态或导航 history。
 - SearchEngine 复用现有 Tantivy + jieba 建立 Record index；`RecordStore` change broadcast 驱动 upsert/delete，搜索按 `record_id` 合并 title/content/tag/transcript/speaker 命中，每个 Record 最多返回一项。
 
+## 外部录音来源
+
+Plaud 录音连接器把 Plaud 账号里录音的摘要与转写导入为 **text Record**（`RecordStore::import_text`，`created_at` 取录音时间），不导入音频，也不走 RecordingManager 或云转写。导入后与手写的 text Record 完全一样；用户编辑过的不会被同步覆盖，删除后不会再导入。见 [Plaud 录音连接器](./plaud_connector.md)。
+
 ## 云转写任务
 
 归档完成后，已同意上传并已登录的用户可以通过团队 Hub 转写。首次使用时，详情页说明上传范围；取消同意不影响已保存的录音。Record 的多轨音频使用共享时间线混成单个声道上传。附件转写接受受支持的单个 Workspace 音频文件。客户端复用现有 Hub 账号和刷新流程，Renderer 只读状态，厂商配置和密钥由 Hub 持有。

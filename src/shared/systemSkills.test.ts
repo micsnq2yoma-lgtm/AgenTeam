@@ -63,7 +63,8 @@ describe('required system skill contract', () => {
   });
 
   it('tracks retired system skills and sanitizes duplicated/retired config lists', () => {
-    expect(RETIRED_SYSTEM_SKILLS.length).toBe(12);
+    expect(RETIRED_SYSTEM_SKILLS.length).toBe(13);
+    expect(isRetiredSystemSkill('agenteam-plaud')).toBe(true);
     for (const retired of RETIRED_SYSTEM_SKILLS) {
       expect(isRetiredSystemSkill(retired)).toBe(true);
       expect(isLegacyBundledSeedSkipName(retired)).toBe(true);

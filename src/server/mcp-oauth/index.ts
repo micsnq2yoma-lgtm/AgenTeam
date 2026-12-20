@@ -40,12 +40,6 @@ import { getSecretVault } from './secret-vault';
 import type { OAuthProbeResult, ManualOAuthConfig, OAuthTokenData } from './types';
 import { fetchWithGeneralProxy } from '../utils/cancellation';
 import type { SidecarRole } from '../sidecar-role';
-import {
-  PLAUD_READONLY_SCOPES,
-  isReservedPlaudServerId,
-  matchesPlaudIssuer,
-  validatePlaudScopes,
-} from '../../shared/plaudConnector';
 import { ensureMcpEgressAllowed } from './egress-guard';
 
 // Re-export key functions from sub-modules
@@ -109,15 +103,6 @@ export async function probeOAuthRequirement(
     return { required: false };
   }
 
-  if (isReservedPlaudServerId(serverId)) {
-    const discoveredIssuer = discovery.issuer ?? discovery.authServerUrl;
-    if (!matchesPlaudIssuer(serverId, discoveredIssuer)) {
-      throw new Error(
-        `PLAUD_ISSUER_MISMATCH: Discovery issuer '${discoveredIssuer ?? 'unknown'}' does not match reserved Plaud connector '${serverId}'.`,
-      );
-    }
-  }
-
   // Cache the result
   await updateServerState(serverId, { discovery });
 
@@ -154,22 +139,7 @@ export async function authorizeServer(
   if (!discovery || !isDiscoveryCacheValid(discovery)) {
     discovery = await discoverOAuth(mcpUrl) ?? undefined;
     if (discovery) {
-      if (isReservedPlaudServerId(serverId)) {
-        const discoveredIssuer = discovery.issuer ?? discovery.authServerUrl;
-        if (!matchesPlaudIssuer(serverId, discoveredIssuer)) {
-          throw new Error(
-            `PLAUD_ISSUER_MISMATCH: Discovery issuer '${discoveredIssuer ?? 'unknown'}' does not match reserved Plaud connector '${serverId}'.`,
-          );
-        }
-      }
       await updateServerState(serverId, { discovery });
-    }
-  } else if (isReservedPlaudServerId(serverId)) {
-    const discoveredIssuer = discovery.issuer ?? discovery.authServerUrl;
-    if (!matchesPlaudIssuer(serverId, discoveredIssuer)) {
-      throw new Error(
-        `PLAUD_ISSUER_MISMATCH: Cached discovery issuer '${discoveredIssuer ?? 'unknown'}' does not match reserved Plaud connector '${serverId}'.`,
-      );
     }
   }
 
@@ -190,14 +160,6 @@ export async function authorizeServer(
     scopes = manualConfig.scopes;
     callbackPort = manualConfig.callbackPort;
 
-    if (isReservedPlaudServerId(serverId)) {
-      const checkedScopes = validatePlaudScopes(scopes);
-      if (!checkedScopes.ok) {
-        throw new Error(`PLAUD_FORBIDDEN_SCOPE: ${checkedScopes.reason}`);
-      }
-      scopes = [...checkedScopes.scopes];
-    }
-
     if (!authorizationEndpoint || !tokenEndpoint) {
       throw new Error('Cannot resolve authorization/token endpoints. Please provide them manually or check the MCP server URL.');
     }
@@ -213,22 +175,6 @@ export async function authorizeServer(
     authorizationEndpoint = discovery.authorizationEndpoint;
     tokenEndpoint = discovery.tokenEndpoint;
     scopes = discovery.scopesSupported;
-
-    if (isReservedPlaudServerId(serverId)) {
-      if (requestedManualConfig?.scopes && requestedManualConfig.scopes.length > 0) {
-        const checkedScopes = validatePlaudScopes(requestedManualConfig.scopes);
-        if (!checkedScopes.ok) {
-          throw new Error(`PLAUD_FORBIDDEN_SCOPE: ${checkedScopes.reason}`);
-        }
-        scopes = [...checkedScopes.scopes];
-      } else {
-        // Intersect server-advertised scopes with our read-only allowlist so servers
-        // advertising write scopes (e.g. `files-write`) never block legitimate read-only auth.
-        const advertised = new Set((scopes ?? []).map((s) => s.trim().toLowerCase()));
-        const intersected = PLAUD_READONLY_SCOPES.filter((s) => advertised.has(s));
-        scopes = intersected.length > 0 ? [...intersected] : [...PLAUD_READONLY_SCOPES];
-      }
-    }
 
     // Dynamic registration: bind callback server FIRST (keeps port alive),
     // then register with its actual port as redirect_uri.

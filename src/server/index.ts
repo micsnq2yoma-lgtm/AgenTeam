@@ -1108,8 +1108,6 @@ const SYSTEM_SKILLS: readonly string[] = [
   'agenteam-proactive',
   // v91: industry brief Detector + topic CLI, gated by its official plugin.
   'agenteam-industry-brief',
-  // v95: official Plaud read-only connector skill (text-layer only).
-  'agenteam-plaud',
   // v86: router for the optional external tool catalog (bundled data + payloads).
   'agenteam-capability-finder',
   // v50: skill-creator promoted from utility → system skill so its bundled

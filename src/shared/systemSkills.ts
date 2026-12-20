@@ -1,5 +1,5 @@
 /** Version shared with Rust's SYSTEM_SKILLS_VERSION contract. */
-export const SYSTEM_SKILLS_VERSION = '98';
+export const SYSTEM_SKILLS_VERSION = '99';
 
 /**
  * Canonical Skill names that are part of AgenTeam's always-available runtime
@@ -105,6 +105,8 @@ export const RETIRED_SYSTEM_SKILLS = [
   'myagents-speech-recognition',
   'myagents-task-alignment',
   'myagents-task-automation',
+  // v99: Plaud is a recording connector now; its Agent tool skill is retired.
+  'agenteam-plaud',
 ] as const;
 
 export type RetiredSystemSkill = typeof RETIRED_SYSTEM_SKILLS[number];

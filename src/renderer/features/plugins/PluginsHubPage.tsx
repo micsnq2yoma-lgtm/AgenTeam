@@ -247,7 +247,7 @@ function buildFallbackUnifiedPlugins(
       ...(spec.platforms ? { platforms: [...spec.platforms] } : {}),
       enabled,
       effectiveEnabled: enabled,
-      protected: false,
+      protected: spec.connectorOnly === true,
       capabilities: {
         skills: [...spec.skills],
         commands: [],
@@ -1061,7 +1061,7 @@ export function PluginsHubPage({
             <span className="shrink-0 px-1 text-xs font-medium text-[var(--ink-subtle)]">
               {t('plugins.hub.builtinBadge')}
             </span>
-          ) : (
+          ) : plugin.protected ? null : (
             <PluginSwitch
               checked={plugin.enabled}
               disabled={busyIds.has(plugin.id)}
@@ -1545,10 +1545,6 @@ export function PluginsHubPage({
           onSetWorkspaceOverride={handleSetWorkspaceOverride}
           onInstallBrowserResource={onInstallBrowserResource}
           onMailAccountsChanged={() => {
-            void refreshConfig();
-            void loadPlugins();
-          }}
-          onPlaudConnectionChanged={() => {
             void refreshConfig();
             void loadPlugins();
           }}

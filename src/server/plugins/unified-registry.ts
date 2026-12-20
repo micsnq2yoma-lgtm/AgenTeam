@@ -17,7 +17,6 @@ import {
   AGENTEAM_OPTIONAL_FEATURE_SPECS,
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
-  OFFICIAL_PLAUD_PLUGIN_ID,
   OFFICIAL_PLUGIN_SPECS,
   isPluginSupportedOnPlatform,
   normalizeAgentPluginOverrides,
@@ -40,8 +39,6 @@ import {
   isManagedSymlink,
 } from '../utils/project-user-config-sync';
 import { isOfficialToolId, normalizeOfficialToolIds } from '../../shared/official-tools';
-import { PLAUD_SERVER_IDS } from '../../shared/plaudConnector';
-import { getOAuthStatus } from '../mcp-oauth';
 import { listInstalledPlugins, togglePlugin } from './store';
 
 export type InstalledPluginItem = ReturnType<typeof listInstalledPlugins>[number];
@@ -83,7 +80,7 @@ export interface UnifiedPluginRegistryInput {
   disabledGlobalSkills?: readonly string[];
   enabledMcpServerIds?: readonly string[];
   enabledOfficialToolIds?: readonly string[];
-  configuredOfficialFeatures?: Partial<Record<'vision' | 'speech' | 'knowledge' | 'mail' | 'plaud', boolean>>;
+  configuredOfficialFeatures?: Partial<Record<'vision' | 'speech' | 'knowledge' | 'mail', boolean>>;
   installedPlugins?: readonly InstalledPluginItem[];
   skills?: readonly RegistrySkillRecord[];
   mcpServers?: readonly McpServerDefinition[];
@@ -345,8 +342,10 @@ export class UnifiedPluginRegistry {
       }
 
       const overrideState = resolvePluginOverrideState(spec.id, overrides);
+      const isProtected = spec.connectorOnly === true;
       const effectiveEnabled = resolveEffectivePluginEnabled({
         pluginId: spec.id,
+        protected: isProtected,
         globalEnabled,
         overrides,
       });
@@ -355,9 +354,7 @@ export class UnifiedPluginRegistry {
         ? 'disabled'
         : spec.id === OFFICIAL_MAIL_PLUGIN_ID && configuredFeatures.mail === false
           ? 'needs_config'
-          : spec.id === OFFICIAL_PLAUD_PLUGIN_ID && configuredFeatures.plaud === false
-            ? 'needs_config'
-            : 'ready';
+          : 'ready';
 
       views.push({
         id: spec.id,
@@ -368,7 +365,7 @@ export class UnifiedPluginRegistry {
         ...(platforms ? { platforms } : {}),
         enabled: globalEnabled,
         effectiveEnabled,
-        protected: false,
+        protected: isProtected,
         projectOverrides: {
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
           state: overrideState,
@@ -703,9 +700,6 @@ export function listLiveUnifiedPlugins(options?: {
   const rawMailAccounts = (adminConfig as Record<string, unknown>).mailAccounts;
   const hasEnabledMailAccount = Array.isArray(rawMailAccounts)
     && rawMailAccounts.some((acc) => acc && typeof acc === 'object' && (acc as { enabled?: boolean }).enabled !== false);
-  const hasConnectedPlaud =
-    getOAuthStatus(PLAUD_SERVER_IDS.ai).status === 'connected'
-    || getOAuthStatus(PLAUD_SERVER_IDS.cn).status === 'connected';
 
   return unifiedPluginRegistry.build({
     platform: options?.platform,
@@ -718,7 +712,6 @@ export function listLiveUnifiedPlugins(options?: {
     enabledOfficialToolIds: adminConfig.enabledOfficialToolIds,
     configuredOfficialFeatures: {
       mail: hasEnabledMailAccount,
-      plaud: hasConnectedPlaud,
     },
     installedPlugins,
     skills: [...globalSkills, ...projectSkills],
@@ -862,6 +855,18 @@ export async function mutateLiveUnifiedPlugin(
       pluginId,
       scope,
       enabled: req.enabled,
+    };
+  }
+
+  // Connector-only cards carry no Agent capability to switch; connect /
+  // disconnect is their lifecycle.
+  if (OFFICIAL_PLUGIN_SPECS.some((spec) => spec.id === pluginId && spec.connectorOnly === true)) {
+    return {
+      success: false,
+      error: `'${pluginId}' is a connector without an enable switch`,
+      pluginId,
+      scope,
+      enabled: true,
     };
   }
 

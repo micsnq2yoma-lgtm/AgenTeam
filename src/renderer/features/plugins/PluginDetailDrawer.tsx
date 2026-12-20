@@ -39,7 +39,7 @@ import { IndustryBriefTopicsSection } from './IndustryBriefTopicsSection';
 import { isLiteraturePluginId } from '../../../shared/literatureConfig';
 import { LiteraturePluginConfigSection } from './LiteraturePluginConfigSection';
 import { MailPluginConfigSection } from './MailPluginConfigSection';
-import { PlaudPluginConfigSection } from './PlaudPluginConfigSection';
+import { PlaudConnectorSection } from './PlaudConnectorSection';
 import {
   FeatureIcon,
   PLUGIN_STATUS_DOT_CLASS,
@@ -78,7 +78,6 @@ export interface PluginDetailDrawerProps {
   ) => void | Promise<void>;
   onInstallBrowserResource?: () => void;
   onMailAccountsChanged?: () => void | Promise<void>;
-  onPlaudConnectionChanged?: () => void | Promise<void>;
   onEditMcp?: (server: McpServerDefinition) => void;
   onUninstall?: (plugin: UnifiedPluginView) => void | Promise<void>;
 }
@@ -98,7 +97,6 @@ export function PluginDetailDrawer({
   onSetWorkspaceOverride,
   onInstallBrowserResource,
   onMailAccountsChanged,
-  onPlaudConnectionChanged,
   onEditMcp,
   onUninstall,
 }: PluginDetailDrawerProps) {
@@ -443,10 +441,8 @@ export function PluginDetailDrawer({
               <MailPluginConfigSection onAccountsChanged={onMailAccountsChanged} />
             )}
 
-            {/* Official Plaud Read-Only Connector — minimalist OAuth drawer */}
-            {isPlaud && (
-              <PlaudPluginConfigSection onConnectionChanged={onPlaudConnectionChanged} />
-            )}
+            {/* Plaud recording connector — Rust-owned sync into Records */}
+            {isPlaud && <PlaudConnectorSection />}
 
             {isIndustryBrief && <IndustryBriefTopicsSection />}
             {isIndustryBrief && <IndustryBriefSourcesSection />}

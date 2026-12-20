@@ -285,6 +285,14 @@ pub struct TextRecordCreateInput {
     pub images: Vec<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ImportedTextRecordInput {
+    pub content: String,
+    /// Capture time at the source, epoch milliseconds. A missing or future
+    /// value falls back to the import time.
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextRecordUpdateInput {
@@ -1191,6 +1199,38 @@ impl RecordStore {
             audio: None,
             content: Some(input.content),
             images: input.images,
+            artifacts: Vec::new(),
+        };
+        self.publish_and_insert(record, None, |_| Ok(())).await
+    }
+
+    /// Text Record whose content was produced elsewhere (a recording
+    /// connector). It differs from [`Self::create_text`] only in keeping the
+    /// source's own capture time, so the Record list orders it by when it was
+    /// recorded rather than when it arrived.
+    pub async fn import_text(&self, input: ImportedTextRecordInput) -> Result<Record, String> {
+        if input.content.trim().is_empty() {
+            return Err("record content must not be empty".to_string());
+        }
+        let now = now_ms();
+        let created_at = if input.created_at > 0 && input.created_at <= now {
+            input.created_at
+        } else {
+            now
+        };
+        let record = Record {
+            id: Uuid::new_v4().to_string(),
+            kind: RecordKind::Text,
+            title: derive_text_title(&input.content),
+            tags: parse_tags(&input.content),
+            created_at,
+            updated_at: now,
+            archived: false,
+            converted_task_ids: Vec::new(),
+            revision: 1,
+            audio: None,
+            content: Some(input.content),
+            images: Vec::new(),
             artifacts: Vec::new(),
         };
         self.publish_and_insert(record, None, |_| Ok(())).await
@@ -2621,6 +2661,14 @@ impl RecordStore {
     }
 
     pub async fn update_text(&self, input: TextRecordUpdateInput) -> Result<Record, String> {
+        self.update_text_if_revision(input, None).await
+    }
+
+    pub(crate) async fn update_text_if_revision(
+        &self,
+        input: TextRecordUpdateInput,
+        expected_revision: Option<u64>,
+    ) -> Result<Record, String> {
         let mut inner = self.inner.write().await;
         let stored = inner
             .get(&input.id)
@@ -2628,6 +2676,9 @@ impl RecordStore {
             .ok_or_else(|| format!("Record not found: {}", input.id))?;
         if stored.record.kind != RecordKind::Text {
             return Err(format!("Record is not text: {}", input.id));
+        }
+        if expected_revision.is_some_and(|expected| stored.record.revision != expected) {
+            return Err("record_revision_conflict".into());
         }
         let mut updated = stored.record;
         let mut content_changed = false;

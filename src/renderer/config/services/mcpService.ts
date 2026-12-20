@@ -12,7 +12,6 @@ import {
     STANDARD_PLAYWRIGHT_MCP_ID,
     isReservedBuiltinBrowserMcpId,
 } from '../../../shared/browserTools';
-import { PLAUD_SERVER_IDS, isReservedPlaudServerId } from '../../../shared/plaudConnector';
 
 /**
  * Detect host platform in the renderer using the same vocabulary as
@@ -58,16 +57,13 @@ function getPlatformFilteredPresets(): McpServerDefinition[] {
  */
 export function getAllMcpServersFromConfig(config: AppConfig): McpServerDefinition[] {
     const customServers = (Array.isArray(config.mcpServers) ? config.mcpServers : [])
-        .filter(server => !isReservedBuiltinBrowserMcpId(server.id) && !isReservedPlaudServerId(server.id));
+        .filter(server => !isReservedBuiltinBrowserMcpId(server.id));
     // Custom servers may override ordinary presets, but the two product-owned
     // Browser identities are reserved and always resolve to their presets.
     // (aligned with server-side getAllMcpServers in admin-config.ts)
     const customIds = new Set(customServers.map(s => s.id));
-    const allowPlaudCn = config?.enablePlaudCnPreview === true;
     const allServers = [
-        ...getPlatformFilteredPresets().filter(p =>
-            !customIds.has(p.id) && (allowPlaudCn || p.id !== PLAUD_SERVER_IDS.cn),
-        ),
+        ...getPlatformFilteredPresets().filter(p => !customIds.has(p.id)),
         ...customServers,
     ];
     return applyMcpServerConfigAdditions(allServers, config);
@@ -177,9 +173,6 @@ export async function addCustomMcpServer(server: McpServerDefinition): Promise<v
     if (isReservedBuiltinBrowserMcpId(server.id)) {
         throw new Error(`MCP ID "${server.id}" is reserved by a built-in Browser tool`);
     }
-    if (isReservedPlaudServerId(server.id)) {
-        throw new Error(`MCP ID "${server.id}" is reserved by the official Plaud connector`);
-    }
     await atomicModifyConfig(c => {
         const customServers = [...(Array.isArray(c.mcpServers) ? c.mcpServers : [])];
         const existingIndex = customServers.findIndex(s => s.id === server.id);
@@ -223,9 +216,6 @@ export function applyMarketplaceMcpInstallToConfig(
 export async function installMarketplaceMcpServer(server: McpServerDefinition): Promise<void> {
     if (isReservedBuiltinBrowserMcpId(server.id)) {
         throw new Error(`MCP ID "${server.id}" is reserved by a built-in Browser tool`);
-    }
-    if (isReservedPlaudServerId(server.id)) {
-        throw new Error(`MCP ID "${server.id}" is reserved by the official Plaud connector`);
     }
     await atomicModifyConfig(c => applyMarketplaceMcpInstallToConfig(c, server));
     console.log('[configService] Marketplace MCP server installed:', server.id);
