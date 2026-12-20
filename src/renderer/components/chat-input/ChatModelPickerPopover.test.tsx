@@ -550,52 +550,15 @@ describe('ChatModelPickerPopover', () => {
     expect(onOpenSettings).toHaveBeenCalledOnce();
   });
 
-  it('renders Antigravity auth_required and protocol_outdated notices cleanly inside the center column', async () => {
-    const user = userEvent.setup();
-    const onLogin = vi.fn();
-    const onUpdate = vi.fn();
-    const groups: ModelPickerGroup[] = [
-      ...buildGroups(vi.fn()).slice(0, 1),
-      {
-        id: 'antigravity-cli',
-        name: 'Antigravity',
-        iconVendorHint: 'antigravity',
-        hasWarning: true,
-        notice: (
-          <div role="status">
-            <span>未登录</span>
-            <button type="button" onClick={onLogin}>登录</button>
-          </div>
-        ),
-        urgentBanner: (
-          <div>
-            <span>Antigravity</span>
-            <span>需更新</span>
-            <button type="button" onClick={onUpdate}>更新</button>
-          </div>
-        ),
-        models: [],
-      },
-    ];
-
-    render(
-      <PickerHarness
-        groups={groups}
-        selectedGroupId="anthropic-sub"
-        selectedModelId="claude-opus-4-6"
-        reasoningEffort="default"
-        onReasoningEffortChange={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => expect(screen.getByText('需更新')).toBeVisible());
-    await user.click(screen.getByRole('button', { name: '更新' }));
-    expect(onUpdate).toHaveBeenCalledOnce();
-
-    await user.click(screen.getByRole('button', { name: 'Antigravity' }));
-    expect(screen.getByText('未登录')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '登录' }));
-    expect(onLogin).toHaveBeenCalledOnce();
+  it('falls back to an available tab when a saved subscription has only a setup notice', async () => {
+    const groups = [buildGroups(vi.fn())[0]!, {
+      id: 'antigravity-cli', name: 'Antigravity', iconVendorHint: 'antigravity',
+      notice: <div>Sign in</div>, urgentBanner: <div>Update CLI</div>, models: [],
+    }];
+    render(<PickerHarness groups={groups} selectedGroupId="antigravity-cli"
+      reasoningEffort="default" onReasoningEffortChange={vi.fn()} />);
+    expect(await screen.findByText('Claude Opus 4.6')).toBeVisible();
+    expect(screen.queryByText(/Antigravity|Sign in|Update CLI/)).toBeNull();
   });
 
   it('renders an organization group with the official DeepSeek marks on the rail and model rows', async () => {

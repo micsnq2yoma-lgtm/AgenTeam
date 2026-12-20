@@ -1040,17 +1040,7 @@ export default function Chat({
   const availableProviderIdsForInput = useMemo(
     () =>
       providerUiProviders
-        .filter((provider) =>
-          isRuntimeBackedProvider(provider)
-            ? isProviderAvailable(provider, apiKeys, providerVerifyStatus)
-            : provider.type === 'subscription'
-              ? provider.enabled !== false &&
-                hasProviderRouteCredential(provider, {
-                  apiKeys,
-                  verifyStatus: providerVerifyStatus,
-                })
-              : isProviderAvailable(provider, apiKeys, providerVerifyStatus),
-        )
+        .filter(provider => isProviderAvailable(provider, apiKeys, providerVerifyStatus))
         .map((provider) => provider.id),
     [providerUiProviders, apiKeys, providerVerifyStatus],
   );

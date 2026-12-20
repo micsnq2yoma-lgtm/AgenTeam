@@ -3,7 +3,7 @@ import {
   type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
-import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID, isBuiltinSubscriptionProviderId, isOrgLlmProviderId } from '@/config/types';
 // TaskAdvancedConfigEditor — collapsible "高级配置" block shared by the
 // task dispatch dialog and the task edit panel.
 //
@@ -812,7 +812,8 @@ function ModelPicker(props: {
       };
     });
 
-    if (providerId && !availableProviders.some((p) => p.id === providerId)) {
+    if (providerId && !isBuiltinSubscriptionProviderId(providerId) && providerId !== CODEX_SUBSCRIPTION_PROVIDER_ID
+      && !isOrgLlmProviderId(providerId) && !availableProviders.some((p) => p.id === providerId)) {
       const p = providers.find((q) => q.id === providerId);
       const providerLabel = p?.name ?? providerId;
       const modelLabel = model ? resolveProviderModelDisplayName(p, model, model) : '';

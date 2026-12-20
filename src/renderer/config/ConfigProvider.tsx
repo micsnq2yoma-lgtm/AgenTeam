@@ -1,3 +1,4 @@
+import { SubscriptionReportContext, useLiveSubscriptionStatus } from './useLiveSubscriptionStatus';
 // ConfigProvider — single source of truth for app config state
 // Dual Context pattern: data (changes often) vs actions (stable references)
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1299,12 +1300,13 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
 
     // ============= Memoized Context Values =============
 
+    const { status: liveStatus, report } = useLiveSubscriptionStatus(providerVerifyStatus);
     const data = useMemo<ConfigDataValue>(() => ({
         config,
         projects,
         providers,
         apiKeys,
-        providerVerifyStatus,
+        providerVerifyStatus: liveStatus,
         isLoading,
         error,
         managedCodexRuntimeUpdateInFlight,
@@ -1314,7 +1316,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         projects,
         providers,
         apiKeys,
-        providerVerifyStatus,
+        liveStatus,
         isLoading,
         error,
         managedCodexRuntimeUpdateInFlight,
@@ -1342,7 +1344,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     return (
         <ConfigActionsContext.Provider value={actions}>
             <ConfigDataContext.Provider value={data}>
-                {children}
+                <SubscriptionReportContext.Provider value={report}>{children}</SubscriptionReportContext.Provider>
             </ConfigDataContext.Provider>
         </ConfigActionsContext.Provider>
     );

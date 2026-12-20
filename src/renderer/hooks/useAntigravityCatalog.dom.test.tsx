@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { useAntigravityCatalog } from './useAntigravityCatalog';
@@ -10,6 +10,19 @@ const installed = {
 };
 
 describe('useAntigravityCatalog', () => {
+  it('drops stale models on a failed refresh and restores them after login', async () => {
+    const models = [{ value: 'gemini-4-carbon', displayName: 'Gemini 4 Carbon' }];
+    const fetcher = vi.fn().mockResolvedValueOnce({ models })
+      .mockRejectedValueOnce(new Error('not logged in')).mockResolvedValue({ models });
+    const { result } = renderHook(() => useAntigravityCatalog({ detection: installed, fetcher }));
+    await waitFor(() => expect(result.current.models).toHaveLength(1));
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.models).toHaveLength(0);
+    act(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(result.current.models).toHaveLength(1));
+  });
+
   it('trusts the live ACP catalogue and never queries the cold model endpoint', async () => {
     const fetcher = vi.fn();
     const { result } = renderHook(() =>

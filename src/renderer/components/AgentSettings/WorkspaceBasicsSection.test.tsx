@@ -244,7 +244,7 @@ describe('Workspace basics menus', () => {
   it.each([
     ['auth_required', '未登录', '登录'],
     ['protocol_outdated', '需更新', '更新'],
-  ])('renders the Antigravity icon and action for %s without offering stale models', async (state, status, action) => {
+  ])('keeps the saved Antigravity icon but hides actions for %s without offering stale models', async (state, status, action) => {
     mocks.readiness = state;
     mocks.runtimeModels = [{ value: 'stale', displayName: 'Stale model' }];
     const current: AgentConfig = {
@@ -254,10 +254,9 @@ describe('Workspace basics menus', () => {
     const trigger = screen.getByRole('button', { name: /Antigravity CLI/ });
     expect(trigger.querySelector('[data-vendor="orchestrator"]')).toBeTruthy();
     await userEvent.click(trigger);
-    expect(await screen.findByText(status)).toBeVisible();
-    expect(screen.queryByText('Stale model')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: action }));
-    expect(mocks.openExternal).toHaveBeenCalledOnce();
+    expect(screen.queryByText(status)).toBeNull();
+    expect(screen.queryByText('Stale model')).toBeNull();
+    expect(screen.queryByRole('button', { name: action })).toBeNull();
     expect(mocks.patchAgent).not.toHaveBeenCalled();
   });
 

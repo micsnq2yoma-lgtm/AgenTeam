@@ -1,3 +1,4 @@
+import { SubscriptionReportContext } from '@/config/useLiveSubscriptionStatus';
 import { isProjectActiveForUser } from '@/config/types';
 import WorkspaceSelector, { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceSelector';
 import AgentFunctionSettings from './sections/AgentFunctionSettings';
@@ -29,6 +30,7 @@ import { ExternalLink } from '@/components/ExternalLink';
 import Markdown from '@/components/Markdown';
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -100,6 +102,7 @@ import {
   getManagedCodexProviderReadiness,
   isManagedCodexProviderGateEnabled,
   isOrgLlmProviderId,
+  isBuiltinSubscriptionProviderId,
   type ManagedCodexRuntimeInstallState,
   type ProxyProtocol,
 } from '@/config/types';
@@ -112,6 +115,7 @@ import {
   getMcpServerEnv,
   atomicModifyConfig,
   isImageUnderstandingSelectionAvailable,
+  isProviderAvailable,
   rebuildAndPersistAvailableProviders,
   saveProviderDefaultReasoningEffort,
   shouldInvalidateProviderAfterVerification,
@@ -824,6 +828,14 @@ export default function Settings({
   // Anthropic subscription status
   const [subscriptionStatus, setSubscriptionStatus] =
     useState<SubscriptionStatus | null>(null);
+  const reportSubscription = useContext(SubscriptionReportContext);
+  useEffect(() => {
+    if (subscriptionStatus && (!subscriptionStatus.available ||
+      subscriptionStatus.verifyStatus === 'invalid' || subscriptionStatus.verifyStatus === 'valid')) {
+      reportSubscription(SUBSCRIPTION_PROVIDER_ID,
+        subscriptionStatus.available && subscriptionStatus.verifyStatus === 'valid');
+    }
+  }, [subscriptionStatus, reportSubscription]);
   const [subscriptionVerifying, setSubscriptionVerifying] = useState(false);
   const [subscriptionLoginDialogOpen, setSubscriptionLoginDialogOpen] =
     useState(false);
@@ -956,8 +968,20 @@ export default function Settings({
     void loadVisionModelCandidates();
   }, [loadVisionModelCandidates, providers, apiKeys, providerVerifyStatus]);
 
+  const managedCodexReadiness = useMemo(
+    () => getManagedCodexProviderReadiness(config),
+    [config],
+  );
+  const managedCodexVerified = managedCodexReadiness.selectable;
   const visionModelOptions = useMemo(
-    () => [...visionModelCandidates, ...visionRuntimeCandidates].map(candidate => {
+    () => [...visionModelCandidates, ...visionRuntimeCandidates].filter(candidate => {
+      const id = candidate.providerId;
+      if (candidate.runtimeSource === 'managed-provider' || id === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+        return managedCodexVerified;
+      }
+      if (!isBuiltinSubscriptionProviderId(id) && !isOrgLlmProviderId(id)) return true;
+      return providers.some(p => p.id === id && isProviderAvailable(p, apiKeys, providerVerifyStatus));
+    }).map(candidate => {
       const hint = candidate.capabilityConfidence === 'inferred' ? tSettings('toolbox.dialogs.vision.inferredBadge')
         : candidate.capabilityConfidence === 'unknown' ? tSettings('toolbox.dialogs.vision.confirmBadge') : '';
       const name = candidate.modelName || candidate.model;
@@ -966,7 +990,7 @@ export default function Settings({
         label: `${candidate.providerName} / ${name}${hint ? ` · ${hint}` : ''}`,
       };
     }),
-    [tSettings, visionModelCandidates, visionRuntimeCandidates],
+    [tSettings, visionModelCandidates, visionRuntimeCandidates, providers, apiKeys, providerVerifyStatus, managedCodexVerified],
   );
 
   const savedVisionModelValue = useMemo(() => {
@@ -2912,12 +2936,6 @@ export default function Settings({
     provider.id !== ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID || showCliProxy), [providers, showCliProxy]);
   const managedCodexProviderGateEnabled =
     !linuxDesktop && isManagedCodexProviderGateEnabled(config);
-  const managedCodexReadiness = useMemo(
-    () => getManagedCodexProviderReadiness(config),
-    [config],
-  );
-  const managedCodexVerified =
-    providerVerifyStatus[CODEX_SUBSCRIPTION_PROVIDER_ID]?.status === 'valid';
   // Runtime-backed vision models are discovered only while the dialog is open.
   // Each runtime catalogue is cached server-side, and a runtime that is not
   // installed (or fails to answer) is simply absent from the picker.
