@@ -194,7 +194,7 @@ export function resolveLastVisibleTurnPreview(
     if (msg.role !== 'user') continue;
     const reminder = parseLeadingSystemReminder(msg.content);
     if (reminder.kind === LOCAL_COMMAND_OUTPUT_TAG || reminder.kind === SESSION_EVENT_TAG) continue;
-    const visibleText = resolveVisibleUserTurnText(msg.content);
+    const visibleText = reminder.hasReminder ? reminder.visibleText || null : msg.content;
     if (visibleText === null) continue;
     const preview = extractTextPreview(visibleText, maxLen).trim();
     if (!preview) continue;
@@ -235,6 +235,10 @@ function shrinkJsonValueForHistory(value: unknown, maxStringBytes: number, maxAr
 }
 
 function shrinkJsonStringForHistory(value: string, maxStringBytes: number, maxArrayItems: number, rawStringBytes: number): string {
+  // Plain tool output often cannot start a JSON value. Avoid throwing on every pass.
+  if (!/^[\x20\t\r\n]*[{"[\-0-9tfn]/.test(value)) {
+    return truncateStringForHistory(value, rawStringBytes);
+  }
   try {
     const parsed = JSON.parse(value) as unknown;
     return JSON.stringify(shrinkJsonValueForHistory(parsed, maxStringBytes, maxArrayItems), null, 2);
@@ -443,22 +447,30 @@ function shrinkToolForHistory(tool: Record<string, unknown>, limits: StructuredS
   return output;
 }
 
-function shrinkStructuredBlocksForHistory(
+/** Count compact JSON array punctuation and escaped UTF-8 exactly. Stop a
+ * failing pass before allocating or shrinking the remaining blocks. */
+function fitHistoryBlocks(
   blocks: Record<string, unknown>[],
-  limits: StructuredShrinkLimits,
-): Record<string, unknown>[] {
-  return blocks.map((block) => {
-    const output: Record<string, unknown> = { ...block };
-
-    if (typeof output.thinking === 'string') {
-      output.thinking = truncateStringForHistory(output.thinking, limits.thinkingBytes);
+  limits?: StructuredShrinkLimits,
+): Record<string, unknown>[] | null {
+  const output: Record<string, unknown>[] | undefined = limits ? [] : undefined;
+  let bytes = 2; // []
+  for (const original of blocks) {
+    const block = limits ? { ...original } : original;
+    if (limits && typeof block.thinking === 'string') {
+      block.thinking = truncateStringForHistory(block.thinking, limits.thinkingBytes);
     }
-    if (isRecord(output.tool)) {
-      output.tool = shrinkToolForHistory(output.tool, limits);
+    if (limits && isRecord(block.tool)) {
+      block.tool = shrinkToolForHistory(block.tool, limits);
     }
-
-    return output;
-  });
+    if (typeof block.text !== 'string') {
+      if (bytes > 2) bytes++; // comma between auxiliary blocks
+      bytes += utf8Size(JSON.stringify(block));
+      if (bytes > CLIENT_HISTORY_AUXILIARY_MAX_BYTES) return null;
+    }
+    output?.push(block);
+  }
+  return output ?? blocks;
 }
 
 function shrinkStructuredContentForClient(content: string): string | null {
@@ -466,15 +478,12 @@ function shrinkStructuredContentForClient(content: string): string | null {
   if (!blocks) return null;
 
   // The budget belongs to auxiliary history, never to user-visible prose.
-  // HTTP/SSE transports own spilling a large complete body to /refs/:id.
-  const auxiliarySize = (items: Record<string, unknown>[]) => utf8Size(JSON.stringify(
-    items.filter(block => typeof block.text !== 'string'),
-  ));
-  if (auxiliarySize(blocks) <= CLIENT_HISTORY_AUXILIARY_MAX_BYTES) return content;
-  for (const limits of STRUCTURED_SHRINK_PASSES) {
-    const shrunk = shrinkStructuredBlocksForHistory(blocks, limits);
-    if (auxiliarySize(shrunk) <= CLIENT_HISTORY_AUXILIARY_MAX_BYTES) {
-      return JSON.stringify(shrunk);
+  if (fitHistoryBlocks(blocks)) return content;
+  // Only thinking and tool fields change before the minimal fallback.
+  if (blocks.some(b => typeof b.text !== 'string' && (typeof b.thinking === 'string' || isRecord(b.tool)))) {
+    for (const limits of STRUCTURED_SHRINK_PASSES) {
+      const shrunk = fitHistoryBlocks(blocks, limits);
+      if (shrunk) return JSON.stringify(shrunk);
     }
   }
 
@@ -523,7 +532,7 @@ function shrinkStructuredContentForClient(content: string): string | null {
     return output;
   });
 
-  if (auxiliarySize(minimalBlocks) <= CLIENT_HISTORY_AUXILIARY_MAX_BYTES) return JSON.stringify(minimalBlocks);
+  if (fitHistoryBlocks(minimalBlocks)) return JSON.stringify(minimalBlocks);
   return JSON.stringify(capBlockCountForHistory(minimalBlocks, CLIENT_HISTORY_AUXILIARY_MAX_BYTES));
 }
 
