@@ -24,6 +24,7 @@ const MCP: &str = "https://mcp.plaud.ai/mcp";
 #[derive(Default)]
 struct FakePlaud {
     issuer: Mutex<String>,
+    override_endpoint: Mutex<Option<(String, String)>>,
     valid_token: Mutex<String>,
     recordings: Mutex<Vec<Value>>,
     details: Mutex<HashMap<String, Value>>,
@@ -171,13 +172,17 @@ impl PlaudHttp for FakePlaud {
                 ))
             }
             "https://mcp.plaud.ai/.well-known/oauth-authorization-server" => {
-                return Ok(ok(json!({
+                let mut metadata = json!({
                     "issuer": "https://mcp.plaud.ai/",
                     "authorization_endpoint": "https://mcp.plaud.ai/authorize",
                     "token_endpoint": "https://mcp.plaud.ai/token",
                     "registration_endpoint": "https://mcp.plaud.ai/register",
                     "code_challenge_methods_supported": ["S256"],
-                })))
+                });
+                if let Some((key, value)) = self.override_endpoint.lock().unwrap().as_ref() {
+                    metadata[key.as_str()] = json!(value);
+                }
+                return Ok(ok(metadata));
             }
             "https://mcp.plaud.ai/register" => return Ok(ok(json!({"client_id": "client-1"}))),
             "https://mcp.plaud.ai/token" => {
@@ -258,7 +263,7 @@ impl TestEnv {
 
     fn connect(&self) {
         let file = self.state.lock().unwrap();
-        let mut state = file.load();
+        let mut state = file.load().unwrap();
         state.region = Some(PlaudRegion::Ai);
         file.save(&state).unwrap();
     }
@@ -290,7 +295,7 @@ impl TestEnv {
     }
 
     fn state(&self) -> ConnectorState {
-        self.state.lock().unwrap().load()
+        self.state.lock().unwrap().load().unwrap()
     }
 }
 
@@ -526,6 +531,16 @@ async fn sync_never_overwrites_user_edits_or_restores_deleted_records() {
         })
         .await
         .unwrap();
+    // A sync that read the old revision before the edit must lose at commit.
+    let stale = items[&item_key(PlaudRegion::Ai, "f1")].record_revision;
+    let input = TextRecordUpdateInput {
+        id: edited.clone(),
+        content: Some("stale sync".into()),
+        images: None,
+        converted_task_ids: None,
+    };
+    let result = env.store.update_text_if_revision(input, Some(stale)).await;
+    assert_eq!(result.unwrap_err(), "record_revision_conflict");
     env.store.delete(&deleted).await.unwrap();
 
     fake.add_recording("f1", "Edited", 2, Some("one, regenerated"), None);
@@ -646,10 +661,10 @@ fn composed_records_fit_the_record_limit() {
 }
 
 #[test]
-fn state_file_round_trips_and_tolerates_corruption() {
+fn state_file_round_trips_and_rejects_corruption() {
     let dir = tempdir().unwrap();
     let file = StateFile::new(dir.path().join("plaud_connector.json"));
-    assert_eq!(file.load(), ConnectorState::default());
+    assert_eq!(file.load().unwrap(), ConnectorState::default());
     let mut state = ConnectorState {
         region: Some(PlaudRegion::Cn),
         ..ConnectorState::default()
@@ -658,9 +673,54 @@ fn state_file_round_trips_and_tolerates_corruption() {
         .items
         .insert(item_key(PlaudRegion::Cn, "x"), Default::default());
     file.save(&state).unwrap();
-    assert_eq!(file.load(), state);
+    assert_eq!(file.load().unwrap(), state);
     std::fs::write(dir.path().join("plaud_connector.json"), b"{not json").unwrap();
-    assert_eq!(file.load(), ConnectorState::default());
+    assert_eq!(file.load().unwrap_err().code, PlaudErrorCode::StateCorrupt);
+    assert_eq!(std::fs::read(file.path()).unwrap(), b"{not json");
+    std::fs::write(file.path(), br#"{"region":"ai"}"#).unwrap();
+    assert_eq!(file.load().unwrap_err().code, PlaudErrorCode::StateCorrupt);
+    let unreadable = StateFile::new(dir.path().to_path_buf());
+    assert!(unreadable.load().is_err());
+}
+
+#[test]
+fn endpoints_must_stay_on_the_region_origin() {
+    let fake = FakePlaud::new();
+    for key in ["authorization_endpoint", "registration_endpoint", "token_endpoint"] {
+        for bad in ["https://evil.example/", "https://mcp.plaud.cn/token",
+                    "https://mcp.plaud.ai:8443/t", "http://mcp.plaud.ai/t",
+                    "https://user@mcp.plaud.ai/t"] {
+            *fake.override_endpoint.lock().unwrap() = Some((key.into(), bad.into()));
+            assert!(discover(fake.as_ref(), PlaudRegion::Ai).is_err());
+        }
+    }
+    let mut saved = credential("old", 0);
+    saved.token_endpoint = "https://evil.example/t".into();
+    let error = super::oauth::refresh(fake.as_ref(), &saved, 0).unwrap_err();
+    assert_eq!(error.code, PlaudErrorCode::ProtocolError);
+}
+
+#[test]
+fn cn_requires_explicit_preview() {
+    for value in [json!({}), json!({"enablePlaudCnPreview": false}),
+                  json!({"enablePlaudCnPreview": "true"})] {
+        assert!(!PlaudRegion::Cn.enabled(&value));
+        assert!(PlaudRegion::Ai.enabled(&value));
+    }
+    assert!(PlaudRegion::Cn.enabled(&json!({"enablePlaudCnPreview": true})));
+}
+
+#[tokio::test]
+async fn corrupt_state_stops_before_import() {
+    let env = TestEnv::new();
+    let path = env.state.lock().unwrap().path().to_path_buf();
+    std::fs::write(&path, b"{").unwrap();
+    let fake = FakePlaud::new();
+    fake.add_recording("f1", "Deleted", 1, Some("one"), None);
+    let error = env.sync(&fake, &vault_with("access-1")).await.unwrap_err();
+    assert_eq!(error.code, PlaudErrorCode::StateCorrupt);
+    assert!(fake.tools_called.lock().unwrap().is_empty());
+    assert_eq!(std::fs::read(path).unwrap(), b"{");
 }
 
 #[test]

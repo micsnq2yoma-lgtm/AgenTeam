@@ -37,7 +37,7 @@ pub trait RecordSink {
     /// Current revision, or `None` when the Record no longer exists.
     fn revision(&self, id: &str) -> Option<u64>;
     /// Replace the content of an untouched imported Record; returns the new revision.
-    fn update(&self, id: &str, content: &str) -> Result<u64, String>;
+    fn update(&self, id: &str, content: &str, expected_revision: u64) -> Result<u64, String>;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -467,7 +467,7 @@ pub fn sync_once(
                         if revision == item.record_revision
                             && item.fingerprint.as_deref() != Some(print.as_str()) =>
                     {
-                        match sink.update(&record_id, &fetched.content) {
+                        match sink.update(&record_id, &fetched.content, revision) {
                             Ok(revision) => {
                                 item.record_revision = revision;
                                 item.fingerprint = Some(print);

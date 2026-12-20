@@ -28,7 +28,7 @@ fn connector() -> PlaudResult<&'static PlaudConnector> {
 
 #[tauri::command]
 pub async fn cmd_plaud_status() -> Result<PlaudStatus, PlaudError> {
-    Ok(connector()?.status().await)
+    connector()?.status().await
 }
 
 #[tauri::command]

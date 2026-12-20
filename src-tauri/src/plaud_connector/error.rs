@@ -22,8 +22,9 @@ pub enum PlaudErrorCode {
     RateLimited,
     /// Plaud answered in a way the connector does not understand.
     ProtocolError,
-    /// The OS keychain (or its file fallback) could not be used.
+    /// The OS keychain could not be used.
     KeychainUnavailable,
+    StateCorrupt,
     /// The user cancelled a sign-in before it finished.
     Cancelled,
     /// A sign-in or sync is already running.
@@ -43,6 +44,7 @@ impl PlaudErrorCode {
             Self::RateLimited => "rate_limited",
             Self::ProtocolError => "protocol_error",
             Self::KeychainUnavailable => "keychain_unavailable",
+            Self::StateCorrupt => "state_corrupt",
             Self::Cancelled => "cancelled",
             Self::Busy => "busy",
             Self::InvalidRequest => "invalid_request",

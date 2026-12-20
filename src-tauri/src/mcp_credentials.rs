@@ -254,15 +254,23 @@ impl SecretStore for FileStore {
     }
 }
 
+pub(crate) fn os_keychain(service: &'static str) -> Option<Box<dyn SecretStore>> {
+    let keychain = OsKeychain { service };
+    if keychain.available() {
+        Some(Box::new(keychain))
+    } else {
+        None
+    }
+}
+
 /// Choose a vault backend once: the OS keychain under `service`, else a
 /// Rust-owned 0600 file `~/.agenteam/credentials/<file_name>`. Callers keep
 /// the result in a `OnceLock` so one process never splits secrets across two
 /// stores. Shared with other Rust-owned secret owners (e.g. `brief_sources`).
 pub fn select_store(service: &'static str, file_name: &str, log_tag: &str) -> Option<Box<dyn SecretStore>> {
-    let keychain = OsKeychain { service };
-    if keychain.available() {
+    if let Some(keychain) = os_keychain(service) {
         crate::ulog_info!("[{}] using OS keychain", log_tag);
-        return Some(Box::new(keychain));
+        return Some(keychain);
     }
     let path = crate::app_dirs::agenteam_data_dir()?.join("credentials").join(file_name);
     crate::ulog_warn!("[{}] OS keychain unavailable; using 0600 file vault", log_tag);

@@ -7,7 +7,7 @@
 //! Records like any other.
 //!
 //! Owner of every Plaud fact is this module, in the Rust app process:
-//! - credential: [`vault`] (OS keychain / Rust file vault), never elsewhere;
+//! - credential: [`vault`] (OS keychain only), never elsewhere;
 //! - region, last sync, Plaud recording → Record mapping: [`state`];
 //! - the Records themselves: `RecordStore`, written through its public API.
 //!
@@ -97,15 +97,16 @@ impl RecordSink for StoreSink {
             .map(|record| record.revision)
     }
 
-    fn update(&self, id: &str, content: &str) -> Result<u64, String> {
-        let record = self
-            .runtime
-            .block_on(self.store.update_text(TextRecordUpdateInput {
+    fn update(&self, id: &str, content: &str, expected_revision: u64) -> Result<u64, String> {
+        let record = self.runtime.block_on(self.store.update_text_if_revision(
+            TextRecordUpdateInput {
                 id: id.to_string(),
                 content: Some(content.to_string()),
                 images: None,
                 converted_task_ids: None,
-            }))?;
+            },
+            Some(expected_revision),
+        ))?;
         Ok(record.revision)
     }
 }
@@ -135,13 +136,13 @@ impl PlaudConnector {
         }
     }
 
-    fn load_state(&self) -> ConnectorState {
+    fn load_state(&self) -> PlaudResult<ConnectorState> {
         self.state.lock().unwrap().load()
     }
 
     fn update_state(&self, change: impl FnOnce(&mut ConnectorState)) -> PlaudResult<()> {
         let file = self.state.lock().unwrap();
-        let mut state = file.load();
+        let mut state = file.load()?;
         change(&mut state);
         file.save(&state)
     }
@@ -152,14 +153,12 @@ impl PlaudConnector {
         }
     }
 
-    pub async fn status(&self) -> PlaudStatus {
-        let state = self.load_state();
+    pub async fn status(&self) -> PlaudResult<PlaudStatus> {
+        let state = self.load_state()?;
         let vault = self.vault.clone();
         let has_credential = tokio::task::spawn_blocking(move || vault.load())
             .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
+            .map_err(|_| err(PlaudErrorCode::Internal, "keychain worker failed"))??
             .is_some();
         let store = crate::record::get_record_store().cloned();
         let mut imported_count = 0u32;
@@ -172,7 +171,7 @@ impl PlaudConnector {
                 }
             }
         }
-        PlaudStatus {
+        Ok(PlaudStatus {
             connected: has_credential && state.region.is_some(),
             region: state.region,
             connected_at_ms: state.connected_at_ms,
@@ -181,12 +180,14 @@ impl PlaudConnector {
             last_sync_at_ms: state.last_sync_at_ms,
             last_error: state.last_error,
             imported_count,
-        }
+        })
     }
 
     /// Start a sign-in and return the URL the Renderer opens. A previous
     /// unfinished sign-in is cancelled.
     pub async fn begin(&self, region: PlaudRegion) -> PlaudResult<String> {
+        region.ensure_enabled()?;
+        self.load_state()?;
         self.cancel();
         let http = self.http.clone();
         let pending = tokio::task::spawn_blocking(move || oauth::begin(http.as_ref(), region))
@@ -207,12 +208,15 @@ impl PlaudConnector {
             )
         })?;
         let region = pending.region;
+        region.ensure_enabled()?;
+        self.load_state()?;
         let http = self.http.clone();
         let credential = tokio::task::spawn_blocking(move || {
             pending.complete(http.as_ref(), AUTHORIZATION_TIMEOUT, now_ms)
         })
         .await
         .map_err(|_| err(PlaudErrorCode::Internal, "sign-in worker failed"))??;
+        region.ensure_enabled()?;
         *self.cancel.lock().unwrap() = None;
         let vault = self.vault.clone();
         tokio::task::spawn_blocking(move || vault.save(&credential))
@@ -229,7 +233,7 @@ impl PlaudConnector {
         tauri::async_runtime::spawn(async move {
             let _ = self.sync_now().await;
         });
-        Ok(self.status().await)
+        self.status().await
     }
 
     pub fn cancel(&self) {
@@ -256,7 +260,7 @@ impl PlaudConnector {
         })?;
         ulog_info!("[plaud] disconnected");
         self.notify();
-        Ok(self.status().await)
+        self.status().await
     }
 
     /// Run one sync now. Returns `busy` when one is already running.
@@ -298,7 +302,7 @@ impl PlaudConnector {
     }
 
     async fn run_sync(&self, store: Arc<RecordStore>) -> PlaudResult<SyncReport> {
-        let state = self.load_state();
+        let state = self.load_state()?;
         let Some(region) = state.region else {
             return Err(err(
                 PlaudErrorCode::NotConnected,
@@ -371,15 +375,16 @@ pub fn run_sync_blocking(
     labels: &Labels,
 ) -> PlaudResult<SyncReport> {
     let attempt = |force_refresh: bool| -> PlaudResult<SyncReport> {
+        region.ensure_enabled()?;
+        let mut state = state_file.lock().unwrap().load()?;
         let credential = fresh_credential(http, vault, region, force_refresh)?;
         let mut session = McpSession::new(http, region.mcp_url(), &credential.access_token);
-        let mut state = state_file.lock().unwrap().load();
         let mut persist = |state: &ConnectorState| -> PlaudResult<()> {
             // Merge only the item map: region / connection fields may have
             // changed concurrently (a disconnect waits for this sync, but a
             // fresh load keeps the rule simple and local).
             let file = state_file.lock().unwrap();
-            let mut current = file.load();
+            let mut current = file.load()?;
             current.items = state.items.clone();
             file.save(&current)
         };
@@ -427,9 +432,14 @@ pub fn start_background_sync(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_SYNC_DELAY).await;
         loop {
-            let state = connector.load_state();
-            if state.region.is_some() && !state.reauthorization_required {
-                let _ = connector.sync_now().await;
+            match connector.load_state() {
+                Ok(state) if !state.reauthorization_required
+                    && state.region.is_some_and(|region| region.ensure_enabled().is_ok()) =>
+                {
+                    let _ = connector.sync_now().await;
+                }
+                Err(error) => ulog_warn!("[plaud] sync paused code={}", error.code.as_str()),
+                Ok(_) => {}
             }
             tokio::time::sleep(SYNC_INTERVAL).await;
         }

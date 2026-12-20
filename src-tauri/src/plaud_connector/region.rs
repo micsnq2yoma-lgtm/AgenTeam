@@ -14,6 +14,28 @@ pub enum PlaudRegion {
 }
 
 impl PlaudRegion {
+    pub(super) fn enabled(self, config: &serde_json::Value) -> bool {
+        self == Self::Ai
+            || config.get("enablePlaudCnPreview").and_then(|v| v.as_bool()) == Some(true)
+    }
+
+    pub(super) fn ensure_enabled(self) -> super::error::PlaudResult<()> {
+        if self == Self::Ai {
+            return Ok(());
+        }
+        let config = crate::app_dirs::agenteam_data_dir()
+            .and_then(|dir| crate::config_io::read_config_json(&dir.join("config.json")).ok())
+            .unwrap_or_default();
+        if self.enabled(&config) {
+            Ok(())
+        } else {
+            Err(super::error::err(
+                super::error::PlaudErrorCode::InvalidRequest,
+                "Plaud CN preview is disabled",
+            ))
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ai => "ai",

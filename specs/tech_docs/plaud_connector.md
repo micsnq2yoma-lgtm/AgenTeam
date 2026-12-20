@@ -16,7 +16,7 @@ Plaud 是**录音来源**，不是 Agent 工具。连接器把用户 Plaud 账�
 
 | 事实 | Owner | 位置 |
 |---|---|---|
-| 访问令牌、刷新令牌、client_id、token endpoint | `plaud_connector::vault` | 系统钥匙串，服务名 `AgenTeam.Plaud.v1`，键 `plaud:credential`；不可用时回落到 0600 文件 `plaud_vault.json`（`mcp_credentials::select_store`） |
+| 访问令牌、刷新令牌、client_id、token endpoint | `plaud_connector::vault` | 系统钥匙串，服务名 `AgenTeam.Plaud.v1`，键 `plaud:credential`；不可用时返回 `keychain_unavailable` |
 | 区域、连接时间、需重新授权标记、上次同步、上次错误、Plaud 录音 → Record 映射 | `plaud_connector::state` | `~/.agenteam/plaud_connector.json`（tmp + rename 写入） |
 | 导入后的 Record | Rust `RecordStore` | 只经它的公开入口 `import_text` / `update_text` 写入 |
 | 是否显示中国大陆区 | `config.json` 的 `enablePlaudCnPreview`（内测开关） | Renderer 只读 |

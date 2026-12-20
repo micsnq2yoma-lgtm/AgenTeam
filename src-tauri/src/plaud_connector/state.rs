@@ -56,7 +56,6 @@ pub struct ConnectorState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     /// Keyed by `<region>:<file_id>`.
-    #[serde(default)]
     pub items: BTreeMap<String, SyncedItem>,
 }
 
@@ -78,12 +77,13 @@ impl StateFile {
         &self.path
     }
 
-    /// A missing or unreadable file is an empty state.
-    pub fn load(&self) -> ConnectorState {
-        std::fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    pub fn load(&self) -> PlaudResult<ConnectorState> {
+        let invalid = || err(PlaudErrorCode::StateCorrupt, "cannot read Plaud sync state");
+        match std::fs::read(&self.path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| invalid()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ConnectorState::default()),
+            Err(_) => Err(invalid()),
+        }
     }
 
     pub fn save(&self, state: &ConnectorState) -> PlaudResult<()> {

@@ -45,7 +45,12 @@ pub struct AuthServer {
 /// `scheme://host/path/` with a single trailing slash, host lowercased.
 pub fn normalize_issuer(raw: &str) -> Option<String> {
     let parsed = Url::parse(raw.trim()).ok()?;
-    if parsed.scheme() != "https" {
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
         return None;
     }
     let host = parsed.host_str()?.to_ascii_lowercase();
@@ -54,11 +59,14 @@ pub fn normalize_issuer(raw: &str) -> Option<String> {
     Some(format!("https://{host}{port}{path}/"))
 }
 
-fn https_url(value: Option<&Value>) -> Option<String> {
-    let text = value?.as_str()?.trim();
-    let url = Url::parse(text).ok()?;
-    (url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty())
-        .then(|| text.to_string())
+fn trusted_endpoint(region: PlaudRegion, text: &str) -> Option<String> {
+    let url = Url::parse(text.trim()).ok()?;
+    (url.scheme() == "https"
+        && url.origin().ascii_serialization() == region.origin()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none())
+        .then(|| url.to_string())
 }
 
 fn get_json(http: &dyn PlaudHttp, url: &str) -> PlaudResult<Option<Value>> {
@@ -162,7 +170,7 @@ pub fn discover(http: &dyn PlaudHttp, region: PlaudRegion) -> PlaudResult<AuthSe
                 "Plaud authorization does not support PKCE S256",
             ));
         }
-        let field = |name: &str| https_url(doc.get(name));
+        let field = |name: &str| trusted_endpoint(region, doc.get(name)?.as_str()?);
         return match (
             field("authorization_endpoint"),
             field("token_endpoint"),
@@ -310,6 +318,8 @@ pub fn refresh(
     credential: &PlaudCredential,
     now_ms: u64,
 ) -> PlaudResult<PlaudCredential> {
+    let endpoint = trusted_endpoint(credential.region, &credential.token_endpoint)
+        .ok_or_else(|| err(PlaudErrorCode::ProtocolError, "untrusted Plaud token endpoint"))?;
     let Some(refresh_token) = credential.refresh_token.as_deref() else {
         return Err(err(
             PlaudErrorCode::AuthRequired,
@@ -318,7 +328,7 @@ pub fn refresh(
     };
     let (access, refresh, expires_at_ms) = token_request(
         http,
-        &credential.token_endpoint,
+        &endpoint,
         vec![
             ("grant_type".into(), "refresh_token".into()),
             ("refresh_token".into(), refresh_token.to_string()),
@@ -420,6 +430,7 @@ impl PendingAuthorization {
             .receiver
             .wait_for_code_until(&self.state, timeout, &self.cancel)
             .map_err(from_listener)?;
+        self.region.ensure_enabled()?;
         let (access, refresh, expires_at_ms) = token_request(
             http,
             &self.server.token_endpoint,

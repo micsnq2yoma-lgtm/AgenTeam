@@ -2661,6 +2661,14 @@ impl RecordStore {
     }
 
     pub async fn update_text(&self, input: TextRecordUpdateInput) -> Result<Record, String> {
+        self.update_text_if_revision(input, None).await
+    }
+
+    pub(crate) async fn update_text_if_revision(
+        &self,
+        input: TextRecordUpdateInput,
+        expected_revision: Option<u64>,
+    ) -> Result<Record, String> {
         let mut inner = self.inner.write().await;
         let stored = inner
             .get(&input.id)
@@ -2668,6 +2676,9 @@ impl RecordStore {
             .ok_or_else(|| format!("Record not found: {}", input.id))?;
         if stored.record.kind != RecordKind::Text {
             return Err(format!("Record is not text: {}", input.id));
+        }
+        if expected_revision.is_some_and(|expected| stored.record.revision != expected) {
+            return Err("record_revision_conflict".into());
         }
         let mut updated = stored.record;
         let mut content_changed = false;
