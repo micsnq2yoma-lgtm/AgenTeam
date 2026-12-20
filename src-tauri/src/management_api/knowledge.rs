@@ -650,7 +650,10 @@ fn get_chunks(
         ..reference.clone()
     })
     .ok_or(KbInvalidInput)?;
-    let projection = store.search_document(&reference.kb_id, &reference.source_id)?;
+    // A scope can reach a pool item; read it where it lives, keep the bound
+    // knowledge base in every returned reference.
+    let home = store.locate_source(&reference.kb_id, &reference.source_id)?;
+    let projection = store.search_document(&home, &reference.source_id)?;
     let Some(index) = projection
         .as_ref()
         .and_then(|(_, chunks)| chunks.iter().position(|chunk| chunk.chunk_id == chunk_id))
@@ -991,4 +994,8 @@ mod tests {
         assert!(matches!(check_binding_ids(&store, &ids), Err(KbNotFound)));
         assert_eq!(existing_bindings(&store, ids.clone()).unwrap(), vec![live.id]);
         assert_eq!(list(&store, &Scope(ids)).unwrap()["libraries"].as_array().unwrap().len(), 1);
+        // The knowledge pool is internal: it can never become an Agent binding.
+        let pool = store.ensure_pool().unwrap();
+        assert!(matches!(check_binding_ids(&store, std::slice::from_ref(&pool)), Err(KbNotFound)));
+        assert!(existing_bindings(&store, vec![pool]).unwrap().is_empty());
     }

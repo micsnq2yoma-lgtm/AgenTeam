@@ -256,6 +256,7 @@ impl KnowledgeStore {
                             status: SourceStatus::Ready,
                         },
                         metadata: BTreeMap::new(),
+                        provenance: None,
                     },
                     ingest: None,
                     linked: None,

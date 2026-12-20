@@ -6,6 +6,7 @@ pub mod ingest;
 pub mod linked;
 pub mod online_embedding;
 pub mod organize;
+pub mod record_projector;
 pub(crate) mod read;
 pub mod store;
 pub mod types;

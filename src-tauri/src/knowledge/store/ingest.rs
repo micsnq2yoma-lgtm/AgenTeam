@@ -588,6 +588,7 @@ impl KnowledgeStore {
             .ok_or(KbInvalidInput)?
             .to_ascii_lowercase();
         let stage = self.locked_kb(kb, None, |files, _| {
+            Self::require_user_kb(files, kb)?;
             files.prepare_import(kb, fingerprint.size)
         })?;
         let hash = copy_checked(
@@ -633,6 +634,7 @@ impl KnowledgeStore {
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned()),
                     metadata: BTreeMap::new(),
+                    provenance: None,
                     facts: SourceFacts {
                         kind: SourceKind::File,
                         current_path: None,

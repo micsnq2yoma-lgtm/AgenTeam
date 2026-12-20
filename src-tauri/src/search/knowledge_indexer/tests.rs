@@ -293,6 +293,7 @@ fn scoped_candidates_are_filtered_before_the_top_fifty_even_with_colliding_ids()
             status: SourceStatus::Ready,
         },
         metadata: BTreeMap::new(),
+        provenance: None,
     };
     let a_body = "lychee shipping schedule";
     let b_body = format!("{a_body}\n\n{}", "lychee lychee lychee\n\n".repeat(60));
@@ -313,12 +314,12 @@ fn scoped_candidates_are_filtered_before_the_top_fifty_even_with_colliding_ids()
     }
     let query = ["lychee".to_owned()];
     let filters = KnowledgeSearchFilters::default();
-    let response = state.search(&[a.into()], &query, &filters, 8).unwrap();
+    let response = state.search(&KbFilter::homes(&[a.into()]), &query, &filters, 8).unwrap();
     assert_eq!(response.hits.len(), 1);
     assert!(response.hits[0]
         .reference
         .starts_with(&format!("kb://{a}/")));
-    let response = state.search(&[b.into()], &query, &filters, 8).unwrap();
+    let response = state.search(&KbFilter::homes(&[b.into()]), &query, &filters, 8).unwrap();
     assert_eq!(response.hits.len(), SOURCE_LIMIT);
     assert!(response.hits.iter().all(|hit| hit.kb_id == b));
 }
@@ -735,4 +736,68 @@ fn knowledge_bm25_10k_chunks_keeps_p95_below_100ms() {
     let p95 = samples[(samples.len() * 95).div_ceil(100) - 1];
     println!("10000 chunks, {} samples, p95={p95:?}", samples.len());
     assert!(p95 < Duration::from_millis(100));
+}
+
+#[test]
+fn knowledge_scopes_reach_pool_items_only_through_their_rules_and_rewrite_references() {
+    use crate::knowledge::store::SourceOwner;
+    let temp = tempdir().unwrap();
+    let store = KnowledgeStore::new(temp.path().into());
+    let pool = store.ensure_pool().unwrap();
+    let project = library(&store, "Project");
+    let weekly = library(&store, "Weekly");
+    let index = KnowledgeIndex::new(temp.path().into());
+    index.rebuild(&store).unwrap();
+    let mut changes = store.subscribe_changes();
+    let source = store
+        .publish_projected_source(
+            None,
+            "record",
+            SourceOwner {
+                kind: "record".into(),
+                id: "rec-1".into(),
+                revision: 1,
+            },
+            "Standup",
+            "# Standup\n\nquince harvest moves to Friday",
+            1_700_000_000_000,
+        )
+        .unwrap()
+        .unwrap();
+    index.update(&store, &changes.try_recv().unwrap()).unwrap();
+
+    // Not reachable before any scope includes it.
+    assert!(lookup(&index, &store, &project, "quince").is_empty());
+
+    store
+        .set_scope_rules(&project, vec!["record".into()], Vec::new())
+        .unwrap();
+    let hits = lookup(&index, &store, &project, "quince");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source_id, source.id);
+    assert_eq!(hits[0].kb_id, project, "pool hits are addressed to the bound base");
+    assert!(hits[0].reference.starts_with(&format!("kb://{project}/")));
+    assert_eq!(store.resolve_ref(&hits[0].reference).unwrap().source.id, source.id);
+    assert!(lookup(&index, &store, &weekly, "quince").is_empty());
+
+    // Searching both bound bases returns the item once, for the base that includes it.
+    let both = index
+        .search(
+            &store,
+            &[weekly.clone(), project.clone()],
+            &["quince".into()],
+            &Default::default(),
+            None,
+        )
+        .unwrap()
+        .hits;
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].kb_id, project);
+
+    // A pin reaches it without the feed rule.
+    store.pin_pool_source(&weekly, &source.id).unwrap();
+    assert_eq!(lookup(&index, &store, &weekly, "quince")[0].kb_id, weekly);
+
+    // The desktop global search passes the pool itself and sees every item.
+    assert_eq!(lookup(&index, &store, &pool, "quince")[0].kb_id, pool);
 }

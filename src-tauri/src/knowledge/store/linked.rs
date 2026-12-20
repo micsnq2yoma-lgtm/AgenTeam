@@ -171,7 +171,7 @@ impl KnowledgeStore {
         let new_key = platform_path_key(&canonical);
 
         self.locked_kb(kb_id, None, |files, _| {
-            let mut kb = files.read_kb(kb_id)?;
+            let mut kb = Self::require_user_kb(files, kb_id)?;
             if kb.linked_folders.len() >= MAX_LINKED_FOLDERS_PER_KB {
                 return Err(KbLimitExceeded);
             }
@@ -421,6 +421,7 @@ impl KnowledgeStore {
                         status: SourceStatus::Ready,
                     },
                     metadata: BTreeMap::new(),
+                    provenance: None,
                 },
                 ingest: None,
                 linked: Some(LinkedSourceMeta {

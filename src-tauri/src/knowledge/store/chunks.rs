@@ -119,7 +119,13 @@ impl KnowledgeStore {
         source_id: &str,
     ) -> StoreResult<Option<(KnowledgeSource, Vec<KnowledgeChunk>)>> {
         let source = self.get_source(kb, source_id)?;
-        if source.facts.status != SourceStatus::Ready {
+        // Pending captures stay out of every derived reader until admitted.
+        if source.facts.status != SourceStatus::Ready
+            || source
+                .provenance
+                .as_ref()
+                .is_some_and(|provenance| provenance.admission != Admission::Admitted)
+        {
             return Ok(None);
         }
         let result = self.read_content_chunks(kb, &source);
@@ -195,7 +201,7 @@ impl KnowledgeStore {
                     .ok_or(KbNotFound)?;
                 resolve_linked_original_no_follow(folder_root, current_path).ok_or(KbNotFound)
             }
-            SourceKind::Note | SourceKind::Wiki => Err(KbNotFound),
+            SourceKind::Note | SourceKind::Wiki | SourceKind::Record => Err(KbNotFound),
         }
     }
 

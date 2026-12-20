@@ -456,7 +456,7 @@ impl EmbeddingStage {
         if self.service.resolve_active_endpoint().is_err() {
             return;
         }
-        let Ok(kbs) = self.store.list() else {
+        let Ok(kbs) = self.store.list_all() else {
             return;
         };
         for kb in kbs {

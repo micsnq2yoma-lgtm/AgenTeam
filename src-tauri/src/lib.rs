@@ -1033,6 +1033,13 @@ pub fn run() {
             knowledge::commands::cmd_kb_remove_source,
             knowledge::commands::cmd_kb_set_metadata,
             knowledge::commands::cmd_kb_resolve_ref,
+            knowledge::commands::cmd_kb_stream,
+            knowledge::commands::cmd_kb_list_feeds,
+            knowledge::commands::cmd_kb_set_feed_enabled,
+            knowledge::commands::cmd_kb_set_scope_rules,
+            knowledge::commands::cmd_kb_pin_source,
+            knowledge::commands::cmd_kb_unpin_source,
+            knowledge::commands::cmd_kb_dismiss_library_source,
             knowledge::commands::cmd_kb_confirm_category,
             knowledge::commands::cmd_kb_dismiss_category,
             knowledge::commands::cmd_kb_curate_now,
@@ -2001,6 +2008,15 @@ pub fn run() {
                 app.manage(Arc::clone(&ingest));
                 app.manage(Arc::clone(&linked));
                 app.manage(Arc::clone(&organize));
+                // Every Record (Plaud imports included) is projected into the
+                // knowledge pool; the projector creates the pool on first run.
+                if let Some(records) = record::get_record_store() {
+                    let projector = knowledge::record_projector::RecordProjector::new(
+                        Arc::clone(&store),
+                        Arc::clone(records),
+                    );
+                    tauri::async_runtime::spawn(projector.run());
+                }
                 knowledge::commands::spawn_ui_event_forwarder(app.handle().clone(), store);
                 tauri::async_runtime::spawn_blocking(move || {
                     if let Err(code) = ingest.recover() {
