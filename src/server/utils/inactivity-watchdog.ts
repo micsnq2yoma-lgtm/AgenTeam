@@ -75,7 +75,10 @@ export class InactivityWatchdog {
 
   /** Adjust the active inactivity budget without resetting the idle clock. */
   setTimeoutMs(timeoutMs: number): void {
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    if (
+      timeoutMs !== Number.POSITIVE_INFINITY &&
+      (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+    ) {
       throw new Error(`Invalid watchdog timeout: ${timeoutMs}`);
     }
     this.timeoutMs = timeoutMs;

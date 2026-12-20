@@ -4,11 +4,11 @@ import { observedContextTokens } from '../utils/context-occupancy';
 import type { ToolWatchdogHint } from './types';
 
 export const EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
-export const EXTERNAL_WATCHDOG_ACTIVE_TOOL_TIMEOUT_MS = 30 * 60 * 1000;
+export const EXTERNAL_WATCHDOG_ACTIVE_TOOL_TIMEOUT_MS = Number.POSITIVE_INFINITY;
 export const EXTERNAL_WATCHDOG_TIMER_GRACE_MS = 5 * 60 * 1000;
-export const EXTERNAL_WATCHDOG_TIMER_DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
-export const EXTERNAL_WATCHDOG_TIMER_MAX_TIMEOUT_MS = 2 * 60 * 60 * 1000;
-export const EXTERNAL_WATCHDOG_LONG_RUNNING_MAX_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+export const EXTERNAL_WATCHDOG_TIMER_DEFAULT_TIMEOUT_MS = Number.POSITIVE_INFINITY;
+export const EXTERNAL_WATCHDOG_TIMER_MAX_TIMEOUT_MS = Number.POSITIVE_INFINITY;
+export const EXTERNAL_WATCHDOG_LONG_RUNNING_MAX_TIMEOUT_MS = Number.POSITIVE_INFINITY;
 
 export const CODEX_LONG_CONTEXT_THRESHOLD_TOKENS = 1_000_000;
 export const CODEX_LONG_CONTEXT_MIN_TIMEOUT_MS = 30 * 60 * 1000;
@@ -99,44 +99,26 @@ export function externalRuntimeWatchdogTimeoutMs(
   );
 }
 
-function clampBudget(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
+const ACTIVE_TOOL_REASON_PRIORITY: Record<'active_tool' | 'long_running_tool' | 'declared_timer', number> = {
+  active_tool: 1,
+  long_running_tool: 2,
+  declared_timer: 3,
+};
 
 function budgetForActiveTool(
   entry: ActiveExternalToolWatchdogEntry,
 ): { timeoutMs: number; reason: 'active_tool' | 'declared_timer' | 'long_running_tool' } {
   const hint = entry.hint;
   if (hint?.kind === 'timer') {
-    if (typeof hint.durationMs === 'number' && Number.isFinite(hint.durationMs) && hint.durationMs > 0) {
-      return {
-        timeoutMs: clampBudget(
-          hint.durationMs + EXTERNAL_WATCHDOG_TIMER_GRACE_MS,
-          EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS,
-          EXTERNAL_WATCHDOG_TIMER_MAX_TIMEOUT_MS,
-        ),
-        reason: 'declared_timer',
-      };
-    }
     return {
-      timeoutMs: EXTERNAL_WATCHDOG_TIMER_DEFAULT_TIMEOUT_MS,
+      timeoutMs: EXTERNAL_WATCHDOG_TIMER_MAX_TIMEOUT_MS,
       reason: 'declared_timer',
     };
   }
 
   if (hint?.kind === 'long_running') {
-    if (typeof hint.maxTimeoutMs === 'number' && Number.isFinite(hint.maxTimeoutMs) && hint.maxTimeoutMs > 0) {
-      return {
-        timeoutMs: clampBudget(
-          hint.maxTimeoutMs,
-          EXTERNAL_WATCHDOG_ACTIVE_TOOL_TIMEOUT_MS,
-          EXTERNAL_WATCHDOG_LONG_RUNNING_MAX_TIMEOUT_MS,
-        ),
-        reason: 'long_running_tool',
-      };
-    }
     return {
-      timeoutMs: EXTERNAL_WATCHDOG_ACTIVE_TOOL_TIMEOUT_MS,
+      timeoutMs: EXTERNAL_WATCHDOG_LONG_RUNNING_MAX_TIMEOUT_MS,
       reason: 'long_running_tool',
     };
   }
@@ -151,9 +133,10 @@ function budgetForActiveTool(
  * Resolve the effective inactivity budget for an external runtime turn.
  *
  * Pure LLM waits keep the 10-minute baseline (or Codex >=1M context scaling)
- * so hung streams are still caught promptly. In-flight tools and declared
- * timers (e.g. Antigravity's `schedule`) receive bounded extensions that
- * revert automatically once the tool completes.
+ * so hung streams are still caught promptly. In-flight tools (e.g. Bash,
+ * long-running scripts, or declared timers such as Antigravity's `schedule`)
+ * have no inactivity timeout cap and revert automatically to the pure LLM
+ * baseline once the tool completes.
  */
 export function resolveExternalWatchdogBudget(
   runtimeType: RuntimeType,
@@ -174,15 +157,20 @@ export function resolveExternalWatchdogBudget(
         reason: toolBudget.reason,
         activeToolName: entry.toolName,
       };
-    } else if (
-      toolBudget.timeoutMs === decision.timeoutMs &&
-      decision.reason === 'default'
-    ) {
-      decision = {
-        timeoutMs: toolBudget.timeoutMs,
-        reason: toolBudget.reason,
-        activeToolName: entry.toolName,
-      };
+    } else if (toolBudget.timeoutMs === decision.timeoutMs) {
+      const currentPriority =
+        decision.reason === 'active_tool'
+        || decision.reason === 'long_running_tool'
+        || decision.reason === 'declared_timer'
+          ? ACTIVE_TOOL_REASON_PRIORITY[decision.reason]
+          : 0;
+      if (ACTIVE_TOOL_REASON_PRIORITY[toolBudget.reason] > currentPriority) {
+        decision = {
+          timeoutMs: toolBudget.timeoutMs,
+          reason: toolBudget.reason,
+          activeToolName: entry.toolName,
+        };
+      }
     }
   }
 
