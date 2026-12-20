@@ -232,9 +232,10 @@ export function useProjectManagementReminders({
     }, REMINDER_POLL_INTERVAL_MS);
     // Mirror ProjectManagementPage's real-time Task Center refresh so the sidebar badge
     // updates immediately when a core task completes or background automation flips to waiting_user,
-    // instead of lagging up to one 60s poll interval.
+    // instead of lagging up to one 60s poll interval. Guard on the shared Tauri env check
+    // (same semantics as taskCenterAvailable) rather than calling the taskCenter mock surface.
     const taskListenerController = new AbortController();
-    if (taskCenterAvailable()) {
+    if (isTauriEnvironment()) {
       void listenWithCleanup('task:status-changed', () => {
         void refresh();
       }, taskListenerController.signal);

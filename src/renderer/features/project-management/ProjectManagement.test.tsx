@@ -1528,48 +1528,61 @@ describe('Project Management sidebar badge', () => {
     ];
     mocks.liveTasks = [onceTask];
 
-    const { container, unmount } = render(
-      <>
-        <ProjectManagementBadgeProbe />
-        <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
-      </>,
-    );
+    // The hook guards its Tauri event subscription with isTauriEnvironment();
+    // simulate a desktop runtime for this test and restore jsdom afterwards.
+    const originalTauriInternals = Object.getOwnPropertyDescriptor(window, '__TAURI_INTERNALS__');
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true, writable: true });
+    try {
+      const { container, unmount } = render(
+        <>
+          <ProjectManagementBadgeProbe />
+          <ProjectManagementPage onOpenSession={vi.fn()} onOpenWorkspace={vi.fn()} />
+        </>,
+      );
 
-    await waitFor(() => {
-      expect(container.querySelector('[data-pm-list-row="task:task-live-once"]')).not.toBeNull();
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
-    });
-    expect(readCapsuleCount(container, 'in_progress')).toBe(2);
+      await waitFor(() => {
+        expect(container.querySelector('[data-pm-list-row="task:task-live-once"]')).not.toBeNull();
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('2');
+      });
+      expect(readCapsuleCount(container, 'in_progress')).toBe(2);
 
-    const taskStatusHandlers = () =>
-      mocks.listen.mock.calls.filter(([name]) => name === 'task:status-changed');
-    await waitFor(() => {
-      expect(taskStatusHandlers().length).toBeGreaterThan(0);
-    });
+      const taskStatusHandlers = () =>
+        mocks.listen.mock.calls.filter(([name]) => name === 'task:status-changed');
+      await waitFor(() => {
+        // One listener from ProjectManagementPage, one from useProjectManagementReminders.
+        expect(taskStatusHandlers().length).toBeGreaterThanOrEqual(2);
+      });
 
-    // Task completes: right panel updates from the task:status-changed event;
-    // the sidebar badge must follow immediately (no 60s poll lag).
-    mocks.liveTasks = [{ ...onceTask, status: 'done', updatedAt: Date.now(), lastExecutedAt: Date.now() }];
-    await act(async () => {
-      for (const [, handler] of taskStatusHandlers()) {
-        handler();
+      // Task completes: right panel updates from the task:status-changed event;
+      // the sidebar badge must follow immediately (no 60s poll lag).
+      mocks.liveTasks = [{ ...onceTask, status: 'done', updatedAt: Date.now(), lastExecutedAt: Date.now() }];
+      await act(async () => {
+        for (const [, handler] of taskStatusHandlers()) {
+          handler();
+        }
+      });
+
+      await waitFor(() => {
+        expect(readCapsuleCount(container, 'done')).toBe(1);
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('1');
+      });
+      expect(readCapsuleCount(container, 'in_progress')).toBe(1);
+
+      const signals = taskStatusHandlers().map(([, , signal]) => signal as AbortSignal);
+      expect(signals.every((signal) => !signal.aborted)).toBe(true);
+      unmount();
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    } finally {
+      if (originalTauriInternals) {
+        Object.defineProperty(window, '__TAURI_INTERNALS__', originalTauriInternals);
+      } else {
+        delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
       }
-    });
-
-    await waitFor(() => {
-      expect(readCapsuleCount(container, 'done')).toBe(1);
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId('sidebar-pm-badge').textContent).toBe('1');
-    });
-    expect(readCapsuleCount(container, 'in_progress')).toBe(1);
-
-    const signals = taskStatusHandlers().map(([, , signal]) => signal as AbortSignal);
-    expect(signals.every((signal) => !signal.aborted)).toBe(true);
-    unmount();
-    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    }
   });
 });
 });
