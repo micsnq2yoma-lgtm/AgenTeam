@@ -38,6 +38,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.25] - 2026-12-20
+
+### Changed
+
+- **Plaud 连接器改为录音直连同步**：Plaud 插件重构为 Rust 原生只读录音连接器，直连同步录音摘要与转写至 Record 库（每 30 分钟或手动同步，revision CAS 保护用户编辑与删除不被覆盖或恢复）；凭据仅存系统钥匙串，仅开放 3 个只读录音工具白名单，Agent 不再拥有 Plaud MCP 工具与技能。**Plaud 连接器已升级为录音直连同步至 Record，升级后需用户重新授权一次。**
+
+### Fixed
+
+- **订阅账号登录失效隐藏**：订阅账号登录失效后从模型选择器自动隐藏，覆盖 Claude / ChatGPT / Grok / Antigravity CLI 及全仓 9 类模型选择器入口，重新登录实时恢复，历史会话不崩溃。
+- **非 Claude 供应商不再串台显示额度面板**：订阅额度面板按真实 `providerId` 与模型家族双端门控，覆盖 Launcher / Chat / 分屏 / 组织与第三方 API 供应商。
+- **侧栏「项目管理」红点角标**：排除已隐藏的后台自动化任务，与右侧核心事项统一单一过滤真相源，并补齐 `task:status-changed` 实时刷新。
+- **组织插件与模型投影撤销**：退出组织、成员失效或登出时实时清理组织插件与组织模型投影，补齐存量孤儿冷启动自愈与 UI / 4 Runtime 成员资格强过滤。
+- **Antigravity 读取非标准 Office 毒死会话**：4 Runtime 统一禁止原生直读 Office 转走 `anydoc`，精准识别 `MALFORMED_MEDIA` 零重试并给出清晰脱困引导，根治读取非标准 Office 触发 400 毒死会话。
+
+---
+
 ## [0.8.24] - 2026-12-20
 
 ### Changed
