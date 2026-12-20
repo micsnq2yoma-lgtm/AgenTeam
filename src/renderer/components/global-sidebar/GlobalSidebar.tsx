@@ -321,7 +321,7 @@ interface GlobalSidebarProps {
   onOpenKnowledge?: () => void;
   /** 项目管理: Gantt / Kanban board & reminder workspace. */
   onOpenProjectManagement?: () => void;
-  /** Dynamic badge count of waiting_user / due_soon / overdue project items. */
+  /** Dynamic badge count of active core project items visible in the default Project Management view. */
   projectManagementAlertCount?: number;
   /** Optional override for running scheduled tasks micro-indicator. */
   runningTaskCount?: number;

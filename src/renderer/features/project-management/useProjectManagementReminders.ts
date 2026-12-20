@@ -27,7 +27,7 @@ import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import type { CronTask } from '@/types/cronTask';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import {
-  countProjectManagementAlerts,
+  countProjectManagementActiveCoreItems,
   isProjectItemOverdue,
   isProjectItemReminderDue,
   type ProjectAutoOverride,
@@ -264,7 +264,9 @@ export function useProjectManagementReminders({
     });
   }, [items]);
 
-  const alertCount = useMemo(() => countProjectManagementAlerts(items), [items]);
+  // Sidebar badge mirrors the default Project Management view's active core items
+  // (hidden background automation and completed items are excluded via the shared helper).
+  const alertCount = useMemo(() => countProjectManagementActiveCoreItems(items), [items]);
 
   return { items, alertCount, refresh };
 }

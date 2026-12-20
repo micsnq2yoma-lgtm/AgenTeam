@@ -239,6 +239,59 @@ export function countProjectManagementAlerts(items: readonly ProjectItem[], now:
 }
 
 /**
+ * True when an item is hidden from the Project Management default view:
+ * - completed auto-synced chat-session history, OR
+ * - background automation (recurring/scheduled/loop Task or legacy Cron)
+ *   that is not explicitly waiting for the user.
+ */
+export function isProjectItemHiddenInDefaultView(item: ProjectItem): boolean {
+  if (item.source === 'auto-session' && item.status === 'done') return true;
+  if (item.isBackgroundAutomation && item.status !== 'waiting_user') return true;
+  return false;
+}
+
+/** True when an item is an active core item visible in the default view (not hidden noise, not done). */
+export function isProjectItemActiveCore(item: ProjectItem): boolean {
+  return !isProjectItemHiddenInDefaultView(item) && item.status !== 'done';
+}
+
+export interface ProjectManagementDefaultViewPartition {
+  visibleItems: ProjectItem[];
+  hiddenAutomationCount: number;
+}
+
+/** Split aggregated items into the default-view visible list and the hidden background/bot noise count. */
+export function partitionProjectManagementDefaultView(
+  items: readonly ProjectItem[],
+): ProjectManagementDefaultViewPartition {
+  const visibleItems: ProjectItem[] = [];
+  let hiddenAutomationCount = 0;
+  for (const item of items) {
+    if (isProjectItemHiddenInDefaultView(item)) {
+      hiddenAutomationCount += 1;
+    } else {
+      visibleItems.push(item);
+    }
+  }
+  return { visibleItems, hiddenAutomationCount };
+}
+
+/**
+ * Count active core items shown in the default Project Management view (attention + in_progress).
+ * Single source of truth for the GlobalSidebar "项目管理" badge so it matches the right panel
+ * and never counts hidden background automation or completed items.
+ */
+export function countProjectManagementActiveCoreItems(items: readonly ProjectItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (isProjectItemActiveCore(item)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
  * Determine whether an item should fire a Windows/OS desktop reminder right now.
  * Respects `reminderEnabled`, `snoozedUntil`, and `lastNotifiedAt` deduplication
  * using `remindAfterHours` (minimum 30-minute cooldown between repeat alerts).
