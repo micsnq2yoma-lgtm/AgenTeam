@@ -97,6 +97,29 @@ describe('antigravity ACP -32002 / Session not found classification', () => {
 
 describe('malformed media', () => {
   it.each([
+    '400 INVALID_ARGUMENT: malformed inline_data at message[413] media',
+    '400 INVALID_ARGUMENT: malformed inline_data at message[429] media',
+    'HTTP 400 INVALID_ARGUMENT: malformed file /tmp/quota/report.xlsx',
+    '400 INVALID_ARGUMENT: malformed file /tmp/quota.xlsx',
+    '400 INVALID_ARGUMENT: malformed file /tmp/413.xlsx',
+    '400 INVALID_ARGUMENT: malformed file /tmp/req-413.xlsx',
+    '400 INVALID_ARGUMENT: malformed file (line 413)',
+    '400 INVALID_ARGUMENT: malformed file /tmp/a-429.xlsx',
+    '400 INVALID_ARGUMENT: image generation failed: image is malformed',
+    '400 INVALID_ARGUMENT: failed to generate image: malformed input image',
+    '400 INVALID_ARGUMENT: corrupted image',
+  ])('keeps explicit media damage distinct from incidental status tokens: %s', text => {
+    expect(isMalformedMediaError(text)).toBe(true);
+    expect(isMalformedMediaDiagnostic('agent executor error: ' + text)).toBe(true);
+    expect(classifyAntigravityRpcError(new RequestError(-32603, text), 'session/prompt')).toMatchObject({
+      code: 'MALFORMED_MEDIA', message: expect.stringContaining('开启新轮次'),
+    });
+    expect(classifyRuntimeMediaOrPayloadTooLargeError(text, 'antigravity')).toMatchObject({
+      kind: 'malformed_media', recoverableWithFreshSession: false,
+    });
+  });
+
+  it.each([
     '400 INVALID_ARGUMENT unsupported image model gemini-foo',
     '400 INVALID_ARGUMENT malformed image generation request',
     '400 INVALID_ARGUMENT unsupported model for image input',
@@ -105,6 +128,19 @@ describe('malformed media', () => {
     'INVALID_ARGUMENT malformed tool schema: file_data',
     '413 payload too large: malformed inline_data',
     '429 rate limit exceeded: malformed file_data',
+    '413: malformed inline_data',
+    '429: malformed file_data',
+    'HTTP 413: malformed inline_data',
+    '400 INVALID_ARGUMENT: quota exhausted: malformed inline_data',
+    'status_code=429 malformed file_data',
+    '{"code":413,"message":"malformed inline_data"}',
+    'quota exceeded: malformed inline_data',
+    'resource_exhausted: malformed file_data',
+    'rate_limit_exceeded: malformed file_data',
+    'request entity too large: malformed inline_data',
+    'INVALID_ARGUMENT: tools[0].input_schema contains inline_data',
+    'INVALID_ARGUMENT: unsupported mime_type application/pdf',
+    'INVALID_ARGUMENT: media_resolve failed: file not found',
   ])('does not blame file history for %s', text => {
     expect(isMalformedMediaError(text)).toBe(false);
     expect(isMalformedMediaDiagnostic('agent executor error: ' + text)).toBe(false);
