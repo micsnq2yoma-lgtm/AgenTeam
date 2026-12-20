@@ -11487,12 +11487,13 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         event.status === 'succeeded'
       ) {
         const terminalText = currentExternalTurnTextSnapshot();
-        if (currentRuntimeType === 'antigravity' && isMalformedMediaDiagnostic(terminalText)) {
+        const toolCount = getExternalCurrentTurnToolCount();
+        if (currentRuntimeType === 'antigravity' && toolCount === 0 && isMalformedMediaDiagnostic(terminalText)) {
           effectiveTurnEvent = { ...event, status: 'failed', error: MALFORMED_MEDIA_MESSAGE };
         }
         const disguisedFailure = detectAdapterExecutorFailure({
           text: terminalText,
-          toolCount: getExternalCurrentTurnToolCount(),
+          toolCount,
         });
         if (
           effectiveTurnEvent.status !== 'failed' &&

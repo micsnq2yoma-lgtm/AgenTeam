@@ -152,3 +152,10 @@ it('blocks Office MIME even without an extension', () => {
     name: 'export', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: 'UEsDBA==',
   })).toThrow(/Office/);
 });
+
+it.each([
+  ['sheet.csv', 'text/csv'], ['data.tsv', 'text/tab-separated-values'],
+  ['report.pdf', 'application/pdf'], ['photo.png', 'image/png'],
+])('does not apply the Office guard to non-Office input %s', (name, mimeType) => {
+  expect(resolveImagePayload('s', { name, mimeType, data: 'YQ==' })).toMatchObject({ name, data: 'YQ==' });
+});

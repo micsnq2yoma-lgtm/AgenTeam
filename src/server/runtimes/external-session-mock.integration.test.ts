@@ -9954,6 +9954,25 @@ describe('external watchdog terminal ownership', () => {
     expect(String(lastAssistant?.content ?? '')).toContain('清理历史图片后已恢复并给出方案');
   });
 
+  it.each([
+    { text: 'HTTP 400 INVALID_ARGUMENT: malformed file /tmp/a.xlsx —— 这通常表示文件解析失败。', includeTool: false },
+    { text: 'Error: 400 INVALID_ARGUMENT: malformed file export.xlsx', includeTool: false },
+    { text: '400 INVALID_ARGUMENT: cannot parse file /tmp/a.xlsx', includeTool: false },
+    { text: 'agent executor error: 400 INVALID_ARGUMENT: malformed inline_data', includeTool: true },
+  ])('preserves diagnostic explanations as successful replies: $text', async ({ text, includeTool }) => {
+    const harness = await createHarness([{ kind: 'success', text, includeTool }], { runtimeType: 'antigravity' });
+    const sessionId = 'agy-explanation';
+    const sent = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, join(harness.home, 'workspace'), 'Explain this error'), permissionMode: 'auto',
+    });
+    await expect(sent.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(3000, 10)).resolves.toBe(true);
+    expect(broadcastEvents.some(e => e.event === 'chat:agent-error' || e.event === 'chat:message-error')).toBe(false);
+    expect(broadcastEvents.some(e => e.event === 'chat:message-complete')).toBe(true);
+    const session = await harness.sessionStore.getSessionData(sessionId);
+    expect(session?.messages.some(m => m.role === 'assistant' && JSON.stringify(m.content).includes(text))).toBe(true);
+  });
+
   it.each(['success', 'failure'] as const)('rejects malformed media without retry on %s terminal', async kind => {
     const text = 'agent executor error: HTTP 400 INVALID_ARGUMENT: malformed inline_data (application/vnd.ms-excel)';
     const harness = await createHarness([

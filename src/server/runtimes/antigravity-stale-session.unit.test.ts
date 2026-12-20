@@ -1,3 +1,4 @@
+import { isMalformedMediaDiagnostic, isMalformedMediaError } from '../session-core/malformed-media';
 import { decideExternalInjectedTurnResult, decideTransientProviderTextRetry } from '../session-core/turn-result-policy';
 import { classifyRuntimeMediaOrPayloadTooLargeError } from './media-budget-guard';
 import { RequestError } from '@agentclientprotocol/sdk/unstable';
@@ -95,6 +96,38 @@ describe('antigravity ACP -32002 / Session not found classification', () => {
 });
 
 describe('malformed media', () => {
+  it.each([
+    '400 INVALID_ARGUMENT unsupported image model gemini-foo',
+    '400 INVALID_ARGUMENT malformed image generation request',
+    '400 INVALID_ARGUMENT unsupported model for image input',
+    '400 INVALID_ARGUMENT failed to generate image: unsupported request',
+    'INVALID_ARGUMENT malformed model ID with inline_data',
+    'INVALID_ARGUMENT malformed tool schema: file_data',
+    '413 payload too large: malformed inline_data',
+    '429 rate limit exceeded: malformed file_data',
+  ])('does not blame file history for %s', text => {
+    expect(isMalformedMediaError(text)).toBe(false);
+    expect(isMalformedMediaDiagnostic('agent executor error: ' + text)).toBe(false);
+    expect(classifyAntigravityRpcError(new RequestError(-32603, text), 'session/prompt').message)
+      .not.toContain('开启新轮次');
+    expect(classifyRuntimeMediaOrPayloadTooLargeError(text, 'antigravity')?.kind).not.toBe('malformed_media');
+    expect(decideExternalInjectedTurnResult({ idleCompleted: true, turnSucceeded: false, error: text }))
+      .toMatchObject({ status: 503, error: text });
+  });
+
+  it.each([
+    'agent executor error: INVALID_ARGUMENT: malformed inline_data (application/vnd.ms-excel)',
+    '[error] INVALID_ARGUMENT: malformed file export.xlsx',
+    'agent executor error: 400 INVALID_ARGUMENT: cannot decode image',
+    'agent executor error: 400 INVALID_ARGUMENT: malformed file',
+  ])('identifies standalone malformed media diagnostics: %s', text => {
+    expect(isMalformedMediaDiagnostic(text)).toBe(true);
+    expect(classifyRuntimeMediaOrPayloadTooLargeError(text, 'antigravity')).toMatchObject({
+      kind: 'malformed_media', recoverableWithFreshSession: false,
+    });
+  });
+
+
   it('handles an HTTP status on the error object and a malformed file diagnostic', () => {
     const error = Object.assign(new Error('INVALID_ARGUMENT: malformed file'), { status: 400 });
     expect(classifyAntigravityRpcError(error, 'session/prompt')).toMatchObject({ code: 'MALFORMED_MEDIA' });
