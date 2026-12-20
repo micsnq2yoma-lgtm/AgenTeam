@@ -446,7 +446,8 @@ function evaluateExistingInboxRequest(
 }
 
 function findEmployeeForSession(store: RawStore, sessionId: string): RawEmployee | undefined {
-  return store.employees.find((emp) => emp.activeSessionId === sessionId)
+  return store.employees.find(emp => emp.activeSessionId === sessionId && !store.deletedEmployeeIds.includes(emp.id))
+    ?? store.employees.find((emp) => emp.activeSessionId === sessionId)
     ?? store.employees.find((emp) => emp.archivedSessionIds.includes(sessionId));
 }
 
@@ -583,7 +584,7 @@ export function resolveSessionOwnership(
   }
   const store = readRawStore(root);
   const deleted = store.deletedSessionIds.includes(sid)
-    || (options?.caller?.kind === 'internal-session' && hasOnlyDeletedOwners(store, sid));
+    || hasOnlyDeletedOwners(store, sid);
   const live = store.employees.filter((emp) => !store.deletedEmployeeIds.includes(emp.id));
   const activeOwners = live
     .filter((emp) => emp.activeSessionId === sid)
@@ -1494,7 +1495,7 @@ export function checkReplyDelivery(input: {
   });
   const target = ownersOf(toSid);
   const source = ownersOf(fromSid);
-  const deleted = (sid: string) => store.deletedSessionIds.includes(sid);
+  const deleted = (sid: string) => store.deletedSessionIds.includes(sid) || hasOnlyDeletedOwners(store, sid);
 
   if (deleted(toSid) || (target.active.length === 0 && target.archived.length > 0)) {
     return { ok: false, code: 'SESSION_ARCHIVED', error: `Reply target session '${toSid}' is archived or deleted.` };

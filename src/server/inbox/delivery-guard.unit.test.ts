@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  __setInboxRegistrationAfterLockAcquiredHookForTest,
   acquireEmployeeResetLease,
   checkReplyDelivery,
   listInboxRequestRecords,
@@ -156,6 +157,69 @@ describe('delivery guard authorization and ownership', () => {
     expect(registerInboxRequest({
       messageId: 'blocked', fromSessionId: 'sA', toSessionId: 'sB', sourceKind: 'internal-session', replyBack: true,
     }, { homeDir: dir })).toMatchObject({ ok: false, code: 'SOURCE_SESSION_DELETED' });
+  });
+
+  function seedDeletedOwner(dir: string, live: TestEmployee[] = []) {
+    writeFileSync(join(dir, 'employees.json'), JSON.stringify({
+      employees: [
+        { id: 'gone', teamAgentId: 'old', activeSessionId: 'current', archivedSessionIds: ['past'] },
+        ...live,
+      ],
+      deletedEmployeeIds: ['gone'],
+    }));
+  }
+
+  function externalSend(dir: string, toSessionId: string) {
+    return registerInboxRequest({
+      messageId: 'cli', fromSessionId: null, toSessionId, sourceKind: 'external-cli', replyBack: false,
+    }, { homeDir: dir });
+  }
+
+  it.each(['current', 'past'])('blocks external CLI delivery to deleted owner session %s', sid => {
+    const dir = makeDir();
+    seedDeletedOwner(dir);
+    expect(externalSend(dir, sid)).toMatchObject({ ok: false, code: 'SESSION_DELETED' });
+    expect(readInboxRequestRecord('cli', { homeDir: dir })).toBeNull();
+    expect(resolveSessionOwnership(sid, { homeDir: dir }).deleted).toBe(true);
+  });
+
+  it('allows CLI delivery to a standalone session without an owner', () => {
+    const dir = makeDir();
+    seedDeletedOwner(dir);
+    expect(externalSend(dir, 'desktop')).toMatchObject({ ok: true, record: { targetOwner: null } });
+  });
+
+  it('rejects CLI delivery when the owner is deleted after locking', () => {
+    const dir = makeDir();
+    seedEmployees(dir, [{ id: 'gone', teamAgentId: 'old', activeSessionId: 'current' }]);
+    __setInboxRegistrationAfterLockAcquiredHookForTest(() => seedDeletedOwner(dir));
+    try {
+      expect(externalSend(dir, 'current')).toMatchObject({ ok: false, code: 'SESSION_DELETED' });
+      expect(readInboxRequestRecord('cli', { homeDir: dir })).toBeNull();
+    } finally {
+      __setInboxRegistrationAfterLockAcquiredHookForTest(null);
+    }
+  });
+
+  it('prefers live active owners over earlier deleted rows for both snapshots', () => {
+    const dir = makeDir();
+    seedDeletedOwner(dir, [
+      { id: 'a', teamAgentId: 'one', activeSessionId: 'current' },
+      { id: 'b', teamAgentId: 'two', activeSessionId: 'past' },
+    ]);
+    expect(registerInboxRequest({
+      messageId: 'mixed', fromSessionId: 'current', toSessionId: 'past', sourceKind: 'internal-session', replyBack: true,
+    }, { homeDir: dir })).toMatchObject({ ok: true, record: {
+      callerOwner: { employeeId: 'a' }, targetOwner: { employeeId: 'b' },
+    } });
+  });
+
+  it('blocks a legacy reply to a deleted owner without requiring a snapshot', () => {
+    const dir = makeDir();
+    seedDeletedOwner(dir);
+    expect(checkReplyDelivery({
+      requestMessageId: 'legacy', fromSessionId: 'desktop', toSessionId: 'past',
+    }, { homeDir: dir })).toMatchObject({ ok: false, code: 'SESSION_ARCHIVED' });
   });
 
   it('routes cross-team sends to the active owner, never the archived owner', () => {

@@ -63,7 +63,18 @@ impl Store {
     }
 
     fn is_session_deleted(&self, session_id: &str) -> bool {
-        self.deleted_session_ids.iter().any(|sid| sid == session_id)
+        if self.deleted_session_ids.iter().any(|sid| sid == session_id) {
+            return true;
+        }
+        // Match the TS guard: a deleted owner's sessions are not standalone.
+        // A live active reassignment wins over a stale employee row.
+        !self.deleted_employee_ids.is_empty()
+            && self.employees.iter().any(|emp| {
+                self.deleted_employee_ids.contains(&emp.id)
+                    && (emp.active_session_id == session_id
+                        || emp.archived_session_ids.iter().any(|sid| sid == session_id))
+            })
+            && !self.live_employees().any(|emp| emp.active_session_id == session_id)
     }
 }
 
@@ -431,6 +442,36 @@ mod tests {
             Err("SESSION_DELETED".to_string())
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleted_owner_sessions_are_blocked_unless_reassigned_to_a_live_owner() {
+        let dir = temp_dir("deleted-owner");
+        write_store(
+            &dir,
+            r#"{"employees":[
+                {"id":"gone","activeSessionId":"current","archivedSessionIds":["past","shared"]},
+                {"id":"live","activeSessionId":"shared"}
+            ],"deletedEmployeeIds":["gone"]}"#,
+        );
+        for sid in ["current", "past"] {
+            assert_eq!(
+                check_delivery_in_dir(&request(sid), &dir),
+                Err("SESSION_DELETED".to_string())
+            );
+            assert_eq!(
+                check_delivery_in_dir(&request_from(sid, "desktop"), &dir),
+                Err("SOURCE_SESSION_DELETED".to_string())
+            );
+            assert_eq!(
+                check_delivery_in_dir(&reply("desktop", sid, "legacy"), &dir),
+                Err("SESSION_DELETED".to_string())
+            );
+        }
+        for sid in ["shared", "desktop"] {
+            assert_eq!(check_delivery_in_dir(&request(sid), &dir), Ok(()));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
