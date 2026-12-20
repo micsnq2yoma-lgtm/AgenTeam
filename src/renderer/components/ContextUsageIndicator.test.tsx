@@ -217,7 +217,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(mocks.apiPost).not.toHaveBeenCalled();
     });
 
-    it('reads Antigravity quota through the Rust agy CLI command and renders the existing card', async () => {
+    it('reads Antigravity quota through the Rust agy CLI command and limits the ring, dot and card to Gemini', async () => {
       const antigravityReadings = () => ({
         readings: [
           quotaReading({
@@ -225,9 +225,17 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
             source: 'antigravity-cli',
             windowKey: 'gemini-weekly',
             windowMinutes: 10_080,
-            utilization: 20,
+            utilization: 16,
             status: 'allowed',
             resetsAt: NOW + 3 * 24 * 60 * 60_000,
+          }),
+          quotaReading({
+            provider: 'antigravity', source: 'antigravity-cli', windowKey: 'gemini-5h',
+            utilization: 2, status: 'allowed', windowMinutes: 300, resetsAt: null,
+          }),
+          quotaReading({
+            provider: 'antigravity', source: 'antigravity-cli', windowKey: '3p-weekly',
+            utilization: 100, status: 'rejected', windowMinutes: 10_080, resetsAt: null,
           }),
         ],
       });
@@ -242,7 +250,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       });
 
       render(<ContextUsageIndicator quotaProvider="antigravity" />);
-      const trigger = await screen.findByRole('button', { name: /Antigravity Gemini · 每周额度：20%/ });
+      const trigger = await screen.findByRole('button', { name: /Antigravity Gemini · 每周额度：16%/ });
       expect(refreshCalls).toBe(1);
       expect(mocks.invoke).toHaveBeenCalledWith('cmd_refresh_antigravity_quota');
       expect(mocks.apiPost).not.toHaveBeenCalled();
@@ -251,7 +259,12 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       const section = await screen.findByRole('region', { name: 'Antigravity' });
       expect(refreshCalls).toBe(2);
       expect(within(section).getByText('Antigravity 额度')).toBeInTheDocument();
-      expect(within(section).getByText('20% · 3 天后重置')).toBeInTheDocument();
+      expect(within(section).getByText('16% · 3 天后重置')).toBeInTheDocument();
+
+      expect(within(section).getByText('Gemini · 5 小时额度')).toBeInTheDocument();
+      expect(within(section).getByText('2%')).toBeInTheDocument();
+      expect(section).not.toHaveTextContent(/Claude|GPT|3p-|100%/);
+      expect(section.querySelector('.rounded-full')).toHaveClass('bg-[var(--ink-muted)]');
 
       await act(async () => { vi.advanceTimersByTime(60_000); });
       expect(refreshCalls).toBe(3);

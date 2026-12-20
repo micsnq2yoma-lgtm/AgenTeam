@@ -108,7 +108,7 @@ describe('subscription quota UI', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('renders Antigravity provider and Gemini / 3P window labels cleanly', () => {
+  it('renders Antigravity provider and only Gemini windows', () => {
     render(
       <SubscriptionQuotaPanel
         now={NOW}
@@ -136,7 +136,7 @@ describe('subscription quota UI', () => {
     );
     const section = screen.getByRole('region', { name: 'Antigravity' });
     expect(within(section).getByText('Gemini · 5 小时额度')).toBeInTheDocument();
-    expect(within(section).getByText('Claude / GPT · 每周额度')).toBeInTheDocument();
+    expect(within(section).queryByText('Claude / GPT · 每周额度')).not.toBeInTheDocument();
     expect(within(section).getByText('35%')).toBeInTheDocument();
   });
 
