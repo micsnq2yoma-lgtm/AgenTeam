@@ -67,6 +67,7 @@ pub mod notification;
 pub mod notification_badge;
 pub mod perf_trace;
 mod picker_page;
+mod plaud_connector;
 pub mod popout_window;
 pub mod process_cleanup;
 pub mod process_cmd;
@@ -778,6 +779,12 @@ pub fn run() {
             mail_service::commands::cmd_mail_oauth_begin,
             mail_service::commands::cmd_mail_oauth_complete,
             mail_service::commands::cmd_mail_oauth_cancel,
+            plaud_connector::commands::cmd_plaud_status,
+            plaud_connector::commands::cmd_plaud_connect_begin,
+            plaud_connector::commands::cmd_plaud_connect_complete,
+            plaud_connector::commands::cmd_plaud_connect_cancel,
+            plaud_connector::commands::cmd_plaud_sync_now,
+            plaud_connector::commands::cmd_plaud_disconnect,
             hub_account::cmd_hub_skills_state,
             hub_account::cmd_hub_skills_sync,
             hub_account::cmd_hub_skill_install,
@@ -1163,6 +1170,9 @@ pub fn run() {
                 hub_account::start_background_skill_sync();
                 // Organization model catalogue → local `org:<slug>` provider projection.
                 hub_account::start_background_llm_catalog_sync();
+                // Plaud recording connector: periodic sync into the Record
+                // library while an account is connected.
+                plaud_connector::start_background_sync(app.handle().clone());
                 // Reconcile the updater's startup beta preference against the
                 // authoritative keychain-backed Hub account state.
                 tauri::async_runtime::spawn(

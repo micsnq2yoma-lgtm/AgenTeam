@@ -133,24 +133,6 @@ import {
 // `workspace:files-changed:<eventKey>`) instead.
 import { onOAuthCredentialChange, resolveAuthHeaders } from './mcp-oauth';
 import {
-  createControlledHttpMcpGatewayForServer,
-  projectGatewayAsBuiltinSdkConfig,
-  shouldProxyServerThroughLoopbackGateway,
-} from './mcp-host/plaud-gateway-projection';
-import type { LoopbackHttpMcpGateway } from './mcp-host/loopback-http-gateway';
-
-let builtinControlledHttpGateways: LoopbackHttpMcpGateway[] = [];
-
-async function closeBuiltinControlledHttpGateways(): Promise<void> {
-  const prev = builtinControlledHttpGateways;
-  builtinControlledHttpGateways = [];
-  await Promise.allSettled(prev.map((gw) => gw.close()));
-}
-
-function isBuiltinExternalImGroupChat(): boolean {
-  return getImCronContext()?.sourceType === 'group';
-}
-import {
   connectorSdkToolPolicies,
   isMarketplaceConnector,
   readConnectorToolBaseline,
@@ -4339,8 +4321,6 @@ async function buildSdkMcpServers(
   const result: Record<string, McpServerEntry> = Object.create(null);
   const stagedStdio: StagedBuiltinStdio[] = [];
 
-  await closeBuiltinControlledHttpGateways();
-
   // --- Pattern 1: Context-injected MCPs (always present based on sidecar context) ---
   // Add Bridge tools if we're in an IM context with a plugin bridge that has tools.
   // Dynamic server is created from actual plugin tool definitions — transparent
@@ -4427,26 +4407,6 @@ async function buildSdkMcpServers(
 
       stagedStdio.push({ id: server.id, config: mcpConfig, command, args });
     } else if ((server.type === 'sse' || server.type === 'http') && server.url) {
-      if (shouldProxyServerThroughLoopbackGateway(server)) {
-        const productSessionId =
-          process.env.AGENTEAM_SESSION_ID?.trim()
-          || process.env.AGENTEAM_SIDECAR_ID?.trim()
-          || 'builtin-session';
-        const gateway = await createControlledHttpMcpGatewayForServer(server, {
-          sessionId: productSessionId,
-          workspacePath: agentDir,
-          isExternalImGroupChat: isBuiltinExternalImGroupChat,
-        });
-        if (!isCurrent()) {
-          await gateway.close();
-          return { servers: {}, failures: {} };
-        }
-        builtinControlledHttpGateways.push(gateway);
-        result[server.id] = projectGatewayAsBuiltinSdkConfig(gateway);
-        console.log(`[agent] MCP ${server.id}: controlled loopback gateway → ${gateway.url}`);
-        continue;
-      }
-
       const remote = resolveRemoteMcpTransportConfig(server);
 
       // Inject OAuth token as Authorization header (auto-refreshes if needed)

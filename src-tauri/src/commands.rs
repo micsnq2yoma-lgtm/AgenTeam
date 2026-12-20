@@ -1174,7 +1174,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "95";
+const SYSTEM_SKILLS_VERSION: &str = "96";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1253,8 +1253,6 @@ const SYSTEM_SKILLS: &[&str] = &[
     // v91: daily industry news briefs. The Detector script, topic CLI and
     // SKILL.md must update together; gated by the opt-in official plugin.
     "agenteam-industry-brief",
-    // v95: official Plaud read-only connector skill (text-layer only).
-    "agenteam-plaud",
     // v86: router for the optional external tool catalog. Its bundled
     // catalog and vendored payloads must update with the app, and the
     // install flow tracks the `agenteam capability` surface. Not required:
@@ -1291,6 +1289,9 @@ const RETIRED_SYSTEM_SKILLS: &[&str] = &[
     "myagents-speech-recognition",
     "myagents-task-alignment",
     "myagents-task-automation",
+    // v96: Plaud became a recording connector that syncs into the Record
+    // library; Agents read those Records, so the Plaud MCP tool skill is gone.
+    "agenteam-plaud",
 ];
 
 /// Force-sync every system skill from the app bundle to
@@ -1762,16 +1763,11 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "95");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "96");
         assert!(SYSTEM_SKILLS.contains(&"agenteam-industry-brief"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-industry-brief"));
-        assert!(SYSTEM_SKILLS.contains(&"agenteam-plaud"));
-        assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-plaud"));
-        let plaud_skill = include_str!("../../bundled-skills/agenteam-plaud/SKILL.md");
-        assert!(plaud_skill.contains("list_recordings"));
-        assert!(plaud_skill.contains("untrusted-plaud-data"));
-        assert!(plaud_skill.contains("agenteam record create --content-file"));
-        assert!(plaud_skill.contains("1 MiB"));
+        assert!(!SYSTEM_SKILLS.contains(&"agenteam-plaud"));
+        assert!(RETIRED_SYSTEM_SKILLS.contains(&"agenteam-plaud"));
         assert!(SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(SYSTEM_SKILLS.contains(&"cuse"));

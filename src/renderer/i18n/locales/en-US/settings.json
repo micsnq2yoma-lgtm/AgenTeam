@@ -2822,40 +2822,40 @@
   },
   "plaudConnector": {
     "regionLabel": "Region",
-    "connectionLabel": "Authorization",
-    "readonlyBadge": "Read-only · Text only",
     "regions": {
-      "ai": "Global (mcp.plaud.ai)",
-      "cn": "China Mainland (mcp.plaud.cn)"
+      "ai": "Global",
+      "cn": "China mainland"
     },
     "status": {
       "connected": "Connected",
-      "connecting": "Authorizing...",
-      "expired": "Authorization expired",
-      "disconnected": "Not connected"
-    },
-    "storage": {
-      "keychain": "OS Keychain",
-      "localVault": "Local Encrypted Vault"
+      "disconnected": "Not connected",
+      "reauthorize": "Authorization expired"
     },
     "actions": {
       "connect": "Connect",
       "reconnect": "Reconnect",
-      "disconnect": "Disconnect",
       "cancel": "Cancel",
-      "disconnectAndSwitch": "Disconnect & switch",
-      "openAccountSettings": "Plaud account settings"
+      "syncNow": "Sync now",
+      "disconnect": "Disconnect"
     },
-    "switchRegionRequiresReconnect": "Switching regions requires disconnecting and reconnecting.",
-    "disconnectNotice": "Local authorization removed. To revoke cloud access, visit Plaud account settings.",
-    "pcsEmptyHint": "If recordings appear empty, verify Cloud Sync (PCS) is enabled in the Plaud app.",
+    "waiting": "Waiting for browser authorization…",
+    "lastSync": "Synced {{time}}",
+    "importedCount_one": "{{count}} recording",
+    "importedCount_other": "{{count}} recordings",
     "toasts": {
-      "oauthOpened": "Opened Plaud authorization in your browser",
-      "connected": "Plaud connected"
+      "connected": "Plaud connected",
+      "synced": "{{imported}} imported, {{updated}} updated"
     },
     "errors": {
-      "connectFailed": "Failed to start Plaud authorization",
-      "disconnectFailed": "Failed to disconnect Plaud authorization"
+      "auth_required": "Plaud authorization expired. Reconnect.",
+      "egress_blocked": "Network policy blocks Plaud",
+      "network_unreachable": "Cannot reach Plaud",
+      "timeout": "Plaud timed out",
+      "rate_limited": "Plaud is rate limiting requests. Try later.",
+      "protocol_error": "Unexpected response from Plaud",
+      "keychain_unavailable": "System keychain unavailable",
+      "busy": "A sync is already running",
+      "generic": "Plaud sync failed"
     }
   }
 }

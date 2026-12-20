@@ -105,6 +105,8 @@ export const RETIRED_SYSTEM_SKILLS = [
   'myagents-speech-recognition',
   'myagents-task-alignment',
   'myagents-task-automation',
+  // v96: Plaud is a recording connector now; its Agent tool skill is retired.
+  'agenteam-plaud',
 ] as const;
 
 export type RetiredSystemSkill = typeof RETIRED_SYSTEM_SKILLS[number];

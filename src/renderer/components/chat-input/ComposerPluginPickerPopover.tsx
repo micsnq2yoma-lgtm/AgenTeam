@@ -54,7 +54,8 @@ const CATEGORIES: readonly CategoryDefinition[] = [
 const EMPTY_OVERRIDES: AgentPluginOverrides = {};
 
 function categoryOf(plugin: UnifiedPluginView): Exclude<CategoryId, 'all'> | null {
-  if (plugin.category === 'system' || plugin.origin === 'system-core') return null;
+  // Protected cards (system core, connector-only) have no per-session switch.
+  if (plugin.category === 'system' || plugin.origin === 'system-core' || plugin.protected) return null;
   if (
     plugin.category === 'official'
     || plugin.origin === 'official'

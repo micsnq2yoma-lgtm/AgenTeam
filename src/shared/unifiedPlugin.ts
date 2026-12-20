@@ -18,7 +18,6 @@ import {
   normalizeOfficialToolIds,
   type OfficialToolId,
 } from './official-tools';
-import { PLAUD_SERVER_IDS } from './plaudConnector';
 
 export type PluginCategory = 'system' | 'official' | 'community' | 'custom';
 
@@ -118,7 +117,7 @@ export const OFFICIAL_CUSE_PLUGIN_ID = 'cuse';
 export const OFFICIAL_OFFICE_PLUGIN_ID = 'office';
 export const OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID = 'media-downloader';
 export const OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID = 'industry-brief';
-export const OFFICIAL_PLAUD_PLUGIN_ID = PLAUD_SERVER_IDS.ai;
+export const OFFICIAL_PLAUD_PLUGIN_ID = 'plaud';
 /** Task tag the industry-brief Skill stamps on every topic Task. */
 export const INDUSTRY_BRIEF_TASK_TAG = 'industry-brief';
 
@@ -234,13 +233,20 @@ export interface OfficialPluginSpec {
   mcpServerIds: readonly string[];
   cliTools: readonly string[];
   officialToolId?: 'image-understanding' | 'speech-recognition' | 'knowledge' | 'mail';
-  setupAuthKind?: 'binary_download' | 'mail_accounts' | 'oauth';
+  setupAuthKind?: 'binary_download' | 'mail_accounts';
   /**
    * Skill-only plugins have no config switch of their own: their global state
    * is the disabled-Skill list. Set this so `defaultEnabled: false` is applied
    * once at first launch (see `seedBundledSkillsAt`).
    */
   seedSkillsDisabled?: boolean;
+  /**
+   * The card hosts a connector that gives the Agent no capability of its own
+   * (it imports data elsewhere, e.g. Plaud → Records). Its lifecycle is
+   * connect / disconnect inside the drawer, so the card has no enable switch
+   * and no per-Agent override; the registry projects it as `protected`.
+   */
+  connectorOnly?: boolean;
 }
 
 export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
@@ -305,14 +311,13 @@ export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
   },
   {
     id: OFFICIAL_PLAUD_PLUGIN_ID,
-    name: 'Plaud',
-    description: '只读访问 Plaud 会议纪要与转写文本',
-    defaultEnabled: false,
-    skills: ['agenteam-plaud'],
-    mcpServerIds: [PLAUD_SERVER_IDS.ai, PLAUD_SERVER_IDS.cn],
+    name: 'Plaud 录音连接器',
+    description: '同步 Plaud 录音的摘要与转写到记录',
+    defaultEnabled: true,
+    skills: [],
+    mcpServerIds: [],
     cliTools: [],
-    setupAuthKind: 'oauth',
-    seedSkillsDisabled: true,
+    connectorOnly: true,
   },
 ] as const;
 

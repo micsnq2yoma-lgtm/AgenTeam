@@ -2821,41 +2821,41 @@
     }
   },
   "plaudConnector": {
-    "regionLabel": "区服",
-    "connectionLabel": "授权状态",
-    "readonlyBadge": "只读 · 仅文字层",
+    "regionLabel": "区域",
     "regions": {
-      "ai": "Global (mcp.plaud.ai)",
-      "cn": "中国大陆 (mcp.plaud.cn)"
+      "ai": "国际",
+      "cn": "中国大陆"
     },
     "status": {
       "connected": "已连接",
-      "connecting": "授权中…",
-      "expired": "授权已过期",
-      "disconnected": "未连接"
-    },
-    "storage": {
-      "keychain": "系统钥匙串",
-      "localVault": "本地加密库"
+      "disconnected": "未连接",
+      "reauthorize": "授权已过期"
     },
     "actions": {
       "connect": "连接",
       "reconnect": "重新连接",
-      "disconnect": "断开",
       "cancel": "取消",
-      "disconnectAndSwitch": "断开并切换",
-      "openAccountSettings": "Plaud 账号设置"
+      "syncNow": "立即同步",
+      "disconnect": "断开"
     },
-    "switchRegionRequiresReconnect": "切换区服须断开当前授权并重新连接",
-    "disconnectNotice": "已移除本机授权；如需撤回云端授权请前往 Plaud 账号设置",
-    "pcsEmptyHint": "若列表为空，请确认 Plaud App 已开启「云同步（PCS）」。",
+    "waiting": "等待浏览器授权…",
+    "lastSync": "上次同步 {{time}}",
+    "importedCount_one": "{{count}} 条录音",
+    "importedCount_other": "{{count}} 条录音",
     "toasts": {
-      "oauthOpened": "已在浏览器打开 Plaud 授权页",
-      "connected": "Plaud 已连接"
+      "connected": "Plaud 已连接",
+      "synced": "新增 {{imported}} 条，更新 {{updated}} 条"
     },
     "errors": {
-      "connectFailed": "启动 Plaud 授权失败",
-      "disconnectFailed": "断开 Plaud 授权失败"
+      "auth_required": "Plaud 授权已过期，请重新连接",
+      "egress_blocked": "网络策略禁止访问 Plaud",
+      "network_unreachable": "无法连接 Plaud",
+      "timeout": "Plaud 响应超时",
+      "rate_limited": "Plaud 请求过于频繁，请稍后再试",
+      "protocol_error": "Plaud 返回了无法识别的响应",
+      "keychain_unavailable": "系统钥匙串不可用",
+      "busy": "已有同步正在进行",
+      "generic": "Plaud 同步失败"
     }
   }
 }

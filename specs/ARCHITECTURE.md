@@ -222,6 +222,7 @@ AgenTeam 包含自建 AgentNet 的客户端。Node Sidecar 负责本机业务适
 | Floating Companion | Rust 独立窗口 + Renderer 轻量 WebView；以 `Companion` owner 复用 Product Session | [Session](./tech_docs/session_architecture.md) |
 | AgenTeam 账号 | 整个 App 的官方账号，由官方 Hub 提供。Rust 持有构建固定的 Hub 地址、登录状态、token（钥匙串）和资料缓存，并发出全部 Hub 请求；Renderer 通过 `accountStore` 只读投影 | [AgenTeam 账号](./tech_docs/hub_account.md) |
 | 邮箱连接器 | Rust 持有账号元数据（config.json）与钥匙串凭据，进程内只实现搜索 / 读信 / 取附件 / 存回复草稿四个动作；Agent 无发送、删除、移动入口 | [邮箱连接器](./tech_docs/mail_connector.md) |
+| Plaud 录音连接器 | Rust 持有授权（钥匙串）、同步状态与 Plaud 录音 → Record 映射，经官方 MCP 只读工具后台同步摘要与转写为文本 Record；Agent 无 Plaud 工具 | [Plaud 录音连接器](./tech_docs/plaud_connector.md) |
 | 订阅额度 | Sidecar 把厂商随对话返回的额度事件转为读数上报；Rust 保存每个窗口的最新读数并推送；Renderer 只读展示 | [订阅额度](./tech_docs/subscription_quota.md) |
 | 用量账本 | Sidecar 在成功终态上报每回合 token；Rust 追加并持久化（唯一 owner）；价格不入账本，读取时推导 | [用量账本](./tech_docs/usage_and_quota.md) |
 | Agent 网络 | Rust App identity/connector/TLS；Node 原 Inbox/SessionEngine；独立 AgentNet Worker/SQLite DO 中转 | [Agent 网络](./tech_docs/agent_network.md) |

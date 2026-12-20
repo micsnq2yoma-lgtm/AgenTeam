@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Plaud 改为录音连接器**：插件市场的 Plaud 卡片改为录音连接器，连接后在后台每 30 分钟（也可手动）把录音的摘要与转写同步为记录，用户改过或删除的记录不会被覆盖或恢复。只申请文字只读权限，凭据只存系统钥匙串；Agent 不再有 Plaud 工具与 `agenteam-plaud` 技能，通过记录使用这些内容。
 - **四档权限模式**：规划模式、请求批准、智能批准、完全自主在内置 SDK、Claude Code、Codex、Antigravity 上统一，并改用单色图标。
 - **智能体总览**：去掉主位助理，改为部门挂牌和记忆黑板；已结束的自动化不再占工位，场景铺满全屏。
 - **界面用语**：可见文案统一称 Agent；用户画像相关文案统一为「用户」。
