@@ -495,7 +495,7 @@ export default function Launcher({
   // handleBrandSend actually sends.
   const pairedBuiltinModel =
     !effectiveLauncherIsExternal && launcherProvider && !isRuntimeBackedProvider(launcherProvider)
-      ? pairBuiltinSelection(launcherProvider, effectiveLauncherModel).model
+      ? pairBuiltinSelection(launcherProvider, effectiveLauncherModel)?.model
       : undefined;
   const displayedLauncherModel = pairedBuiltinModel ?? effectiveLauncherModel;
   const launcherProviderModelIncomplete =
