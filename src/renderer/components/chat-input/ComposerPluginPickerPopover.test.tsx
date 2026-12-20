@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
   fetchUnifiedPlugins: vi.fn(),
 }));
 
+vi.mock('@/features/account/useAccount', () => ({
+  useAccount: () => ({ status: { state: 'signedIn', teams: [{ slug: 'eent' }] } }),
+}));
+
 vi.mock('@/api/unifiedPlugins', () => ({
   fetchUnifiedPlugins: mocks.fetchUnifiedPlugins,
 }));
@@ -63,8 +67,14 @@ const PLUGINS: UnifiedPluginView[] = [
     id: 'skill:eent-schedule',
     name: '麻醉科排班系统',
     origin: 'organization',
-    developerMeta: { wrapperKind: 'single-skill', source: 'hub-org' },
+    developerMeta: { wrapperKind: 'single-skill', source: 'hub-org', teamSlug: 'eent' },
     projectOverrides: { state: 'enabled' },
+  }),
+  plugin({
+    id: 'skill:departed',
+    name: 'Departed organization',
+    origin: 'organization',
+    developerMeta: { wrapperKind: 'single-skill', source: 'hub-org', teamSlug: 'other' },
   }),
   plugin({
     id: 'mcp:feishu',
@@ -157,6 +167,7 @@ describe('ComposerPluginPickerPopover', () => {
     const official = within(rail).getByRole('button', { name: /官方插件/ });
     expect(within(official).getByText('2')).toHaveClass('text-[var(--ink-muted)]');
 
+    expect(within(panel).queryByText('Departed organization')).toBeNull();
     // System plugin is protected and never listed.
     expect(within(panel).queryByText('AgenTeam')).not.toBeInTheDocument();
     // Session snapshot disables GitHub (team enabled it by default).

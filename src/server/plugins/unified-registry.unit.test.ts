@@ -1,3 +1,4 @@
+import { createGlobalSkillInventorySnapshot } from '../global-skill-inventory';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -246,6 +247,36 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     expect(allowProjectOverride.success).toBe(true);
   });
 
+  it('revokes A across the registry and runtime inventory, then B on logout without losing public or community skills', () => {
+    const home = join(tmpdir(), 'membership-' + crypto.randomUUID());
+    tempDirs.push(home);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const dir = join(home, '.agenteam');
+    const rootPath = join(dir, 'skills');
+    mkdirSync(join(dir, 'hub'), { recursive: true });
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ agents: [] }));
+    for (const name of ['a', 'b', 'public', 'community', 'orphan']) {
+      mkdirSync(join(rootPath, name), { recursive: true });
+      writeFileSync(join(rootPath, name, 'SKILL.md'), '---\nname: ' + name + '\ndescription: test\n---\n');
+    }
+    writeFileSync(join(dir, 'hub', 'skills.json'), JSON.stringify({ installed: {
+      a: { visibility: 'team', teamSlug: 'a' }, b: { visibility: 'team', teamSlug: 'b' },
+      public: { visibility: 'public' }, orphan: { version: '1' },
+    } }));
+    const check = (slugs: string[]) => {
+      writeFileSync(join(dir, 'hub', 'account.json'), JSON.stringify({
+        state: slugs.length ? 'signedIn' : 'signedOut', teams: slugs.map(slug => ({ slug, id: slug })),
+      }));
+      const expected = [...slugs, 'public', 'community'].sort();
+      expect(listLiveUnifiedPlugins().filter(p => p.id.startsWith('skill:')).map(p => p.id.slice(6)).sort()).toEqual(expected);
+      expect(createGlobalSkillInventorySnapshot({ rootPath }).projectableEntries.map(e => e.folderName).sort()).toEqual(expected);
+    };
+    check(['a', 'b']);
+    check(['b']);
+    check([]);
+  });
+
   it('marks organization plugins via SKILL.md frontmatter (visibility: team / team_slug) and hub/skills.json offline records', () => {
     const root = join(tmpdir(), `agenteam-org-skills-${Date.now()}-${Math.random().toString(16).slice(2)}`);
     const home = join(root, 'home');
@@ -317,7 +348,7 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
         schemaVersion: 1,
         installed: {
           'eentmzk-pbs': { version: '1.0.0', sha256: 'abc' },
-          'legacy-hub-org': { version: '1.0.0', sha256: 'def' },
+          'legacy-hub-org': { teamSlug: 'eentmzk', version: '1.0.0', sha256: 'def' },
           'public-official': { version: '1.0.0', sha256: 'ghi' },
         },
         conflicts: [],
@@ -325,6 +356,7 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
       'utf8',
     );
 
+    writeFileSync(join(hubDir, 'account.json'), JSON.stringify({ state: 'signedIn', teams: [{ slug: 'eentmzk', id: 'a' }] }));
     const views = listLiveUnifiedPlugins({ platform: 'win32' });
     const pbs = views.find((v) => v.id === 'skill:eentmzk-pbs');
     const legacyOrg = views.find((v) => v.id === 'skill:legacy-hub-org');
@@ -342,10 +374,10 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     expect(legacyOrg?.developerMeta?.source).toBe('hub-org');
 
     expect(publicOfficial).toBeDefined();
-    expect(publicOfficial?.origin).toBe('organization');
+    expect(publicOfficial?.origin).toBe('custom');
     expect(publicOfficial?.name).toBe('公开官方技能');
     expect(publicOfficial?.version).toBe('1.0.1');
-    expect(publicOfficial?.developerMeta?.source).toBe('hub-org');
+    expect(publicOfficial?.developerMeta?.source).toBeUndefined();
     expect(publicOfficial?.developerMeta?.hubVisibility).toBe('public');
 
     expect(community).toBeDefined();

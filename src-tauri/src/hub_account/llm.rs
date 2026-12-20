@@ -391,7 +391,13 @@ async fn fetch_and_project() -> Result<(), HubAccountError> {
         }
     };
     let port = crate::management_api::get_management_port();
-    let orgs = catalog.orgs;
+    let current = manager.status().await;
+    if current.generation != status.generation || current.state != AccountState::SignedIn {
+        return Ok(());
+    }
+    let orgs: Vec<_> = catalog.orgs.into_iter().filter(|org| current.teams.iter().any(|team| {
+        team.slug == org.slug && (org.team_id.is_empty() || org.team_id == team.id)
+    })).collect();
     let projected = tauri::async_runtime::spawn_blocking(move || {
         if port > 0 {
             apply_projections(&orgs, port);
@@ -403,7 +409,7 @@ async fn fetch_and_project() -> Result<(), HubAccountError> {
     if projected.is_err() {
         crate::ulog_warn!("[hub-llm] projection task failed");
     }
-    emit_providers_changed();
+    retain_memberships(&manager.status().await);
     Ok(())
 }
 
@@ -436,6 +442,18 @@ pub fn spawn_sync() {
             crate::ulog_info!("[hub-llm] background sync failed code={}", error.code);
         }
     });
+}
+
+/// Membership revocation must not depend on a successful catalogue request.
+pub(super) fn retain_memberships(status: &super::types::HubAccountStatus) {
+    let keep = status.teams.iter()
+        .filter(|_| status.state == AccountState::SignedIn)
+        .map(|team| format!("{ORG_PROVIDER_PREFIX}{}", team.slug))
+        .collect();
+    if let Some(dir) = providers_dir() {
+        remove_stale_projections(&dir, &keep);
+    }
+    emit_providers_changed();
 }
 
 /// Drop every projected organization provider (logout / account switch).

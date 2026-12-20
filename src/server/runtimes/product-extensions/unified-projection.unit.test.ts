@@ -82,6 +82,30 @@ describe('Zero-pollution 4-Runtime private projection (ISS-003 PR-2)', () => {
     expect(existsSync(join(result.skillsDir!, 'agenteam-cli', 'SKILL.md'))).toBe(true);
   });
 
+  it('drops the departed skill from a previously populated four-runtime projection', () => {
+    const { home, workspace, userSkillsDir } = setupEnv();
+    const hub = join(home, '.agenteam', 'hub');
+    mkdirSync(hub, { recursive: true });
+    writeFileSync(join(hub, 'skills.json'), JSON.stringify({ installed: {
+      'review-helper': { teamSlug: 'a', visibility: 'team' },
+    } }));
+    const project = (slug: string) => {
+      writeFileSync(join(hub, 'account.json'), JSON.stringify({ state: 'signedIn', teams: [{ slug }] }));
+      return compileUnifiedRuntimeProjection({
+        agentId: 'agent-revoke', workspacePath: workspace, scenario: { type: 'desktop' },
+        globalSkillInventory: createGlobalSkillInventorySnapshot({ rootPath: userSkillsDir }),
+        mcpServers: [],
+      });
+    };
+    const before = project('a');
+    expect(before.antigravitySkills.some(s => s.name === 'review-helper')).toBe(true);
+    const after = project('b');
+    expect(after.antigravitySkills.some(s => s.name === 'review-helper')).toBe(false);
+    expect(existsSync(join(after.codexExtraSkillRoots[0], 'review-helper'))).toBe(false);
+    expect(after.claudeCodeArgs).toContain(after.builtinSdkPlugin?.path);
+    expect(existsSync(join(after.builtinSdkPlugin!.path, 'skills', 'review-helper'))).toBe(false);
+  });
+
   it('compiles unified 4-runtime projection outputs (Builtin SDK, Antigravity skills index, Codex extraRoots, Claude Code args)', () => {
     const { workspace, userSkillsDir } = setupEnv();
     const globalSkillInventory = createGlobalSkillInventorySnapshot({

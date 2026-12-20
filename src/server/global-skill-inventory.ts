@@ -1,3 +1,4 @@
+import { hubMembership, skillOwner } from './plugins/hub-membership';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -287,7 +288,8 @@ export function createGlobalSkillInventorySnapshot(
   const sortedEntries = rootEntries
     .filter(entry => !entry.name.startsWith('.'))
     .sort((left, right) => left.name.localeCompare(right.name));
-  const rootEntryNamesKey = sortedEntries.map(entry => entry.name).join('\u0000');
+  const membership = hubMembership(join(rootPath, '..'));
+  const rootEntryNamesKey = membership.key + sortedEntries.map(entry => entry.name).join('\u0000');
 
   // If caller passed explicit disabledSkillNames, key directly on them;
   // otherwise validate against skills-config.json stat before parsing JSON.
@@ -366,6 +368,8 @@ export function createGlobalSkillInventorySnapshot(
         canonicalReadable = false;
       }
     }
+
+    if (!membership.resolve(folderName, skillOwner(content)).allowed) continue;
 
     let reservedEntrySiblingPresent = false;
     let childScanStable = true;

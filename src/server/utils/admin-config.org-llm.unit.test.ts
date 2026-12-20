@@ -17,9 +17,14 @@ afterEach(() => {
 });
 
 /** Simulate Rust's `org:<slug>` provider projection under an isolated HOME. */
-function writeOrgProvider(): void {
+function writeOrgProvider(member = true): void {
   const home = mkdtempSync(join(tmpdir(), 'agenteam-org-llm-'));
   scratchDirs.push(home);
+  const hub = join(home, '.agenteam', 'hub');
+  mkdirSync(hub, { recursive: true });
+  writeFileSync(join(hub, 'account.json'), JSON.stringify({
+    state: 'signedIn', teams: [{ id: 'id', slug: member ? 'eentmzk' : 'beta' }],
+  }));
   const providers = join(home, '.agenteam', 'providers');
   mkdirSync(providers, { recursive: true });
   writeFileSync(
@@ -62,6 +67,11 @@ describe('organization model provider resolution', () => {
       apiProtocol: 'anthropic',
       orgSlug: 'eentmzk',
     });
+  });
+
+  it('rejects a stale model projection after leaving its organization', () => {
+    writeOrgProvider(false);
+    expect(resolveProviderEnv('org:eentmzk')).toBeUndefined();
   });
 
   it('never resolves an org provider with an unsafe slug', () => {

@@ -1,3 +1,4 @@
+import { getHubAccountStatus } from './hubAccountService';
 // Provider management — custom providers, API keys, verify status, provider availability
 import { exists, lstat, readDir, readTextFile, remove } from '@tauri-apps/plugin-fs';
 import { join } from '@tauri-apps/api/path';
@@ -110,6 +111,7 @@ export async function loadCustomProviders(): Promise<Provider[]> {
 
         const entries = await readDir(providersDir);
         const providers: Provider[] = [];
+        let memberships: Set<string> | undefined;
 
         for (const entry of entries) {
             if (entry.isFile && entry.name.endsWith('.json')) {
@@ -122,6 +124,14 @@ export async function loadCustomProviders(): Promise<Provider[]> {
                         continue;
                     }
                     const p = parsed as Provider;
+                    if (isOrgLlmProviderId(p.id)) {
+                        if (!memberships) {
+                            const account = await getHubAccountStatus().catch(() => null);
+                            memberships = new Set(account?.state === 'signedIn'
+                                ? account.teams?.map(team => 'org:' + team.slug) : []);
+                        }
+                        if (!memberships.has(p.id)) continue;
+                    }
                     // 若 primaryModel 不在 models 中（如删除模型后未正确保存），自动修正并持久化
                     if (p.models.length > 0) {
                         const modelIds = p.models.map((m: { model: string }) => m.model);
