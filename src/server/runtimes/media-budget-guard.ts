@@ -19,6 +19,7 @@
  *    images while stripping all historical inline image binaries.
  */
 
+import { isMalformedMediaError, MALFORMED_MEDIA_MESSAGE } from '../session-core/malformed-media';
 import type { RuntimeType } from '../../shared/types/runtime';
 import {
   buildContinuationExcerpt,
@@ -80,7 +81,7 @@ export class InlineMediaBudgetExceededError extends Error {
 }
 
 export interface MediaOrPayloadTooLargeClassification {
-  kind: 'inline_media_budget' | 'request_too_large' | 'image_too_large';
+  kind: 'malformed_media' | 'inline_media_budget' | 'request_too_large' | 'image_too_large';
   /**
    * Whether discarding the poisoned native runtime session and retrying once
    * with text-only history can plausibly resolve the error.
@@ -134,11 +135,19 @@ export function extractRequestErrorDetail(input: unknown): string {
     parts.push(input.rawDetail);
   }
   const record = input as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
     message?: unknown;
     data?: unknown;
     cause?: unknown;
     error?: unknown;
   };
+  for (const status of [record.status, record.statusCode, record.code]) {
+    if (status === 400 || status === '400' || status === 429 || status === '429') {
+      parts.push(String(status));
+    }
+  }
   if (typeof record.message === 'string' && record.message.trim()) {
     parts.push(record.message.trim());
   }
@@ -226,6 +235,15 @@ export function classifyRuntimeMediaOrPayloadTooLargeError(
 
   const detail = extractRequestErrorDetail(input).trim();
   if (!detail) return null;
+
+  if (isMalformedMediaError(detail)) {
+    return {
+      kind: 'malformed_media',
+      recoverableWithFreshSession: false,
+      userMessage: MALFORMED_MEDIA_MESSAGE,
+      rawDetail: detail,
+    };
+  }
 
   if (INLINE_MEDIA_BUDGET_PATTERNS.some((pattern) => pattern.test(detail))) {
     return {

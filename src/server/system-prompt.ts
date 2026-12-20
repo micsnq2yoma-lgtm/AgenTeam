@@ -203,6 +203,8 @@ function buildProductSessionPrompt(scenario: InteractionScenario, options?: Syst
   const widgetSection = options?.channelBound ? '' : buildWidgetSection(scenario);
   if (widgetSection) parts.push(widgetSection);
 
+  parts.push('For Office files (.xlsx, .xls, .ods, .docx, .doc, .pptx, .ppt), use `agenteam anydoc convert --file <path> --wait` or a script to extract plain text. Never use native read_file or send Office binary data to the model.');
+
   // L3: Session Inbox guidance (PRD 0.2.18 §4.1) — universal across runtimes
   // and scenarios. Emitted next to widget guidance for the same reason: it's
   // a capability the AI should notice without needing to load the skill doc.

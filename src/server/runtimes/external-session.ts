@@ -20,6 +20,7 @@ import {
   type AsyncQuestionReply,
 } from '../../shared/asyncUserQuestions';
 import { getExternalPendingMessageOperations } from './external-session/operation-queue';
+import { isMalformedMediaDiagnostic, MALFORMED_MEDIA_MESSAGE } from '../session-core/malformed-media';
 import { detectAdapterExecutorFailure } from './runtime-terminal-guard';
 import {
   ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE,
@@ -11485,11 +11486,16 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         event.status === 'success' ||
         event.status === 'succeeded'
       ) {
+        const terminalText = currentExternalTurnTextSnapshot();
+        if (currentRuntimeType === 'antigravity' && isMalformedMediaDiagnostic(terminalText)) {
+          effectiveTurnEvent = { ...event, status: 'failed', error: MALFORMED_MEDIA_MESSAGE };
+        }
         const disguisedFailure = detectAdapterExecutorFailure({
-          text: currentExternalTurnTextSnapshot(),
+          text: terminalText,
           toolCount: getExternalCurrentTurnToolCount(),
         });
         if (
+          effectiveTurnEvent.status !== 'failed' &&
           disguisedFailure?.kind === 'inline_media_budget' &&
           activeExternalTurnRecoverySnapshot &&
           !activeExternalTurnRecoverySnapshot.mediaBudgetRetried &&
@@ -11567,7 +11573,8 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
           status: 'error',
           detail: {
             source: 'turn_complete',
-            turnStatus: event.status ?? 'unknown',
+            turnStatus: effectiveTurnEvent.status ?? 'unknown',
+            ...(message === MALFORMED_MEDIA_MESSAGE ? { kind: 'malformed_media' } : {}),
             error: summarizeExternalRuntimeMessageForLog(message),
           },
         });

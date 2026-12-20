@@ -115,3 +115,14 @@ describe('ISS-005 L2 employee persona across all 4 runtimes and hot-switch conti
     },
   );
 });
+
+it.each(['builtin', 'claude-code', 'codex', 'antigravity'] as const)(
+  'requires text extraction for Office files in %s', runtime => {
+    const prompt = buildSystemPromptAppend({ type: 'desktop' }, { runtime, cliToolsEnabled: true });
+    expect(prompt).toContain('agenteam anydoc convert');
+    expect(prompt).toMatch(/never use .*read_file/i);
+    for (const ext of ['xlsx', 'xls', 'ods', 'docx', 'doc', 'pptx', 'ppt']) {
+      expect(prompt).toContain('.' + ext);
+    }
+  },
+);

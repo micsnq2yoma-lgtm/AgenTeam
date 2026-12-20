@@ -135,3 +135,20 @@ describe('image payload attachment refs', () => {
     expect(resolvedRef.mimeType).toBe('image/png');
   });
 });
+
+it.each(['book.xlsx', 'notes.DOCX', 'slides.pptx', 'old.xls', 'sheet.ods', 'old.doc', 'old.ppt'])(
+  'blocks Office files mislabeled as images before inline or ref delivery: %s', name => {
+    const image = { name, mimeType: 'image/png' };
+    expect(() => messageAttachmentsFromImagePayloads('s', [{ ...image, data: 'UEsDBA==' }])).toThrow(/Office/);
+    expect(() => resolveImagePayload('s', { ...image, data: 'UEsDBA==' })).toThrow(/Office/);
+    expect(() => resolveImagePayload('s', {
+      ...image, kind: 'attachment_ref', relativePath: 's/' + name,
+    })).toThrow(/Office/);
+  },
+);
+
+it('blocks Office MIME even without an extension', () => {
+  expect(() => resolveImagePayload('s', {
+    name: 'export', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: 'UEsDBA==',
+  })).toThrow(/Office/);
+});

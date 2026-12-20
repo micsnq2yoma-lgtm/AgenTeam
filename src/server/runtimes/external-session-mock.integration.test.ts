@@ -9954,6 +9954,30 @@ describe('external watchdog terminal ownership', () => {
     expect(String(lastAssistant?.content ?? '')).toContain('清理历史图片后已恢复并给出方案');
   });
 
+  it.each(['success', 'failure'] as const)('rejects malformed media without retry on %s terminal', async kind => {
+    const text = 'agent executor error: HTTP 400 INVALID_ARGUMENT: malformed inline_data (application/vnd.ms-excel)';
+    const harness = await createHarness([
+      { kind: 'success', text: 'ready' },
+      kind === 'success' ? { kind, text } : { kind, error: text },
+      { kind: 'success', text: 'unexpected retry' },
+    ], { runtimeType: 'antigravity' });
+    const warmup = await harness.engine.sendDesktopMessage({
+      ...desktopRequest('agy-office', join(harness.home, 'workspace'), 'hello'), permissionMode: 'auto',
+    });
+    await expect(warmup.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(3000, 10)).resolves.toBe(true);
+    const sent = await harness.engine.sendDesktopMessage({
+      ...desktopRequest('agy-office', join(harness.home, 'workspace'), 'read'), permissionMode: 'auto',
+    });
+    await expect(sent.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(3000, 10)).resolves.toBe(true);
+    expect(harness.runtime.sentMessages).toHaveLength(2);
+    expect(broadcastEvents).toContainEqual({
+      event: 'chat:agent-error',
+      data: expect.objectContaining({ message: expect.stringContaining('开启新轮次') }),
+    });
+  });
+
   it('recovers Antigravity session once when inline media budget error is streamed as disguised assistant text', async () => {
     const EXACT_BUDGET_ERROR =
       'agent executor error: generating and executing: resolving message[44] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824';

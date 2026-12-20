@@ -1,3 +1,5 @@
+import { decideExternalInjectedTurnResult, decideTransientProviderTextRetry } from '../session-core/turn-result-policy';
+import { classifyRuntimeMediaOrPayloadTooLargeError } from './media-budget-guard';
 import { RequestError } from '@agentclientprotocol/sdk/unstable';
 import { describe, expect, it } from 'vitest';
 import {
@@ -89,5 +91,45 @@ describe('antigravity ACP -32002 / Session not found classification', () => {
     expect(fromData).toBeInstanceOf(InlineMediaBudgetExceededError);
     expect((fromData as InlineMediaBudgetExceededError).source).toBe('runtime');
     expect(fromData.message).toBe(ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE);
+  });
+});
+
+describe('malformed media', () => {
+  it('handles an HTTP status on the error object and a malformed file diagnostic', () => {
+    const error = Object.assign(new Error('INVALID_ARGUMENT: malformed file'), { status: 400 });
+    expect(classifyAntigravityRpcError(error, 'session/prompt')).toMatchObject({ code: 'MALFORMED_MEDIA' });
+  });
+
+  it('recognizes malformed media from a provider error with a file extension', () => {
+    const result = classifyAntigravityRpcError(new Error('HTTP 400 INVALID_ARGUMENT malformed export.xlsx'), 'session/prompt');
+    expect(result).toMatchObject({ code: 'MALFORMED_MEDIA' });
+  });
+
+  it('maps nested ACP data before budget recovery and transient backoff', () => {
+    const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const rpc = new RequestError(-32603, 'Internal error', {
+      error: { code: 400, status: 'INVALID_ARGUMENT', message: 'malformed ' + mime },
+    });
+    const error = classifyAntigravityRpcError(rpc, 'session/prompt');
+    expect(error).toMatchObject({ code: 'MALFORMED_MEDIA', message: expect.stringContaining('开启新轮次') });
+    const text = 'API error: 400 INVALID_ARGUMENT: cannot parse file; temporarily unavailable; payload too large';
+    expect(classifyRuntimeMediaOrPayloadTooLargeError(text, 'antigravity')).toMatchObject({
+      kind: 'malformed_media', recoverableWithFreshSession: false,
+    });
+    expect(decideTransientProviderTextRetry({ resultText: text, currentAttempt: 0, isError: false }))
+      .toMatchObject({ retry: false, error: null });
+    expect(decideExternalInjectedTurnResult({ idleCompleted: true, turnSucceeded: false, error: error.message }))
+      .toMatchObject({ success: false, status: 400 });
+  });
+
+  it.each([
+    ['429 rate limit exceeded', '频繁'], ['quota exhausted', '额度'], ['connection timeout', '连接'],
+    ['400 INVALID_ARGUMENT malformed tool arguments', 'ACP'],
+    ['400 INVALID_ARGUMENT malformed request', 'ACP'],
+    ['400 INVALID_ARGUMENT unknown image generation model', 'ACP'],
+    ['400 INVALID_ARGUMENT malformed tool schema for image generation', 'ACP'],
+    ['HTTP 429 rate limit exceeded: 400 requests for image, malformed', '频繁'],
+  ])('keeps %s separate', (detail, expected) => {
+    expect(classifyAntigravityRpcError(new RequestError(-32603, detail), 'session/prompt').message).toContain(expected);
   });
 });
