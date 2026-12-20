@@ -290,7 +290,7 @@ describe('Theme architecture guardrails', () => {
     expect(unvalidatedAccentHoverViolations).toEqual([]);
 
     for (const primaryAction of [
-      'src/renderer/components/chat-input/SimpleChatInput.tsx',
+      'src/renderer/pages/settings/components/ProviderCardShell.tsx',
       'src/renderer/components/task-center/editors/PanelChrome.tsx',
     ]) {
       const contents = source(primaryAction);
