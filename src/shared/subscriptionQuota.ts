@@ -291,12 +291,17 @@ export function compareQuotaReadings(a: SubscriptionQuotaReading, b: Subscriptio
   return (a.resetsAt ?? Number.MAX_SAFE_INTEGER) - (b.resetsAt ?? Number.MAX_SAFE_INTEGER);
 }
 
+// Keep the panel, ring and notices aligned even for cached CLI snapshots.
+function isVisibleQuotaWindow(reading: SubscriptionQuotaReading): boolean {
+  return reading.provider !== 'antigravity' || reading.windowKey.startsWith('gemini-');
+}
+
 export function tightestQuotaReading(
   readings: readonly SubscriptionQuotaReading[],
   provider: SubscriptionQuotaProvider,
   now: number,
 ): SubscriptionQuotaReading | null {
-  const own = readings.filter(reading => reading.provider === provider);
+  const own = readings.filter(reading => reading.provider === provider && isVisibleQuotaWindow(reading));
   if (own.length === 0) return null;
   return [...own].sort((a, b) => compareQuotaReadings(a, b, now))[0];
 }
@@ -308,6 +313,7 @@ export function quotaProvidersByPressure(
 ): { provider: SubscriptionQuotaProvider; windows: SubscriptionQuotaReading[] }[] {
   const groups = new Map<SubscriptionQuotaProvider, SubscriptionQuotaReading[]>();
   for (const reading of readings) {
+    if (!isVisibleQuotaWindow(reading)) continue;
     groups.set(reading.provider, [...(groups.get(reading.provider) ?? []), reading]);
   }
   return [...groups.entries()]
