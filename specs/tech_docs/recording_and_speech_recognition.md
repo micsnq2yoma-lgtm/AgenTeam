@@ -18,6 +18,10 @@ RecordingManager 持有应用唯一录音槽、媒体时钟、来源权限、暂
 
 Plaud 录音连接器把 Plaud 账号里录音的摘要与转写导入为 **text Record**（`RecordStore::import_text`，`created_at` 取录音时间），不导入音频，也不走 RecordingManager 或云转写。导入后与手写的 text Record 完全一样；用户编辑过的不会被同步覆盖，删除后不会再导入。见 [Plaud 录音连接器](./plaud_connector.md)。
 
+## 进入知识库
+
+所有 Record（本机录音、文字记录、Plaud 导入）都由知识库的 `RecordProjector` 只读投影进资料池：文字记录取正文，录音记录取转写与笔记，没有转写的录音暂不投影。Record 的修改和删除自动跟随；投影从不回写 Record。Agent 只有在其知识库范围包含“录音与记录”或单条加入时才能检索到。见 [知识库](./knowledge_base.md) 的 K22 章节。
+
 ## 云转写任务
 
 归档完成后，已同意上传并已登录的用户可以通过团队 Hub 转写。首次使用时，详情页说明上传范围；取消同意不影响已保存的录音。Record 的多轨音频使用共享时间线混成单个声道上传。附件转写接受受支持的单个 Workspace 音频文件。客户端复用现有 Hub 账号和刷新流程，Renderer 只读状态，厂商配置和密钥由 Hub 持有。

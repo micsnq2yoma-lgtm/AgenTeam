@@ -8,7 +8,7 @@ import type { Project } from '@/config/types';
 import type { AgentConfig } from '../../../shared/types/agent';
 
 import KnowledgeHome from './KnowledgeHome';
-import type { KnowledgeBaseRecord } from './types';
+import type { KnowledgeBaseRecord, KnowledgeStreamItem } from './types';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -34,21 +34,29 @@ const base = (over: Partial<KnowledgeBaseRecord> = {}): KnowledgeBaseRecord => (
 });
 const tl = (key: string, vars?: Record<string, unknown>) => String(i18n.t(`launcher:${key}`, vars));
 
-function backend(state: { bases: KnowledgeBaseRecord[]; sources?: Record<string, number> }) {
+const item = (over: Partial<KnowledgeStreamItem> = {}): KnowledgeStreamItem => ({
+  homeKbId: 'kb_pool', sourceId: 'src_rec1', feed: 'record', title: '周会纪要',
+  occurredAtMs: Date.now(), admission: 'admitted', inKbs: [],
+  owner: { kind: 'record', id: 'rec-1', revision: 1 }, ...over,
+});
+
+interface BackendState {
+  bases: KnowledgeBaseRecord[];
+  items?: KnowledgeStreamItem[];
+  failList?: boolean;
+}
+
+function backend(state: BackendState) {
   mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
     switch (command) {
-      case 'cmd_kb_list': return state.bases;
-      case 'cmd_kb_stats': {
-        const kbId = args?.kbId as string;
-        return {
-          kbId,
-          sourceCount: state.sources?.[kbId] ?? 0,
-          storageBytes: 2048,
-          searchMode: 'bm25',
-          pendingCurationCount: 0,
-        };
+      case 'cmd_kb_list':
+        if (state.failList) throw new Error('store unavailable');
+        return state.bases;
+      case 'cmd_kb_stream': {
+        const query = (args?.query ?? {}) as { feed?: string };
+        const items = state.items ?? [];
+        return { items: query.feed ? items.filter((entry) => entry.feed === query.feed) : items };
       }
-      case 'cmd_kb_list_sources': return Array.from({ length: state.sources?.[args?.kbId as string] ?? 0 }, (_, i) => ({ id: `src_${i}` }));
       case 'cmd_kb_create': {
         const settings = args?.settings as { name: string; description?: string; curatorAgentId?: string };
         const created = base({
@@ -60,7 +68,14 @@ function backend(state: { bases: KnowledgeBaseRecord[]; sources?: Record<string,
         state.bases = [...state.bases, created];
         return created;
       }
-      case 'cmd_kb_delete': state.bases = state.bases.filter((b) => b.id !== args?.kbId); return undefined;
+      case 'cmd_kb_pin_source': {
+        state.items = (state.items ?? []).map((entry) =>
+          entry.sourceId === args?.sourceId ? { ...entry, inKbs: [...entry.inKbs, args?.kbId as string] } : entry);
+        return base();
+      }
+      case 'cmd_kb_dismiss_library_source':
+        state.items = (state.items ?? []).filter((entry) => entry.sourceId !== args?.sourceId);
+        return undefined;
       default: throw new Error(`unexpected ${command}`);
     }
   });
@@ -84,24 +99,79 @@ describe('KnowledgeHome', () => {
     expect(screen.getByRole('button', { name: tl('knowledge.create') })).toBeInTheDocument();
   });
 
-  it('lists libraries with source count, curation mode and pending categories read from the Store', async () => {
-    backend({ bases: [base({ pendingCategories: ['合同'] })], sources: { kb_one: 3 } });
+  it('offers a retry when the knowledge bases cannot be read', async () => {
+    const state: BackendState = { bases: [base()], failList: true };
+    backend(state);
     renderHome();
-    const row = await screen.findByTestId('knowledge-row');
-    expect(within(row).getByText('产品资料')).toBeInTheDocument();
-    expect(within(row).getByText('发布说明与设计文档')).toBeInTheDocument();
-    await waitFor(() => expect(within(row).getByText(tl('knowledge.sourceCount', { count: 3 }))).toBeInTheDocument());
-    expect(within(row).getByText(tl('knowledge.curationLabel', { mode: tl('knowledge.curation.manual') }))).toBeInTheDocument();
-    expect(within(row).getByText(tl('knowledge.pendingCategories', { count: 1 }))).toBeInTheDocument();
+    const retry = await screen.findByRole('button', { name: tl('knowledge.retry') });
+    state.failList = false;
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('knowledge-row')).toBeInTheDocument();
   });
 
-  it('says so, and offers a retry, when the list cannot be read', async () => {
-    mocks.invoke.mockRejectedValueOnce(new Error('store unavailable'));
+  it('shows every item newest first, grouped by day, and filters by source', async () => {
+    const yesterday = Date.now() - 24 * 60 * 60 * 1000;
+    backend({
+      bases: [base()],
+      items: [
+        item({ inKbs: ['kb_one'] }),
+        item({ sourceId: 'src_doc', homeKbId: 'kb_one', feed: 'imported', title: '设计文档', owner: undefined, occurredAtMs: yesterday, inKbs: ['kb_one'] }),
+      ],
+    });
     renderHome();
-    expect(await screen.findByRole('alert')).toHaveTextContent(tl('knowledge.loadFailed'));
-    backend({ bases: [base()] });
-    fireEvent.click(screen.getByRole('button', { name: tl('knowledge.retry') }));
-    expect(await screen.findByTestId('knowledge-row')).toBeInTheDocument();
+    const rows = await screen.findAllByTestId('knowledge-stream-item');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText('周会纪要')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('产品资料')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: tl('knowledge.stream.today') })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: tl('knowledge.stream.yesterday') })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: tl('knowledge.stream.feed.record') }));
+    await waitFor(() => expect(screen.getAllByTestId('knowledge-stream-item')).toHaveLength(1));
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_stream', { query: { feed: 'record', limit: 30 } });
+  });
+
+  it('opens a record item in its Record tab and an imported item in its knowledge base', async () => {
+    backend({
+      bases: [base()],
+      items: [
+        item(),
+        item({ sourceId: 'src_doc', homeKbId: 'kb_one', feed: 'imported', title: '设计文档', owner: undefined, inKbs: ['kb_one'] }),
+      ],
+    });
+    const opened = vi.fn();
+    window.addEventListener('open-record', opened);
+    renderHome();
+    fireEvent.click(await screen.findByText('周会纪要'));
+    expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ recordId: 'rec-1' });
+    window.removeEventListener('open-record', opened);
+
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_kb_list') return [base()];
+      throw new Error(`detail ${command}`);
+    });
+    fireEvent.click(screen.getByText('设计文档'));
+    expect(await screen.findByRole('button', { name: tl('knowledge.detail.back') })).toBeInTheDocument();
+  });
+
+  it('adds a pool item to a knowledge base and removes it from the library only after confirmation', async () => {
+    backend({ bases: [base()], items: [item()] });
+    renderHome();
+    await screen.findByText('周会纪要');
+    fireEvent.click(screen.getByRole('button', { name: tl('knowledge.stream.more') }));
+    fireEvent.click(await screen.findByText(tl('knowledge.stream.addTo', { name: '产品资料' })));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_pin_source', { kbId: 'kb_one', sourceId: 'src_rec1' }));
+    const row = await screen.findByTestId('knowledge-stream-item');
+    await waitFor(() => expect(within(row).getByText('产品资料')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: tl('knowledge.stream.more') }));
+    fireEvent.click(await screen.findByText(tl('knowledge.stream.dismiss')));
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_kb_dismiss_library_source', expect.anything());
+    fireEvent.click(await screen.findByRole('button', { name: tl('knowledge.stream.dismiss') }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_dismiss_library_source', { sourceId: 'src_rec1' }));
+    expect(await screen.findByTestId('knowledge-empty')).toBeInTheDocument();
   });
 
   it('creates a library through cmd_kb_create with default curator ("小 T") when available and refetches the list', async () => {
@@ -159,9 +229,7 @@ describe('KnowledgeHome', () => {
     let createCalls = 0;
     mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
       if (command === 'cmd_kb_list') return state.bases;
-      if (command === 'cmd_kb_stats') {
-        return { kbId: args?.kbId, sourceCount: 0, storageBytes: 0, searchMode: 'bm25', pendingCurationCount: 0 };
-      }
+      if (command === 'cmd_kb_stream') return { items: [] };
       if (command === 'cmd_kb_create') {
         createCalls += 1;
         const settings = args?.settings as { name: string; curatorAgentId?: string };
@@ -184,22 +252,6 @@ describe('KnowledgeHome', () => {
     expect(createCalls).toBe(2);
   });
 
-  it('asks before deleting, deletes only on confirmation, and keeps the library when cancelled', async () => {
-    const state = { bases: [base()] };
-    backend(state);
-    renderHome();
-    fireEvent.click(await screen.findByRole('button', { name: tl('knowledge.deleteAria', { name: '产品资料' }) }));
-    expect(await screen.findByText(tl('knowledge.deleteTitle', { name: '产品资料' }))).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: tl('knowledge.cancel') }));
-    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_kb_delete', expect.anything());
-    expect(screen.getByText('产品资料')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: tl('knowledge.deleteAria', { name: '产品资料' }) }));
-    fireEvent.click(await screen.findByRole('button', { name: tl('knowledge.delete') }));
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_delete', { kbId: 'kb_one' }));
-    expect(await screen.findByTestId('knowledge-empty')).toBeInTheDocument();
-  });
-
   it('loads cleanly under React StrictMode and discards stale overlapping reloads', async () => {
     let resolveFirst!: (value: KnowledgeBaseRecord[]) => void;
     let call = 0;
@@ -211,10 +263,7 @@ describe('KnowledgeHome', () => {
         }
         return Promise.resolve([base({ id: 'kb_fresh', name: '最新库' })]);
       }
-      if (command === 'cmd_kb_stats') {
-        return { kbId: 'kb_fresh', sourceCount: 0, storageBytes: 0, searchMode: 'bm25', pendingCurationCount: 0 };
-      }
-      if (command === 'cmd_kb_list_sources') return Promise.resolve([]);
+      if (command === 'cmd_kb_stream') return Promise.resolve({ items: [] });
       throw new Error(`unexpected ${command}`);
     });
     render(<StrictMode><ToastProvider><KnowledgeHome /></ToastProvider></StrictMode>);

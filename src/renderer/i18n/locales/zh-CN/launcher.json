@@ -567,7 +567,8 @@
       "linkedFolderGitConfirm": "我已知晓这是 Git 仓库并允许提议整理",
       "linkedFolderRemoveTitle": "移除关联文件夹？",
       "linkedFolderRemoveMessage": "将从知识库移除对「{{path}}」的关联和对应索引条目。你的本地原文件不会被删除或改动。",
-      "dangerTitle": "危险操作"
+      "dangerTitle": "危险操作",
+      "scopeFeedsTitle": "包含的数据源"
     },
     "embedding": {
       "libraryTitle": "在线向量嵌入进度",
@@ -660,6 +661,25 @@
       "KB_SOURCE_UNSUPPORTED": "暂不支持该文件格式",
       "KB_SOURCE_IN_USE": "文件正被其他程序占用，请关闭后重试",
       "KB_JOB_CONFLICT": "任务状态已变化，请刷新"
+    },
+    "stream": {
+      "feeds": "数据源",
+      "bases": "知识库",
+      "feed": {
+        "all": "全部",
+        "record": "录音与记录",
+        "imported": "导入的资料"
+      },
+      "today": "今天",
+      "yesterday": "昨天",
+      "empty": "还没有内容",
+      "more": "更多",
+      "addTo": "加入「{{name}}」",
+      "removeFrom": "移出「{{name}}」",
+      "dismiss": "从资料池移除",
+      "dismissTitle": "从资料池移除「{{name}}」？",
+      "dismissMessage": "原记录不受影响，之后也不会再被收录。",
+      "loadMore": "加载更多"
     }
   }
 }

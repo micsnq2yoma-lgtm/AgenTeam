@@ -127,6 +127,48 @@ export interface KnowledgeBaseRecord {
   pendingCategories: string[];
   pendingCategoryReasons?: Record<string, string>;
   linkedFolders?: KnowledgeLinkedFolder[];
+  /** Pool items this knowledge base includes besides its own sources. */
+  scope?: KnowledgeScope;
+}
+
+/** Feed ids a knowledge base scope can include. */
+export type KnowledgeScopeFeed = 'record';
+
+export interface KnowledgeScope {
+  feeds?: KnowledgeScopeFeed[];
+  tags?: string[];
+  pinned?: string[];
+}
+
+/** `imported` marks sources added to a knowledge base before feeds existed. */
+export type KnowledgeFeedId = KnowledgeScopeFeed | 'imported';
+
+export interface KnowledgeFeed {
+  id: KnowledgeScopeFeed;
+  enabled: boolean;
+}
+
+export interface KnowledgeStreamItem {
+  homeKbId: string;
+  sourceId: string;
+  feed: KnowledgeFeedId;
+  title: string;
+  occurredAtMs: number;
+  admission: 'admitted' | 'pending';
+  inKbs: string[];
+  owner?: { kind: string; id: string; revision: number };
+}
+
+export interface KnowledgeStreamPage {
+  items: KnowledgeStreamItem[];
+  nextCursor?: string;
+}
+
+export interface KnowledgeStreamQuery {
+  cursor?: string;
+  feed?: KnowledgeFeedId;
+  kbId?: string;
+  limit?: number;
 }
 
 export interface KnowledgeBaseCreateInput {

@@ -3927,7 +3927,15 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       },
       controller.signal,
     );
-    return () => controller.abort();
+    const handleOpenRecordEvent = (event: Event) => {
+      const recordId = (event as CustomEvent<{ recordId?: unknown }>).detail?.recordId;
+      if (typeof recordId === 'string' && recordId) handleOpenRecord(recordId);
+    };
+    window.addEventListener(CUSTOM_EVENTS.OPEN_RECORD, handleOpenRecordEvent);
+    return () => {
+      controller.abort();
+      window.removeEventListener(CUSTOM_EVENTS.OPEN_RECORD, handleOpenRecordEvent);
+    };
   }, [handleOpenRecord, handleRecordingSnapshotChange]);
 
   const activeRecordingTab = tabs.find(

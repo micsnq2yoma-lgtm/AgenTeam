@@ -567,7 +567,8 @@
       "linkedFolderGitConfirm": "I understand this is a Git repo and allow organize proposals",
       "linkedFolderRemoveTitle": "Remove linked folder?",
       "linkedFolderRemoveMessage": "This unlinks \"{{path}}\" and removes its index entries from the library. Your original files will not be deleted or modified.",
-      "dangerTitle": "Danger zone"
+      "dangerTitle": "Danger zone",
+      "scopeFeedsTitle": "Included sources"
     },
     "embedding": {
       "libraryTitle": "Online Embedding Progress",
@@ -660,6 +661,25 @@
       "KB_SOURCE_UNSUPPORTED": "Unsupported file format",
       "KB_SOURCE_IN_USE": "File is in use by another program; close it and retry",
       "KB_JOB_CONFLICT": "Job state changed; please refresh"
+    },
+    "stream": {
+      "feeds": "Sources",
+      "bases": "Knowledge bases",
+      "feed": {
+        "all": "All",
+        "record": "Recordings & records",
+        "imported": "Imported"
+      },
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "empty": "Nothing here yet",
+      "more": "More",
+      "addTo": "Add to “{{name}}”",
+      "removeFrom": "Remove from “{{name}}”",
+      "dismiss": "Remove from library",
+      "dismissTitle": "Remove “{{name}}” from the library?",
+      "dismissMessage": "The original record stays and won't be captured again.",
+      "loadMore": "Load more"
     }
   }
 }
