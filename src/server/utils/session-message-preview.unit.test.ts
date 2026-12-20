@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   CLIENT_HISTORY_AUXILIARY_MAX_BYTES,
@@ -23,6 +24,76 @@ function msg(content: string): SessionMessage {
     timestamp: '2026-05-25T00:00:00.000Z',
   };
 }
+
+function goldenHistory() {
+  const tool = (i: number, size: number) => ({
+    type: 'tool_use', id: String(i), tool: {
+      name: 'Read', result: 'x'.repeat(size), inputJson: '  {"x":1.23e+4}',
+      subagentCalls: [{ id: 'child', name: 'Task', isLoading: true, result: 'z'.repeat(1000) }],
+    },
+  });
+  return [[1, 300000], [100, 5000], [200, 2000], [340, 1200], [650, 1200], [5000, 80]].map(([count, size]) => [
+    { type: 'text', text: '正文🙂' },
+    ...Array.from({ length: count }, (_, i) => tool(i, size)),
+    { type: 'text', text: '尾段' },
+  ]);
+}
+
+describe('history projection compatibility', () => {
+  it('matches pre-optimization bytes for REST and both replay shapes through block capping', () => {
+    // SHA-256 of the exact compact JSON emitted at da3f8eb9a, including key order.
+    const hashes = [
+      '0b38e12e2803f1730ded477d1cb08e411bc852f773c857764a7a00a63b1cdc90',
+      '5a693f155684bbdaea7fdbbe8a2a9f76fe9a739ba09d8f17e2bb6c6e281d415f',
+      'e6f596210cde4103c0a0f7517ac4172080a14de2ce50b1b128dc23fde10ec824',
+      'b7ce29140f4772ea8faf6b56e61177170b7bae83ab27610af250c983621ef0b8',
+      '27342d96b4b87999de4a14cc287abe988eafc9768c86ccfdaf8436ea272aa786',
+      'bc07040127ca72e1092c395e8d5473360caf5dd73307af7783205c86d3162f91',
+    ];
+    goldenHistory().forEach((blocks, i) => {
+      const content = JSON.stringify(blocks);
+      const rest = shrinkSessionMessageForClient(msg(content)).content;
+      expect(createHash('sha256').update(rest).digest('hex')).toBe(hashes[i]);
+      expect(shrinkReplayContentForClient(content)).toBe(rest);
+      expect(JSON.stringify(shrinkReplayContentForClient(blocks))).toBe(rest);
+    });
+  });
+
+  it('budgets only auxiliary JSON including UTF-8, escaping and array punctuation', () => {
+    const aux = [{ type: 'tool_result', content: '🙂中"\\\n' }, { type: 'other', content: '' }];
+    aux[1].content = 'a'.repeat(CLIENT_HISTORY_AUXILIARY_MAX_BYTES - Buffer.byteLength(JSON.stringify(aux)));
+    const prose = { type: 'text', text: '正文' };
+    const input = () => JSON.stringify([aux[0], prose, aux[1]], null, 2);
+    const exact = input();
+    expect(shrinkSessionMessageForClient(msg(exact)).content).toBe(exact);
+    aux[1].content += 'a';
+    expect(shrinkSessionMessageForClient(msg(input())).content).toBe(
+      JSON.stringify([{ type: 'tool_result' }, prose, { type: 'other' }]),
+    );
+  });
+
+  it('preserves non-block input, pure prose and invalid JSON at large sizes', () => {
+    const big = '字'.repeat(100000);
+    for (const content of ['[]', JSON.stringify({ nested: { type: big } }), '[plain ' + big,
+      '["type",' + big, JSON.stringify([{ type: 'text', text: big }], null, 2)]) {
+      expect(shrinkSessionMessageForClient(msg(content)).content).toBe(content);
+    }
+    expect(() => shrinkSessionMessageForClient(msg(42 as unknown as string))).toThrow(TypeError);
+  });
+
+  it('does not serialize an immutable oversized tool_result in every pass', () => {
+    const content = JSON.stringify([{ type: 'tool_result', content: 'x'.repeat(300000) }]);
+    const spy = vi.spyOn(JSON, 'stringify');
+    let repeats: number;
+    try {
+      shrinkSessionMessageForClient(msg(content));
+      repeats = spy.mock.results.filter(r => typeof r.value === 'string' && r.value.length >= 300000).length;
+    } finally {
+      spy.mockRestore();
+    }
+    expect(repeats).toBeLessThanOrEqual(1);
+  });
+});
 
 describe('session-message-preview', () => {
   it('distinguishes human-visible queries from maintenance and scheduled turns', () => {
