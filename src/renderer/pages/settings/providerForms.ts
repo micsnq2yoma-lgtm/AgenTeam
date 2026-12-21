@@ -1,6 +1,5 @@
 import type {
   ApiProtocol,
-  ModelAliases,
   ModelEntity,
   Provider,
   ProviderAuthType,
@@ -48,8 +47,6 @@ export interface ProviderEditForm {
   editMaxOutputTokens?: string;
   editMaxOutputTokensParamName?: 'max_tokens' | 'max_completion_tokens' | 'max_output_tokens';
   editUpstreamFormat?: 'chat_completions' | 'responses';
-  editModelAliases?: ModelAliases;
-  showAdvanced?: boolean;
 }
 
 /** Both the draft manager and final create action use the same provider projection. */
