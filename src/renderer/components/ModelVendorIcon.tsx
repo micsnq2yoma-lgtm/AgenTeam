@@ -1,4 +1,5 @@
 import baichuanIcon from '@/assets/model-icons/baichuan-color.svg';
+import bailianIcon from '@/assets/model-icons/bailian-color.svg';
 import claudeIcon from '@/assets/model-icons/claude-color.svg';
 import cohereIcon from '@/assets/model-icons/cohere-color.svg';
 import deepseekIcon from '@/assets/model-icons/deepseek-color.svg';
@@ -10,12 +11,18 @@ import metaIcon from '@/assets/model-icons/meta-color.svg';
 import minimaxIcon from '@/assets/model-icons/minimax-color.svg';
 import mistralIcon from '@/assets/model-icons/mistral-color.svg';
 import openaiIcon from '@/assets/model-icons/openai.svg';
+import openrouterIcon from '@/assets/model-icons/openrouter.svg';
 import perplexityIcon from '@/assets/model-icons/perplexity-color.svg';
 import qwenIcon from '@/assets/model-icons/qwen-color.svg';
+import siliconflowIcon from '@/assets/model-icons/siliconcloud-color.svg';
 import sparkIcon from '@/assets/model-icons/spark-color.svg';
 import stepfunIcon from '@/assets/model-icons/stepfun-color.svg';
+import volcengineIcon from '@/assets/model-icons/volcengine-color.svg';
+import xiaomiIcon from '@/assets/model-icons/xiaomimimo.svg';
+import zenmuxIcon from '@/assets/model-icons/zenmux.svg';
 import zhipuIcon from '@/assets/model-icons/zhipu-color.svg';
 import antigravityIcon from '@/assets/runtime-icons/antigravity.png';
+import { isOrgLlmProviderId } from '@/config/types';
 import { LayersIcon } from '@/components/icons';
 
 export type ModelVendor =
@@ -38,6 +45,12 @@ export type ModelVendor =
   | 'spark'
   | 'baichuan'
   | 'cohere'
+  | 'bailian'
+  | 'openrouter'
+  | 'siliconflow'
+  | 'volcengine'
+  | 'xiaomi'
+  | 'zenmux'
   | 'generic';
 
 const OPENAI_O_SERIES_RE = /(?:^|[\s/_:-])o[134](?:$|[\s._:-])/;
@@ -56,6 +69,13 @@ const PERPLEXITY_SONAR_RE = /(?:^|[\s/_:-])sonar(?:$|[\s._:-])/;
  */
 export function resolveModelVendor(modelId: string, modelName?: string): ModelVendor {
   const haystack = `${modelId} ${modelName ?? ''}`.toLowerCase();
+
+  if (haystack.includes('openrouter')) return 'openrouter';
+  if (/siliconflow|siliconcloud|硅基流动/.test(haystack)) return 'siliconflow';
+  if (/volcengine|火山方舟|火山引擎/.test(haystack)) return 'volcengine';
+  if (/bailian|阿里云百炼/.test(haystack)) return 'bailian';
+  if (haystack.includes('zenmux')) return 'zenmux';
+  if (/xiaomi|\bmimo\b|小米/.test(haystack)) return 'xiaomi';
 
   if (haystack.includes('orchestrator') || haystack.includes('antigravity')) {
     return 'orchestrator';
@@ -117,7 +137,7 @@ export function resolveModelVendor(modelId: string, modelName?: string): ModelVe
   ) {
     return 'doubao';
   }
-  if (haystack.includes('grok') || haystack.includes('xai/')) {
+  if (haystack.includes('grok') || /\bxai\b/.test(haystack)) {
     return 'grok';
   }
   if (META_VENDOR_RE.test(haystack)) {
@@ -164,6 +184,26 @@ export function resolveModelVendor(modelId: string, modelName?: string): ModelVe
   return 'generic';
 }
 
+/** Provider groups describe the service, independent of model order. */
+export function resolveProviderIconHint(provider: {
+  id: string;
+  vendor?: string;
+  name: string;
+  models: readonly { model: string; modelName?: string }[];
+}): ModelVendor {
+  const single = provider.models.length === 1 ? provider.models[0] : undefined;
+  // Hub projects the default (or first) model's vendor onto the organization.
+  if (isOrgLlmProviderId(provider.id)) {
+    return single ? resolveModelVendor(single.model, single.modelName) : 'generic';
+  }
+
+  const brand = resolveModelVendor(provider.id, [provider.vendor, provider.name].join(' '));
+  if (brand === 'generic' && single && !provider.name.trim() && !provider.vendor?.trim()) {
+    return resolveModelVendor(single.model, single.modelName);
+  }
+  return brand;
+}
+
 interface StaticVendorAsset {
   src: string;
   /** Monochrome dark SVG marks invert automatically under `.dark` theme. */
@@ -173,6 +213,12 @@ interface StaticVendorAsset {
 }
 
 const VENDOR_ASSETS: Partial<Record<ModelVendor, StaticVendorAsset>> = {
+  bailian: { src: bailianIcon },
+  openrouter: { src: openrouterIcon, invertInDark: true },
+  siliconflow: { src: siliconflowIcon },
+  volcengine: { src: volcengineIcon },
+  xiaomi: { src: xiaomiIcon, invertInDark: true },
+  zenmux: { src: zenmuxIcon, invertInDark: true },
   orchestrator: { src: antigravityIcon, rounded: true },
   gemini: { src: geminiIcon },
   claude: { src: claudeIcon },

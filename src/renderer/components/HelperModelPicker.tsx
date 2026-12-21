@@ -16,7 +16,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { ChevronUpIcon } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
 
-import { CODEX_SUBSCRIPTION_PROVIDER_ID, type Provider, type ProviderVerifyStatus } from '@/config/types';
+import type { Provider, ProviderVerifyStatus } from '@/config/types';
 import { isProviderAvailable } from '@/config/configService';
 import { isRuntimeBackedProvider } from '../../shared/providerExecution';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
@@ -26,7 +26,7 @@ import {
     ChatModelPickerPopover,
     type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import {
     filterVisibleProvidersForModelMenu,
     findAntigravityRuntimeModel,
@@ -192,10 +192,7 @@ export function HelperModelPicker({
         const availableProviders = filterVisibleProvidersForModelMenu(providers)
             .filter(p => isProviderAvailable(p, apiKeys, verifyStatus));
         for (const provider of availableProviders) {
-            const iconVendorHint =
-                provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
-                    ? 'openai'
-                    : (provider.models[0]?.model || provider.vendor || provider.id);
+            const iconVendorHint = resolveProviderIconHint(provider);
             result.push({
                 id: provider.id,
                 name: provider.name,

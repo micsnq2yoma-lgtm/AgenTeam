@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import type { Provider } from '@/config/types';
 import { ProviderCardShell } from './ProviderCardShell';
 
@@ -19,7 +19,6 @@ export function OrgLlmProviderCard({ provider }: { provider: Provider }) {
   const hasUsedPct = typeof rawUsedPct === 'number' && Number.isFinite(rawUsedPct);
   const clampedPercent = hasUsedPct ? Math.max(0, Math.min(100, rawUsedPct)) : null;
   const roundedPercent = clampedPercent !== null ? Math.round(clampedPercent) : null;
-  const primaryModel = provider.models[0];
   const modelSummary = provider.models
     .map((model) => model.modelName || model.model)
     .join(', ');
@@ -39,8 +38,7 @@ export function OrgLlmProviderCard({ provider }: { provider: Provider }) {
       dataOrgLlmProvider={provider.id}
       icon={
         <ModelVendorIcon
-          modelId={primaryModel?.model || provider.vendor || provider.id}
-          modelName={primaryModel?.modelName || provider.name}
+          modelId={resolveProviderIconHint(provider)}
           className="h-6 w-6"
         />
       }

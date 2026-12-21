@@ -138,7 +138,7 @@ import {
 } from '@/utils/developerMode';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import { DefaultModelSetting } from './sections/DefaultModelSetting';
 import {
   AGENT_RUNTIME_DISTRIBUTION_POLICY,
@@ -4631,10 +4631,7 @@ export default function Settings({
                 : provider.id === 'anthropic-api'
                   ? tSettings('providers.cardTitles.claudeApi')
                   : normalizeProviderDisplayName(provider.name);
-            const iconHint =
-              provider.id === SUBSCRIPTION_PROVIDER_ID || provider.id === 'anthropic-api'
-                ? 'claude'
-                : provider.models[0]?.model || provider.vendor || provider.id;
+            const iconHint = resolveProviderIconHint(provider);
             const modelSummary = provider.models
               .map((model) => model.modelName || model.model)
               .join(', ');
@@ -4685,7 +4682,6 @@ export default function Settings({
                 icon={
                   <ModelVendorIcon
                     modelId={iconHint}
-                    modelName={displayTitle}
                     className="h-6 w-6"
                   />
                 }

@@ -25,7 +25,7 @@ import Tip from '@/components/Tip';
 import { useEgressSendBlocked } from '@/components/EgressRestriction';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import {
   ChatModelPickerPopover,
   formatReasoningEffortLabel,
@@ -2506,7 +2506,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   groups = availableProviders.map(p => {
                     const runtimeBacked = isRuntimeBackedProvider(p);
                     const warning = isProviderWarning(p, apiKeys, providerVerifyStatus);
-                    const vendorHint = `${p.vendor ?? ''} ${p.name} ${p.models[0]?.model ?? ''}`;
+                    const vendorHint = resolveProviderIconHint(p);
                     return {
                       id: p.id,
                       name: p.name,

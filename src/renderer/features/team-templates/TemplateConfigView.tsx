@@ -30,10 +30,10 @@ import {
   PlusIcon,
   TrashIcon,
 } from '@/components/icons';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import { Popover } from '@/components/ui/Popover';
 import { isProviderAvailable } from '@/config/configService';
-import { CODEX_SUBSCRIPTION_PROVIDER_ID, type Provider, type ProviderVerifyStatus } from '@/config/types';
+import type { Provider, ProviderVerifyStatus } from '@/config/types';
 import { REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
 import {
   reconcileReasoningEffortForChoices,
@@ -246,10 +246,7 @@ function MemberModelPicker({
   const groups = useMemo<ModelPickerGroup[]>(() => {
     const list: ModelPickerGroup[] = availableProviders.map((provider) => {
       const runtime = isRuntimeBackedProvider(provider) ? 'codex' : 'builtin';
-      const iconVendorHint =
-        provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
-          ? 'openai'
-          : (provider.models[0]?.model || provider.vendor || provider.id);
+      const iconVendorHint = resolveProviderIconHint(provider);
       return {
         id: provider.id,
         name: provider.name,
