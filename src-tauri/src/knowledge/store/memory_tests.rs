@@ -189,6 +189,7 @@ fn stable_plaud_identity_survives_region_change() {
     assert!(!store.allows_record("first").unwrap());
     let page = store.stream(pool::KnowledgeStreamQuery::default()).unwrap();
     assert_eq!(page.items[0].admission, Admission::Pending);
+    fs::remove_file(tmp.path().join("plaud_connector.json")).unwrap();
     store.set_feed_enabled("plaud", false).unwrap();
     store.dismiss_pool_source(&source.id).unwrap();
     store.set_feed_enabled("plaud", true).unwrap();

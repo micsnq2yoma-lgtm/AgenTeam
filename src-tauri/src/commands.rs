@@ -1239,7 +1239,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "99";
+const SYSTEM_SKILLS_VERSION: &str = "100";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1302,6 +1302,7 @@ const SYSTEM_SKILLS: &[&str] = &[
     // v33: AgenTeam memory maintenance skills. These are managed flow
     // targets, so their bundled contracts must stay in lockstep with the
     // hidden scheduler, injected-turn prompt, and rule-substrate templates.
+    "agenteam-memory",
     "agenteam-memory-update",
     "agenteam-memory-gardener",
     "agenteam-memory-molt",
@@ -1828,7 +1829,7 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "99");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "100");
         assert!(SYSTEM_SKILLS.contains(&"agenteam-industry-brief"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-industry-brief"));
         assert!(!SYSTEM_SKILLS.contains(&"agenteam-plaud"));

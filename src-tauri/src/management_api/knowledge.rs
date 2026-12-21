@@ -27,6 +27,7 @@ use crate::workspace_files::path_safety::read_workspace_file_strict;
 use KnowledgeErrorCode::*;
 
 mod curation;
+mod memory;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -246,6 +247,9 @@ impl WriteAuthority {
                     && current.workspace_path == self.caller.workspace_path
             })
             .ok_or(KbAccessDenied)?;
+        if current.active_turn_origin != self.caller.active_turn_origin || crate::session_metadata::is_group_chat_session(&self.data_dir, &current.product_session_id)? {
+            return Err(KbAccessDenied);
+        }
         let curator = (|| {
             if kb.curation_mode == CurationMode::Off {
                 return Err(KbAccessDenied);
@@ -372,6 +376,13 @@ async fn dispatch(action: &str, headers: &HeaderMap, request: Value) -> StoreRes
     })
     .await
     .map_err(|_| KbStoreUnavailable)??;
+    if let Some(verb) = action.strip_prefix("memory-") {
+        let mut result = memory::dispatch(
+            verb.to_owned(), request, store, sidecar_id, generation, caller, data_dir, scope,
+        ).await?;
+        result.as_object_mut().ok_or(KbStoreCorrupt)?.insert("ok".into(), json!(true));
+        return Ok(result);
+    }
     match action {
         "prompt" => {
             if request.as_object().is_none_or(|value| !value.is_empty()) {
@@ -784,6 +795,7 @@ fn metadata_patch(
 
 fn error_response(code: KnowledgeErrorCode, write: bool) -> Value {
     let (error, suggestion) = match code {
+        KbJobConflict => ("Revision conflict.", "Refresh the proposal revision and retry."),
         KbAccessDenied if write => (
             "Knowledge write access denied.",
             "Check the library's Agent write access in Knowledge settings.",

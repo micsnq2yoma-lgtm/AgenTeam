@@ -1,6 +1,7 @@
 //! Immutable memory metadata. Only ROOT selects a committed WAL.
 //! Source directories are recoverable projections for legacy KB readers.
 use super::*;
+pub(crate) mod controlled;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
@@ -47,7 +48,7 @@ pub(crate) enum State { Active, Archived, Forgotten }
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Sensitivity { Normal, Sensitive }
 
-fn valid_scope(scope: &str) -> bool {
+pub(super) fn valid_scope(scope: &str) -> bool {
     scope == "user" || scope.split_once(':').is_some_and(|(kind, id)| {
         matches!(kind, "team" | "project" | "agent_private")
             && !id.is_empty() && id.len() <= 128 && !id.contains(':')
@@ -83,6 +84,11 @@ impl Entry {
             pending: false, watermark: None, aliases, effective_from: None, effective_until: None,
             supersedes: None, superseded_by: None,
         }
+    }
+
+    pub(super) fn set_note(&mut self, scope:&str) {
+        self.kind = Kind::AgentNote;
+        self.scopes = BTreeSet::from([scope.to_owned()]);
     }
 
     fn live(&self) -> bool {
@@ -332,6 +338,9 @@ impl StoreFiles {
             }
             None => return Err(KbStoreCorrupt),
         };
+        if owner.kind == "agent_note" {
+            return Ok(vec![mac(key.as_bytes(), &(domain, "agent_note", "local", "note", &owner.id))?]);
+        }
         let mut aliases = vec![
             mac(key.as_bytes(), &(domain, &owner.kind, "local", pool::RECORD_FEED, &owner.id))?,
             mac(key.as_bytes(), &(domain, "agenteam.record", "local", pool::RECORD_FEED, &owner.id))?,
@@ -346,7 +355,7 @@ impl StoreFiles {
                 aliases.push(mac(key.as_bytes(), &(domain, "agenteam.plaud", account, "plaud", external))?);
             }
         }
-        if feed == "plaud" && aliases.len() == 2 { return Err(KbStoreCorrupt); }
+        if feed == "plaud" && aliases.len() == 2 && self.app.join("plaud_connector.json").try_exists().map_err(|_| KbStoreUnavailable)? { return Err(KbStoreCorrupt); }
         Ok(aliases)
     }
 }

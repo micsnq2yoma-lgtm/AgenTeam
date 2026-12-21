@@ -8,6 +8,8 @@ metadata:
 
 # agenteam-knowledge — 检索并引用知识库
 
+跨会话记忆使用 `agenteam memory`，完整兼容别名为 `agenteam kb` 后接 memory 和子命令。现有知识库 search 与 read 语义不变。群聊禁止读取记忆，笔记仅写当前可信项目。
+
 知识库由 Desktop App 持有。当前 Session 能访问哪些库由产品在出生时固化，CLI 自动识别当前 Session；不要也无法自行传入 Session、Workspace 或其他范围参数。
 
 ## 使用顺序

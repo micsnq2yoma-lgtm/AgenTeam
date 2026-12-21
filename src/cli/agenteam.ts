@@ -419,6 +419,7 @@ Commands:
   speech    Transcribe one Workspace audio attachment through AgenTeam Hub
   matter    Track matters in the current trusted session
   mail      Search and read connected mailboxes; save reply drafts (never sends)
+  memory    Search, read and manage visible memories (alias: kb memory)
   kb        Search, read, import and organize Session knowledge
   mcp       Manage MCP tool servers
   vision    Official image-understanding CLI tool
@@ -870,6 +871,10 @@ export function printResult(
     return;
   }
 
+  if (result.success && (group === 'memory' || (group === 'kb' && buildRoute(group, action, rest).startsWith('memory/')))) {
+    console.log(JSON.stringify(result.data, null, 2));
+    return;
+  }
   if (group === 'kb' && result.success && result.data && typeof result.data === 'object') {
     printKnowledgeResult(action, result.data as Record<string, unknown>);
     return;
@@ -3606,6 +3611,10 @@ export function buildRoute(group: string, action: string, rest: string[]): strin
   if (group === 'speech' && action === 'wait') {
     return 'speech/status';
   }
+  if (group === 'kb') {
+    const alias = 'memory/' + (action === 'memory' ? rest[0] : action);
+    if (!isKnowledgeCommand('kb/' + action) && isKnowledgeCommand(alias)) return alias;
+  }
   if (group === 'kb' && rest[0]) {
     const nested = `kb/${action}/${rest[0]}`;
     if (isKnowledgeCommand(nested)) return nested;
@@ -3707,7 +3716,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
 ]);
 
 const PUBLISHED_COMMAND_GROUPS = new Set([
-  'matter', 'anydoc', 'speech', 'mail', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'hub', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
+  'matter', 'anydoc', 'speech', 'mail', 'memory', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'hub', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
   'plugin', 'im-driver', 'cc-plugin', 'skill', 'config', 'task', 'thought', 'record', 'session',
   'status', 'reload', 'version',
 ]);
@@ -4869,13 +4878,13 @@ export function buildRequestBody(
   rest: string[],
   flags: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (group === 'kb') {
+  if (group === 'kb' || group === 'memory') {
     const route = buildRoute(group, action, rest);
     if (!isKnowledgeCommand(route)) return exitAgentCliError(flags, {
       code: 'UNKNOWN_COMMAND', error: 'Unknown knowledge command.', suggestedCommand: 'agenteam kb --help',
     });
     try {
-      return buildKnowledgeInput(route, route.split('/').length === 3 ? rest.slice(1) : rest, flags);
+      return buildKnowledgeInput(route, action === 'memory' || route.split('/').length === 3 ? rest.slice(1) : rest, flags);
     } catch (error) {
       return exitAgentCliError(flags, {
         code: 'KB_INVALID_INPUT',

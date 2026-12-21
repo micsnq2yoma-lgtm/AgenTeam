@@ -366,11 +366,11 @@ impl KnowledgeStore {
             }
             let parent = files.root.join(&pool).join("sources");
             let aliases = files.aliases(&pool, RECORD_FEED, &owner)?;
-            let feed = if aliases.len() > 2 { "plaud" } else { RECORD_FEED };
+            let feed = if checked.note_scope().is_some() { "note" } else if aliases.len() > 2 { "plaud" } else { RECORD_FEED };
             let Some(policy) = checked.authorize(files, feed, &owner.id)? else { return Ok(None); };
             if markdown.len() > policy.max_bytes { return Err(KbLimitExceeded); }
             let admission = if policy.default_admission == "auto" { Admission::Admitted } else { Admission::Pending };
-            let provenance = |captured_at_ms| SourceProvenance {
+            let provenance = |captured_at_ms, admission| SourceProvenance {
                 feed: feed.to_owned(),
                 owner: Some(owner.clone()),
                 occurred_at_ms,
@@ -415,7 +415,8 @@ impl KnowledgeStore {
                 catalog.upsert_projection(&source.id, &pool, &aliases);
                 let entry = catalog.entries.get_mut(&source.id).ok_or(KbStoreCorrupt)?;
                 entry.watermark = Some(watermark.clone());
-                entry.pending = admission == Admission::Pending;
+                entry.pending = source.provenance.as_ref().is_some_and(|p| p.admission == Admission::Pending);
+                if let Some(scope) = checked.note_scope() { entry.set_note(scope); }
                 files.commit_memory(&catalog, memory::Projection {
                     kb: pool.clone(), id: source.id.clone(), value: Some((record, markdown.into())),
                 })?;
@@ -451,7 +452,8 @@ impl KnowledgeStore {
                 record.source.facts.content_hash = Some(content_hash.clone());
                 record.source.display_name = Some(title.to_owned());
                 record.source.facts.status = SourceStatus::Ready;
-                record.source.provenance = Some(provenance(captured_at_ms));
+                let keep = record.source.provenance.as_ref().is_some_and(|p| p.feed == feed && p.admission == Admission::Admitted);
+                record.source.provenance = Some(provenance(captured_at_ms, if keep {Admission::Admitted} else {admission}));
                 return save(record);
             }
 
@@ -462,14 +464,14 @@ impl KnowledgeStore {
                     id: source_id.clone(),
                     display_name: Some(title.to_owned()),
                     facts: SourceFacts {
-                        kind: SourceKind::Record,
+                        kind: if checked.note_scope().is_some() {SourceKind::Note} else {SourceKind::Record},
                         current_path: None,
                         content_hash: Some(content_hash.clone()),
                         file_fingerprint: None,
                         status: SourceStatus::Ready,
                     },
                     metadata: BTreeMap::new(),
-                    provenance: Some(provenance(now_ms())),
+                    provenance: Some(provenance(now_ms(), admission)),
                 },
                 ingest: None,
                 linked: None,
@@ -615,7 +617,7 @@ impl KnowledgeStore {
         })
     }
 
-    fn unpin_everywhere(&self, source_id: &str) -> StoreResult<()> {
+    pub(super) fn unpin_everywhere(&self, source_id: &str) -> StoreResult<()> {
         self.locked(|files, registry| {
             for id in registry.iter() {
                 let mut kb = files.read_kb(id)?;

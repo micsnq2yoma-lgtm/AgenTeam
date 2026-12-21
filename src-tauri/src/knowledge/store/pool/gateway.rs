@@ -72,9 +72,13 @@ pub(crate) struct MemoryIngestGateway {
     connection: Option<u64>,
 }
 
-pub(super) struct Checked<'a>(&'a MemoryIngestGateway, String);
+pub(super) struct Checked<'a>(&'a MemoryIngestGateway, String, Option<String>);
 
 impl Checked<'_> {
+    pub(super) fn note_scope(&self) -> Option<&str> {
+        self.2.as_deref()
+    }
+
     pub(super) fn stamp(&self) -> &str {
         &self.1
     }
@@ -85,6 +89,15 @@ impl Checked<'_> {
         feed: &str,
         owner: &str,
     ) -> StoreResult<Option<Feed>> {
+        if self.note_scope().is_some() {
+            return Ok(Some(Feed {
+                id: "note".into(),
+                kind: "agent_note".into(),
+                default_admission: "auto".into(),
+                max_bytes: 16384,
+                max_items: 10000,
+            }));
+        }
         let current: Vec<KnowledgeFeed> = files.read_json(FEEDS)?.unwrap_or_default();
         let active = self.0.feeds.iter().any(|f| {
             f.id == feed
@@ -124,6 +137,43 @@ impl Checked<'_> {
 }
 
 impl MemoryIngestGateway {
+    pub(crate) fn note(
+        store: &KnowledgeStore,
+        scope: String,
+        text: &str,
+    ) -> StoreResult<KnowledgeSource> {
+        if !scope.starts_with("project:") || !memory::valid_scope(&scope) || text.len() > 16384 {
+            return Err(KbInvalidInput);
+        }
+        let gateway = Self {
+            feeds: Vec::new(),
+            connection: None,
+        };
+        let owner = SourceOwner {
+            kind: "agent_note".into(),
+            id: Uuid::new_v4().to_string(),
+            revision: 1,
+        };
+        let title: String = text
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect();
+        store
+            .persist_projection(
+                Checked(&gateway, "note1".into(), Some(scope)),
+                None,
+                owner,
+                &title,
+                text,
+                now_ms(),
+            )?
+            .ok_or(KbInvalidInput)
+    }
+
     pub(crate) fn capture(store: &KnowledgeStore) -> StoreResult<Self> {
         let feeds = store.list_feeds()?;
         let connection = store.locked(|files, _| Ok(files.connector_state()?.connected_at_ms))?;
@@ -157,7 +207,7 @@ impl MemoryIngestGateway {
             }
         );
         store.persist_projection(
-            Checked(self, version),
+            Checked(self, version, None),
             existing,
             owner,
             title,

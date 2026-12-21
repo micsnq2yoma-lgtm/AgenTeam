@@ -1096,6 +1096,7 @@ const SYSTEM_SKILLS: readonly string[] = [
   // v33: hidden memory-maintenance flows target these skills by exact name.
   // Force-sync so the injected prompt, managed tasks, and skill workflow stay
   // consistent across app upgrades.
+  'agenteam-memory',
   'agenteam-memory-update',
   'agenteam-memory-gardener',
   'agenteam-memory-molt',
