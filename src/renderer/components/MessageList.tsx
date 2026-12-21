@@ -147,6 +147,7 @@ interface MessageListProps {
   onRetry?: (assistantMessageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
   onQuote?: (message: MessageType) => void;
+  onPromoteToMatter?: (message: MessageType) => void;
   onJumpToMessage?: (messageId: string) => void;
   onDeleteFailedMessage?: (messageId: string) => void;
   conversationOperations?: 'builtin' | 'codex' | 'dsh';
@@ -164,6 +165,7 @@ interface MessageActionContext {
   onRewind?: (messageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
   onQuote?: (message: MessageType) => void;
+  onPromoteToMatter?: (message: MessageType) => void;
   onJumpToMessage?: (messageId: string) => void;
   onDeleteFailedMessage?: (messageId: string) => void;
 }
@@ -480,6 +482,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
   onRetry,
   onFork,
   onQuote,
+  onPromoteToMatter,
   onJumpToMessage,
   onDeleteFailedMessage,
   imDeliveryReceipts,
@@ -500,6 +503,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
   onRetry?: (assistantMessageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
   onQuote?: (message: MessageType) => void;
+  onPromoteToMatter?: (message: MessageType) => void;
   onJumpToMessage?: (messageId: string) => void;
   onDeleteFailedMessage?: (messageId: string) => void;
   imDeliveryReceipts?: readonly ImDeliveryReceipt[];
@@ -552,6 +556,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
       onRetry={onRetry}
       onFork={canFork ? onFork : undefined}
       onQuote={onQuote}
+      onPromoteToMatter={onPromoteToMatter}
       onJumpToMessage={onJumpToMessage}
       onDeleteFailedMessage={onDeleteFailedMessage}
       imDeliveryReceipts={imDeliveryReceipts}
@@ -701,6 +706,7 @@ const MessageList = memo(function MessageList({
   onRetry,
   onFork,
   onQuote,
+  onPromoteToMatter,
   onJumpToMessage,
   onDeleteFailedMessage,
   conversationOperations = 'builtin',
@@ -1017,10 +1023,11 @@ const MessageList = memo(function MessageList({
       onRewind,
       onFork,
       onQuote,
+  onPromoteToMatter,
       onJumpToMessage,
       onDeleteFailedMessage,
     }),
-    [conversationOperations, onFork, onRewind, onQuote, onJumpToMessage, onDeleteFailedMessage, rewindableUserMessageIds, citationSources],
+    [conversationOperations, onFork, onRewind, onQuote, onPromoteToMatter, onJumpToMessage, onDeleteFailedMessage, rewindableUserMessageIds, citationSources],
   );
 
   // ── Stable itemContent — volatile row actions arrive through Virtuoso context ──
@@ -1072,6 +1079,7 @@ const MessageList = memo(function MessageList({
                   onRetry={retryAvailable ? handleRetry : undefined}
                   onFork={actionContext.onFork}
                   onQuote={actionContext.onQuote}
+                  onPromoteToMatter={actionContext.onPromoteToMatter}
                   onJumpToMessage={actionContext.onJumpToMessage}
                   onDeleteFailedMessage={actionContext.onDeleteFailedMessage}
                   imDeliveryReceipts={imDeliveryReceipts}
@@ -1093,6 +1101,7 @@ const MessageList = memo(function MessageList({
                   onRetry={retryAvailable ? handleRetry : undefined}
                   onFork={canFork ? actionContext.onFork : undefined}
                   onQuote={actionContext.onQuote}
+                  onPromoteToMatter={actionContext.onPromoteToMatter}
                   onJumpToMessage={actionContext.onJumpToMessage}
                   onDeleteFailedMessage={actionContext.onDeleteFailedMessage}
                   imDeliveryReceipts={imDeliveryReceipts}

@@ -4,6 +4,7 @@ import {
   SYSTEM_CODEX_PROVIDER_ID,
   type ExecutionTarget,
 } from '../../shared/executionTarget';
+import { matterCreate, matterStoreAvailable } from '@/api/matterClient';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import {
   ANTIGRAVITY_TERMINAL_COMMANDS,
@@ -6366,6 +6367,81 @@ export default function Chat({
     [scrollToMessage, scrollerRef],
   );
 
+  // Deep-link message focus (from MatterStore source quotes): loads earlier pages if needed, then highlights.
+  useEffect(() => {
+    let cancelled = false;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; messageId?: string }>).detail;
+      if (!detail?.messageId || !sessionId || detail.sessionId !== sessionId) return;
+      const targetMessageId = detail.messageId;
+      void (async () => {
+        for (let page = 0; page < 8 && !cancelled; page += 1) {
+          if (messagesRef.current.some((m) => m.id === targetMessageId)) {
+            handleJumpToQuotedMessage(targetMessageId);
+            return;
+          }
+          if (!hasMoreBefore) break;
+          await handleLoadOlderMessages();
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 60));
+        }
+        if (!cancelled && messagesRef.current.some((m) => m.id === targetMessageId)) {
+          handleJumpToQuotedMessage(targetMessageId);
+        }
+      })();
+    };
+    window.addEventListener(CUSTOM_EVENTS.FOCUS_SESSION_MESSAGE, handler);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(CUSTOM_EVENTS.FOCUS_SESSION_MESSAGE, handler);
+    };
+  }, [handleJumpToQuotedMessage, handleLoadOlderMessages, hasMoreBefore, sessionId]);
+
+  // Desktop message -> Matter fallback (trusted desktop host only; never echoes back to group chats).
+  const handlePromoteMessageToMatter = useCallback(
+    (message: Message) => {
+      if (!matterStoreAvailable() || !sessionId) return;
+      const rawText =
+        typeof message.content === 'string'
+          ? message.content.trim()
+          : message.content
+              .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
+              .map((block) => block.text)
+              .join('\n')
+              .trim();
+      const quote = (rawText || message.id).slice(0, 280);
+      const firstLine = quote.split(/\r?\n/)[0]?.trim() || quote;
+      const title = firstLine.length > 48 ? `${firstLine.slice(0, 48)}…` : firstLine;
+      const workspaceId = currentProject?.id ?? 'default';
+      const teamId = currentProject?.agentId ?? workspaceId;
+      const ownerEmployeeId = activeEmployeeIdRef.current ?? 'owner';
+      void matterCreate({
+        expectedRevision: 0,
+        title,
+        progressSummary: '',
+        teamId,
+        workspaceId,
+        ownerEmployeeId,
+        participantEmployeeIds: [],
+        initiativeId: null,
+        requireHumanAcceptance: false,
+        sourceAnchor: {
+          sessionId,
+          messageId: message.id,
+          turnId: message.runtimeTurnAnchor?.turnId ?? message.id,
+          quote,
+          channelKind: 'desktop',
+        },
+      })
+        .then(() => {
+          toast.success(tTask('matter.promotedToast'));
+        })
+        .catch((err: unknown) => {
+          toast.error(err instanceof Error ? err.message : String(err));
+        });
+    },
+    [currentProject?.agentId, currentProject?.id, sessionId, tTask, toast],
+  );
+
   // PRD 0.2.17 / v0.2.19 — AgentStatusPanel 通过 slot 注入 SimpleChatInput，
   // 与 QueuedMessagesPanel 同居一个 flex 行（避免两者撞 z-20 / 同 Y 重叠）。
   // P3: slot 不再依赖高频的 messages —— AgentStatusPanel 自己从 TabContext
@@ -7651,6 +7727,7 @@ export default function Chat({
                       : handleFork
                   }
                   onQuote={handleQuoteMessage}
+                  onPromoteToMatter={matterStoreAvailable() ? handlePromoteMessageToMatter : undefined}
                   onJumpToMessage={handleJumpToQuotedMessage}
                   onDeleteFailedMessage={handleDeleteFailedMessage}
                   conversationOperations={

@@ -1,914 +1,1177 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  acknowledgeProjectManagementItem,
-  createProjectManagementItem,
-  deleteProjectManagementItem,
-  deliverProjectDecisionReply,
-  hideAutoProjectManagementItem,
-  listProjectManagementItems,
-  overrideAutoProjectManagementItem,
-  snoozeProjectManagementItem,
-  subscribeProjectManagementChanged,
-  updateProjectManagementItem,
-} from '@/api/projectManagement';
-import { getUnmigratedLegacyCronTasks } from '@/api/cronTaskClient';
-import { listenWithCleanup } from '@/utils/tauriListen';
+  getActiveMatterDecision,
+  matterAccept,
+  matterAddDeliverable,
+  matterArchive,
+  matterConfirmCandidate,
+  matterCreate,
+  matterDeliver,
+  matterList,
+  matterMarkUnavailable,
+  matterStoreAvailable,
+  matterUndo,
+  openMatterDeliverable,
+  submitMatterDecision,
+  subscribeMatterChanged,
+} from '@/api/matterClient';
+import { listProjectManagementItems } from '@/api/projectManagement';
 import { taskCenterAvailable, taskList } from '@/api/taskCenter';
-import { isLeaderEmployee } from '@/components/global-sidebar/leaderEmployee';
+import CustomSelect from '@/components/CustomSelect';
+import {
+  ArchiveIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExternalIcon,
+  FolderOpenIcon,
+  PlusIcon,
+  UndoIcon,
+  SearchIcon,
+} from '@/components/icons';
+import { useToast } from '@/components/Toast';
 import type { Project } from '@/config/types';
 import { useConfig } from '@/hooks/useConfig';
 import { useEmployees } from '@/hooks/useEmployees';
-import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
-import type { CronTask } from '@/types/cronTask';
-import {
-  isProjectItemAlertable,
-  partitionProjectManagementDefaultView,
-  type CreateProjectItemInput,
-  type ProjectAutoOverride,
-  type ProjectItem,
-  type ProjectItemStatus,
-} from '../../../shared/types/projectManagement';
+import { isTauriEnvironment } from '@/utils/browserMock';
+import { listenWithCleanup } from '@/utils/tauriListen';
+import type {
+  MatterCreate,
+  MatterDecision,
+  MatterDeliverableInput,
+  MatterRecord,
+} from '../../../shared/types/matter';
+import type { ProjectItem } from '../../../shared/types/projectManagement';
 import type { Task } from '../../../shared/types/task';
-import { employeeTeamId, projectIdentityIds } from '../../../shared/teamOwnership';
-import { aggregateProjectManagementItems, findItemProject, projectTeamName } from './autoSyncAggregator';
-import { CreateProjectItemModal, type TeamOption } from './CreateProjectItemModal';
-import { DecisionCardStack } from './DecisionCardStack';
-import { ProjectDetailDrawer } from './ProjectDetailDrawer';
-import { ProjectGanttView, type GanttTimeScale } from './ProjectGanttView';
-import { ProjectKanbanView } from './ProjectKanbanView';
-import { ProjectListView } from './ProjectListView';
-import type { ProjectManagementBinding } from './tabModule';
+import { MatterDetailDrawer } from './MatterDetailDrawer';
+import {
+  CreateMatterModal,
+  RecoverRecentMattersModal,
+  type RecentSessionBackfillCandidate,
+} from './MatterDialogs';
 
-export interface ProjectManagementPageProps extends ProjectManagementBinding {
+export interface ProjectManagementPageProps {
   isActive?: boolean;
+  onOpenSession?: (sessionId: string, messageId?: string) => void;
+  onOpenWorkspace?: (project: Project) => void;
 }
 
-type ProjectViewMode = 'list' | 'board' | 'gantt';
-type FocusFilter = 'all' | 'attention' | 'in_progress' | 'done';
+type MatterViewMode = 'overview' | 'deliverables';
 
-function matchesFocusFilter(item: ProjectItem, filter: FocusFilter): boolean {
-  if (filter === 'all') return true;
-  if (item.status === 'done') return filter === 'done';
-  if (isProjectItemAlertable(item)) return filter === 'attention';
-  return filter === 'in_progress';
+interface UndoToastState {
+  matterId: string;
+  matterTitle: string;
+  revision: number;
+  targetRevision: number;
 }
+
+const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 
 export default function ProjectManagementPage({
   isActive = true,
   onOpenSession,
-  onOpenWorkspace,
 }: ProjectManagementPageProps) {
   const { t } = useTranslation('task');
-  const { projects, config } = useConfig();
-  const agents = config?.agents;
+  const toast = useToast();
+  const { projects } = useConfig();
   const employees = useEmployees();
-  const visibleWorkspacePaths = useMemo(
-    () => projects.filter((p) => !p.hidden && !p.internal).map((p) => p.path),
+
+  const visibleProjects = useMemo(
+    () => projects.filter((p) => !p.hidden && !p.internal),
     [projects],
   );
-  const { sessions } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
-  const sessionActivity = useSessionActivity();
-
-  const [manualItems, setManualItems] = useState<ProjectItem[]>([]);
-  const [autoOverrides, setAutoOverrides] = useState<Record<string, ProjectAutoOverride>>({});
-  const [hiddenAutoKeys, setHiddenAutoKeys] = useState<string[]>([]);
-  const [liveTasks, setLiveTasks] = useState<Task[]>([]);
-  const [legacyCronTasks, setLegacyCronTasks] = useState<CronTask[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const [viewMode, setViewMode] = useState<ProjectViewMode>('list');
-  const [timeScale, setTimeScale] = useState<GanttTimeScale>('day');
-  const [focusFilter, setFocusFilter] = useState<FocusFilter>('all');
-  const [showBackgroundAutomation, setShowBackgroundAutomation] = useState(false);
-  const [doneExpanded, setDoneExpanded] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [activeDecisionId, setActiveDecisionId] = useState<string | null>(null);
-  const [flashingItemId, setFlashingItemId] = useState<string | null>(null);
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-
-  const mountedRef = useRef(true);
-  const exitingDecisionIdsRef = useRef<Set<string>>(new Set());
-  const deferredReloadRef = useRef(false);
-  const pendingResolvedManualRef = useRef<Map<string, ProjectItem>>(new Map());
-  const flashTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (flashTimerRef.current !== null) {
-        window.clearTimeout(flashTimerRef.current);
-      }
-    };
-  }, []);
-
-  const loadItems = useCallback(async () => {
-    if (exitingDecisionIdsRef.current.size > 0) {
-      deferredReloadRef.current = true;
-      return;
-    }
-    try {
-      const [docResult, tasksResult, legacyCronResult] = await Promise.allSettled([
-        listProjectManagementItems(),
-        taskCenterAvailable() ? taskList() : Promise.resolve([] as Task[]),
-        taskCenterAvailable() ? getUnmigratedLegacyCronTasks() : Promise.resolve([] as CronTask[]),
-      ]);
-      if (!mountedRef.current) return;
-      if (docResult.status === 'fulfilled') {
-        const doc = docResult.value;
-        setManualItems(Array.isArray(doc?.items) ? doc.items : []);
-        setAutoOverrides(doc?.autoOverrides ?? {});
-        setHiddenAutoKeys(doc?.hiddenAutoKeys ?? []);
-        setLoadError(null);
-      } else {
-        const err = docResult.reason;
-        setLoadError(err instanceof Error ? err.message : t('projectManagement.loadError'));
-      }
-      if (tasksResult.status === 'fulfilled' && Array.isArray(tasksResult.value)) {
-        setLiveTasks(tasksResult.value);
-      }
-      if (legacyCronResult.status === 'fulfilled' && Array.isArray(legacyCronResult.value)) {
-        setLegacyCronTasks(legacyCronResult.value);
-      }
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setLoadError(err instanceof Error ? err.message : t('projectManagement.loadError'));
-    } finally {
-      if (mountedRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [t]);
-
-  const items = useMemo(
-    () =>
-      aggregateProjectManagementItems({
-        projects,
-        agents,
-        employees,
-        sessions,
-        sessionActivity,
-        tasks: liveTasks,
-        cronTasks: legacyCronTasks,
-        manualItems,
-        autoOverrides,
-        hiddenAutoKeys,
-      }, t),
-    [t, agents, autoOverrides, employees, hiddenAutoKeys, legacyCronTasks, liveTasks, manualItems, projects, sessionActivity, sessions],
+  const visibleWorkspacePaths = useMemo(
+    () => visibleProjects.map((p) => p.path),
+    [visibleProjects],
   );
+  const { sessions } = usePassiveWorkspaceSessions(visibleWorkspacePaths);
+
+  const [matters, setMatters] = useState<MatterRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [viewMode, setViewMode] = useState<MatterViewMode>('overview');
+  const [selectedTeamId, setSelectedTeamId] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedMatterId, setSelectedMatterId] = useState<string | null>(null);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [recoverOpen, setRecoverOpen] = useState(false);
+  const [decisionInputs, setDecisionInputs] = useState<Record<string, string>>({});
+  const [undoBanner, setUndoBanner] = useState<UndoToastState | null>(null);
+  const [watcherTasks, setWatcherTasks] = useState<Task[]>([]);
+  const [legacyManualItems, setLegacyManualItems] = useState<ProjectItem[]>([]);
+
+  const teamNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of visibleProjects) {
+      const label = p.displayName || p.name;
+      if (p.id) map.set(p.id, label);
+      if (p.agentId) map.set(p.agentId, label);
+    }
+    return map;
+  }, [visibleProjects]);
+
+  const employeeNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const emp of employees) {
+      map.set(emp.id, emp.name);
+    }
+    return map;
+  }, [employees]);
+
+  const watcherTasksById = useMemo(() => {
+    const map = new Map<string, Task>();
+    for (const task of watcherTasks) {
+      map.set(task.id, task);
+    }
+    return map;
+  }, [watcherTasks]);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [matterRows, tasksRes, legacyDocRes] = await Promise.allSettled([
+        matterStoreAvailable() ? matterList(true) : Promise.resolve([] as MatterRecord[]),
+        taskCenterAvailable() ? taskList() : Promise.resolve([] as Task[]),
+        listProjectManagementItems(),
+      ]);
+      if (matterRows.status === 'fulfilled') {
+        setMatters(matterRows.value);
+      }
+      if (tasksRes.status === 'fulfilled' && Array.isArray(tasksRes.value)) {
+        setWatcherTasks(tasksRes.value.filter((item) => item.audience === 'internal_watcher'));
+      }
+      if (legacyDocRes.status === 'fulfilled' && Array.isArray(legacyDocRes.value?.items)) {
+        setLegacyManualItems(
+          legacyDocRes.value.items.filter((item) => item.source === 'manual'),
+        );
+      }
+    } catch {
+      // Tolerate transient boot errors.
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isActive) return;
-    void loadItems();
-  }, [isActive, loadItems]);
+    void loadAll();
+  }, [isActive, loadAll]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    if (taskCenterAvailable()) {
-      void listenWithCleanup('task:status-changed', () => { void loadItems(); }, controller.signal);
-    }
-    const unsubscribe = subscribeProjectManagementChanged(() => {
-      void loadItems();
+    const unsub = subscribeMatterChanged(() => {
+      void loadAll();
     });
-    const handleFocus = () => {
-      void loadItems();
-    };
-    window.addEventListener('focus', handleFocus);
+    const controller = new AbortController();
+    if (isTauriEnvironment()) {
+      void listenWithCleanup('matter:changed', () => {
+        void loadAll();
+      }, controller.signal);
+    }
     return () => {
+      unsub();
       controller.abort();
-      unsubscribe();
-      window.removeEventListener('focus', handleFocus);
     };
-  }, [loadItems]);
+  }, [loadAll]);
 
-  // Visible teams mapped with their resolved leader's activeSessionId.
-  const teamOptions = useMemo<TeamOption[]>(() => {
-    return projects
-      .filter((project) => !project.hidden)
-      .map((project) => {
-        const identityIds = projectIdentityIds(project);
-        const teamEmps = employees.filter((emp) =>
-          identityIds.includes(employeeTeamId(emp)),
-        );
-        const leader = teamEmps.find((emp) => isLeaderEmployee(emp)) ?? teamEmps[0];
-        return {
-          id: project.id,
-          name: projectTeamName(project, agents),
-          agentId: project.agentId,
-          workspacePath: project.path,
-          leaderSessionId: leader?.activeSessionId,
-        };
-      });
-  }, [agents, employees, projects]);
-
-  const { visibleSourceItems, hiddenAutomationCount } = useMemo(() => {
-    if (showBackgroundAutomation) {
-      return { visibleSourceItems: items, hiddenAutomationCount: 0 };
+  const teamFilterOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const p of visibleProjects) {
+      const id = p.agentId || p.id;
+      if (id && !seen.has(id)) {
+        seen.set(id, p.displayName || p.name);
+      }
     }
-    const { visibleItems, hiddenAutomationCount: hidden } = partitionProjectManagementDefaultView(items);
-    return { visibleSourceItems: visibleItems, hiddenAutomationCount: hidden };
-  }, [items, showBackgroundAutomation]);
-
-  const focusCounts = useMemo(() => {
-    const counts = {
-      all: visibleSourceItems.length,
-      attention: 0,
-      in_progress: 0,
-      done: 0,
-    };
-    for (const item of visibleSourceItems) {
-      if (item.status === 'done') counts.done += 1;
-      else if (isProjectItemAlertable(item)) counts.attention += 1;
-      else counts.in_progress += 1;
+    for (const m of matters) {
+      if (m.teamId && !seen.has(m.teamId)) {
+        seen.set(m.teamId, teamNameById.get(m.teamId) ?? m.teamId);
+      }
     }
-    return counts;
-  }, [visibleSourceItems]);
+    return [...seen.entries()];
+  }, [matters, teamNameById, visibleProjects]);
 
-  const filteredItems = useMemo(() => {
+  const filteredMatters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return visibleSourceItems.filter((item) => {
-      if (!matchesFocusFilter(item, focusFilter)) {
+    return matters.filter((m) => {
+      if (selectedTeamId !== 'all' && m.teamId !== selectedTeamId && m.workspaceId !== selectedTeamId) {
         return false;
       }
       if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q)
-        || item.teamName.toLowerCase().includes(q)
-        || (item.blockerNote?.toLowerCase().includes(q) ?? false)
-      );
+      const haystack = [
+        m.title,
+        m.progressSummary,
+        m.sourceAnchor.quote,
+        teamNameById.get(m.teamId) ?? '',
+        employeeNameById.get(m.ownerEmployeeId) ?? '',
+        ...m.deliverables.map((d) => d.label),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
     });
-  }, [focusFilter, searchQuery, visibleSourceItems]);
+  }, [employeeNameById, matters, searchQuery, selectedTeamId, teamNameById]);
 
-  const decisionQueue = useMemo(
-    () => visibleSourceItems.filter((item) => isProjectItemAlertable(item)),
-    [visibleSourceItems],
+  const confirmedMatters = useMemo(
+    () => filteredMatters.filter((m) => m.confidenceTier === 'confirmed'),
+    [filteredMatters],
+  );
+  const candidateMatters = useMemo(
+    () => filteredMatters.filter((m) => m.confidenceTier === 'candidate' && m.status !== 'archived'),
+    [filteredMatters],
   );
 
-  const handleCapsuleClick = useCallback((key: FocusFilter) => {
-    setFocusFilter((prev) => {
-      const next = prev === key && key !== 'all' ? 'all' : key;
-      if (next === 'done') {
-        setDoneExpanded(true);
-      }
-      return next;
-    });
-  }, []);
-
-  const selectedItem = useMemo(
-    () => items.find((item) => item.id === selectedItemId) ?? null,
-    [items, selectedItemId],
+  const needsMeMatters = useMemo(
+    () => confirmedMatters.filter((m) => m.status === 'needs_me'),
+    [confirmedMatters],
+  );
+  const inProgressMatters = useMemo(
+    () => confirmedMatters.filter((m) => m.status === 'in_progress'),
+    [confirmedMatters],
+  );
+  const deliveredMatters = useMemo(
+    () => confirmedMatters.filter((m) => m.status === 'delivered'),
+    [confirmedMatters],
+  );
+  const archivedMatters = useMemo(
+    () => confirmedMatters.filter((m) => m.status === 'archived'),
+    [confirmedMatters],
   );
 
-  const liveSessionIds = useMemo(
-    () => new Set(sessions.map((session) => session.id)),
-    [sessions],
+  const selectedMatter = useMemo(
+    () => matters.find((m) => m.id === selectedMatterId) ?? null,
+    [matters, selectedMatterId],
   );
 
-  const resolveLeaderTarget = useCallback(
-    (item: ProjectItem): { sessionId?: string; project?: Project } => {
-      const matchedProject = findItemProject(item, projects)
-        ?? (!item.teamId && !item.teamAgentId && !item.workspacePath
-          ? projects.find((p) => projectTeamName(p, agents) === item.teamName)
-          : undefined);
-      const isLiveOrUnloaded = (sid: string) =>
-        sessions.length === 0 || liveSessionIds.has(sid);
-      // Auto-synced items only jump when their target session still exists in live sessions.
-      if (item.source && item.source !== 'manual') {
-        const sid = item.targetSessionId?.trim();
-        if (sid && liveSessionIds.has(sid)) {
-          return { sessionId: sid, project: matchedProject };
-        }
-        return {};
-      }
-      // Manual items prefer the team leader's current live activeSessionId over a potentially stale snapshot.
-      if (matchedProject?.agentId) {
-        const identityIds = projectIdentityIds(matchedProject);
-        const teamEmps = employees.filter((e) =>
-          identityIds.includes(employeeTeamId(e)),
-        );
-        const leader = teamEmps.find((e) => isLeaderEmployee(e)) ?? teamEmps[0];
-        if (leader?.activeSessionId && isLiveOrUnloaded(leader.activeSessionId)) {
-          return { sessionId: leader.activeSessionId, project: matchedProject };
-        }
-      }
-      const manualSid = item.targetSessionId?.trim();
-      if (manualSid && isLiveOrUnloaded(manualSid)) {
-        return { sessionId: manualSid, project: matchedProject };
-      }
-      return { project: matchedProject };
-    },
-    [agents, employees, liveSessionIds, projects, sessions.length],
-  );
+  // User-triggered 14-day desktop session candidates (excludes group chats & already-tracked sessions).
+  const recoverCandidates = useMemo<RecentSessionBackfillCandidate[]>(() => {
+    if (!recoverOpen) return [];
+    const trackedSessionIds = new Set(matters.map((m) => m.sourceAnchor.sessionId));
+    const cutoffMs = Date.now() - FOURTEEN_DAYS_MS;
+    const projectByPath = new Map(visibleProjects.map((p) => [p.path.toLowerCase(), p]));
+    const results: RecentSessionBackfillCandidate[] = [];
 
-  const resolveDecisionDeliveryTarget = useCallback(
-    (item: ProjectItem): { sessionId: string; workspacePath: string } | null => {
-      const target = resolveLeaderTarget(item);
-      const sessionId = target.sessionId?.trim();
-      const workspacePath = item.workspacePath?.trim() || target.project?.path?.trim();
-      if (!sessionId || !workspacePath) {
-        return null;
-      }
-      return { sessionId, workspacePath };
-    },
-    [resolveLeaderTarget],
-  );
-
-  const canOpenItemSession = useCallback(
-    (item: ProjectItem) => Boolean(resolveLeaderTarget(item).sessionId),
-    [resolveLeaderTarget],
-  );
-
-  const canDeliverItemDecision = useCallback(
-    (item: ProjectItem) => Boolean(resolveDecisionDeliveryTarget(item)),
-    [resolveDecisionDeliveryTarget],
-  );
-
-  const handleJumpToLeader = useCallback(
-    (item: ProjectItem) => {
-      const target = resolveLeaderTarget(item);
-      if (target.sessionId) {
-        onOpenSession(target.sessionId);
-        return;
-      }
-      if (target.project) {
-        onOpenWorkspace(target.project);
-      }
-    },
-    [onOpenSession, onOpenWorkspace, resolveLeaderTarget],
-  );
-
-  const handleSelectListItem = useCallback((item: ProjectItem) => {
-    if (isProjectItemAlertable(item)) {
-      setActiveDecisionId(item.id);
-      setSelectedItemId(null);
-      return;
-    }
-    setSelectedItemId(item.id);
-  }, []);
-
-  const handleCreateItem = useCallback(async (input: CreateProjectItemInput) => {
-    setBusy(true);
-    setActionError(null);
-    try {
-      const created = await createProjectManagementItem(input);
-      if (!mountedRef.current) return;
-      setManualItems((prev) => [created, ...prev.filter((i) => i.id !== created.id)]);
-      if (isProjectItemAlertable(created)) {
-        setActiveDecisionId(created.id);
-      } else {
-        setSelectedItemId(created.id);
-      }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  }, []);
-
-  const handleAcknowledge = useCallback(async (item: ProjectItem) => {
-    setBusy(true);
-    setActionError(null);
-    try {
-      const updated = await acknowledgeProjectManagementItem(item.id, 'in_progress');
-      if (!mountedRef.current) return;
-      if (item.autoKey) {
-        setAutoOverrides((prev) => ({
-          ...prev,
-          [item.autoKey!]: {
-            ...(prev[item.autoKey!] ?? {}),
-            status: 'in_progress',
-            blockerNote: null,
-            snoozedUntil: null,
-          },
-        }));
-      } else if ('id' in updated) {
-        setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
-      }
-    } catch (err) {
-      if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : t('projectManagement.confirmError'));
-      }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  }, [t]);
-
-  /**
-   * Real inline decision submission:
-   * 1. Strictly require a live target session + workspace; refuse delivery otherwise (never fake success).
-   * 2. Deliver the reply directly to that session via `/chat/send`.
-   * 3. Persist status transition (`in_progress`) via projectManagement backend API.
-   * 4. Hold local UI transition until Shatter exit finishes (`handleAfterDecisionExit`) to prevent mid-animation flicker.
-   */
-  const handleSubmitDecision = useCallback(
-    async (item: ProjectItem, replyText: string) => {
-      const deliveryTarget = resolveDecisionDeliveryTarget(item);
-      if (!deliveryTarget) {
-        throw new Error(t('projectManagement.decisionNoLiveSession'));
-      }
-
-      exitingDecisionIdsRef.current.add(item.id);
-      try {
-        await deliverProjectDecisionReply({
-          sessionId: deliveryTarget.sessionId,
-          workspacePath: deliveryTarget.workspacePath,
-          text: replyText,
-        });
-
-        if (item.autoKey) {
-          await acknowledgeProjectManagementItem(item.id, 'in_progress');
-        } else {
-          const updated = await updateProjectManagementItem(item.id, {
-            status: 'in_progress',
-            blockerNote: null,
-            snoozedUntil: null,
-            appendUpdate: { text: replyText },
-          });
-          pendingResolvedManualRef.current.set(item.id, updated);
-        }
-      } catch (err) {
-        exitingDecisionIdsRef.current.delete(item.id);
-        throw err;
-      }
-    },
-    [resolveDecisionDeliveryTarget, t],
-  );
-
-  const handleAfterDecisionExit = useCallback(
-    (item: ProjectItem) => {
-      exitingDecisionIdsRef.current.delete(item.id);
-
-      if (item.autoKey) {
-        setAutoOverrides((prev) => ({
-          ...prev,
-          [item.autoKey!]: {
-            ...(prev[item.autoKey!] ?? {}),
-            status: 'in_progress',
-            blockerNote: null,
-            snoozedUntil: null,
-          },
-        }));
-      } else {
-        const updated = pendingResolvedManualRef.current.get(item.id);
-        pendingResolvedManualRef.current.delete(item.id);
-        setManualItems((prev) =>
-          prev.map((entry) =>
-            entry.id === item.id
-              ? (updated ?? { ...entry, status: 'in_progress', blockerNote: undefined, snoozedUntil: null })
-              : entry,
-          ),
-        );
-      }
-
-      setFlashingItemId(item.id);
-      if (flashTimerRef.current !== null) {
-        window.clearTimeout(flashTimerRef.current);
-      }
-      flashTimerRef.current = window.setTimeout(() => {
-        if (mountedRef.current) {
-          setFlashingItemId((prev) => (prev === item.id ? null : prev));
-        }
-      }, 720);
-
-      setActiveDecisionId((prev) => {
-        if (prev && prev !== item.id) return prev;
-        const nextItem = decisionQueue.find((entry) => entry.id !== item.id);
-        return nextItem?.id ?? null;
+    for (const session of sessions) {
+      if (trackedSessionIds.has(session.id)) continue;
+      const source = (session as { source?: string }).source;
+      if (source && source.includes('group')) continue;
+      const updatedMs = session.lastActiveAt ? Date.parse(session.lastActiveAt) : 0;
+      if (updatedMs > 0 && updatedMs < cutoffMs) continue;
+      const title = session.title?.trim();
+      if (!title) continue;
+      const matchedProject = session.agentDir
+        ? projectByPath.get(session.agentDir.toLowerCase())
+        : undefined;
+      if (!matchedProject) continue;
+      const teamId = matchedProject.agentId ?? matchedProject.id;
+      const ownerEmp = employees.find((e) => e.teamAgentId === teamId) ?? employees[0];
+      results.push({
+        session,
+        teamId,
+        workspaceId: matchedProject.id,
+        teamName: matchedProject.displayName || matchedProject.name,
+        ownerEmployeeId: ownerEmp?.id ?? 'owner',
+        title,
+        quote: title,
       });
+    }
+    return results.slice(0, 30);
+  }, [employees, matters, recoverOpen, sessions, visibleProjects]);
 
-      if (deferredReloadRef.current && exitingDecisionIdsRef.current.size === 0) {
-        deferredReloadRef.current = false;
-        void loadItems();
-      }
+  const handleJumpToSource = useCallback(
+    (sessionId: string, messageId?: string) => {
+      onOpenSession?.(sessionId, messageId);
     },
-    [decisionQueue, loadItems],
+    [onOpenSession],
   );
 
-  const handleSnooze = useCallback(async (item: ProjectItem, minutes: number) => {
-    setBusy(true);
-    setActionError(null);
-    try {
-      const updated = await snoozeProjectManagementItem(item.id, minutes);
-      if (!mountedRef.current) return;
-      if (item.autoKey) {
-        const snoozedUntil =
-          updated.snoozedUntil
-          ?? new Date(Date.now() + minutes * 60_000).toISOString();
-        setAutoOverrides((prev) => ({
-          ...prev,
-          [item.autoKey!]: {
-            ...(prev[item.autoKey!] ?? {}),
-            snoozedUntil,
-          },
-        }));
-      } else if ('id' in updated) {
-        setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
-      }
-    } catch (err) {
-      if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : t('projectManagement.snoozeError'));
-      }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  }, [t]);
-
-  const handleChangeStatus = useCallback(
-    async (item: ProjectItem, nextStatus: ProjectItemStatus) => {
+  const handleCreateMatter = useCallback(
+    async (input: MatterCreate) => {
       setBusy(true);
-      setActionError(null);
       try {
-        if (item.autoKey) {
-          const patch: ProjectAutoOverride =
-            nextStatus === 'done'
-              ? {
-                  status: nextStatus,
-                  progressPercent: 100,
-                  blockerNote: null,
-                  snoozedUntil: null,
-                }
-              : { status: nextStatus };
-          const override = await overrideAutoProjectManagementItem(item.autoKey, patch);
-          if (!mountedRef.current) return;
-          setAutoOverrides((prev) => ({ ...prev, [item.autoKey!]: override }));
-        } else {
-          const updated = await updateProjectManagementItem(item.id, { status: nextStatus });
-          if (!mountedRef.current) return;
-          setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
-        }
+        const created = await matterCreate(input);
+        setSelectedMatterId(created.id);
+        setUndoBanner({
+          matterId: created.id,
+          matterTitle: created.title,
+          revision: created.revision,
+          targetRevision: 1,
+        });
+        await loadAll();
       } catch (err) {
-        if (mountedRef.current) {
-          setActionError(err instanceof Error ? err.message : t('projectManagement.statusError'));
-        }
+        toast.error(err instanceof Error ? err.message : String(err));
       } finally {
-        if (mountedRef.current) setBusy(false);
+        setBusy(false);
       }
     },
-    [t],
+    [loadAll, toast],
   );
 
-  const handleToggleReminder = useCallback(async (item: ProjectItem, enabled: boolean) => {
-    setBusy(true);
-    setActionError(null);
-    try {
-      if (item.autoKey) {
-        const override = await overrideAutoProjectManagementItem(item.autoKey, { reminderEnabled: enabled });
-        if (!mountedRef.current) return;
-        setAutoOverrides((prev) => ({ ...prev, [item.autoKey!]: override }));
-      } else {
-        const updated = await updateProjectManagementItem(item.id, { reminderEnabled: enabled });
-        if (!mountedRef.current) return;
-        setManualItems((prev) => prev.map((entry) => (entry.id === updated.id ? updated : entry)));
+  const handleImportRecovered = useCallback(
+    async (selected: RecentSessionBackfillCandidate[]) => {
+      setBusy(true);
+      try {
+        let importedCount = 0;
+        for (const item of selected) {
+          await matterCreate({
+            expectedRevision: 0,
+            title: item.title,
+            progressSummary: '',
+            teamId: item.teamId,
+            workspaceId: item.workspaceId,
+            ownerEmployeeId: item.ownerEmployeeId,
+            participantEmployeeIds: [],
+            initiativeId: null,
+            requireHumanAcceptance: false,
+            sourceAnchor: {
+              sessionId: item.session.id,
+              messageId: `recover-${item.session.id}`,
+              turnId: `recover-${item.session.id}`,
+              quote: item.quote,
+              channelKind: 'desktop',
+            },
+          });
+          importedCount += 1;
+        }
+        toast.success(t('matter.recoverImported', { count: importedCount }));
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
       }
-    } catch (err) {
-      if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : t('projectManagement.reminderError'));
-      }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  }, [t]);
-
-  const handleDelete = useCallback(async (item: ProjectItem) => {
-    setBusy(true);
-    setActionError(null);
-    try {
-      if (item.autoKey) {
-        const res = await hideAutoProjectManagementItem(item.autoKey, true);
-        if (!mountedRef.current) return;
-        setHiddenAutoKeys(res.hiddenAutoKeys);
-      } else {
-        await deleteProjectManagementItem(item.id);
-        if (!mountedRef.current) return;
-        setManualItems((prev) => prev.filter((entry) => entry.id !== item.id));
-      }
-      setSelectedItemId((prev) => (prev === item.id ? null : prev));
-      setActiveDecisionId((prev) => (prev === item.id ? null : prev));
-    } catch (err) {
-      if (mountedRef.current) {
-        setActionError(err instanceof Error ? err.message : item.autoKey ? t('projectManagement.hideError') : t('projectManagement.deleteError'));
-      }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  }, [t]);
-
-  const selectedLeaderTarget = selectedItem ? resolveLeaderTarget(selectedItem) : null;
-  const canJumpToSelectedLeader = Boolean(
-    selectedLeaderTarget?.sessionId || selectedLeaderTarget?.project,
-  );
-
-  const STATUS_CAPSULES: readonly {
-    key: FocusFilter;
-    label: string;
-    count: number;
-    highlight?: boolean;
-  }[] = [
-    { key: 'all', label: t('projectManagement.coreItems'), count: focusCounts.all },
-    {
-      key: 'attention',
-      label: t('projectManagement.decisionNeeded'),
-      count: focusCounts.attention,
-      highlight: focusCounts.attention > 0,
     },
-    { key: 'in_progress', label: t('projectManagement.progress'), count: focusCounts.in_progress },
-    { key: 'done', label: t('projectManagement.done'), count: focusCounts.done },
-  ];
+    [loadAll, t, toast],
+  );
+
+  const handleMigrateLegacyItem = useCallback(
+    async (legacy: ProjectItem) => {
+      setBusy(true);
+      try {
+        const matchedProject =
+          visibleProjects.find((p) => p.id === legacy.teamId || p.agentId === legacy.teamId)
+          ?? visibleProjects[0];
+        const created = await matterCreate({
+          expectedRevision: 0,
+          title: legacy.title,
+          progressSummary: legacy.blockerNote || '',
+          teamId: matchedProject?.agentId ?? matchedProject?.id ?? legacy.teamId ?? 'default',
+          workspaceId: matchedProject?.id ?? legacy.teamId ?? 'default',
+          ownerEmployeeId: employees[0]?.id ?? 'owner',
+          participantEmployeeIds: [],
+          initiativeId: null,
+          requireHumanAcceptance: false,
+          sourceAnchor: {
+            sessionId: legacy.targetSessionId || `legacy-${legacy.id}`,
+            messageId: `legacy-${legacy.id}`,
+            turnId: `legacy-${legacy.id}`,
+            quote: legacy.title,
+            channelKind: 'desktop',
+          },
+        });
+        setSelectedMatterId(created.id);
+        setUndoBanner({
+          matterId: created.id,
+          matterTitle: created.title,
+          revision: created.revision,
+          targetRevision: 1,
+        });
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [employees, loadAll, toast, visibleProjects],
+  );
+
+  const handleDecisionReply = useCallback(
+    async (matter: MatterRecord, decision: MatterDecision, answer: string) => {
+      const trimmed = answer.trim();
+      if (!trimmed) return;
+      setBusy(true);
+      try {
+        const result = await submitMatterDecision({ matter, decision, answer: trimmed });
+        if (result.status === 'resolved') {
+          toast.success(t('matter.decisionResolved'));
+          setDecisionInputs((prev) => ({ ...prev, [decision.decisionId]: '' }));
+        } else if (result.reason === 'navigate_approval') {
+          toast.info(t('matter.decisionOpenApproval'));
+          handleJumpToSource(decision.sourceSessionId, matter.sourceAnchor.messageId);
+        } else if (result.reason === 'session_unavailable') {
+          toast.warning(t('matter.decisionSessionUnavailable'));
+        } else {
+          toast.info(t('matter.decisionConfirming'));
+        }
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [handleJumpToSource, loadAll, t, toast],
+  );
+
+  const handleConfirmCandidate = useCallback(
+    async (matter: MatterRecord) => {
+      setBusy(true);
+      try {
+        await matterConfirmCandidate({ id: matter.id, expectedRevision: matter.revision });
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadAll, toast],
+  );
+
+  const handleUndo = useCallback(
+    async (matter: Pick<MatterRecord, 'id' | 'revision'>, targetRevision: number) => {
+      setBusy(true);
+      try {
+        const res = await matterUndo({
+          id: matter.id,
+          expectedRevision: matter.revision,
+          targetRevision,
+        });
+        if ('removed' in res) {
+          if (selectedMatterId === matter.id) setSelectedMatterId(null);
+        }
+        setUndoBanner(null);
+        toast.info(t('matter.undone'));
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadAll, selectedMatterId, t, toast],
+  );
+
+  const handleAddDeliverable = useCallback(
+    async (matter: MatterRecord, deliverable: MatterDeliverableInput) => {
+      setBusy(true);
+      try {
+        const updated = await matterAddDeliverable({
+          id: matter.id,
+          expectedRevision: matter.revision,
+          deliverable,
+        });
+        setUndoBanner({
+          matterId: updated.id,
+          matterTitle: updated.title,
+          revision: updated.revision,
+          targetRevision: updated.revision,
+        });
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadAll, toast],
+  );
+
+  const handleMarkUnavailable = useCallback(
+    async (matter: MatterRecord, deliverableId: string) => {
+      setBusy(true);
+      try {
+        await matterMarkUnavailable({
+          id: matter.id,
+          expectedRevision: matter.revision,
+          deliverableId,
+        });
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadAll, toast],
+  );
+
+  const handleDeliver = useCallback(
+    async (matter: MatterRecord) => {
+      setBusy(true);
+      try {
+        await matterDeliver({ id: matter.id, expectedRevision: matter.revision });
+        toast.success(t('matter.deliveredToast'));
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadAll, t, toast],
+  );
+
+  const handleAccept = useCallback(
+    async (matter: MatterRecord) => {
+      setBusy(true);
+      try {
+        await matterAccept({ id: matter.id, expectedRevision: matter.revision });
+        toast.success(t('matter.acceptedToast'));
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadAll, t, toast],
+  );
+
+  const handleArchive = useCallback(
+    async (matter: MatterRecord) => {
+      setBusy(true);
+      try {
+        await matterArchive({ id: matter.id, expectedRevision: matter.revision });
+        if (selectedMatterId === matter.id) setSelectedMatterId(null);
+        await loadAll();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadAll, selectedMatterId, toast],
+  );
+
+  const isEmptyAll = !loading && matters.length === 0;
 
   return (
-    <div
-      data-project-management-page
-      className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]"
-    >
-      {/* Top Toolbar (strict 28px safe boundary: px-7) */}
-      <header className="flex min-h-[60px] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--line-subtle)] px-7 py-2.5">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl font-semibold text-[var(--ink)]">{t('projectManagement.title')}</h1>
-
-          {/* View Mode Segmented Switch: List (Default) | Board | Timeline */}
-          <div
-            role="tablist"
-            aria-label={t('projectManagement.switch')}
-            className="inline-flex items-center gap-0.5 rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-inset)] p-0.5"
-          >
-            {(
-              [
-                { id: 'list', label: t('projectManagement.list') },
-                { id: 'board', label: t('projectManagement.kanban') },
-                { id: 'gantt', label: t('projectManagement.timeline') },
-              ] as const
-            ).map((tab) => (
+    <div data-matter-page className="flex h-full min-h-0 flex-1 bg-[var(--paper)] text-[var(--ink)]">
+      {/* Main column */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* Top bar */}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--paper-elevated)] px-6 py-3.5">
+          <div className="flex items-center gap-3">
+            <h1 className="text-base font-semibold text-[var(--ink)]">{t('matter.pageTitle')}</h1>
+            <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--paper-inset)] p-0.5">
               <button
-                key={tab.id}
                 type="button"
-                role="tab"
-                data-pm-view-tab={tab.id}
-                aria-selected={viewMode === tab.id}
-                onClick={() => setViewMode(tab.id)}
-                className={`h-7 rounded-lg px-3 text-xs font-medium transition-colors ${
-                  viewMode === tab.id
-                    ? 'bg-[var(--ink)] text-[var(--paper)]'
-                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                onClick={() => setViewMode('overview')}
+                className={`rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                  viewMode === 'overview'
+                    ? 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
-                {tab.label}
+                {t('matter.viewOverview')}
               </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {viewMode === 'gantt' && (
-            <div
-              role="group"
-              aria-label={t('projectManagement.scale')}
-              className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)] p-0.5"
-            >
-              {(
-                [
-                  { id: 'day', label: t('projectManagement.day') },
-                  { id: 'week', label: t('projectManagement.week') },
-                  { id: 'month', label: t('projectManagement.month') },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={timeScale === opt.id}
-                  onClick={() => setTimeScale(opt.id)}
-                  className={`h-6 rounded-md px-2.5 text-xs font-medium transition-colors ${
-                    timeScale === opt.id
-                      ? 'bg-[var(--paper-elevated)] font-medium text-[var(--ink)] shadow-xs'
-                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Show background automation switch (default OFF) */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showBackgroundAutomation}
-            data-pm-automation-toggle
-            onClick={() => setShowBackgroundAutomation((prev) => !prev)}
-            className="inline-flex h-8 items-center gap-2 rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-elevated)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--line)] hover:text-[var(--ink)]"
-          >
-            <span
-              aria-hidden="true"
-              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                showBackgroundAutomation ? 'bg-[var(--ink)]' : 'bg-[var(--line)]'
-              }`}
-            >
-              <span
-                className={`inline-block h-3 w-3 rounded-full bg-[var(--paper)] transition-transform ${
-                  showBackgroundAutomation ? 'translate-x-3.5' : 'translate-x-0.5'
+              <button
+                type="button"
+                onClick={() => setViewMode('deliverables')}
+                className={`rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                  viewMode === 'deliverables'
+                    ? 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
-              />
-            </span>
-            <span>{t('projectManagement.showAutomation')}</span>
-          </button>
-
-          <input
-            type="search"
-            aria-label={t('projectManagement.search')}
-            placeholder={t('projectManagement.searchHint')}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-8 w-44 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
-          />
-
-          <button
-            type="button"
-            onClick={() => setCreateModalOpen(true)}
-            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--ink)] px-3.5 text-xs font-medium text-[var(--paper)] transition-opacity hover:opacity-90"
-          >
-            <span>{t('projectManagement.add')}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Single-Row Lightweight Status Capsule Strip (strict 28px safe boundary: px-7) */}
-      {items.length > 0 && (
-        <div
-          data-pm-capsule-strip
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-7 pb-2 pt-3"
-        >
-          <div className="flex flex-wrap items-center gap-1.5">
-            {STATUS_CAPSULES.map((capsule) => {
-              const isSelected = focusFilter === capsule.key;
-              return (
-                <button
-                  key={capsule.key}
-                  type="button"
-                  data-pm-capsule={capsule.key}
-                  data-pm-kpi={capsule.key === 'all' ? undefined : capsule.key}
-                  aria-pressed={isSelected}
-                  onClick={() => handleCapsuleClick(capsule.key)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
-                    isSelected
-                      ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)]'
-                      : 'border-[var(--line-subtle)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:border-[var(--line)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {capsule.highlight && (
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        isSelected ? 'bg-[var(--paper)]' : 'bg-[var(--accent)]'
-                      }`}
-                    />
-                  )}
-                  <span>{capsule.label}</span>
-                  <span
-                    className={`tabular-nums ${
-                      isSelected
-                        ? 'text-[var(--paper)]/85'
-                        : capsule.highlight
-                          ? 'text-[var(--accent)]'
-                          : 'text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    {capsule.key === 'attention' ? (
-                      <span data-pm-waiting-count>{capsule.count}</span>
-                    ) : (
-                      capsule.count
-                    )}
-                  </span>
-                </button>
-              );
-            })}
+              >
+                {t('matter.viewDeliverables')} ({deliveredMatters.length})
+              </button>
+            </div>
           </div>
 
-          {hiddenAutomationCount > 0 && !showBackgroundAutomation && (
-            <span
-              data-pm-hidden-automation-note
-              className="text-xs tabular-nums text-[var(--ink-muted)]"
-            >
-              {t('projectManagement.hiddenAutomation', { count: hiddenAutomationCount })}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Error banner */}
-      {(loadError || actionError) && (
-        <div className="mx-7 mt-2 flex items-center justify-between rounded-lg border border-[color-mix(in_srgb,var(--error)_40%,transparent)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error)]">
-          <span>{actionError ?? loadError}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setActionError(null);
-              void loadItems();
-            }}
-            className="font-medium underline"
-          >
-            {t('projectManagement.retry')}
-          </button>
-        </div>
-      )}
-
-      {/* Main Content + Optional Detail Drawer (strict 28px safe boundary: px-7) */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-7 pb-6 pt-1.5">
-          {loading ? (
-            <div className="flex flex-1 items-center justify-center text-xs text-[var(--ink-muted)]">
-              {t('projectManagement.loading')}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Search */}
+            <div className="relative">
+              <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t('matter.searchPlaceholder')}
+                className="h-8 w-44 rounded-xl border border-[var(--line)] bg-[var(--paper)] pl-8 pr-2.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
             </div>
-          ) : filteredItems.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-elevated)] p-8 text-center">
-              <div className="text-sm font-medium text-[var(--ink)]">
-                {items.length === 0 ? t('projectManagement.none') : t('projectManagement.noMatch')}
-              </div>
-              {items.length === 0 && (
+
+            {/* Team filter */}
+            {teamFilterOptions.length > 0 && (
+              <CustomSelect
+                size="sm"
+                value={selectedTeamId}
+                onChange={setSelectedTeamId}
+                options={[
+                  { value: 'all', label: t('matter.allTeams') },
+                  ...teamFilterOptions.map(([id, label]) => ({ value: id, label })),
+                ]}
+                className="w-36"
+              />
+            )}
+
+            <button
+              type="button"
+              onClick={() => setRecoverOpen(true)}
+              className="h-8 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--hover-bg)]"
+            >
+              {t('matter.recoverBtn')}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-medium text-white hover:opacity-95"
+            >
+              <PlusIcon className="h-3.5 w-3.5" />
+              {t('matter.createBtn')}
+            </button>
+          </div>
+        </header>
+
+        {/* Soft Undo banner */}
+        {undoBanner && (
+          <div
+            data-matter-undo-banner
+            className="flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--paper-inset)] px-6 py-2 text-xs text-[var(--ink-secondary)]"
+          >
+            <span>{t('matter.undoBannerText', { title: undoBanner.matterTitle })}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const target = matters.find((m) => m.id === undoBanner.matterId);
+                  void handleUndo(
+                    { id: undoBanner.matterId, revision: target?.revision ?? undoBanner.revision },
+                    undoBanner.targetRevision,
+                  );
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--paper-elevated)] px-2.5 py-1 font-medium text-[var(--accent)] shadow-xs hover:bg-[var(--hover-bg)]"
+              >
+                <UndoIcon className="h-3 w-3" />
+                {t('matter.undo')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setUndoBanner(null)}
+                className="text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              >
+                {t('matter.dismiss')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Content body */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          {isEmptyAll ? (
+            <div
+              data-matter-empty-state
+              className="mx-auto mt-16 flex max-w-md flex-col items-center rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] px-6 py-10 text-center"
+            >
+              <h2 className="text-sm font-semibold text-[var(--ink)]">{t('matter.emptyTitle')}</h2>
+              <div className="mt-5 flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setCreateModalOpen(true)}
-                  className="mt-1 h-8 rounded-lg bg-[var(--ink)] px-4 text-xs font-medium text-[var(--paper)] hover:opacity-90"
+                  onClick={() => setCreateOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-white hover:opacity-95"
                 >
-                  {t('projectManagement.first')}
+                  <PlusIcon className="h-3.5 w-3.5" />
+                  {t('matter.createBtn')}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setRecoverOpen(true)}
+                  className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--hover-bg)]"
+                >
+                  {t('matter.recoverBtn')}
+                </button>
+              </div>
+            </div>
+          ) : viewMode === 'deliverables' ? (
+            /* Deliverables cabinet grouped by delivered matter */
+            <div data-matter-deliverables-cabinet className="mx-auto max-w-4xl space-y-4">
+              {deliveredMatters.length === 0 ? (
+                <p className="py-12 text-center text-xs text-[var(--ink-muted)]">
+                  {t('matter.cabinetEmpty')}
+                </p>
+              ) : (
+                deliveredMatters.map((matter) => (
+                  <section
+                    key={matter.id}
+                    data-cabinet-matter={matter.id}
+                    className="rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] p-4"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMatterId(matter.id)}
+                        className="flex min-w-0 items-center gap-2 text-left"
+                      >
+                        <span className="truncate text-sm font-semibold text-[var(--ink)]">
+                          {matter.title}
+                        </span>
+                        {matter.acceptedAtMs && (
+                          <span
+                            data-matter-accepted-badge
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--success)]/12 px-2 py-0.5 text-xs font-medium text-[var(--success)]"
+                          >
+                            <CheckIcon className="h-3 w-3" />
+                            {t('matter.accepted')}
+                          </span>
+                        )}
+                      </button>
+                      <span className="shrink-0 text-xs text-[var(--ink-muted)]">
+                        {teamNameById.get(matter.teamId) ?? matter.teamId}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      {matter.deliverables.map((item) => {
+                        const isUnavailable = item.verificationStatus === 'unavailable';
+                        return (
+                          <div
+                            key={`${item.id}-v${item.version}`}
+                            data-deliverable-status={item.verificationStatus}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-medium text-[var(--ink)]">
+                                  {item.label}
+                                </span>
+                                <span className="rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
+                                  v{item.version}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
+                                {isUnavailable
+                                  ? t('matter.deliverableUnavailableBadge')
+                                  : t('matter.deliverableVerified')}
+                              </div>
+                            </div>
+                            {!isUnavailable && (
+                              <button
+                                type="button"
+                                onClick={() => void openMatterDeliverable(item)}
+                                aria-label={t('matter.openDeliverable')}
+                                className="rounded-lg p-1.5 text-[var(--ink-secondary)] hover:bg-[var(--hover-bg)]"
+                              >
+                                {item.kind === 'url' || item.kind === 'pr' ? (
+                                  <ExternalIcon className="h-3.5 w-3.5" />
+                                ) : (
+                                  <FolderOpenIcon className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))
               )}
             </div>
-          ) : viewMode === 'list' ? (
-            <div
-              data-pm-plan-a-layout
-              className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-[minmax(0,1fr)_376px]"
-            >
-              <ProjectListView
-                items={filteredItems}
-                activeDecisionId={activeDecisionId ?? decisionQueue[0]?.id ?? null}
-                selectedItemId={selectedItemId}
-                flashingItemId={flashingItemId}
-                showDone={doneExpanded}
-                onToggleShowDone={() => setDoneExpanded((prev) => !prev)}
-                onSelectItem={handleSelectListItem}
-              />
-
-              <DecisionCardStack
-                items={decisionQueue}
-                activeItemId={activeDecisionId}
-                onSelectItemId={setActiveDecisionId}
-                canOpenSession={canOpenItemSession}
-                canDeliverDecision={canDeliverItemDecision}
-                onOpenSession={handleJumpToLeader}
-                onSubmitDecision={handleSubmitDecision}
-                onAfterDecisionExit={handleAfterDecisionExit}
-              />
-            </div>
-          ) : viewMode === 'gantt' ? (
-            <ProjectGanttView
-              items={filteredItems}
-              scale={timeScale}
-              selectedItemId={selectedItemId}
-              showDone={doneExpanded}
-              onToggleShowDone={() => setDoneExpanded((prev) => !prev)}
-              onSelectItem={(item) => setSelectedItemId(item.id)}
-            />
           ) : (
-            <ProjectKanbanView
-              items={filteredItems}
-              selectedItemId={selectedItemId}
-              onSelectItem={(item) => setSelectedItemId(item.id)}
-              onChangeStatus={(item, nextStatus) => void handleChangeStatus(item, nextStatus)}
-            />
+            /* Overview: Plan 1 (A+C) 4-state layout */
+            <div className="mx-auto max-w-4xl space-y-6">
+              {/* 1. Pinned Needs Me Decision Deck */}
+              {needsMeMatters.length > 0 && (
+                <section data-matter-section="needs_me" className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                    <h2 className="text-xs font-semibold text-[var(--ink)]">
+                      {t('matter.status.needs_me')} ({needsMeMatters.length})
+                    </h2>
+                  </div>
+
+                  <div className="space-y-3">
+                    {needsMeMatters.map((matter) => {
+                      const decision = getActiveMatterDecision(matter);
+                      const isConfirming = decision?.status === 'confirming';
+                      const customAnswer = decision ? (decisionInputs[decision.decisionId] ?? '') : '';
+                      return (
+                        <article
+                          key={matter.id}
+                          data-matter-card={matter.id}
+                          data-decision-status={decision?.status ?? 'none'}
+                          className="rounded-2xl border border-[var(--accent)]/35 bg-[var(--paper-elevated)] p-4 shadow-xs"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedMatterId(matter.id)}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-sm font-semibold text-[var(--ink)]">
+                                  {matter.title}
+                                </span>
+                                {isConfirming && (
+                                  <span
+                                    data-decision-confirming-badge
+                                    className="rounded-md bg-[var(--warning)]/15 px-2 py-0.5 text-xs font-medium text-[var(--warning)]"
+                                  >
+                                    {t('matter.confirming')}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                                {teamNameById.get(matter.teamId) ?? matter.teamId} ·{' '}
+                                {employeeNameById.get(matter.ownerEmployeeId) ?? matter.ownerEmployeeId}
+                              </p>
+                            </button>
+                            {matter.sourceAnchor.sessionId && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleJumpToSource(
+                                    matter.sourceAnchor.sessionId,
+                                    matter.sourceAnchor.messageId,
+                                  )
+                                }
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                              >
+                                <ExternalIcon className="h-3 w-3" />
+                                {t('matter.jumpToSource')}
+                              </button>
+                            )}
+                          </div>
+
+                          {decision && (
+                            <div className="mt-3 space-y-2.5 rounded-xl bg-[var(--paper)] p-3">
+                              <p className="text-sm text-[var(--ink)]">{decision.prompt}</p>
+                              {isConfirming ? (
+                                <p className="text-xs text-[var(--warning)]">
+                                  {t('matter.confirmingHint', { answer: decision.answer ?? '' })}
+                                </p>
+                              ) : (
+                                <>
+                                  {decision.options.length > 0 && (
+                                    <div className="flex flex-wrap gap-2">
+                                      {decision.options.map((opt) => (
+                                        <button
+                                          key={opt}
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() => void handleDecisionReply(matter, decision, opt)}
+                                          className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50"
+                                        >
+                                          {opt}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                  <div className="flex gap-2">
+                                    <input
+                                      type="text"
+                                      value={customAnswer}
+                                      onChange={(e) =>
+                                        setDecisionInputs((prev) => ({
+                                          ...prev,
+                                          [decision.decisionId]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={t('matter.decisionReplyPlaceholder')}
+                                      className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3 py-1.5 text-xs text-[var(--ink)]"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={busy || !customAnswer.trim()}
+                                      onClick={() =>
+                                        void handleDecisionReply(matter, decision, customAnswer)
+                                      }
+                                      className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-95 disabled:opacity-50"
+                                    >
+                                      {t('matter.decisionSubmit')}
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* 2. In Progress */}
+              <section data-matter-section="in_progress" className="space-y-2.5">
+                <h2 className="text-xs font-semibold text-[var(--ink-secondary)]">
+                  {t('matter.status.in_progress')} ({inProgressMatters.length})
+                </h2>
+                {inProgressMatters.length === 0 ? (
+                  <p className="rounded-2xl border border-dashed border-[var(--line)] px-4 py-6 text-center text-xs text-[var(--ink-muted)]">
+                    {t('matter.noInProgress')}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--line)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)]">
+                    {inProgressMatters.map((matter) => (
+                      <div
+                        key={matter.id}
+                        data-matter-card={matter.id}
+                        className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--hover-bg)]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMatterId(matter.id)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="truncate text-sm font-medium text-[var(--ink)]">
+                            {matter.title}
+                          </div>
+                          <div className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
+                            {matter.progressSummary.trim() || matter.sourceAnchor.quote}
+                          </div>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-muted)]">
+                          <span>{teamNameById.get(matter.teamId) ?? matter.teamId}</span>
+                          {matter.deliverables.length > 0 && (
+                            <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5">
+                              {t('matter.deliverableCount', { count: matter.deliverables.length })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Medium-confidence candidate queue (no red badge, 7-day expiry) */}
+              {candidateMatters.length > 0 && (
+                <section data-matter-section="candidate" className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-semibold text-[var(--ink-muted)]">
+                      {t('matter.candidateTitle')} ({candidateMatters.length})
+                    </h2>
+                    <span className="text-xs text-[var(--ink-muted)]">{t('matter.candidateHint')}</span>
+                  </div>
+                  <div className="space-y-2">
+                    {candidateMatters.map((matter) => (
+                      <div
+                        key={matter.id}
+                        data-matter-candidate={matter.id}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-[var(--line-strong)] bg-[var(--paper-elevated)]/70 px-4 py-2.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMatterId(matter.id)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="truncate text-sm font-medium text-[var(--ink)]">
+                            {matter.title}
+                          </div>
+                          <div className="truncate text-xs text-[var(--ink-muted)]">
+                            {matter.sourceAnchor.quote}
+                          </div>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleConfirmCandidate(matter)}
+                            className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                          >
+                            {t('matter.confirmCandidate')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleUndo(matter, 1)}
+                            className="rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] disabled:opacity-50"
+                          >
+                            {t('matter.ignoreCandidate')}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* 3. Recently Delivered */}
+              {deliveredMatters.length > 0 && (
+                <section data-matter-section="delivered" className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-semibold text-[var(--ink-secondary)]">
+                      {t('matter.status.delivered')} ({deliveredMatters.length})
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('deliverables')}
+                      className="text-xs font-medium text-[var(--accent)] hover:underline"
+                    >
+                      {t('matter.openCabinet')}
+                    </button>
+                  </div>
+                  <div className="divide-y divide-[var(--line)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)]">
+                    {deliveredMatters.map((matter) => (
+                      <div
+                        key={matter.id}
+                        data-matter-card={matter.id}
+                        className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--hover-bg)]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMatterId(matter.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <span className="truncate text-sm font-medium text-[var(--ink)]">
+                            {matter.title}
+                          </span>
+                          {matter.acceptedAtMs && (
+                            <span
+                              data-matter-accepted-badge
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--success)]/12 px-2 py-0.5 text-xs font-medium text-[var(--success)]"
+                            >
+                              <CheckIcon className="h-3 w-3" />
+                              {t('matter.accepted')}
+                            </span>
+                          )}
+                        </button>
+                        <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-muted)]">
+                          <span>{t('matter.deliverableCount', { count: matter.deliverables.length })}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* 4. Archived (collapsed by default) */}
+              {archivedMatters.length > 0 && (
+                <section data-matter-section="archived" className="rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)]">
+                  <button
+                    type="button"
+                    onClick={() => setArchivedOpen((v) => !v)}
+                    className="flex w-full items-center justify-between px-4 py-3 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <ArchiveIcon className="h-3.5 w-3.5" />
+                      {t('matter.status.archived')} ({archivedMatters.length})
+                    </span>
+                    {archivedOpen ? (
+                      <ChevronDownIcon className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  {archivedOpen && (
+                    <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+                      {archivedMatters.map((matter) => (
+                        <button
+                          key={matter.id}
+                          type="button"
+                          onClick={() => setSelectedMatterId(matter.id)}
+                          className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-xs text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]"
+                        >
+                          <span className="truncate font-medium text-[var(--ink-secondary)]">
+                            {matter.title}
+                          </span>
+                          <span>{teamNameById.get(matter.teamId) ?? matter.teamId}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Legacy manual project items (reversible migration, done without deliverables stays "historical done") */}
+              {legacyManualItems.length > 0 && (
+                <section data-matter-section="legacy" className="rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)]">
+                  <button
+                    type="button"
+                    onClick={() => setLegacyOpen((v) => !v)}
+                    className="flex w-full items-center justify-between px-4 py-3 text-xs font-medium text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]"
+                  >
+                    <span>
+                      {t('matter.legacyManualTitle')} ({legacyManualItems.length})
+                    </span>
+                    {legacyOpen ? (
+                      <ChevronDownIcon className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  {legacyOpen && (
+                    <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+                      {legacyManualItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="font-medium text-[var(--ink-secondary)]">{item.title}</span>
+                            {item.status === 'done' && (
+                              <span className="ml-2 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
+                                {t('matter.legacyHistoricalDone')}
+                              </span>
+                            )}
+                          </div>
+                          {item.status !== 'done' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleMigrateLegacyItem(item)}
+                              className="rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--hover-bg)]"
+                            >
+                              {t('matter.legacyMigrateBtn')}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
           )}
         </div>
-
-        {selectedItem && (
-          <ProjectDetailDrawer
-            item={selectedItem}
-            busy={busy}
-            canJumpToLeader={canJumpToSelectedLeader}
-            onClose={() => setSelectedItemId(null)}
-            onJumpToLeader={handleJumpToLeader}
-            onAcknowledge={(item) => void handleAcknowledge(item)}
-            onSnooze={(item, minutes) => void handleSnooze(item, minutes)}
-            onChangeStatus={(item, nextStatus) => void handleChangeStatus(item, nextStatus)}
-            onToggleReminder={(item, enabled) => void handleToggleReminder(item, enabled)}
-            onDelete={(item) => void handleDelete(item)}
-          />
-        )}
       </div>
 
-      {/* Create Modal anchored strictly to the right main content pane */}
-      {createModalOpen && (
-        <CreateProjectItemModal
-          open={createModalOpen}
-          teams={teamOptions}
-          submitting={busy}
-          onClose={() => setCreateModalOpen(false)}
-          onSubmit={handleCreateItem}
-        />
-      )}
+      {/* Right detail drawer */}
+      <MatterDetailDrawer
+        matter={selectedMatter}
+        teamNameById={teamNameById}
+        employeeNameById={employeeNameById}
+        watcherTasksById={watcherTasksById}
+        busy={busy}
+        onClose={() => setSelectedMatterId(null)}
+        onJumpToSource={handleJumpToSource}
+        onAddDeliverable={handleAddDeliverable}
+        onMarkDeliverableUnavailable={handleMarkUnavailable}
+        onDeliver={handleDeliver}
+        onAccept={handleAccept}
+        onArchive={handleArchive}
+        onUndo={handleUndo}
+        onNotify={(kind, msg) => {
+          if (kind === 'warning') toast.warning(msg);
+          else if (kind === 'error') toast.error(msg);
+          else toast.info(msg);
+        }}
+      />
+
+      {/* Modals */}
+      <CreateMatterModal
+        open={createOpen}
+        projects={visibleProjects}
+        employees={employees}
+        busy={busy}
+        onClose={() => setCreateOpen(false)}
+        onSubmit={handleCreateMatter}
+      />
+
+      <RecoverRecentMattersModal
+        open={recoverOpen}
+        candidates={recoverCandidates}
+        busy={busy}
+        onClose={() => setRecoverOpen(false)}
+        onImport={handleImportRecovered}
+      />
     </div>
   );
 }
