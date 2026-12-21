@@ -1933,6 +1933,7 @@ describe('live Claude reasoning effort', () => {
     );
     expect(admission.queueId).toBe(queueId);
     await vi.waitFor(() => expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(true));
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
     const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
     const fresh = await engine.sendDesktopMessage({
       sessionId: meta.id,
