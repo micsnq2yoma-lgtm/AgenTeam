@@ -2,12 +2,21 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ModelEgressError } from '../openai-bridge/verified-egress';
 import { NO_CHANNEL_DELIVERY } from '../session-core/channel-delivery';
 import type { TurnTerminalOutcome } from '../session-core/turn-queue';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 
 const state = vi.hoisted(() => ({ home: '', failProductIo: false, publicationGate: null as Promise<void> | null, publicationBlocked: false, queryExitGate: null as Promise<void> | null, queryInputEnded: 0, backgroundTask: false, backgroundTaskGate: null as Promise<void> | null, independentInputPump: false, sdkInputs: [] as unknown[], resultMode: 'success' as 'success' | 'error', rejectedResumeAt: null as string | null, sdkCumulativeBase: null as { input: number; output: number } | null, compactAtTurn: null as number | null, resetAtTurn: null as number | null, sdkCommands: [] as unknown[], interruptCloses: false, throwAfterInputEnd: false, beforeTurn: vi.fn(), query: vi.fn(), sdkRead: vi.fn(), sdkFork: vi.fn(), sdkDelete: vi.fn(), rewindFiles: vi.fn(), beforeResult: vi.fn(), events: [] as [string, unknown][], replayInputs: false, queuedFollowup: false, exitWithoutResult: false, toolFrames: false, childFrames: false, protocolFrames: [] as Record<string, unknown>[], beforeFrame: vi.fn(), media: vi.fn() }));
+// The host app exports AGENTEAM_EGRESS_EXPECTED_IP to its real Sidecar.
+// Synthetic test homes have no matching restriction policy, so capture and
+// remove it before production modules load, then restore after this file.
+const savedEgressExpectedIp = vi.hoisted(() => {
+  const saved = process.env.AGENTEAM_EGRESS_EXPECTED_IP;
+  delete process.env.AGENTEAM_EGRESS_EXPECTED_IP;
+  return saved;
+});
 vi.mock('os', async original => ({ ...await original<typeof import('os')>(), homedir: () => state.home }));
 vi.mock('../utils/fs-utils', async original => {
   const actual = await original<typeof import('../utils/fs-utils')>();
@@ -1743,6 +1752,43 @@ describe('live Claude reasoning effort', () => {
     }
   });
 
+  it('publishes a terminal completion and chat:message-error when egress admission pauses the turn before SDK dispatch', async () => {
+    const workspace = join(state.home, 'egress-pause-before-dispatch');
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+    const admission = await agent.enqueueUserMessage('hello', [], undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined,
+      { channelDelivery: NO_CHANNEL_DELIVERY, queueResponseModeOverride: 'turn' });
+    expect(admission.queueId).toBeTypeOf('string');
+    await vi.waitFor(() => expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(true));
+    const messageErrors = state.events.filter(([name]) => name === 'chat:message-error');
+    expect(messageErrors).toHaveLength(1);
+    const payload = messageErrors[0][1] as {
+      message: string;
+      completionTerminal: {
+        sessionId: string;
+        workspacePath: string;
+        turnId: string;
+        status: string;
+        origin: { kind: string };
+      };
+    };
+    expect(payload.message).toBe(pauseMessage);
+    expect(payload.completionTerminal).toMatchObject({
+      sessionId: meta.id,
+      workspacePath: workspace,
+      turnId: admission.queueId,
+      status: 'error',
+      origin: expect.objectContaining({ kind: 'desktop' }),
+    });
+    expect(agent.getBuiltinSessionCompletionTerminal()).toEqual(payload.completionTerminal);
+    expect(state.sdkInputs).toHaveLength(0);
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+  });
+
   it('omits a fixed spawn effort for default and clears lower-precedence settings before the first turn', async () => {
     const workspace = join(state.home, 'default-effort');
     await mkdir(workspace);
@@ -3432,4 +3478,8 @@ it('captures changed Agent defaults on real lazy birth and gives the first SDK Q
     vi.stubEnv(homeVariable, previousHome);
     vi.stubEnv('AGENTEAM_SIDECAR_ID', undefined);
   }
+});
+
+afterAll(() => {
+  if (savedEgressExpectedIp !== undefined) process.env.AGENTEAM_EGRESS_EXPECTED_IP = savedEgressExpectedIp;
 });

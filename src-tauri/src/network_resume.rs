@@ -252,6 +252,32 @@ fn desktop_resume_can_inject(
     ) && reachable
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesktopResumeDecision {
+    StopLocked,
+    WaitForEgress,
+    BackoffUnreachable,
+    ResumeNow,
+}
+
+/// Single egress/connectivity gate for both delayed recovery and unpark recovery.
+/// A restriction lock stops automatic recovery; an unverified/non-allowed state
+/// waits; an allowed state still needs a successful connectivity probe.
+fn desktop_resume_decision(
+    status: &crate::egress_restriction::EgressRestrictionStatus,
+    reachable: bool,
+) -> DesktopResumeDecision {
+    if status.must_lock() {
+        DesktopResumeDecision::StopLocked
+    } else if !status.is_allowed() {
+        DesktopResumeDecision::WaitForEgress
+    } else if desktop_resume_can_inject(status.state, reachable) {
+        DesktopResumeDecision::ResumeNow
+    } else {
+        DesktopResumeDecision::BackoffUnreachable
+    }
+}
+
 async fn light_network_reachable_probe() -> bool {
     let client = match crate::proxy_config::build_egress_probe_client(
         Duration::from_secs(2),
@@ -313,20 +339,32 @@ fn schedule_desktop_resume_after_network_interruption(app: AppHandle, session_id
                 continue;
             }
             let reachable = light_network_reachable_probe().await;
-            if desktop_resume_can_inject(status.state, reachable) {
-                ulog_info!(
-                    "[network-resume] connectivity restored (attempt {}), resuming {}",
-                    attempt + 1,
-                    session_id
-                );
-                resume_after_egress_recovery(app_clone).await;
-                return;
+            match desktop_resume_decision(&status, reachable) {
+                DesktopResumeDecision::ResumeNow => {
+                    ulog_info!(
+                        "[network-resume] connectivity restored (attempt {}), resuming {}",
+                        attempt + 1,
+                        session_id
+                    );
+                    resume_after_verified_egress_recovery(app_clone).await;
+                    return;
+                }
+                DesktopResumeDecision::StopLocked => {
+                    ulog_info!(
+                        "[network-resume] egress locked; leaving {} for unpark recovery",
+                        session_id
+                    );
+                    return;
+                }
+                DesktopResumeDecision::WaitForEgress => continue,
+                DesktopResumeDecision::BackoffUnreachable => {
+                    ulog_warn!(
+                        "[network-resume] network still unreachable for {} (attempt {}), backing off",
+                        session_id,
+                        attempt + 1
+                    );
+                }
             }
-            ulog_warn!(
-                "[network-resume] network still unreachable for {} (attempt {}), backing off",
-                session_id,
-                attempt + 1
-            );
         }
         ulog_warn!(
             "[network-resume] automatic resume gave up after backoff for {}; item remains durable in work-ledger",
@@ -952,6 +990,27 @@ async fn reconcile_stale_transcripts_after_restart(
 /// Unlike legacy `take_at()`, items are marked `Resuming(attempt_no, continuation_id)`
 /// and stay durable across back-to-back restarts until terminal settlement.
 pub async fn resume_after_egress_recovery(app: AppHandle) {
+    let status = crate::egress_restriction::cmd_get_egress_restriction();
+    if !status.is_allowed() {
+        ulog_warn!(
+            "[network-resume] egress recovery resume skipped while restriction state is {:?}",
+            status.state
+        );
+        return;
+    }
+    let reachable = light_network_reachable_probe().await;
+    if desktop_resume_decision(&status, reachable) != DesktopResumeDecision::ResumeNow {
+        ulog_warn!(
+            "[network-resume] connectivity probe failed; keeping work-ledger items durable"
+        );
+        return;
+    }
+    resume_after_verified_egress_recovery(app).await;
+}
+
+/// Run only after the caller observed an allowed egress verdict and a
+/// successful connectivity probe (or equivalent startup recovery policy).
+async fn resume_after_verified_egress_recovery(app: AppHandle) {
     resume_from_ledger_or_legacy(app, false).await;
 }
 
@@ -1589,6 +1648,92 @@ mod tests {
         assert!(!desktop_resume_can_inject(CheckState::Suspect, true));
         assert!(!desktop_resume_can_inject(CheckState::Mismatch, true));
         assert!(!desktop_resume_can_inject(CheckState::Unavailable, true));
+    }
+
+    #[test]
+    fn egress_pause_resume_waits_until_egress_is_matched_and_connectivity_passes() {
+        use crate::egress_restriction::{CheckState, EgressRestrictionStatus};
+
+        let status = |state: CheckState| EgressRestrictionStatus {
+            enabled: true,
+            expected_ip: "203.0.113.10".to_string(),
+            observed_ip: Some("198.51.100.7".to_string()),
+            state,
+            admission_epoch: 1,
+            lock_epoch: 1,
+            policy_epoch: 1,
+        };
+
+        // A verification pause records durable desktop work for the host
+        // coordinator; it must never inject a resume turn while the egress is
+        // locked, unverified, or connectivity is down.
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
+        record_desktop_network_interrupted(
+            &ledger,
+            "sess-egress-pause",
+            "/ws/egress",
+            Some("turn-egress-1".to_string()),
+            9_000,
+        )
+        .unwrap();
+        let item = ledger.get("session:sess-egress-pause").unwrap();
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&item, &BTreeSet::new()),
+            crate::work_ledger::ResumeAction::ResumeModel
+        );
+
+        for state in [
+            CheckState::Mismatch,
+            CheckState::Unavailable,
+            CheckState::Checking,
+            CheckState::Suspect,
+        ] {
+            for reachable in [false, true] {
+                assert_ne!(
+                    desktop_resume_decision(&status(state), reachable),
+                    DesktopResumeDecision::ResumeNow,
+                    "must not resume in {:?} (reachable={})",
+                    state,
+                    reachable
+                );
+            }
+        }
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Mismatch), true),
+            DesktopResumeDecision::StopLocked
+        );
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Unavailable), true),
+            DesktopResumeDecision::StopLocked
+        );
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Checking), true),
+            DesktopResumeDecision::WaitForEgress
+        );
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Suspect), true),
+            DesktopResumeDecision::WaitForEgress
+        );
+
+        // Once the host reports Matched (or restriction is Disabled), the
+        // resume still requires a successful connectivity probe.
+        let matched = status(CheckState::Matched);
+        assert_eq!(
+            desktop_resume_decision(&matched, false),
+            DesktopResumeDecision::BackoffUnreachable
+        );
+        assert_eq!(
+            desktop_resume_decision(&matched, true),
+            DesktopResumeDecision::ResumeNow
+        );
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Disabled), true),
+            DesktopResumeDecision::ResumeNow
+        );
+        // The durable item is still queued until the authorized recovery
+        // coordinator consumes it.
+        assert!(!ledger.get("session:sess-egress-pause").unwrap().state.is_settled());
     }
 
     #[tokio::test]

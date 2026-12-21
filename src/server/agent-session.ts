@@ -3,6 +3,7 @@ import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
 import { notifySessionActivityTransition } from './session-engine/activity-reporter';
+import { isEgressPauseText } from './session-engine/network-resume';
 import { isOfficialClaudeSubscriptionProviderEnv, readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../shared/subscriptionQuota';
 import { reportSubscriptionQuota } from './subscription-quota-reporter';
 import { refreshSubscriptionQuotaAfterTurn } from './subscription-quota-refresh';
@@ -458,6 +459,7 @@ import {
   markAssistantMessageError,
   markCurrentTurnHasOutput,
   notifyQueuedTurnStopped,
+  recordPreDispatchCompletionTerminal,
   popPendingOutputOwner as turnPopPendingOutputOwner,
   admitPendingOutputOwnerForYield as turnAdmitPendingOutputOwnerForYield,
   removePendingOutputOwnerByQueueId as turnRemovePendingOutputOwnerByQueueId,
@@ -14939,9 +14941,28 @@ async function* messageGenerator(
         traceBuiltinInputProgress('input-retired', inputTrace);
         return;
       }
+      const errorMessage = error instanceof Error ? error.message : '托管订阅连接不可用';
+      if (isEgressPauseText(errorMessage)) {
+        const turnOrigin = item.analyticsOrigin ?? originFromTurnAttribution({
+          source: item.analyticsSource,
+          scenarioType: currentScenario.type,
+          desktopSurface: currentScenario.type === 'desktop' ? currentScenario.surface : undefined,
+          inboxMeta: item.inboxMeta,
+        });
+        const terminal = recordPreDispatchCompletionTerminal({
+          item,
+          sessionId,
+          workspacePath: agentDir,
+          origin: turnOrigin,
+          status: 'error',
+        });
+        if (terminal) {
+          broadcast('chat:message-error', withSessionCompletionTerminal(errorMessage, terminal));
+        }
+      }
       await rejectPromotedMessageBeforeDispatch(item, {
         accepted: false,
-        error: error instanceof Error ? error.message : '托管订阅连接不可用',
+        error: errorMessage,
         rollbackBeforeReject: Promise.resolve(item.beforeDispatch?.cancel?.()),
       });
       scheduleDeferredRestart('provider');

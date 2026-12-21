@@ -8709,6 +8709,44 @@ describe('external SessionEngine with fake runtime', () => {
     expect(delivery.mock.calls.filter(call => call[2]?.some(meta => meta.originalMessageId === 'forwarded-request'))).toHaveLength(1);
   });
 
+  it('publishes terminal completion and chat:message-error when deferred Antigravity egress admission pauses before process start', async () => {
+    const harness = await createHarness([], { runtimeType: 'antigravity' });
+    const sessionId = 'agy-egress-pause';
+    const workspacePath = join(harness.home, 'workspace');
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    vi.spyOn(harness.runtime, 'startSession').mockRejectedValueOnce(new Error(pauseMessage));
+    const sent = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'hello'),
+      permissionMode: 'auto',
+      queueId: 'agy-egress-pause-turn',
+    });
+    await expect(sent.dispatchAcceptance).resolves.toMatchObject({ accepted: false, error: pauseMessage });
+    await vi.waitFor(() => expect(broadcastEvents.some(event => event.event === 'chat:message-error')).toBe(true));
+    const errors = broadcastEvents.filter(event => event.event === 'chat:message-error');
+    expect(errors).toHaveLength(1);
+    const payload = errors[0].data as {
+      message: string;
+      completionTerminal: {
+        sessionId: string;
+        workspacePath: string;
+        turnId: string;
+        status: string;
+        origin: { kind: string };
+      };
+    };
+    expect(payload.message).toBe(pauseMessage);
+    expect(payload.completionTerminal).toMatchObject({
+      sessionId,
+      workspacePath,
+      turnId: 'agy-egress-pause-turn',
+      status: 'error',
+      origin: expect.objectContaining({ kind: 'desktop' }),
+    });
+    expect(harness.engine.getSessionCompletionTerminal()).toEqual(payload.completionTerminal);
+    expect(harness.runtime.sentMessages).toEqual([]);
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+  });
+
   it.each(['codex'] as const)('isolates %s Inbox requests behind a manual query, preserving all reply identities', async runtimeType => {
     const harness = await createHarness([
       { kind: 'success', text: 'shared A result', completeDelayMs: 600 },

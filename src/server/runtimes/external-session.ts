@@ -3,6 +3,7 @@ import { trackInboxDelivery } from '../inbox/delivery-tracker';
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
 import { refreshSubscriptionQuotaAfterTurn } from '../subscription-quota-refresh';
 import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
+import { isEgressPauseText } from '../session-engine/network-resume';
 import { antigravityToolTelemetryName } from '../../shared/antigravityToolTelemetry';
 import { projectMessagePage, type MessagePageRequest } from '../session-transcript/message-page';
 import { fingerprintSessionMcp } from '../session-core/mcp-sync-policy';
@@ -457,6 +458,7 @@ import {
   notifyExternalTurnOutcome,
   notifyExternalTurnStopped,
   recordExternalSessionCompletionTerminal,
+  recordExternalPreAdmissionCompletionTerminal,
   resetExternalTurnAccumulators,
   resetExternalTurnLifecycleState,
   setExternalCurrentTurnContextUsage,
@@ -5397,6 +5399,44 @@ async function _doStartExternalSession(options: {
     const message =
       formatMediaBudgetUserError(failure, runtimeType) ??
       (failure instanceof Error ? failure.message : String(failure));
+    if (
+      hasInitialInput &&
+      !turnAdmissionActivated &&
+      !terminalSettledByStop &&
+      !(failure instanceof ExternalTurnPromotionCanceledError) &&
+      isEgressPauseText(message)
+    ) {
+      const turnId =
+        options.turnBinding?.queueId ??
+        options.messageOperation?.queueId ??
+        options.dispatchPromotion?.queueId;
+      const origin =
+        options.activityFacts?.origin ??
+        options.analyticsOrigin ??
+        originFromTurnAttribution({
+          source: options.analyticsSource ?? options.scenario.type,
+          scenarioType: options.scenario.type,
+          desktopSurface:
+            options.scenario.type === 'desktop'
+              ? options.scenario.surface
+              : undefined,
+          inboxMeta: options.messageOperation?.context.inboxMeta,
+        });
+      const terminal = recordExternalPreAdmissionCompletionTerminal({
+        sessionId: options.sessionId,
+        workspacePath: options.workspacePath,
+        turnId: turnId ?? '',
+        owner: options.turnBinding?.owner ?? options.dispatchPromotion?.owner,
+        origin,
+        status: 'error',
+      });
+      if (terminal) {
+        broadcast(
+          'chat:message-error',
+          withSessionCompletionTerminal(message, terminal),
+        );
+      }
+    }
     if (managedCodexExtensionSnapshot) {
       markManagedCodexExtensionFailed(message);
       broadcastManagedCodexExtensionDiagnostics(true);

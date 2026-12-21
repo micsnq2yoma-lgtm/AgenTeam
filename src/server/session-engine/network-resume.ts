@@ -19,12 +19,19 @@ const NETWORK_ERROR_PATTERNS = [
   /网络(?:连接|错误|异常|中断)|连接(?:失败|超时|中断)/,
 ];
 
+/** Host egress restriction paused model traffic until verification recovers. */
+const EGRESS_PAUSE_PATTERN = /出口\s*IP[\s\S]*已暂停(?:本轮)?模型(?:请求|相关的网络访问)/;
+
 /** Provider answered (rate limit, auth, overload): not a network failure. */
 const HTTP_STATUS_ERROR = /\b(?:http|status)\s*[:=]?\s*[1-5]\d\d\b|\b(?:401|403|404|429|500|502|503|529)\b/i;
 
+export function isEgressPauseText(text: string): boolean {
+  return Boolean(text) && EGRESS_PAUSE_PATTERN.test(text);
+}
+
 export function isNetworkErrorText(text: string): boolean {
   if (!text || HTTP_STATUS_ERROR.test(text)) return false;
-  return NETWORK_ERROR_PATTERNS.some(pattern => pattern.test(text));
+  return isEgressPauseText(text) || NETWORK_ERROR_PATTERNS.some(pattern => pattern.test(text));
 }
 
 /** The text of a `chat:message-error` payload, however the adapter wrapped it. */
