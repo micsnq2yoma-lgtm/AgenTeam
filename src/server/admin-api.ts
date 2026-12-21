@@ -273,6 +273,9 @@ function mgmtError(
     if (typeof resp[field] === 'string' && resp[field])
       response[field] = resp[field];
   }
+  if ((resp.reason === 'cron_task_not_authorized' || resp.reason === 'task_content_changed') && typeof resp.taskId === 'string') {
+    response.taskId = resp.taskId;
+  }
   if (typeof resp.retryable === 'boolean') response.retryable = resp.retryable;
   const hint = resp.recoveryHint;
   if (hint && typeof hint === 'object' && !Array.isArray(hint)) {
@@ -298,6 +301,7 @@ interface AdminResponse<T = unknown> {
   reason?: string;
   stage?: string;
   traceId?: string;
+  taskId?: string;
   retryable?: boolean;
   action?: string;
   success: boolean;

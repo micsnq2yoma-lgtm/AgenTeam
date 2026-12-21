@@ -3252,7 +3252,7 @@ export function printMailResult(action: string, result: Record<string, unknown>)
   if (!result.success) {
     const code = typeof result.code === 'string' ? ` [${result.code}]` : '';
     console.error(`Error${code}: ${String(result.error ?? 'Mail request failed.')}`);
-    for (const key of ['reason', 'stage', 'traceId', 'retryable', 'action']) {
+    for (const key of ['reason', 'stage', 'traceId', 'retryable', 'action', 'taskId']) {
       if (typeof result[key] === 'string' || typeof result[key] === 'boolean') {
         console.error(key + ': ' + String(result[key]));
       }

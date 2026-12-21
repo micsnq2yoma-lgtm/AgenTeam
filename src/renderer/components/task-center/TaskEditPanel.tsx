@@ -1,3 +1,4 @@
+import { TaskMailAccess } from '@/features/plugins/MailGrants';
 import { isNotificationTargetComplete } from '@/../shared/types/task';
 // TaskEditPanel — edit mode for a Task. Rendered inside `TaskDetailOverlay`
 // when the user clicks the 「编辑」 affordance. Shares its scheduling and
@@ -677,6 +678,7 @@ export function TaskEditPanel({
           action={<OpenFolderButton onClick={() => void handleOpenDocsDir()} />}
         >
           <DocPathRow path={`~/.agenteam/tasks/${task.id}/task.md`} />
+          {!isDirty && taskMdReadState === 'ok' && <TaskMailAccess key={task.id} taskId={task.id} />}
           {taskMdReadState === 'failed' ? (
             <div className="rounded-[var(--radius-md)] border border-[var(--error)]/30 bg-[var(--error-bg)] px-3 py-2.5 text-xs text-[var(--error)]">
               {t('edit.taskReadFailed')}

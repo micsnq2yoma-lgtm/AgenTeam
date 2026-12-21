@@ -29,7 +29,14 @@ export interface MailAccessPolicy {
   allowSafeAttachmentsInAuthorizedContexts?: boolean;
 }
 
-export interface MailAuthorizedTaskView {
+interface MailTaskIdentity {
+  teamName: string;
+  effectiveRuntime: string;
+  runtimeSupported: boolean;
+  usesSharedExternalSession: boolean;
+}
+
+export interface MailAuthorizedTaskView extends MailTaskIdentity {
   taskId: string;
   taskName: string;
   workspaceId: string;
@@ -38,7 +45,7 @@ export interface MailAuthorizedTaskView {
   status: 'active' | 'stale' | 'missing';
 }
 
-export interface MailCandidateTaskView {
+export interface MailCandidateTaskView extends MailTaskIdentity {
   taskId: string;
   taskName: string;
   workspaceId: string;
@@ -78,9 +85,20 @@ export const setMailAccessPolicy = (
       : {}),
   });
 
-export const authorizeMailTask = (taskId: string, allowSafeAttachments = true) =>
+export interface MailConsent extends MailCandidateTaskView {
+  confirmationNonce: string;
+  currentTaskMdSha256: string;
+  enabledMailboxCount: number;
+  singleMailboxAddress: string | null;
+}
+
+export const prepareMailTaskAuthorization = (taskId: string) =>
+  invoke<MailConsent>('cmd_mail_prepare_task_authorization', { taskId });
+
+export const authorizeMailTask = (taskId: string, confirmationNonce: string, allowSafeAttachments = false) =>
   invoke<MailSettingsState>('cmd_mail_authorize_task', {
     taskId,
+    confirmationNonce,
     allowSafeAttachments,
   });
 

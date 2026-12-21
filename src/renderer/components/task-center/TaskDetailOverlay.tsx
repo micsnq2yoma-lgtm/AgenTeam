@@ -1,3 +1,4 @@
+import { TaskMailAccess } from '@/features/plugins/MailGrants';
 // TaskDetailOverlay — modal covering Task Center with full details of one Task.
 // PRD §7.3. Uses the shared OverlayBackdrop + closeLayer Cmd+W integration.
 
@@ -674,6 +675,7 @@ export function TaskDetailOverlay({
               <CloseIcon className="h-4 w-4" />
             </button>
           </header>
+          {!editing && <TaskMailAccess key={task.id} taskId={task.id} />}
 
           {err && (
             <div className="shrink-0 border-b border-[var(--error)]/30 bg-[var(--error-bg)] px-7 py-2 text-xs text-[var(--error)]">

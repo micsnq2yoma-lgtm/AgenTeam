@@ -1,3 +1,4 @@
+import { MailGrants, TaskMailAccess, MailRecovery } from './MailGrants';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +10,7 @@ import { PluginDetailDrawer } from './PluginDetailDrawer';
 const mocks = vi.hoisted(() => ({
   getMailSettings: vi.fn(),
   setMailAccessPolicy: vi.fn(),
+  prepareMailTaskAuthorization: vi.fn(),
   authorizeMailTask: vi.fn(),
   revokeMailTask: vi.fn(),
   addMailAccount: vi.fn(),
@@ -30,6 +32,7 @@ vi.mock('@/config/services/mailAccountService', () => ({
   isMailCommandError: (err: unknown) => typeof err === 'object' && err !== null && 'code' in err,
   getMailSettings: (...args: unknown[]) => mocks.getMailSettings(...args),
   setMailAccessPolicy: (...args: unknown[]) => mocks.setMailAccessPolicy(...args),
+  prepareMailTaskAuthorization: mocks.prepareMailTaskAuthorization,
   authorizeMailTask: (...args: unknown[]) => mocks.authorizeMailTask(...args),
   revokeMailTask: (...args: unknown[]) => mocks.revokeMailTask(...args),
   addMailAccount: (...args: unknown[]) => mocks.addMailAccount(...args),
@@ -110,7 +113,7 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
         {
           taskId: 'task-stale-1',
           taskName: '每日发票汇总',
-          workspaceId: 'team-finance',
+          workspaceId: 'team-finance', teamName: '财务部', effectiveRuntime: 'builtin', runtimeSupported: true, usesSharedExternalSession: false,
           allowSafeAttachments: true,
           authorizedAtMs: 1000,
           status: 'stale',
@@ -120,7 +123,7 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
         {
           taskId: 'task-new-1',
           taskName: '每周账单抓取',
-          workspaceId: 'team-finance',
+          workspaceId: 'team-finance', teamName: '财务部', effectiveRuntime: 'builtin', runtimeSupported: true, usesSharedExternalSession: false,
           alreadyAuthorized: false,
         },
       ],
@@ -144,6 +147,9 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
         return state;
       },
     );
+    mocks.prepareMailTaskAuthorization.mockImplementation(async (taskId: string) => ({
+      taskId, taskName: '发票', teamName: '财务部', enabledMailboxCount: 2, confirmationNonce: 'challenge',
+    }));
     mocks.authorizeMailTask.mockImplementation(async (taskId: string) => {
       state = {
         ...state,
@@ -152,7 +158,7 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
           {
             taskId,
             taskName: taskId === 'task-new-1' ? '每周账单抓取' : '每日发票汇总',
-            workspaceId: 'team-finance',
+            workspaceId: 'team-finance', teamName: '财务部', effectiveRuntime: 'builtin', runtimeSupported: true, usesSharedExternalSession: false,
             allowSafeAttachments: true,
             authorizedAtMs: 2000,
             status: 'active',
@@ -290,7 +296,7 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     expect(document.querySelector('[data-mail-auth-code-guide]')).toBeNull();
   });
 
-  it('renders both read-only access policy toggles defaulting to off, persists changes, and rolls back on failure', async () => {
+  it('renders one private mail toggle defaulting to off, persists changes, and rolls back on failure', async () => {
     render(
       <PluginDetailDrawer
         plugin={MAIL_PLUGIN}
@@ -305,22 +311,22 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     );
 
     expect(await screen.findByText('work')).toBeInTheDocument();
-    const privateImSwitch = screen.getByRole('switch', { name: '允许本人 1v1 私聊 IM 访问（仅只读）' });
-    const sameTeamSwitch = screen.getByRole('switch', { name: '允许同团队受托跨会话访问（仅只读）' });
+    const privateImSwitch = screen.getByRole('switch', { name: '允许私聊读信' });
+    const sameTeamSwitch = screen.queryByRole('switch', { name: '允许同团队受托跨会话访问（仅只读）' });
     expect(privateImSwitch).toHaveAttribute('aria-checked', 'false');
-    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(sameTeamSwitch).toBeNull();
 
     // Toggle allowPrivateIm on -> persists via cmd_mail_set_access_policy
     fireEvent.click(privateImSwitch);
     await waitFor(() => expect(mocks.setMailAccessPolicy).toHaveBeenCalledWith(true, false, false));
     expect(privateImSwitch).toHaveAttribute('aria-checked', 'true');
-    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(sameTeamSwitch).toBeNull();
 
-    // Toggle allowSameTeamDelegation on when IPC fails -> rolls back and shows error toast
+    // Toggle private access off when IPC fails -> rolls back and shows error toast
     mocks.setMailAccessPolicy.mockRejectedValueOnce({ code: 'internal', detail: 'write failed' });
-    fireEvent.click(sameTeamSwitch);
+    fireEvent.click(privateImSwitch);
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
-    expect(sameTeamSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(sameTeamSwitch).toBeNull();
     expect(privateImSwitch).toHaveAttribute('aria-checked', 'true');
   });
 
@@ -339,8 +345,12 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     );
 
     expect(await screen.findByText('work')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '允许私聊读信' })).toBeInTheDocument();
+    expect(screen.queryByText('team-finance')).toBeNull();
+    expect(screen.getByText('高级选项').closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(screen.getByText('高级选项'));
     const safeAttachmentSwitch = screen.getByRole('switch', {
-      name: '允许在已授权私聊/受托会话落盘安全附件（PDF/OFD/图片）',
+      name: '允许在私聊与团队协作中保存安全附件（PDF/OFD/图片）',
     });
     expect(safeAttachmentSwitch).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(safeAttachmentSwitch);
@@ -352,18 +362,72 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     expect(screen.getByText('每日发票汇总')).toBeInTheDocument();
     expect(screen.getByText('任务内容已变更，需重新授权')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重新授权' }));
-    await waitFor(() => expect(mocks.authorizeMailTask).toHaveBeenCalledWith('task-stale-1', true));
+    expect(await screen.findByText('已启用全部邮箱（共 2 个）· 只读')).toBeInTheDocument();
+    expect(mocks.authorizeMailTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '确认授权' }));
+    await waitFor(() => expect(mocks.authorizeMailTask).toHaveBeenCalledWith('task-stale-1', 'challenge', false));
     expect(await screen.findByText('生效中')).toBeInTheDocument();
 
     // Add a new authorized scheduled task via picker + confirmation dialog
     fireEvent.click(screen.getByRole('button', { name: '添加授权任务' }));
     expect(screen.getByText('每周账单抓取')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '授权' }));
+    const checkbox = await screen.findByRole('checkbox', { name: '允许保存 PDF/OFD/图片附件' });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
     fireEvent.click(screen.getByRole('button', { name: '确认授权' }));
-    await waitFor(() => expect(mocks.authorizeMailTask).toHaveBeenCalledWith('task-new-1', true));
+    await waitFor(() => expect(mocks.authorizeMailTask).toHaveBeenCalledWith('task-new-1', 'challenge', true));
 
     // Revoke authorized task
     fireEvent.click(screen.getAllByRole('button', { name: '撤销' })[0]);
     await waitFor(() => expect(mocks.revokeMailTask).toHaveBeenCalled());
+  });
+  it('filters candidates by team and excludes external runtimes', () => {
+    const sample = state.candidateTasks![0];
+    state.candidateTasks = Array.from({ length: 7 }, (_, n) => ({
+      ...sample, taskId: String(n), taskName: 'Invoice ' + n, teamName: 'Team ' + n, runtimeSupported: n !== 6,
+    }));
+    const { rerender } = render(<MailGrants state={state} onChange={vi.fn()} />);
+    expect(screen.getByText('work@163.com · 只读')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('添加授权任务'));
+    expect(screen.queryByText('Invoice 6')).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('搜索任务或团队'), { target: { value: 'Team 3' } });
+    expect(screen.getByText('Invoice 3')).toBeInTheDocument();
+    expect(screen.queryByText('Invoice 1')).toBeNull();
+    rerender(<MailGrants state={{ ...state, accounts: [] }} onChange={vi.fn()} />);
+    expect(screen.getByText('请先连接或启用邮箱')).toBeInTheDocument();
+    expect(screen.getByText('授权')).toBeDisabled();
+  });
+
+  it('shows task consent only for eligible desktop tasks and explicit error pairs', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {});
+    try {
+      const { rerender } = render(<TaskMailAccess taskId="task-new-1" />);
+      expect(await screen.findByText('授权')).toBeInTheDocument();
+      state.candidateTasks![0].runtimeSupported = false;
+      rerender(<TaskMailAccess key="external" taskId="task-new-1" />);
+      expect(await screen.findByText(/定时读信需内置执行/)).toBeInTheDocument();
+      expect(screen.queryByText('授权')).toBeNull();
+      state.candidateTasks![0].runtimeSupported = true;
+      const denial = (reason: string) => JSON.stringify({ success: false, code: 'MAIL_SESSION_REQUIRED', reason, taskId: 'task-new-1' });
+      for (const reason of ['group_chat_blocked', 'caller_not_in_same_team', 'delegation_hop_limit', 'goal_blocked', 'external_cli_blocked', 'task_content_changed']) {
+        rerender(<MailRecovery result={denial(reason)} />);
+        expect(screen.queryByRole('button')).toBeNull();
+      }
+      rerender(<MailRecovery result={'Example ' + denial('private_im_disabled')} />);
+      expect(screen.queryByRole('button')).toBeNull();
+      rerender(<MailRecovery result={denial('private_im_disabled')} />);
+      fireEvent.click(screen.getByText('开启私聊读信'));
+      expect(await screen.findByText('work@163.com · 只读')).toBeInTheDocument();
+      expect(mocks.setMailAccessPolicy).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('取消'));
+      rerender(<MailRecovery result={JSON.stringify({ success: false, code: 'MAIL_TASK_AUTHORIZATION_STALE',
+        reason: 'task_content_changed', taskId: 'task-stale-1' })} />);
+      expect(await screen.findByText('重新确认读信')).toBeInTheDocument();
+      rerender(<MailRecovery result={denial('cron_task_not_authorized')} />);
+      fireEvent.click(await screen.findByText('允许此任务读信'));
+      expect(await screen.findByRole('checkbox')).not.toBeChecked();
+      expect(mocks.authorizeMailTask).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 });

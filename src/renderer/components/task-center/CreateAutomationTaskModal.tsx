@@ -1,3 +1,4 @@
+import { useTranslation as useMailTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
 import { CloseIcon } from '@/components/icons';
@@ -29,6 +30,7 @@ export function CreateAutomationTaskModal({
   onClose,
   onCreated,
 }: CreateAutomationTaskModalProps) {
+  const { t: mailLabel } = useMailTranslation('settings');
   const { config, providers, apiKeys, providerVerifyStatus, addProject, patchProject } = useConfig();
 
   const [name, setName] = useState('');
@@ -350,6 +352,7 @@ export function CreateAutomationTaskModal({
 
             {/* Instructions */}
             <div>
+              {(config.enabledOfficialToolIds?.includes('mail') || /邮箱|邮件|读信|mail/i.test(instructions + name)) && <p className="text-xs text-[var(--ink-muted)]">{mailLabel('mailAccounts.accessPolicy.create')}</p>}
               <label
                 htmlFor="automation-task-instructions"
                 className="block text-xs font-medium text-[var(--ink-secondary)]"
