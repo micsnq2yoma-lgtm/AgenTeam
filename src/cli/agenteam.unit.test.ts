@@ -2891,3 +2891,43 @@ describe('internal result modes', () => {
     }
   });
 });
+
+it('prints structured mail denials in text and JSON including retryable=false', () => {
+  const denial = { success: false, code: 'MAIL_SESSION_REQUIRED', error: 'refused',
+    stage: 'mint', reason: 'workspace_identity_unresolved', traceId: 'trace', retryable: false };
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    printResult('mail', 'read', denial, false);
+    expect(err).toHaveBeenCalledWith('reason: workspace_identity_unresolved');
+    expect(err).toHaveBeenCalledWith('retryable: false');
+    printResult('mail', 'read', denial, true);
+    expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toEqual(denial);
+  } finally {
+    err.mockRestore();
+    log.mockRestore();
+  }
+});
+
+describe('internal matter CLI', () => {
+  it.each(['list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'deliver', 'undo'])(
+    'routes %s only inside a session', action => {
+      const argv = ['matter', action];
+      expect(validateCliCommand(argv)).toBeUndefined();
+      expect(buildRoute('matter', action, [])).toBe('matter/' + action);
+      expect(isExternalCliPublicRoute('matter/' + action)).toBe(false);
+      expect(validateExternalCliInvocation(argv, { json: true })).toBeDefined();
+    },
+  );
+
+  it('passes structured writes and positional IDs', () => {
+    const input = { expectedRevision: 3, patch: { title: '交付' } };
+    const { flags } = parseArgs(['matter', 'update', 'm', '--input', JSON.stringify(input), '--json']);
+    expect(validateInternalCliInvocation(['matter', 'update', 'm'], flags)).toBeUndefined();
+    const file = parseArgs(['matter', 'create', '--input-file', 'm.json', '--json']);
+    expect(file.flags.inputFile).toBe('m.json');
+    expect(validateInternalCliInvocation(file.positional, file.flags)).toBeUndefined();
+    expect(buildRequestBody('matter', 'update', ['m'], flags)).toEqual({ ...input, id: 'm' });
+    expect(buildRequestBody('matter', 'get', ['m'], {})).toEqual({ id: 'm' });
+  });
+});

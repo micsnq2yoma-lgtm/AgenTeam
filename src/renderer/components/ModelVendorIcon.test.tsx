@@ -1,7 +1,8 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { ModelVendorIcon, resolveModelVendor, type ModelVendor } from './ModelVendorIcon';
+import { MANAGED_CODEX_PROVIDER, PRESET_PROVIDERS } from '@/config/types';
+import { ModelVendorIcon, resolveProviderIconHint, resolveModelVendor, type ModelVendor } from './ModelVendorIcon';
 
 describe('resolveModelVendor', () => {
   it.each<[string, string | undefined, ModelVendor]>([
@@ -75,11 +76,17 @@ describe('resolveModelVendor', () => {
     // Cohere
     ['cohere/command-r-plus', 'Command R+', 'cohere'],
     ['command-a-03-2025', undefined, 'cohere'],
-    // Unknown custom fallback (must NOT false-match o-series / k-series / step-)
-    ['mimo-v2.5-pro', 'MiMo V2.5 Pro', 'generic'],
+    ['openrouter google/gemini', undefined, 'openrouter'],
+    ['硅基流动 GLM', undefined, 'siliconflow'],
+    ['SiliconCloud deepseek', undefined, 'siliconflow'],
+    ['火山引擎 doubao', undefined, 'volcengine'],
+    ['火山方舟 claude', undefined, 'volcengine'],
+    ['阿里云百炼 qwen', undefined, 'bailian'],
+    ['ZenMux Gemini', undefined, 'zenmux'],
+    ['Xiaomi Claude', undefined, 'xiaomi'],
+    ['mimo-v2.5-pro', 'MiMo V2.5 Pro', 'xiaomi'],
     ['custom-local-llm', 'Custom Model', 'generic'],
-    // Retired aggregator left in old configs falls back to the generic icon
-    ['zenmux', 'ZenMux', 'generic'],
+    ['zenmux', 'ZenMux', 'zenmux'],
   ])('maps (%s, %s) -> %s', (modelId, modelName, expected) => {
     expect(resolveModelVendor(modelId, modelName)).toBe(expected);
   });
@@ -107,7 +114,7 @@ describe('ModelVendorIcon', () => {
     ['baichuan4-air', 'Baichuan 4', 'baichuan'],
     ['cohere/command-r-plus', 'Command R+', 'cohere'],
     ['custom-model', 'Custom Model', 'generic'],
-    ['zenmux', 'ZenMux', 'generic'],
+    ['zenmux', 'ZenMux', 'zenmux'],
   ];
 
   it.each(cases)('renders an aria-hidden icon with data-vendor=%s for %s', (modelId, modelName, expected) => {
@@ -118,10 +125,13 @@ describe('ModelVendorIcon', () => {
     expect(el).toHaveClass('h-4', 'w-4', 'shrink-0');
   });
 
-  it('applies dark:invert to monochrome dark brand marks (OpenAI and Grok)', () => {
+  it('applies dark:invert to monochrome dark brand marks', () => {
     for (const [modelId, vendor] of [
       ['gpt-5.4-codex', 'openai'],
       ['grok-4.5', 'grok'],
+      ['openrouter', 'openrouter'],
+      ['xiaomi', 'xiaomi'],
+      ['zenmux', 'zenmux'],
     ] as const) {
       const { container } = render(<ModelVendorIcon modelId={modelId} />);
       const img = container.querySelector(`img[data-vendor="${vendor}"]`);
@@ -147,5 +157,41 @@ describe('ModelVendorIcon', () => {
     expect(img).not.toBeNull();
     expect(img?.getAttribute('src')).toBeTruthy();
     expect(container.querySelector('svg')).toBeNull();
+  });
+});
+
+describe('provider brands', () => {
+  const expected: Record<string, ModelVendor> = {
+    'anthropic-sub': 'claude', 'anthropic-api': 'claude', 'codex-sub': 'openai',
+    'xai-sub': 'grok', 'antigravity-sub': 'orchestrator', 'google-gemini': 'gemini',
+    deepseek: 'deepseek', moonshot: 'kimi', 'moonshot-coding': 'kimi',
+    zhipu: 'glm', 'zhipu-ai': 'glm', minimax: 'minimax',
+    'xiaomi-mimo': 'xiaomi', 'xiaomi-mimo-token-plan': 'xiaomi',
+    volcengine: 'volcengine', 'volcengine-api': 'volcengine',
+    siliconflow: 'siliconflow', zenmux: 'zenmux',
+    'aliyun-bailian-coding': 'bailian', openrouter: 'openrouter',
+  };
+
+  it.each([...PRESET_PROVIDERS, MANAGED_CODEX_PROVIDER])('renders $id independently of model order', (provider) => {
+    const { container } = render(<ModelVendorIcon modelId={resolveProviderIconHint(provider)} />);
+    expect(container.querySelector('[data-vendor]')).toHaveAttribute('data-vendor', expected[provider.id]);
+  });
+
+  it('keeps a single organization model and avoids guessing from mixed catalogs', () => {
+    const provider = { id: 'org:eentmzk', name: 'EENT', vendor: 'DeepSeek', models: [{ model: 'deepseek-v4' }] };
+    expect(resolveProviderIconHint(provider)).toBe('deepseek');
+    const models = [...provider.models, { model: 'google/gemini-3.1-pro-preview' }];
+    expect(resolveProviderIconHint({ ...provider, models })).toBe('generic');
+    expect(resolveProviderIconHint({ id: 'custom', name: 'Proxy', models })).toBe('generic');
+    expect(resolveProviderIconHint({ id: 'custom', name: '', models: provider.models })).toBe('deepseek');
+  });
+
+  it.each([
+    ['google/gemini-3.1-pro-preview', 'gemini'],
+    ['anthropic/claude-sonnet-4.6', 'claude'],
+    ['Pro/zai-org/GLM-5.1', 'glm'],
+  ])('keeps the model brand on %s rows', (model, vendor) => {
+    const { container } = render(<ModelVendorIcon modelId={model} />);
+    expect(container.querySelector('img')).toHaveAttribute('data-vendor', vendor);
   });
 });

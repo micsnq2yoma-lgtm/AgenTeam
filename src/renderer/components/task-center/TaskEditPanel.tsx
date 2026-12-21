@@ -1,3 +1,5 @@
+import { TaskMailAccess } from '@/features/plugins/MailGrants';
+import { formatAutomationScheduleLabel } from '@/features/task-center/automationDisplay';
 import { isNotificationTargetComplete } from '@/../shared/types/task';
 // TaskEditPanel — edit mode for a Task. Rendered inside `TaskDetailOverlay`
 // when the user clicks the 「编辑」 affordance. Shares its scheduling and
@@ -177,7 +179,7 @@ export function TaskEditPanel({
   onCancel,
   onError,
 }: TaskEditPanelProps) {
-  const { t } = useTranslation('task');
+  const { t, i18n } = useTranslation('task');
   const { sessions } = useTaskCenterData({ isActive: true });
   const [draft, setDraft] = useState<Draft>(() => taskToDraft(task, ''));
   // Snapshot of the draft at the moment task.md finished
@@ -461,63 +463,69 @@ export function TaskEditPanel({
       payload.prompt = draft.taskMd;
     }
 
-    const modeChanged = draft.executionMode !== task.executionMode;
-    // executionMode is the structural discriminator for runMode, Session and
-    // Trigger fields. Always send it from this full editor so a stale partial
-    // draft cannot merge recurring-only fields into a Task another window has
-    // already changed to Once/Scheduled.
-    payload.executionMode = draft.executionMode;
+    const initial = initialDraftRef.current;
+    const scheduleFields = ['executionMode', 'runMode', 'preselectedSessionId', 'trigger', 'atDateTime',
+      'intervalMinutes', 'cronExpression', 'cronTimezone', 'endConditionMode', 'deadline',
+      'maxExecutions', 'aiCanExit'] as const;
+    if (initial && scheduleFields.some(key => JSON.stringify(draft[key]) !== JSON.stringify(initial[key]))) {
+      const modeChanged = draft.executionMode !== task.executionMode;
+      // executionMode is the structural discriminator for runMode, Session and
+      // Trigger fields. Always send it from this full editor so a stale partial
+      // draft cannot merge recurring-only fields into a Task another window has
+      // already changed to Once/Scheduled.
+      payload.executionMode = draft.executionMode;
 
-    const nextRunMode: TaskRunMode = isRecurring
-      ? draft.runMode
-      : isLoop
-        ? 'single-session'
-        : 'new-session';
-    if (nextRunMode !== (task.runMode ?? 'new-session')) payload.runMode = nextRunMode;
-    const nextPreselected =
-      (isRecurring || isLoop) && nextRunMode === 'single-session'
-        ? draft.preselectedSessionId
-        : '';
-    if (nextPreselected !== (task.preselectedSessionId ?? '')) {
-      payload.preselectedSessionId = nextPreselected;
-    }
-
-    if (draft.executionMode !== 'once') {
-      const ec = buildEndConditions();
-      const initialEc = JSON.stringify(task.endConditions ?? null);
-      const nextEc = JSON.stringify(ec ?? null);
-      if (modeChanged || initialEc !== nextEc) payload.endConditions = ec;
-    }
-
-    if (!isRecurring) {
-      if (task.trigger) payload.clearTrigger = true;
-    } else {
-      const initialTrigger = task.trigger ?? { source: { type: 'time' }, detector: { type: 'always' } };
-      if (JSON.stringify(initialTrigger) !== JSON.stringify(draft.trigger)) {
-        if (draft.trigger.detector.type === 'always') payload.clearTrigger = true;
-        else payload.trigger = draft.trigger;
+      const nextRunMode: TaskRunMode = isRecurring
+        ? draft.runMode
+        : isLoop
+          ? 'single-session'
+          : 'new-session';
+      if (nextRunMode !== (task.runMode ?? 'new-session')) payload.runMode = nextRunMode;
+      const nextPreselected =
+        (isRecurring || isLoop) && nextRunMode === 'single-session'
+          ? draft.preselectedSessionId
+          : '';
+      if (nextPreselected !== (task.preselectedSessionId ?? '')) {
+        payload.preselectedSessionId = nextPreselected;
       }
-    }
 
-    // Scheduling detail — only forward the field relevant to the target
-    // mode so the Rust layer's mode-hygiene cleanup can do its job.
-    if (isScheduled) {
-      const ts = Date.parse(draft.atDateTime);
-      if (!Number.isNaN(ts) && ts !== task.dispatchAt) {
-        payload.dispatchAt = ts;
+      if (draft.executionMode !== 'once') {
+        const ec = buildEndConditions();
+        const initialEc = JSON.stringify(task.endConditions ?? null);
+        const nextEc = JSON.stringify(ec ?? null);
+        if (modeChanged || initialEc !== nextEc) payload.endConditions = ec;
       }
-    } else if (isRecurring) {
-      const advanced = draft.cronExpression.trim();
-      if (advanced) {
-        if (advanced !== (task.cronExpression ?? '')) payload.cronExpression = advanced;
-        if (draft.cronTimezone !== (task.cronTimezone ?? ''))
-          payload.cronTimezone = draft.cronTimezone;
+
+      if (!isRecurring) {
+        if (task.trigger) payload.clearTrigger = true;
       } else {
-        // Simple mode — clear any cron expression the task had before.
-        if (task.cronExpression) payload.cronExpression = '';
-        if (task.cronTimezone) payload.cronTimezone = '';
-        if (draft.intervalMinutes !== (task.intervalMinutes ?? 0)) {
-          payload.intervalMinutes = draft.intervalMinutes;
+        const initialTrigger = task.trigger ?? { source: { type: 'time' }, detector: { type: 'always' } };
+        if (JSON.stringify(initialTrigger) !== JSON.stringify(draft.trigger)) {
+          if (draft.trigger.detector.type === 'always') payload.clearTrigger = true;
+          else payload.trigger = draft.trigger;
+        }
+      }
+
+      // Scheduling detail — only forward the field relevant to the target
+      // mode so the Rust layer's mode-hygiene cleanup can do its job.
+      if (isScheduled) {
+        const ts = Date.parse(draft.atDateTime);
+        if ((modeChanged || draft.atDateTime !== initialDraftRef.current?.atDateTime) && !Number.isNaN(ts) && ts !== task.dispatchAt) {
+          payload.dispatchAt = ts;
+        }
+      } else if (isRecurring) {
+        const advanced = draft.cronExpression.trim();
+        if (advanced) {
+          if (advanced !== (task.cronExpression ?? '').trim()) payload.cronExpression = advanced;
+          if (draft.cronTimezone !== (task.cronTimezone ?? ''))
+            payload.cronTimezone = draft.cronTimezone;
+        } else {
+          // Simple mode — clear any cron expression the task had before.
+          if (task.cronExpression) payload.cronExpression = '';
+          if (task.cronTimezone) payload.cronTimezone = '';
+          if (modeChanged || draft.intervalMinutes !== (task.intervalMinutes ?? 30)) {
+            payload.intervalMinutes = draft.intervalMinutes;
+          }
         }
       }
     }
@@ -677,6 +685,7 @@ export function TaskEditPanel({
           action={<OpenFolderButton onClick={() => void handleOpenDocsDir()} />}
         >
           <DocPathRow path={`~/.agenteam/tasks/${task.id}/task.md`} />
+          {!isDirty && taskMdReadState === 'ok' && <TaskMailAccess key={task.id} taskId={task.id} />}
           {taskMdReadState === 'failed' ? (
             <div className="rounded-[var(--radius-md)] border border-[var(--error)]/30 bg-[var(--error-bg)] px-3 py-2.5 text-xs text-[var(--error)]">
               {t('edit.taskReadFailed')}
@@ -727,6 +736,19 @@ export function TaskEditPanel({
 
         {/* 高级配置 — runtime / provider / model / permission / MCP overrides (PRD 0.2.9) */}
         <FormSection icon={SlidersIcon} title={t('edit.advanced')}>
+          {(draft.cronExpression !== (task.cronExpression ?? '') || draft.cronTimezone !== (task.cronTimezone ?? '')
+            || draft.intervalMinutes !== (task.intervalMinutes ?? 30) || draft.executionMode !== task.executionMode
+            || draft.atDateTime !== taskToDraft(task, '').atDateTime) && (
+            <div className="text-xs text-[var(--ink-secondary)]">
+              <div>{t('automation.rules.previous')} · {formatAutomationScheduleLabel(task, i18n?.language)}</div>
+              <div>{t('automation.rules.next')} · {formatAutomationScheduleLabel({
+                executionMode: draft.executionMode, trigger: draft.trigger,
+                cronExpression: isRecurring ? draft.cronExpression : undefined,
+                cronTimezone: draft.cronTimezone, intervalMinutes: draft.intervalMinutes,
+                dispatchAt: Date.parse(draft.atDateTime),
+              }, i18n?.language)}</div>
+            </div>
+          )}
           <TaskAdvancedConfigEditor
             workspacePath={draft.workspacePath}
             runtime={draft.runtime}

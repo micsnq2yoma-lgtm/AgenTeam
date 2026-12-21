@@ -262,25 +262,25 @@ describe('image-understanding selection availability', () => {
 });
 
 describe('retired provider compatibility', () => {
-    it('falls back cleanly when a saved selection still names ZenMux', () => {
+    it('falls back cleanly when a saved selection still names TokenDance', () => {
         const providers = applyProviderEnablementAndOrder(
             [makeProvider('alpha'), makeProvider('beta', 'beta-primary')],
             {
-                providerOrder: ['zenmux', 'beta', 'alpha'],
-                disabledProviderIds: ['zenmux'],
+                providerOrder: ['tokendance', 'beta', 'alpha'],
+                disabledProviderIds: ['tokendance'],
             },
         );
         const apiKeys = { alpha: 'alpha-key', beta: 'beta-key' };
         const config = {
             ...DEFAULT_CONFIG,
-            defaultProviderId: 'zenmux',
+            defaultProviderId: 'tokendance',
             defaultModelSelection: {
-                providerId: 'zenmux',
+                providerId: 'tokendance',
                 model: 'anthropic/claude-sonnet-4.6',
             },
         };
 
-        expect(resolveProvider('zenmux', providers, apiKeys, {})?.id).toBe('beta');
+        expect(resolveProvider('tokendance', providers, apiKeys, {})?.id).toBe('beta');
         expect(resolveAvailableDefaultModel(
             config.defaultModelSelection,
             providers,
@@ -294,7 +294,7 @@ describe('retired provider compatibility', () => {
                     name: 'Workspace',
                     path: '/workspace',
                     permissionMode: 'auto',
-                    providerId: 'zenmux',
+                    providerId: 'tokendance',
                     model: 'anthropic/claude-sonnet-4.6',
                 },
             },

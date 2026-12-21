@@ -278,6 +278,7 @@ pub(crate) struct SessionProcessSource {
     pub(crate) product_session_id: String,
     pub(crate) workspace_path: PathBuf,
     /// Some Tab or Companion holds the Sidecar (others may hold it too).
+    #[cfg(test)]
     pub(crate) interactive: bool,
     /// Only desktop surfaces hold the Sidecar: see [`owners_are_attended_desktop`].
     pub(crate) attended_desktop: bool,
@@ -304,11 +305,11 @@ pub(crate) struct SessionProcessSource {
 
 impl SessionProcessSource {
     /// True when an authoritative `TurnOriginKind::Desktop` turn is attended by
-    /// a live desktop surface (`interactive`) OR is finishing as a headless
+    /// desktop-only owners OR is finishing as a headless
     /// desktop `BackgroundCompletion` with zero unattended (`Task`/`Goal`/`Agent`)
     /// owners sharing the process.
     pub(crate) fn is_desktop_turn_attended(&self) -> bool {
-        self.interactive || self.background_desktop_completion
+        self.attended_desktop || self.background_desktop_completion
     }
 }
 
@@ -724,6 +725,7 @@ impl SidecarManager {
                 product_session_id: sidecar.session_id.clone(),
                 workspace_path: std::fs::canonicalize(&sidecar.workspace_path)
                     .unwrap_or_else(|_| sidecar.workspace_path.clone()),
+                #[cfg(test)]
                 interactive: sidecar.owners.iter().any(|owner| {
                     matches!(owner, SidecarOwner::Tab(_) | SidecarOwner::Companion(_))
                 }),
@@ -1938,6 +1940,11 @@ impl SidecarManager {
                 runtime_source: None,
             },
         );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_activity_token(&self, id: &str) -> uuid::Uuid {
+        self.sidecars[id].activity_binding.token
     }
 
     #[cfg(test)]
@@ -3719,6 +3726,7 @@ mod completion_claim_tests {
         let management_id = manager.sidecars["mail-helper"].management_id.clone();
         let token = manager.sidecars["mail-helper"].activity_binding.token;
         let delegation = DelegationProvenance {
+            matter_root: None,
             root_origin: DelegationRootOrigin::Desktop,
             origin_team_agent_id: "team-butler".into(),
             hop: 1,

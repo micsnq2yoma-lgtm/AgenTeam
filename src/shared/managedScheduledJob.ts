@@ -1,5 +1,6 @@
 import type { ManagedTaskKind } from './types/task';
 
+export const MANAGED_KIND_KNOWLEDGE_CURATOR = 'knowledge_curator';
 export const MANAGED_KIND_MEMORY_GARDENER = 'memory_gardener';
 export const MANAGED_KIND_MEMORY_MOLT = 'memory_molt';
 export const MANAGED_KIND_MEMORY_AUTO_UPDATE_BATCH = 'memory_auto_update_batch';
@@ -10,6 +11,7 @@ export const MANAGED_SCHEDULED_JOB_KINDS = [
   MANAGED_KIND_MEMORY_GARDENER,
   MANAGED_KIND_MEMORY_MOLT,
   MANAGED_KIND_MEMORY_AUTO_UPDATE_BATCH,
+  MANAGED_KIND_KNOWLEDGE_CURATOR,
 ] as const satisfies readonly ManagedTaskKind[];
 
 export type SystemMaintenanceSessionKind =

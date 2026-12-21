@@ -25,7 +25,7 @@ import Tip from '@/components/Tip';
 import { useEgressSendBlocked } from '@/components/EgressRestriction';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import {
   ChatModelPickerPopover,
   formatReasoningEffortLabel,
@@ -263,6 +263,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   onForceExecuteQueued,
   agentStatusSlot,
   onOverlayHeightChange,
+  onComposerHeightChange,
   quotedMessage = null,
   onClearQuotedMessage,
   workspacePath = null,
@@ -291,6 +292,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const isExternalRuntime = usesExternalRuntimeControls;
   const usesProductMcp = !isExternalRuntime || runtime === 'antigravity';
   const overlayRootRef = useRef<HTMLDivElement>(null);
+  const inputContainerRef = useRef<HTMLDivElement>(null);
   const attachmentSessionId = sessionId;
 
   // Compute display modes and model name based on runtime
@@ -332,14 +334,30 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     } : displayPermissionModes[0]);
 
   useEffect(() => {
-    if (isLauncherMode || !onOverlayHeightChange) return;
+    if (isLauncherMode || (!onOverlayHeightChange && !onComposerHeightChange)) return;
     const root = overlayRootRef.current;
     if (!root) return;
+    const inputContainer = inputContainerRef.current;
 
     let rafId = 0;
     const emitHeight = () => {
       rafId = 0;
-      onOverlayHeightChange(root.getBoundingClientRect().height);
+      const rootRect = root.getBoundingClientRect();
+      onOverlayHeightChange?.(rootRect.height);
+      if (onComposerHeightChange) {
+        if (inputContainer) {
+          const inputRect = inputContainer.getBoundingClientRect();
+          const fromBottom = rootRect.bottom - inputRect.top;
+          if (fromBottom > 0) {
+            onComposerHeightChange(fromBottom);
+          } else {
+            const paddingBottom = parseFloat(window.getComputedStyle(root).paddingBottom || '0') || 0;
+            onComposerHeightChange(inputRect.height + paddingBottom);
+          }
+        } else {
+          onComposerHeightChange(rootRect.height);
+        }
+      }
     };
     const schedule = () => {
       if (rafId) cancelAnimationFrame(rafId);
@@ -349,11 +367,14 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     schedule();
     const observer = new ResizeObserver(schedule);
     observer.observe(root);
+    if (inputContainer) {
+      observer.observe(inputContainer);
+    }
     return () => {
       observer.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [isLauncherMode, onOverlayHeightChange]);
+  }, [isLauncherMode, onOverlayHeightChange, onComposerHeightChange]);
 
   // PERFORMANCE FIX: Use internal state to avoid parent re-renders on every keystroke
   // This prevents MessageList from re-rendering when typing in long conversations
@@ -1771,10 +1792,14 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       )}
 
       {/* Input container */}
-      <div className={isLauncherMode
-        ? 'relative w-full'
-        : 'pointer-events-auto relative w-full max-w-3xl'
-      }>
+      <div
+        ref={inputContainerRef}
+        data-composer-container
+        className={isLauncherMode
+          ? 'relative w-full'
+          : 'pointer-events-auto relative w-full max-w-3xl'
+        }
+      >
         {/* Cron task status bar — shown when cron mode is enabled but the task
          *  hasn't started yet. PRD 0.2.7 D1: launcher SHOULD show this so the
          *  user sees their staged cron config; the actual cron creation happens
@@ -2506,7 +2531,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   groups = availableProviders.map(p => {
                     const runtimeBacked = isRuntimeBackedProvider(p);
                     const warning = isProviderWarning(p, apiKeys, providerVerifyStatus);
-                    const vendorHint = `${p.vendor ?? ''} ${p.name} ${p.models[0]?.model ?? ''}`;
+                    const vendorHint = resolveProviderIconHint(p);
                     return {
                       id: p.id,
                       name: p.name,

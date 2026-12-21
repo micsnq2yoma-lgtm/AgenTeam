@@ -1,3 +1,5 @@
+import { formatCronExpression } from '@/types/cronTask';
+import { countActiveRules, ruleTime, ruleSummary } from './automationDisplay';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -31,6 +33,7 @@ vi.mock('@/api/sessionClient', () => ({
 }));
 
 vi.mock('@/api/taskCenter', () => ({
+  taskSetAudience: async (id: string) => makeTask({ id }),
   taskCreateDirect: mocks.taskCreateDirect,
   taskDelete: mocks.taskDelete,
   taskRun: mocks.taskRun,
@@ -59,6 +62,7 @@ import {
   deleteAutomationTaskAgent,
   ensureAutomationTaskSession,
   formatAutomationScheduleLabel,
+  automationSchedulePatch,
   GLOBAL_DEFAULT_MODEL_VALUE,
   isIndependentAutomationTask,
   isVisibleInAutomationTaskCenter,
@@ -67,7 +71,6 @@ import {
   resolveAutomationTaskSource,
   resolveAutomationTaskStatusBucket,
   resolveTaskNavigationSessionId,
-  summarizeAutomationInstructions,
   updateAutomationTaskModel,
 } from './automationTaskAgentService';
 
@@ -138,6 +141,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     preselectedSessionId: 'sess-1',
     sessionIds: ['sess-1'],
     status: 'todo',
+    effectiveAudience: 'user_automation',
     tags: ['automation-agent'],
     createdAt: 1000,
     updatedAt: 2000,
@@ -233,7 +237,10 @@ describe('automationTaskAgentService', () => {
       onceAt: '',
     });
     expect(condition.trigger?.detector.type).toBe('command');
-    expect(parseTaskScheduleForEditor({ ...makeTask(), ...condition }).conditionCommand).toBe(
+    const weekly = makeTask({ ...condition, cronExpression: '55 8 * * 1', cronTimezone: undefined });
+    expect(formatAutomationScheduleLabel(weekly)).toBe('每周一 08:55');
+    expect(automationSchedulePatch(weekly, parseTaskScheduleForEditor(weekly))).toEqual({});
+    expect(parseTaskScheduleForEditor({ ...makeTask(), cronExpression: undefined, ...condition }).conditionCommand).toBe(
       'node check.mjs --strict',
     );
 
@@ -314,7 +321,6 @@ describe('automationTaskAgentService', () => {
     expect(mocks.taskCreateDirect).toHaveBeenCalledWith(
       expect.objectContaining({
         name: '竞品监控',
-        description: '每天抓取竞品更新并总结',
         workspaceId: 'proj-new',
         workspacePath: '/isolated/task-new',
         runMode: 'single-session',
@@ -400,7 +406,7 @@ describe('automationTaskAgentService', () => {
   });
 
   it('maps status buckets accurately for running, scheduled, and paused tasks', () => {
-    expect(resolveAutomationTaskStatusBucket({ status: 'running' })).toBe('running');
+    expect(resolveAutomationTaskStatusBucket({ status: 'running' })).toBe('scheduled');
     expect(resolveAutomationTaskStatusBucket({ status: 'todo', executionState: 'checking' })).toBe('running');
     expect(resolveAutomationTaskStatusBucket({ status: 'todo' })).toBe('scheduled');
     expect(resolveAutomationTaskStatusBucket({ status: 'stopped' })).toBe('paused');
@@ -692,7 +698,7 @@ describe('automationTaskAgentService', () => {
     );
     expect(orphanedSource.kind).toBe('team');
     expect(orphanedSource.key).toBe('team:deleted-team-id');
-    expect(orphanedSource.label).toBe('archived-team');
+    expect(orphanedSource.label).toBe('未知团队');
 
     const emptyPathSource = resolveAutomationTaskSource(
       makeTask({ workspaceId: '', workspacePath: '' }),
@@ -733,52 +739,46 @@ describe('automationTaskAgentService', () => {
     ).toBeNull();
   });
 
-  it('summarizes task instructions cleanly by stripping frontmatter and markdown formatting', () => {
-    expect(summarizeAutomationInstructions('')).toBe('');
-    expect(summarizeAutomationInstructions('   \n\t  ')).toBe('');
-    expect(summarizeAutomationInstructions(undefined)).toBe('');
+  it('uses only safe summaries and counts active user rules', () => {
+    expect(ruleSummary(makeTask({ humanSummary: '周报', description: 'workspace/test' }))).toBe('周报');
+    for (const description of ['workspace/test', 'a\nb', 'system: test', '55 8 * * 1',
+      'a68f9de2-fd4c-3d49-2779-d6ed2652b7ec', 'Error: stack', 'Run node scripts/check-ci.mjs --json', '执行 /Users/agent/private', 'HTTP 429 Too Many Requests', '请执行以下步骤：检查仓库', 'at Object.run (file:///tmp/job.js:10:2)']) {
+      expect(ruleSummary(makeTask({ description }))).toBe('');
+    }
+    const active = makeTask({ status: 'running' });
+    expect(countActiveRules([active, { ...active, effectiveAudience: 'internal_watcher' },
+      { ...active, effectiveAudience: 'system' }, { ...active, effectiveAudience: 'unclassified' },
+      { ...active, status: 'stopped' }])).toBe(1);
+  });
+});
 
-    const raw = [
-      '---',
-      'title: Daily Digest',
-      '---',
-      '# 每日任务目标',
-      '- 每天上午 **9:00** 抓取 `AI` 新闻',
-      '1. 输出 [精简摘要](https://example.com) 并发送到飞书',
-    ].join('\n');
+describe('human automation rules', () => {
+  it.each([
+    ['55 8 * * 1', '每周一 08:55'], ['0 9 * * 5', '每周五 09:00'],
+    ['0 9 * * 1-5', '工作日 09:00'], ['0 9 * * *', '每天 09:00'],
+    ['0 9 3 * *', '每月3日 09:00'], ['0 9 * * 1,3,5', '每周一、三、五 09:00'],
+    ['*/15 * * * *', '每 15 分钟'], ['0 */2 * * *', '每 2 小时'],
+    ['1,5 7-9 * 2 *', '自定义周期'],
+  ])('formats %s', (cronExpression, expected) => {
+    expect(formatAutomationScheduleLabel(makeTask({ cronExpression, cronTimezone: undefined }))).toBe(expected);
+  });
+  it('formats both language and timezone deterministically', () => {
+    expect(formatAutomationScheduleLabel(makeTask({ cronExpression: '0 9 * * 0', cronTimezone: undefined }), 'en-US')).toBe('Sun 09:00');
+    expect(ruleTime(Date.UTC(2026, 0, 1, 1, 30), 'Asia/Shanghai')).toContain('09:30');
+  });
 
-    expect(summarizeAutomationInstructions(raw)).toBe(
-      '每日任务目标 每天上午 9:00 抓取 AI 新闻 输出 精简摘要 并发送到飞书',
-    );
+  it('does not expose a legacy schedule while the translator loads', () => {
+    expect(formatCronExpression('55 8 * * 1')).toBe('每周一 08:55');
+    expect(formatCronExpression('1,5 7-9 * 2 *')).not.toContain('7-9');
+  });
 
-    const longText = '甲'.repeat(220);
-    const truncated = summarizeAutomationInstructions(longText, 20);
-    expect(Array.from(truncated).length).toBe(20);
-    expect(truncated.endsWith('…')).toBe(true);
-
-    // Body with two Markdown horizontal rules (no leading frontmatter) must not lose content between them.
-    const bodyWithRules = [
-      '第一段说明',
-      '---',
-      '中间核心执行步骤绝对不能被误删',
-      '---',
-      '最后一段收尾',
-    ].join('\n');
-    const summaryWithRules = summarizeAutomationInstructions(bodyWithRules);
-    expect(summaryWithRules).toContain('第一段说明');
-    expect(summaryWithRules).toContain('中间核心执行步骤绝对不能被误删');
-    expect(summaryWithRules).toContain('最后一段收尾');
-
-    // Emoji truncation must slice by Unicode codepoint without splitting surrogate pairs.
-    const emojiText = 'a🚀'.repeat(15);
-    const truncatedEmoji = summarizeAutomationInstructions(emojiText, 6);
-    expect(Array.from(truncatedEmoji).length).toBe(6);
-    expect(truncatedEmoji).toBe('a🚀a🚀a…');
-    expect(
-      Array.from(truncatedEmoji).every((ch) => {
-        const cp = ch.codePointAt(0)!;
-        return cp < 0xd800 || cp > 0xdfff;
-      }),
-    ).toBe(true);
+  it('keeps weekly cron and detector intact on rename', () => {
+    const task = makeTask({ cronExpression: '55 8 * * 1', cronTimezone: 'Asia/Shanghai' });
+    const draft = parseTaskScheduleForEditor(task);
+    expect(draft.cronExpression).toBe(task.cronExpression);
+    expect(automationSchedulePatch(task, draft)).toEqual({});
+  });
+  it.each(['internal_watcher', 'system', 'unclassified', undefined] as const)('excludes %s even while executing', (effectiveAudience) => {
+    expect(isVisibleInAutomationTaskCenter(makeTask({ effectiveAudience, executionState: 'running' }), [])).toBe(false);
   });
 });

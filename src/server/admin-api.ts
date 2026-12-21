@@ -37,7 +37,7 @@ import {
   mutateLiveUnifiedPlugin,
 } from './plugins/unified-registry';
 import { isSessionDeleted } from './employees/employee-store';
-import { flushPendingSessionActivityReports } from './session-engine/activity-reporter';
+import { currentSessionActivityToken, flushPendingSessionActivityReports } from './session-engine/activity-reporter';
 import { cp as fsCp } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import {
@@ -269,10 +269,14 @@ function mgmtError(
     success: false,
     error: String(resp.error ?? fallbackMsg),
   };
-  for (const field of ['code', 'suggestion', 'suggestedCommand'] as const) {
+  for (const field of ['code', 'suggestion', 'suggestedCommand', 'reason', 'stage', 'traceId', 'action'] as const) {
     if (typeof resp[field] === 'string' && resp[field])
       response[field] = resp[field];
   }
+  if ((resp.reason === 'cron_task_not_authorized' || resp.reason === 'task_content_changed') && typeof resp.taskId === 'string') {
+    response.taskId = resp.taskId;
+  }
+  if (typeof resp.retryable === 'boolean') response.retryable = resp.retryable;
   const hint = resp.recoveryHint;
   if (hint && typeof hint === 'object' && !Array.isArray(hint)) {
     response.recoveryHint = hint as RecoveryHint;
@@ -294,6 +298,12 @@ function wrapMgmtResponse(mgmt: Record<string, unknown>): AdminResponse {
 // ---------------------------------------------------------------------------
 
 interface AdminResponse<T = unknown> {
+  reason?: string;
+  stage?: string;
+  traceId?: string;
+  taskId?: string;
+  retryable?: boolean;
+  action?: string;
   success: boolean;
   data?: T;
   error?: string;
@@ -3223,6 +3233,14 @@ OUTPUT
   This Session's jobs ordered newest first.
 ERROR RECOVERY
   Retry with a limit from 1 through 100.`,
+  matter: `agenteam matter <list|get|create|update|ask-decision|add-deliverable|deliver|undo> [id] [--json]
+  Use --input '<JSON object>' or --input-file <workspace file> for writes.
+  Supply expectedRevision (0 on create). Create requires title, ownerEmployeeId, workspaceId,
+  teamId and sourceAnchor {quote}. The host binds the exact quote to the original message
+  in the current V2 turn. Legacy sessions also require messageId. New CLI cards are candidates.
+  Update accepts patch. Ask with decision {decisionId,kind,prompt,options,requestId}.
+  Attach deliverable {id,kind,label,pathOrUrl,required,version}. Undo accepts targetRevision.
+  Only the live host can authorize this command.`,
   mail: `agenteam mail — Read the user's connected mailboxes and save reply drafts
 
 Commands:
@@ -5475,13 +5493,47 @@ function wrapMailResponse(mgmt: Record<string, unknown>): AdminResponse {
   return mgmtError(mgmt, 'Mail request failed.');
 }
 
+export async function handleMatter(command: string, input: Record<string, unknown>): Promise<AdminResponse> {
+  const engine = getSessionEngine();
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
+  const turnId = engine.getExecutionTurnId();
+  const origin = engine.getCurrentTurnOrigin?.();
+  if (origin === 'im_group') {
+    return { success: false, code: 'MATTER_FORBIDDEN', error: 'Matter access denied.' };
+  }
+  if (!sidecarId || !engine.getCurrentSessionContext().sessionId || !turnId || !origin) {
+    return { success: false, code: 'MATTER_SESSION_REQUIRED', error: 'An active session is required.' };
+  }
+  await flushPendingSessionActivityReports();
+  if (turnId !== engine.getExecutionTurnId() || origin !== engine.getCurrentTurnOrigin?.()) {
+    return { success: false, code: 'MATTER_TURN_CHANGED', error: 'The active turn changed.' };
+  }
+  const result = await managementApi('/api/matter/' + command, 'POST', { sidecarId, turnId, origin, input }, {
+    sessionActivityToken: currentSessionActivityToken(),
+  });
+  return result.ok === true ? { success: true, data: result.data } : mgmtError(result, 'Matter request failed.');
+}
+
 export async function handleMail(
   command: MailCommand,
   payload: Record<string, unknown>,
 ): Promise<AdminResponse> {
   const caller = resolveMailAdminCaller(command);
-  if ('success' in caller) return caller;
-  await flushPendingSessionActivityReports();
+  if ('success' in caller) {
+    const reason = caller.code === 'MAIL_TOOL_DISABLED' ? 'mail_tool_disabled'
+      : caller.code === 'MAIL_DESKTOP_ONLY_ACTION' ? 'desktop_only_action'
+        : getSessionEngine().getCurrentTurnOrigin?.() === 'im_group' ? 'group_chat_blocked'
+          : 'caller_identity_unresolved';
+    return { ...caller, reason, stage: 'sidecar', traceId: crypto.randomUUID(), retryable: false };
+  }
+  try {
+    await flushPendingSessionActivityReports();
+  } catch {
+    return {
+      success: false, error: 'Session activity was not acknowledged.', code: 'MAIL_SESSION_REQUIRED',
+      reason: 'activity_unconfirmed', stage: 'activity', traceId: crypto.randomUUID(), retryable: true,
+    };
+  }
   return wrapMailResponse(
     await managementApi(`/api/mail/${command}`, 'POST', { ...payload, sidecarId: caller.sidecarId }),
   );

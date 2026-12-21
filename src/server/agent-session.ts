@@ -1185,7 +1185,9 @@ async function surfaceInFlightQueueItem(
   if (product && (!isCurrentQueryAuthority(authority) || getBuiltinProductContent() !== product
     || getInFlightQueueId() !== queueId)) return;
 
-  consumePendingInboxInput(queueId, options.joinsCurrentTurn === true);
+  if (consumePendingInboxInput(queueId, options.joinsCurrentTurn === true)) {
+    notifySessionActivityTransition();
+  }
 
   const userMessage: MessageWire = {
     id: allocateMessageId(),
@@ -4165,6 +4167,11 @@ export function _evaluateCurrentMailTaskToolDenialForTest(
     }
   }
   return currentMailTaskToolDenial(tool, input, server);
+}
+
+export function getBuiltinMatterGrant(): string | undefined {
+  const requestId = peekPendingOutputOwner()?.requestId;
+  return requestId ? imRequestRegistry.get(requestId)?.matterGrant : undefined;
 }
 
 /** Resolve Bridge caller identity from the request currently owning SDK output. */

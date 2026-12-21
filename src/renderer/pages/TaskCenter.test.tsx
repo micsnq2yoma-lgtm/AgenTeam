@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   taskUpdate: vi.fn(),
   taskUpdateStatus: vi.fn(),
   taskDelete: vi.fn(),
+  taskSetAudience: vi.fn(),
   taskReadDoc: vi.fn(async (_taskId: string, _docName?: string) => '每天整理 AI 新闻'),
   taskAppendSession: vi.fn(),
   createSession: vi.fn(),
@@ -77,6 +78,7 @@ vi.mock('@/api/taskCenter', () => ({
   taskUpdate: mocks.taskUpdate,
   taskUpdateStatus: mocks.taskUpdateStatus,
   taskDelete: mocks.taskDelete,
+  taskSetAudience: mocks.taskSetAudience,
   taskReadDoc: mocks.taskReadDoc,
   taskAppendSession: mocks.taskAppendSession,
 }));
@@ -196,6 +198,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     workspacePath: '/home/.agenteam/automation-agents/proj-auto-1',
     executionMode: 'recurring',
     runMode: 'single-session',
+    effectiveAudience: 'user_automation',
     cronExpression: '0 9 * * *',
     preselectedSessionId: 'sess-auto-1',
     sessionIds: ['sess-auto-1'],
@@ -454,7 +457,7 @@ describe('TaskCenter independent automation task card wall', () => {
     fireEvent.click(toggle);
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('Pause failed');
+      expect(screen.getByRole('alert')).toHaveTextContent('操作未完成');
     });
     // Must not have opened chat modal when clicking switch
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -518,7 +521,7 @@ describe('TaskCenter independent automation task card wall', () => {
     fireEvent.click(screen.getByRole('button', { name: '创建并启动' }));
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('Disk full');
+      expect(screen.getByRole('alert')).toHaveTextContent('操作未完成');
     });
     // Form values preserved
     expect((nameInput as HTMLInputElement).value).toBe('CI 构建巡检');
@@ -541,136 +544,47 @@ describe('TaskCenter independent automation task card wall', () => {
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
-    expect(screen.getByText('将自动创建独立智能体，不显示在团队管理，彼此互不相通')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByRole('heading', { name: '新建自动化任务' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '创建并启动' })).toBeVisible();
     expect(onCreateIntentConsumed).toHaveBeenCalledWith(42);
   });
 
-  it('omits summary line without rendering dash placeholder when empty, and falls back to task.md for legacy tasks', async () => {
+  it('keeps watchers out, separates legacy rules and never reads prompts for summaries', async () => {
     mocks.taskList.mockResolvedValueOnce([
-      makeTask({
-        id: 'task-empty-summary',
-        name: '无摘要任务',
-        description: '',
-        workspaceId: 'proj-auto-1',
-      }),
-      makeTask({
-        id: 'task-legacy-doc',
-        name: '旧版指令任务',
-        description: '',
-        workspaceId: 'proj-auto-2',
-        preselectedSessionId: 'sess-auto-2',
-        sessionIds: ['sess-auto-2'],
-      }),
+      makeTask({ name: '周报', description: 'workspace/private', status: 'running', nextExecutionAt: 1893456000000,
+        lastExecution: { at: 123, trigger: 'scheduled', durationMs: 1, success: false, error: 'Execution stopped: stack trace' } }),
+      makeTask({ id: 'watch', name: 'hidden watcher', effectiveAudience: 'internal_watcher' }),
+      makeTask({ id: 'sys', name: 'hidden system', effectiveAudience: 'system' }),
+      makeTask({ id: 'old', name: '旧规则', effectiveAudience: 'unclassified', humanSummary: '汇总动态' }),
     ]);
-    mocks.taskReadDoc.mockImplementation(async (taskId: string) => {
-      if (taskId === 'task-legacy-doc') {
-        return '# 指令\n- 每天汇总 GitHub Release 并提炼核心更新';
-      }
-      return '';
-    });
-
-    try {
-      render(<TaskCenter isActive={true} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('无摘要任务')).toBeInTheDocument();
-        expect(screen.getByText('旧版指令任务')).toBeInTheDocument();
-      });
-
-      const emptyCard = screen.getByText('无摘要任务').closest('article')!;
-      expect(emptyCard.querySelector('[data-automation-card-summary]')).toBeNull();
-      expect(within(emptyCard).queryByText('—')).toBeNull();
-
-      await waitFor(() => {
-        const legacyCard = screen.getByText('旧版指令任务').closest('article')!;
-        const summaryEl = legacyCard.querySelector('[data-automation-card-summary="task-legacy-doc"]');
-        expect(summaryEl).not.toBeNull();
-        expect(summaryEl).toHaveClass('line-clamp-2');
-        expect(summaryEl?.textContent).toBe('指令 每天汇总 GitHub Release 并提炼核心更新');
-      });
-    } finally {
-      mocks.taskReadDoc.mockImplementation(async () => '每天整理 AI 新闻');
-    }
+    render(<TaskCenter isActive />);
+    const card = (await screen.findByText('周报')).closest('article')!;
+    expect(card).toHaveAttribute('data-automation-task-status', 'scheduled');
+    expect(card).toHaveTextContent('上次已中止');
+    expect(card).toHaveTextContent('下次');
+    expect(screen.queryByText(/hidden|private|stack trace/)).toBeNull();
+    expect(screen.getByText(/整理已有规则/)).toBeInTheDocument();
+    expect(screen.getByText('汇总动态')).toBeInTheDocument();
+    expect(mocks.taskReadDoc).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(/整理已有规则/));
+    fireEvent.click(screen.getByText('归为后台跟进'));
+    await waitFor(() => expect(mocks.taskSetAudience).toHaveBeenCalledWith('old', 'internal_watcher', undefined));
+    expect(mocks.taskUpdateStatus).not.toHaveBeenCalled();
   });
 
-  it('preserves in-flight task.md summary across list refreshes and retries after transient read errors', async () => {
-    const tasks = [
-      makeTask({
-        id: 'task-pending',
-        name: '并发刷新任务',
-        description: '',
-        workspaceId: 'proj-auto-1',
-      }),
-      makeTask({
-        id: 'task-retry',
-        name: '失败重试任务',
-        description: '',
-        workspaceId: 'proj-auto-2',
-        preselectedSessionId: 'sess-auto-2',
-        sessionIds: ['sess-auto-2'],
-      }),
-    ];
-    mocks.taskList.mockImplementation(async () => tasks.map((t) => ({ ...t })));
-
-    let resolvePending!: (value: string) => void;
-    let pendingCalls = 0;
-    let retryCalls = 0;
-
-    mocks.taskReadDoc.mockImplementation((taskId: string) => {
-      if (taskId === 'task-pending') {
-        pendingCalls += 1;
-        return new Promise<string>((resolve) => {
-          resolvePending = resolve;
-        });
-      }
-      if (taskId === 'task-retry') {
-        retryCalls += 1;
-        if (retryCalls === 1) {
-          return Promise.reject(new Error('transient IPC error'));
-        }
-        return Promise.resolve('- 失败后重试恢复的摘要内容');
-      }
-      return Promise.resolve('');
-    });
-
-    try {
-      const { rerender } = render(<TaskCenter isActive={true} />);
-
-      await waitFor(() => {
-        expect(screen.getByText('并发刷新任务')).toBeInTheDocument();
-        expect(screen.getByText('失败重试任务')).toBeInTheDocument();
-        expect(pendingCalls).toBe(1);
-        expect(retryCalls).toBe(1);
-      });
-
-      // Trigger a visibleEntries refresh while `task-pending` is still in-flight
-      // and after `task-retry` failed on its first attempt.
-      rerender(<TaskCenter isActive={false} />);
-      rerender(<TaskCenter isActive={true} />);
-
-      await waitFor(() => {
-        expect(retryCalls).toBe(2);
-      });
-      // `task-pending` must stay deduplicated while in-flight.
-      expect(pendingCalls).toBe(1);
-
-      // Now resolve the in-flight read; its summary must NOT be dropped.
-      resolvePending('# 定时巡检\n- 监控集群健康状态');
-
-      await waitFor(() => {
-        const pendingCard = screen.getByText('并发刷新任务').closest('article')!;
-        expect(
-          pendingCard.querySelector('[data-automation-card-summary="task-pending"]')?.textContent,
-        ).toBe('定时巡检 监控集群健康状态');
-
-        const retryCard = screen.getByText('失败重试任务').closest('article')!;
-        expect(
-          retryCard.querySelector('[data-automation-card-summary="task-retry"]')?.textContent,
-        ).toBe('失败后重试恢复的摘要内容');
-      });
-    } finally {
-      mocks.taskReadDoc.mockImplementation(async () => '每天整理 AI 新闻');
-    }
+  it('renames a weekly rule without forwarding a schedule, trigger or prompt', async () => {
+    const rule = makeTask({ name: '每周摘要', cronExpression: '55 8 * * 1', cronTimezone: 'Asia/Shanghai',
+      preselectedSessionId: 'sess-auto-1', sessionIds: ['sess-auto-1'] });
+    mocks.taskList.mockResolvedValue([rule]);
+    mocks.taskUpdate.mockResolvedValue({ ...rule, name: '新版周报' });
+    render(<TaskCenter isActive />);
+    fireEvent.click(await screen.findByText('每周摘要'));
+    fireEvent.click(await screen.findByText('任务配置'));
+    expect(await screen.findByDisplayValue('55 8 * * 1')).toBeInTheDocument();
+    await screen.findByDisplayValue('每天整理 AI 新闻');
+    fireEvent.change(screen.getByDisplayValue('每周摘要'), { target: { value: '新版周报' } });
+    fireEvent.click(screen.getByText('保存配置'));
+    await waitFor(() => expect(mocks.taskUpdate).toHaveBeenCalledWith({ id: rule.id, name: '新版周报' }));
   });
 
   it('anchors create and chat modals inside the right main content pane with absolute inset-0 (not fixed) and supports ESC/backdrop close', async () => {

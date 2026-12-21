@@ -53,21 +53,17 @@ fn run_mode(task: &Task) -> TaskRunMode {
     task.run_mode.unwrap_or(TaskRunMode::NewSession)
 }
 
-pub(crate) fn select_execution_session(task: &Task) -> String {
-    if run_mode(task) == TaskRunMode::SingleSession {
-        if let Some(session_id) = task
-            .preselected_session_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            return session_id.to_string();
-        }
-        if let Some(session_id) = task.session_ids.first() {
-            return session_id.clone();
-        }
+pub(crate) fn reused_session(task: &Task) -> Option<&str> {
+    if run_mode(task) != TaskRunMode::SingleSession {
+        return None;
     }
-    Uuid::new_v4().to_string()
+    task.preselected_session_id.as_deref().map(str::trim)
+        .filter(|id| !id.is_empty())
+        .or_else(|| task.session_ids.first().map(String::as_str))
+}
+
+pub(crate) fn select_execution_session(task: &Task) -> String {
+    reused_session(task).map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
 pub(crate) fn uses_session_engine(task: &Task) -> bool {

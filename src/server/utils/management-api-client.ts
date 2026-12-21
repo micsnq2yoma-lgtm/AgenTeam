@@ -71,6 +71,18 @@ export async function managementApi(
       timeoutMs: requestOptions?.timeoutMs ?? ADMIN_LOOPBACK_TIMEOUT_MS,
       parentSignal: requestOptions?.parentSignal,
     });
+    if (path === '/api/session/activity' && resp.status !== 200) return { ok: false };
+    if (path.startsWith('/api/matter/') && resp.status === 403) {
+      await resp.body?.cancel().catch(() => undefined);
+      return { ok: false, code: 'MATTER_FORBIDDEN', error: 'Matter access denied.' };
+    }
+    if (path.startsWith('/api/mail/') && !resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
+      const denial = await resp.json() as Record<string, unknown>;
+      if (typeof denial.code === 'string' && denial.code.startsWith('MAIL_')) {
+        return { ...denial, ok: false };
+      }
+      return { ok: false, error: 'Mail request failed.' };
+    }
     return await readLoopbackJson(resp, 'Management API');
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

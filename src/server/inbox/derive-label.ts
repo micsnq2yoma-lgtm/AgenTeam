@@ -34,7 +34,7 @@ export function deriveSessionLabel(
   if (!meta) return FALLBACK_LABEL;
 
   // Priority 1: Cron task session
-  if (meta.cronTaskId) {
+  if (meta.cronTaskId && (!meta.origin || meta.origin.kind === 'automation' || meta.origin.kind === 'unknown')) {
     const cronTitle = meta.title?.trim();
     if (cronTitle && cronTitle !== NEW_CHAT_TITLE) {
       return `Cron: ${cronTitle}`;

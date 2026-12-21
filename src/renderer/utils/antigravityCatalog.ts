@@ -106,6 +106,57 @@ export function normalizeAntigravityRuntimeModels(
 }
 
 /**
+ * Merge a primary (typically hot ACP) Antigravity catalog with a fallback
+ * (cached cold catalog or previous valid snapshot) so families whose
+ * `supportedReasoningEfforts` were omitted or temporarily empty during a
+ * process startup/restart retain their real effort tiers.
+ *
+ * Native 0-tier families (e.g. Orchestrator) have empty tiers in both catalogs
+ * and stay empty (`[]`) — efforts are never fabricated.
+ */
+export function mergeAntigravityCatalogModels(
+  primary: readonly RuntimeModelInfo[] | null | undefined,
+  fallback: readonly RuntimeModelInfo[] | null | undefined,
+): RuntimeModelInfo[] {
+  const normalizedPrimary = normalizeAntigravityRuntimeModels(primary);
+  if (normalizedPrimary.length === 0) return [];
+  const normalizedFallback = normalizeAntigravityRuntimeModels(fallback);
+  if (normalizedFallback.length === 0) return normalizedPrimary;
+
+  const fallbackByFamily = new Map<string, RuntimeModelInfo>();
+  for (const item of normalizedFallback) {
+    const key = splitAntigravityModelSlug(item.value).familyId.toLowerCase();
+    if (!key) continue;
+    const existing = fallbackByFamily.get(key);
+    const hasEfforts = (item.supportedReasoningEfforts?.length ?? 0) > 0;
+    const existingHasEfforts = (existing?.supportedReasoningEfforts?.length ?? 0) > 0;
+    if (!existing || (hasEfforts && !existingHasEfforts)) {
+      fallbackByFamily.set(key, item);
+    }
+  }
+
+  return normalizedPrimary.map((model) => {
+    if ((model.supportedReasoningEfforts?.length ?? 0) > 0) {
+      return model;
+    }
+    const key = splitAntigravityModelSlug(model.value).familyId.toLowerCase();
+    const fb = fallbackByFamily.get(key);
+    if (!fb || !fb.supportedReasoningEfforts || fb.supportedReasoningEfforts.length === 0) {
+      return model;
+    }
+    return {
+      ...model,
+      supportedReasoningEfforts: fb.supportedReasoningEfforts,
+      ...(model.defaultReasoningEffort
+        ? {}
+        : fb.defaultReasoningEffort
+          ? { defaultReasoningEffort: fb.defaultReasoningEffort }
+          : {}),
+    };
+  });
+}
+
+/**
  * Look up a folded Antigravity family model by either family ID or cold slug,
  * matching exact value first, then case-insensitively, then by effort-stripped
  * family ID (exact and case-insensitive).

@@ -152,7 +152,10 @@ pub(crate) fn session_born_on_desktop_from_json(session_id: &str, content: &str)
     else {
         return true;
     };
-    let scheduled = session
+    let scheduled = !matches!(
+        session.pointer("/origin/kind").and_then(Value::as_str),
+        Some("desktop" | "session-inbox")
+    ) && session
         .get("cronTaskId")
         .and_then(Value::as_str)
         .is_some_and(|value| !value.is_empty());
@@ -199,7 +202,10 @@ pub(crate) fn session_eligible_for_network_resume_from_json(
     else {
         return true;
     };
-    let scheduled = session
+    let scheduled = !matches!(
+        session.pointer("/origin/kind").and_then(Value::as_str),
+        Some("desktop" | "session-inbox")
+    ) && session
         .get("cronTaskId")
         .and_then(Value::as_str)
         .is_some_and(|value| !value.is_empty());
@@ -460,7 +466,7 @@ mod tests {
     #[test]
     fn only_desktop_born_sessions_admit_private_data_capabilities() {
         let content = serde_json::json!([
-            {"id": "desk", "origin": {"kind": "desktop", "surface": "launcher_input"}},
+            {"id": "desk", "origin": {"kind": "desktop", "surface": "launcher_input"}, "cronTaskId": "former"},
             {"id": "legacy", "source": "desktop"},
             {"id": "im", "origin": {"kind": "agent-channel", "surface": "channel_message"}},
             {"id": "im-legacy", "source": "telegram_private"},
@@ -503,11 +509,12 @@ mod tests {
             {"id": "im-legacy", "source": "telegram_private"},
             {"id": "wechat-legacy", "origin": {"kind": "session-inbox", "surface": "session_send"}, "source": "wechat_private"},
             {"id": "cron", "origin": {"kind": "automation", "surface": "cron"}},
-            {"id": "cron-id", "origin": {"kind": "session-inbox", "surface": "session_send"}, "cronTaskId": "task-1"}
+            {"id": "employee-with-old-task", "origin": {"kind": "session-inbox", "surface": "session_send"}, "cronTaskId": "task-1"},
+            {"id": "cron-id", "cronTaskId": "task-1"}
         ])
         .to_string();
 
-        for admitted in ["desk", "legacy", "local-emp", "local-reply", "not-yet-persisted"] {
+        for admitted in ["desk", "legacy", "local-emp", "local-reply", "employee-with-old-task", "not-yet-persisted"] {
             assert!(
                 session_eligible_for_network_resume_from_json(admitted, &content),
                 "expected {admitted} to be eligible for network resume"

@@ -1,0 +1,359 @@
+use super::*;
+use serde_json::json;
+use std::{fs, sync::Arc};
+
+fn create() -> Value {
+    json!({"expectedRevision":0, "title":"report", "teamId":"team", "workspaceId":"ws",
+           "ownerEmployeeId":"owner", "sourceAnchor":{"sessionId":"s","messageId":"u","turnId":"t",
+           "channelKind":"desktop","quote":"report"}})
+}
+
+fn fixture() -> (tempfile::TempDir, MatterStore) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("sessions")).unwrap();
+    fs::write(
+        dir.path().join("sessions/s.jsonl"),
+        r#"{"id":"u","role":"user","turnId":"t","content":"write a report"}"#,
+    )
+    .unwrap();
+    let store = MatterStore::open(dir.path()).unwrap();
+    (dir, store)
+}
+
+fn agent() -> Caller {
+    Caller {
+        actor_session_id: "s".into(),
+        actor_turn_id: "t".into(),
+        session_id: "s".into(),
+        turn_id: "t".into(),
+        team_id: "team".into(),
+        channel_kind: "desktop".into(),
+        generation: 1,
+    }
+}
+
+#[test]
+fn durable_revision_locks_undo_and_suppression() {
+    let (dir, store) = fixture();
+    let a = agent();
+    let mut forged = create();
+    forged["sourceAnchor"]["quote"] = json!("invented");
+    assert!(store.execute("create", forged, Some(&a)).is_err());
+    let item = store.execute("create", create(), Some(&a)).unwrap();
+    let id = &item["id"];
+    assert_eq!(item["confidenceTier"], "candidate");
+    let snapshot = dir.path().join("matters/snapshot.json");
+    let old = fs::read(&snapshot).unwrap();
+    let patch = json!({"id":id,"expectedRevision":1,"patch":{"title":"locked"}});
+    store.execute("update", patch.clone(), None).unwrap();
+    drop(store);
+    fs::write(snapshot, old).unwrap();
+    let store = MatterStore::open(dir.path()).unwrap();
+    assert!(store.execute("update", patch, None).is_err());
+    assert!(store
+        .execute(
+            "update",
+            json!({"id":id,"expectedRevision":2,"patch":{"title":"agent"}}),
+            Some(&a)
+        )
+        .is_err());
+    store
+        .execute(
+            "update",
+            json!({"id":id,"expectedRevision":2,"patch":{"progressSummary":"later"}}),
+            Some(&a),
+        )
+        .unwrap();
+    let restored = store
+        .execute(
+            "undo",
+            json!({"id":id,"expectedRevision":3,"targetRevision":2}),
+            None,
+        )
+        .unwrap();
+    assert_eq!(restored["title"], "report");
+    assert_eq!(restored["progressSummary"], "later");
+    store
+        .execute(
+            "update",
+            json!({"id":id,"expectedRevision":4,"patch":{"progressSummary":"manual"}}),
+            None,
+        )
+        .unwrap();
+    assert!(store
+        .execute(
+            "undo",
+            json!({"id":id,"expectedRevision":5,"targetRevision":3}),
+            None
+        )
+        .unwrap_err()
+        .contains("progressSummary"));
+}
+
+#[test]
+fn undo_create_suppresses_recreation_across_restart() {
+    let (dir, store) = fixture();
+    let item = store.execute("create", create(), None).unwrap();
+    store
+        .execute(
+            "undo",
+            json!({"id":item["id"],"expectedRevision":1,"targetRevision":1}),
+            None,
+        )
+        .unwrap();
+    drop(store);
+    let store = MatterStore::open(dir.path()).unwrap();
+    assert!(store.execute("create", create(), Some(&agent())).is_err());
+    assert_eq!(store.execute("list", json!({}), None).unwrap(), json!([]));
+}
+
+#[test]
+fn require_all_real_artifacts_and_acceptance_then_preserve_history() {
+    let (dir, store) = fixture();
+    let mut request = create();
+    request["requireHumanAcceptance"] = json!(true);
+    let item = store.execute("create", request, None).unwrap();
+    let id = &item["id"];
+    let path = dir.path().join("report.txt");
+    let deliver = |rev| store.execute("deliver", json!({"id":id,"expectedRevision":rev}), None);
+    let attach = |kind: &str, path: &str| {
+        store.execute(
+            "add-deliverable",
+            json!({
+                "id":id,"expectedRevision":1,"deliverable":{"id":"d","label":"report",
+                "pathOrUrl":path,"kind":kind,"required":true,"version":1}
+            }),
+            None,
+        )
+    };
+    assert!(deliver(1).is_err());
+    assert!(attach("url", "javascript:run()").is_err());
+    assert!(attach("local_file", path.to_str().unwrap()).is_err());
+    fs::write(&path, "").unwrap();
+    assert!(attach("image", path.to_str().unwrap()).is_err());
+    for ext in ["EXE", "cmd", "ps1", "msi", "bat", "vbs"] {
+        let p = path.with_extension(ext);
+        fs::write(&p, "content").unwrap();
+        assert!(attach("local_file", p.to_str().unwrap()).is_err());
+    }
+    fs::write(&path, "done").unwrap();
+    let row = attach("local_file", path.to_str().unwrap()).unwrap();
+    assert_eq!(row["deliverables"][0]["verifiedSizeBytes"], 4);
+    assert!(deliver(2).is_err());
+    store
+        .execute("accept", json!({"id":id,"expectedRevision":2}), None)
+        .unwrap();
+    assert_eq!(deliver(3).unwrap()["status"], "delivered");
+    fs::remove_file(path).unwrap();
+    let row = store.execute("get", json!({"id":id}), None).unwrap();
+    assert_eq!(row["status"], "delivered");
+    assert_eq!(row["deliverables"][0]["verificationStatus"], "unavailable");
+    assert_eq!(row["deliverables"][0]["verifiedSizeBytes"], 4);
+    store
+        .execute("archive", json!({"id":id,"expectedRevision":4}), None)
+        .unwrap();
+    drop(store);
+    assert_eq!(
+        MatterStore::open(dir.path())
+            .unwrap()
+            .execute("get", json!({"id":id}), None)
+            .unwrap()["status"],
+        "archived"
+    );
+}
+
+#[test]
+fn concurrent_claim_has_one_winner_and_confirmation_clears_badge() {
+    let (_dir, store) = fixture();
+    let store = Arc::new(store);
+    let item = store.execute("create", create(), None).unwrap();
+    let id = item["id"].as_str().unwrap();
+    store.execute("ask-decision", json!({"id":id,"expectedRevision":1,"decision":{
+        "decisionId":"d","kind":"business_choice","prompt":"approve?","options":["yes","no"],
+        "sourceSessionId":"s","sourceGeneration":1,"sourceTurnId":"t","requestId":"req"
+    }}),None).unwrap();
+    let wins = std::thread::scope(|s| {
+        let handles: Vec<_> = ["im", "desktop"]
+            .into_iter()
+            .map(|action| {
+                let store = store.clone();
+                s.spawn(move || {
+                    store
+                        .claim_decision(id, "d", 2, action, "yes")
+                        .ok()
+                        .map(|_| action)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(wins.len(), 1);
+    let claimed = store.claim_decision(id, "d", 2, wins[0], "yes").unwrap();
+    assert_eq!(claimed["revision"], 3);
+    let current = store.execute("get", json!({"id":id}), None).unwrap();
+    assert_eq!(current["status"], "needs_me");
+    assert_eq!(current["decisions"][0]["status"], "confirming");
+    assert!(store.confirm_decision_delivery(id, "d", "wrong").is_err());
+    let resolved = store.confirm_decision_delivery(id, "d", wins[0]).unwrap();
+    assert_eq!(resolved["status"], "in_progress");
+    assert_eq!(resolved["decisions"][0]["status"], "resolved");
+    assert_eq!(
+        store.claim_decision(id, "d", 2, wins[0], "yes").unwrap(),
+        claimed
+    );
+}
+
+#[test]
+fn optional_verified_file_cannot_substitute_for_required_unverified_link() {
+    let (dir, store) = fixture();
+    let item = store.execute("create", create(), None).unwrap();
+    let id = &item["id"];
+    let file = dir.path().join("readme.txt");
+    fs::write(&file, "ok").unwrap();
+    store.execute("add-deliverable",json!({"id":id,"expectedRevision":1,"deliverable":{
+        "id":"file","kind":"local_file","label":"report","pathOrUrl":file,"version":1,"required":false
+    }}),None).unwrap();
+    let link = store.execute("add-deliverable",json!({"id":id,"expectedRevision":2,"deliverable":{
+        "id":"pr","kind":"pr","label":"PR","pathOrUrl":"https://example.org/pr","version":1,"required":true
+    }}),None).unwrap();
+    assert_eq!(link["deliverables"][1]["verificationStatus"], "attached");
+    assert!(store
+        .execute("deliver", json!({"id":id,"expectedRevision":3}), None)
+        .is_err());
+    assert_eq!(
+        store.execute("get", json!({"id":id}), None).unwrap()["status"],
+        "in_progress"
+    );
+    assert!(store.execute("add-deliverable",json!({"id":id,"expectedRevision":3,"deliverable":{
+        "id":"pr","kind":"url","label":"PR","pathOrUrl":"https://example.org/pr","version":2,"required":false
+    }}),None).is_err());
+}
+
+#[test]
+fn candidates_never_raise_badges_and_claimed_evidence_survives_restart() {
+    let (dir, store) = fixture();
+    let caller = agent();
+    let mut request = create();
+    request["confidenceTier"] = json!("confirmed");
+    assert!(store.execute("create", request, Some(&caller)).is_err());
+    let item = store.execute("create", create(), Some(&caller)).unwrap();
+    assert_eq!(
+        item["expiresAtMs"].as_i64().unwrap() - item["createdAtMs"].as_i64().unwrap(),
+        7 * 86_400_000
+    );
+    let id = &item["id"];
+    let pending = store
+        .execute(
+            "ask-decision",
+            json!({"id":id,"expectedRevision":1,"decision":{
+                "decisionId":"d","kind":"external_action","prompt":"send?","options":[],
+                "sourceSessionId":"s","sourceGeneration":1,"sourceTurnId":"t","requestId":"q"
+            }}),
+            Some(&caller),
+        )
+        .unwrap();
+    assert_eq!(pending["status"], "in_progress");
+    assert!(store
+        .claim_decision(id.as_str().unwrap(), "d", 2, "action", "yes")
+        .is_err());
+    let approved = store
+        .execute("confirm", json!({"id":id,"expectedRevision":2}), None)
+        .unwrap();
+    assert_eq!(approved["status"], "needs_me");
+    let receipt = store
+        .claim_decision(id.as_str().unwrap(), "d", 3, "action", "yes")
+        .unwrap();
+    drop(store);
+    let reopened = MatterStore::open(dir.path()).unwrap();
+    assert_eq!(
+        reopened
+            .claim_decision(id.as_str().unwrap(), "d", 3, "action", "yes")
+            .unwrap(),
+        receipt
+    );
+}
+
+#[test]
+fn v2_source_and_decision_bind_to_host_identity() {
+    let (dir, store) = fixture();
+    let transcript: Value = serde_json::from_str(include_str!(
+        "../../../src/shared/fixtures/session-transcript-v2.json"
+    ))
+    .unwrap();
+    fs::create_dir(dir.path().join("sessions-v2")).unwrap();
+    fs::write(
+        dir.path().join("sessions-v2/fixture-session.jsonl"),
+        transcript["cases"][0]["wire"].as_str().unwrap(),
+    )
+    .unwrap();
+    let caller = Caller {
+        session_id: "fixture-session".into(),
+        turn_id: "t1".into(),
+        ..agent()
+    };
+    let mut request = create();
+    request["sourceAnchor"] = json!({"quote":"第一条问题"});
+    let row = store.execute("create", request, Some(&caller)).unwrap();
+    assert_eq!(row["sourceAnchor"]["messageId"], "u1");
+    let mut ask = json!({"id":row["id"], "expectedRevision":1,"decision":{
+        "kind":"business_choice","options":[],"prompt":"send?","decisionId":"d","requestId":"q"
+    }});
+    ask["decision"]["sourceGeneration"] = json!(44);
+    assert!(store
+        .execute("ask-decision", ask.clone(), Some(&caller))
+        .is_err());
+    ask["decision"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sourceGeneration");
+    let row = store.execute("ask-decision", ask, Some(&caller)).unwrap();
+    assert_eq!(row["decisions"][0]["sourceGeneration"], 1);
+    assert_eq!(row["decisions"][0]["sourceSessionId"], "s");
+    assert_eq!(row["decisions"][0]["sourceTurnId"], "t");
+}
+
+#[test]
+fn manual_evidence_cannot_be_replaced_by_a_newer_agent_version() {
+    let (_dir, store) = fixture();
+    let row = store.execute("create", create(), None).unwrap();
+    let mut input = json!({"id":row["id"],"expectedRevision":1,"deliverable":{
+        "id":"report","kind":"url","version":1,"required":true,
+        "label":"report","pathOrUrl":"https://example.org/report"
+    }});
+    store
+        .execute("add-deliverable", input.clone(), None)
+        .unwrap();
+    input["expectedRevision"] = json!(2);
+    input["deliverable"]["version"] = json!(2);
+    input["deliverable"]["pathOrUrl"] = json!("https://example.org/different");
+    assert!(store
+        .execute("add-deliverable", input, Some(&agent()))
+        .is_err());
+}
+
+#[test]
+fn only_desktop_can_dismiss_an_unclaimed_decision() {
+    let (_dir, store) = fixture();
+    let row = store.execute("create", create(), None).unwrap();
+    let id = &row["id"];
+    store
+        .execute(
+            "ask-decision",
+            json!({"id":id,"expectedRevision":1,"decision":{
+                "kind":"approval","decisionId":"d","prompt":"approve?","options":[],
+                "sourceSessionId":"s","sourceTurnId":"t","sourceGeneration":1,"requestId":"r"
+            }}),
+            None,
+        )
+        .unwrap();
+    let input = json!({"id":id,"decisionId":"d","expectedRevision":2});
+    assert!(store
+        .execute("dismiss", input.clone(), Some(&agent()))
+        .is_err());
+    let dismissed = store.execute("dismiss", input, None).unwrap();
+    assert_eq!(dismissed["status"], "in_progress");
+    assert_eq!(dismissed["decisions"][0]["status"], "dismissed");
+}

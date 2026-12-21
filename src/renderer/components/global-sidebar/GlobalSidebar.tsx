@@ -170,6 +170,9 @@ import {
 } from '@/utils/globalSidebarPreference';
 import { isGroupPeer } from '../../../shared/imGroupPeer';
 import { collectArchivedEmployeeSessionIds, isSessionVisible } from '@/utils/sessionVisibility';
+import { countActiveRules } from '@/features/task-center/automationDisplay';
+import { taskList } from '@/api/taskCenter';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { openSessionPopoutWindow } from '@/utils/popoutWindow';
 import { formatTime, getSessionDisplayText } from '@/utils/taskCenterUtils';
@@ -1304,13 +1307,25 @@ export default memo(function GlobalSidebar({
     ? resolveTeamDisplayName({ project: defaultCreateTeam })
     : t('globalSidebar.defaultTeamFallback');
 
-  const runningTaskCount = useMemo(() => {
-    if (typeof runningTaskCountProp === 'number') {
-      return Math.max(0, runningTaskCountProp);
+  const [activeRuleCount, setActiveRuleCount] = useState(0);
+  const runningTaskCount = Math.max(0, runningTaskCountProp ?? activeRuleCount);
+  useEffect(() => {
+    if (runningTaskCountProp !== undefined || !isTauriEnvironment()) return;
+    const controller = new AbortController();
+    let sequence = 0;
+    const refresh = () => {
+      const request = ++sequence;
+      void taskList({}).then(tasks => {
+        if (!controller.signal.aborted && request === sequence) setActiveRuleCount(countActiveRules(tasks));
+      }).catch(() => {});
+    };
+    window.addEventListener('automation-rules-changed', refresh, { signal: controller.signal });
+    for (const event of ['task:created', 'task:updated', 'task:deleted', 'task:status-changed']) {
+      void listenWithCleanup(event, refresh, controller.signal);
     }
-    const cronTasks = taskCenterData.cronTasks ?? [];
-    return cronTasks.filter((task) => task.status === 'running').length;
-  }, [runningTaskCountProp, taskCenterData.cronTasks]);
+    refresh();
+    return () => controller.abort();
+  }, [runningTaskCountProp]);
 
   useEffect(() => {
     if (typeof knowledgeItemCountProp === 'number' || !isTauriEnvironment()) return;

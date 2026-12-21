@@ -34,6 +34,7 @@ use crate::{ulog_debug, ulog_error, ulog_info, ulog_warn};
 mod channel_messaging;
 mod knowledge;
 mod mail;
+pub(crate) mod matter;
 mod task_notifications;
 use channel_messaging::{channel_context_handler, send_channel_message_handler};
 
@@ -161,6 +162,8 @@ fn queued_reports_to_snapshots(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionActivityRequest {
+    #[serde(default, rename = "matterGrant")]
+    matter_grant: Option<String>,
     activity: crate::session_activity::ActivityReport,
     #[serde(default, rename = "turnOrigin")]
     turn_origin: Option<crate::session_activity::TurnOriginKind>,
@@ -297,6 +300,11 @@ async fn session_activity_handler(
             return None;
         }
         let session_id = manager.session_for_activity_token(&token)?;
+        if request.turn_origin == Some(crate::session_activity::TurnOriginKind::ImPrivate) {
+            if let Some(turn) = request.turn_id.as_deref() {
+                matter::bind_private(&session_id, turn, request.matter_grant.as_deref());
+            }
+        }
         let workspace = manager
             .session_owners_and_workspace(&session_id)
             .map(|(_, ws)| ws.to_string_lossy().into_owned())
@@ -584,6 +592,7 @@ fn build_management_router() -> Router {
             post(knowledge::validate_bindings),
         )
         .route("/api/knowledge/{action}", post(knowledge::handle))
+        .route("/api/matter/{action}", post(matter::handle).layer(DefaultBodyLimit::max(256 * 1024)))
         .route(
             "/api/agent-network/discovery",
             post(agent_network_discovery_handler),
@@ -3147,8 +3156,9 @@ async fn validate_goal_identity(
     };
     let workspace_matches = match workspace_path {
         Some(workspace) => {
-            crate::workspace_path::normalize_workspace_path_identity(&goal.workspace_path)
-                == crate::workspace_path::normalize_workspace_path_identity(workspace)
+            let identity = crate::workspace_path::workspace_path_identity_for_access(workspace);
+            !identity.is_empty()
+                && identity == crate::workspace_path::workspace_path_identity_for_access(&goal.workspace_path)
         }
         None => true,
     };
@@ -5007,6 +5017,7 @@ async fn task_get_handler(Query(q): Query<TaskGetQuery>) -> Json<serde_json::Val
             Json(serde_json::json!({
                 "ok": true,
                 "task": task::TaskWithDocs {
+                    effective_audience: task::classify_task_audience(&t),
                     notification_destination: im::task_notification::describe_policy(t.notification.as_ref()),
                     task: t,
                     docs,
@@ -5296,6 +5307,7 @@ async fn apply_task_update(headers: HeaderMap, request: TaskUpdateApiRequest) ->
             Json(serde_json::json!({
                 "ok": true,
                 "task": task::TaskWithDocs {
+                    effective_audience: task::classify_task_audience(&task),
                     notification_destination: im::task_notification::describe_policy(task.notification.as_ref()),
                     task,
                     docs,
@@ -6790,22 +6802,57 @@ pub(crate) fn mint_delegation_provenance_for_caller(
     born_on_desktop: impl FnOnce(&str) -> bool,
     resolve_team_agent_id: impl FnOnce(&std::path::Path) -> Option<String>,
 ) -> Option<crate::session_activity::DelegationProvenance> {
+    let decision = mint_checked(message, caller, born_on_desktop, resolve_team_agent_id);
+    if message.kind == crate::inbox::InboxMessageKind::Request {
+        let reason = decision.as_ref().err().copied().unwrap_or("delegation_dropped_on_delivery");
+        let mut audit = mint_audit().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if audit.len() == 256 {
+            audit.pop_front();
+        }
+        audit.push_back(MintAudit { message_id: message.message_id.clone(), reason });
+    }
+    decision.ok()
+}
+
+// Diagnostics only. An audit entry can never grant a capability.
+struct MintAudit {
+    message_id: String,
+    reason: &'static str,
+}
+
+fn mint_audit() -> &'static std::sync::Mutex<std::collections::VecDeque<MintAudit>> {
+    static AUDIT: OnceLock<std::sync::Mutex<std::collections::VecDeque<MintAudit>>> = OnceLock::new();
+    AUDIT.get_or_init(Default::default)
+}
+
+fn missing_delegation_reason(turn: Option<&str>) -> &'static str {
+    mint_audit().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter().rev().find(|row| Some(row.message_id.as_str()) == turn)
+        .map_or("delegation_not_minted_origin_unknown", |row| row.reason)
+}
+
+fn mint_checked(
+    message: &crate::inbox::PendingInboxMessage,
+    caller: Option<&crate::sidecar::SessionProcessSource>,
+    born_on_desktop: impl FnOnce(&str) -> bool,
+    resolve_team_agent_id: impl FnOnce(&std::path::Path) -> Option<String>,
+) -> Result<crate::session_activity::DelegationProvenance, &'static str> {
     use crate::inbox::{InboxMessageKind, InboxSourceKind};
     use crate::session_activity::{DelegationProvenance, DelegationRootOrigin, TurnOriginKind};
 
     if message.kind != InboxMessageKind::Request
         || message.source_kind != InboxSourceKind::InternalSession
     {
-        return None;
+        return Err("delegation_ineligible_message");
     }
-    let caller = caller?;
+    let caller = caller.ok_or("caller_sidecar_unresolved")?;
     // The claimed sender session must match the verified Sidecar process.
     if message.from_session_id.as_deref() != Some(caller.product_session_id.as_str()) {
-        return None;
+        return Err("delegation_sender_mismatch");
     }
     // Strictly cap at 1 hop: a caller already running under delegation cannot re-delegate.
     if caller.active_delegation.is_some() {
-        return None;
+        return Err("delegation_hop_limit");
     }
     let root_origin = match caller.active_turn_origin {
         Some(TurnOriginKind::Desktop) if caller.is_desktop_turn_attended() => {
@@ -6815,10 +6862,16 @@ pub(crate) fn mint_delegation_provenance_for_caller(
         None if caller.attended_desktop && born_on_desktop(&caller.product_session_id) => {
             DelegationRootOrigin::Desktop
         }
-        _ => return None,
+        Some(TurnOriginKind::ImGroup) => return Err("group_chat_blocked"),
+        Some(TurnOriginKind::Desktop) => return Err("desktop_unattended"),
+        Some(TurnOriginKind::SessionInbox) => return Err("delegation_hop_limit"),
+        Some(TurnOriginKind::Automation) => return Err("automation_cannot_delegate"),
+        _ => return Err("delegation_not_minted_origin_unknown"),
     };
-    let origin_team_agent_id = resolve_team_agent_id(&caller.workspace_path)?;
-    Some(DelegationProvenance {
+    let origin_team_agent_id = resolve_team_agent_id(&caller.workspace_path)
+        .ok_or("workspace_identity_unresolved")?;
+    Ok(DelegationProvenance {
+        matter_root: None,
         root_origin,
         origin_team_agent_id,
         hop: 1,
@@ -6867,7 +6920,7 @@ async fn inbox_deliver_handler(
                 .ok()?
                 .resolve_session_process_source(sidecar_id, generation)
         });
-    let delegation = mint_delegation_provenance_for_caller(
+    let mut delegation = mint_delegation_provenance_for_caller(
         &req.message,
         caller_source.as_ref(),
         crate::session_visibility::session_born_on_desktop,
@@ -6877,6 +6930,12 @@ async fn inbox_deliver_handler(
                 .flatten()
         },
     );
+
+    // No matter grant for the legacy desktop-origin fallback. The root must
+    // have an actual active turn and a matching private admission if applicable.
+    if let (Some(grant), Some(source)) = (&mut delegation, &caller_source) {
+        grant.matter_root = matter::root_for_delegation(source);
+    }
 
     let resume_path = req
         .resume_workspace_path
@@ -7425,6 +7484,7 @@ mod session_activity_tests {
         let (status, _) = session_activity_handler(
             headers,
             Json(SessionActivityRequest {
+                matter_grant: None,
                 activity: crate::session_activity::ActivityReport::Running,
                 turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
                 turn_id: None,
@@ -7491,6 +7551,7 @@ mod session_activity_tests {
         let message_id = "u-prod-msg-1";
         let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
         let running = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::Running,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: Some(turn_id.to_string()),
@@ -7560,6 +7621,7 @@ mod session_activity_tests {
         let dir = tempfile::tempdir().unwrap();
         let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
         let waiting = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::WaitingForUser,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: Some("turn-wait".to_string()),
@@ -7577,6 +7639,7 @@ mod session_activity_tests {
         );
 
         let error = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::Error,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: Some("turn-err".to_string()),
@@ -7586,6 +7649,7 @@ mod session_activity_tests {
         assert!(ledger.get("session:sess-err").is_none());
 
         let running = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::Running,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: Some("turn-idle".to_string()),
@@ -7594,6 +7658,7 @@ mod session_activity_tests {
         apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", &running, 3_000);
         assert!(ledger.get("session:sess-idle").is_some());
         let idle = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::Idle,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: None,
@@ -7894,6 +7959,7 @@ mod tests {
 
         let response = task_lifecycle_success_response(
             crate::task::TaskProjection {
+                effective_audience: crate::task::classify_task_audience(&task),
                 notification_destination: serde_json::Value::Null,
                 task,
                 execution_state: None,

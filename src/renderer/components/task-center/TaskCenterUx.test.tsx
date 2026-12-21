@@ -716,7 +716,7 @@ describe('Task Center UX refinements', () => {
     }
   });
 
-  it('persists workspace reassignment as one pair and normalizes hidden once-only state', async () => {
+  it('persists workspace reassignment as one pair without touching hidden scheduling fields', async () => {
     const onSaved = vi.fn();
     render(
       <TaskEditPanel
@@ -749,14 +749,13 @@ describe('Task Center UX refinements', () => {
         expect.objectContaining({
           workspaceId: 'workspace-2',
           workspacePath: '/Users/me/research',
-          executionMode: 'once',
-          runMode: 'new-session',
-          preselectedSessionId: '',
-          clearTrigger: true,
         }),
       ),
     );
     const payload = taskApiMocks.taskUpdate.mock.calls[0][0];
+    for (const key of ['executionMode', 'runMode', 'preselectedSessionId', 'trigger', 'clearTrigger', 'cronExpression', 'intervalMinutes']) {
+      expect(payload).not.toHaveProperty(key);
+    }
     expect(payload).not.toHaveProperty('description');
     expect(payload).not.toHaveProperty('tags');
     expect(onSaved).toHaveBeenCalledOnce();

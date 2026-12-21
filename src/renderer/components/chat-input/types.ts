@@ -188,6 +188,8 @@ export interface SimpleChatInputProps {
   onForceExecuteQueued?: (queueId: string) => void;
   agentStatusSlot?: React.ReactNode;
   onOverlayHeightChange?: (height: number) => void;
+  /** Height of the bottom composer container (input card + attached status bars + bottom padding), excluding floating side panels above it (QueuedMessagesPanel / AgentStatusPanel). */
+  onComposerHeightChange?: (height: number) => void;
   /** Currently quoted message displayed as a compact preview bar above the composer textarea. */
   quotedMessage?: QuotedMessageReference | null;
   /** Clear the currently quoted message (× button or Escape key). */

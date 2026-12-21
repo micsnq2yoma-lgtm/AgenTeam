@@ -109,20 +109,31 @@ describe('normalizeProviderOrder', () => {
     expect(normalizeProviderOrder(['a', 'b', 'c'], ['c', 'a'])).toEqual(['c', 'a', 'b']);
   });
 
+  it('restores ZenMux with its Anthropic endpoint and selectable primary model', () => {
+    const preset = PRESET_PROVIDERS.find(provider => provider.id === 'zenmux');
+    expect(preset).toMatchObject({
+      isBuiltin: true,
+      authType: 'auth_token',
+      config: { baseUrl: 'https://zenmux.ai/api/anthropic' },
+      primaryModel: 'anthropic/claude-sonnet-4.6',
+    });
+    expect(preset?.models.some(model => model.model === preset.primaryModel)).toBe(true);
+  });
+
   it('keeps every saved relative position and drops retired provider ids', () => {
     const ids = withManagedCodexProviderCatalog(PRESET_PROVIDERS, DEFAULT_CONFIG)
       .map(provider => provider.id);
     expect(ids).not.toContain('tokendance');
-    expect(ids).not.toContain('zenmux');
-    const saved = ['unknown', 'deepseek', 'tokendance', 'zenmux', SUBSCRIPTION_PROVIDER_ID];
+    expect(ids).not.toContain('opencode-go');
+    const saved = ['unknown', 'deepseek', 'tokendance', 'opencode-go', SUBSCRIPTION_PROVIDER_ID];
     const ordered = normalizeProviderOrder(ids, saved);
     expect(ordered.slice(0, 2)).toEqual(['deepseek', SUBSCRIPTION_PROVIDER_ID]);
     expect(ordered).not.toContain('tokendance');
-    expect(ordered).not.toContain('zenmux');
+    expect(ordered).not.toContain('opencode-go');
     expect(ordered).not.toContain('unknown');
     expect(new Set(ordered).size).toBe(ids.length);
     expect(normalizeProviderOrder(ids, ordered)).toEqual(ordered);
-    expect(saved).toEqual(['unknown', 'deepseek', 'tokendance', 'zenmux', SUBSCRIPTION_PROVIDER_ID]);
+    expect(saved).toEqual(['unknown', 'deepseek', 'tokendance', 'opencode-go', SUBSCRIPTION_PROVIDER_ID]);
   });
 
   it('places newly introduced Codex subscription after Anthropic subscription when the saved order is missing it', () => {

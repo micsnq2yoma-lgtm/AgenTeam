@@ -479,9 +479,11 @@ where
     match ledger.claim_resume(&item.id, continuation_id, now_ms) {
         Ok(Some(_)) => {}
         Ok(None) => {
-            // Item already settled/gone is safe to treat as done; a claim held
-            // by another live recovery must skip without sending a duplicate.
-            return ledger.get(&item.id).is_none();
+            // A crash can leave a confirmed delivery without its final removal.
+            return ledger.settle_if_delivered(&item.id, now_ms).unwrap_or_else(|error| {
+                ulog_warn!("[network-resume] outbox settlement failed for {}: {}", item.id, error);
+                false
+            });
         }
         Err(error) => {
             ulog_warn!(
@@ -1486,11 +1488,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn deliver_outbox_only_retains_on_failure_and_settles_on_delivered() {
-        let dir = tempfile::tempdir().unwrap();
-        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
-        let outbox_item = crate::work_ledger::WorkLedgerItem {
+    fn committed_outbox_item() -> crate::work_ledger::WorkLedgerItem {
+        crate::work_ledger::WorkLedgerItem {
             id: "outbox:req-1:rep-1".to_string(),
             origin: crate::work_ledger::WorkOrigin::SessionInbox,
             item: crate::work_ledger::WorkItemKind::InboxOutbox {
@@ -1508,7 +1507,46 @@ mod tests {
             },
             created_at_ms: 2_000,
             updated_at_ms: 2_000,
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn delivered_outbox_after_restart_settles_without_resending() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let item = committed_outbox_item();
+        {
+            let ledger = crate::work_ledger::WorkLedger::open(path.clone()).unwrap();
+            ledger.record_item(item.clone()).unwrap();
+            assert!(ledger.mark_delivered(&item.id, 3_000).unwrap());
+        }
+        let ledger = crate::work_ledger::WorkLedger::open(path).unwrap();
+        let active = ledger.list_active(4_000);
+        assert_eq!(active.len(), 1);
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&active[0], &BTreeSet::new()),
+            crate::work_ledger::ResumeAction::DeliverOutboxOnly
+        );
+        // Replay both the durable entry and a stale snapshot after removal.
+        for snapshot in [&active[0], &item] {
+            let done = deliver_outbox_with_sender(
+                &ledger,
+                snapshot,
+                crate::work_ledger::WorkLedger::recovery_continuation_id(),
+                4_000,
+                |_, _| async { panic!("already delivered reply must not be sent again") },
+            )
+            .await;
+            assert!(done);
+            assert!(ledger.get(&item.id).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn deliver_outbox_only_retains_on_failure_and_settles_on_delivered() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
+        let outbox_item = committed_outbox_item();
         ledger.record_item(outbox_item.clone()).unwrap();
 
         // 1. Transient failure must retain the outbox item in ledger (never silent settle).

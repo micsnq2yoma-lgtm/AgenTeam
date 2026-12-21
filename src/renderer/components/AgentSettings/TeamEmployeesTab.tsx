@@ -10,7 +10,7 @@ import {
   type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
 import { ChevronDownIcon, CloseIcon, EditIcon, LoaderIcon, PlusIcon, SaveIcon, TeamIcon, TrashIcon, ZapIcon } from '@/components/icons';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import { useToast } from '@/components/Toast';
 import {
   reconcileReasoningEffortForChoices,
@@ -861,10 +861,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   ): ModelPickerGroup[] => {
     const list: ModelPickerGroup[] = availableProviders.map((provider) => {
       const runtime = isRuntimeBackedProvider(provider) ? 'codex' : 'builtin';
-      const iconVendorHint =
-        provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
-          ? 'openai'
-          : (provider.models[0]?.model || provider.vendor || provider.id);
+      const iconVendorHint = resolveProviderIconHint(provider);
       return {
         id: provider.id,
         name: provider.name,

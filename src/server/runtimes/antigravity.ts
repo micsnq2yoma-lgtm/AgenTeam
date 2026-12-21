@@ -67,7 +67,9 @@ import {
   type RuntimeModelInfo,
 } from "../../shared/types/runtime";
 import {
+  antigravityFamiliesToRuntimeModels,
   classifyAntigravityModelProbeFailure,
+  foldAntigravityModels,
   splitAntigravityModelSlug,
   type AntigravityModelProbeFailure,
 } from "../../shared/antigravityModels";
@@ -1438,6 +1440,243 @@ function readCachedAntigravityModelIds(): string[] {
   }
 }
 
+interface AntigravityFamilyEffortFallback {
+  supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
+  defaultReasoningEffort?: string;
+  /**
+   * True only when an authoritative cold `agy models` fold confirmed this
+   * family has 0 reasoning tiers (e.g. Orchestrator). Unconfirmed empty entries
+   * from a persisted hot catalog must never block a subsequent recovery probe.
+   */
+  confirmedZeroTier?: boolean;
+}
+
+const COLD_FAMILY_CACHE_TTL_MS = 10 * 60_000;
+const COLD_FAMILY_FAILURE_COOLDOWN_MS = 30_000;
+
+function extractFamilyEffortFallbacks(
+  models: readonly RuntimeModelInfo[],
+  options?: { authoritativeCold?: boolean },
+): Map<string, AntigravityFamilyEffortFallback> {
+  const byFamily = new Map<string, AntigravityFamilyEffortFallback>();
+  if (models.length === 0) return byFamily;
+
+  const hasColdSlugs = models.some(
+    (model) => splitAntigravityModelSlug(model.value).effort !== undefined,
+  );
+  const isAuthoritative = Boolean(options?.authoritativeCold || hasColdSlugs);
+  const normalized: readonly RuntimeModelInfo[] = hasColdSlugs
+    ? antigravityFamiliesToRuntimeModels(
+        foldAntigravityModels(
+          models.map((model) => ({
+            slug: model.value,
+            displayName: model.displayName,
+          })),
+        ),
+      )
+    : models;
+
+  for (const model of normalized) {
+    const familyKey = splitAntigravityModelSlug(model.value).familyId.toLowerCase();
+    if (!familyKey) continue;
+    const efforts = (model.supportedReasoningEfforts ?? [])
+      .filter((opt) => typeof opt?.reasoningEffort === "string" && opt.reasoningEffort.trim().length > 0)
+      .map((opt) => ({
+        reasoningEffort: opt.reasoningEffort,
+        description: opt.description ?? opt.reasoningEffort,
+      }));
+    // Non-authoritative empty entries (e.g. a persisted hot catalog where a
+    // non-current family had missing/empty efforts) are "missing", not 0-tier.
+    if (efforts.length === 0 && !isAuthoritative) continue;
+    const existing = byFamily.get(familyKey);
+    const nextEntry: AntigravityFamilyEffortFallback = {
+      supportedReasoningEfforts: efforts,
+      ...(model.defaultReasoningEffort ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
+      ...(efforts.length === 0 && isAuthoritative ? { confirmedZeroTier: true } : {}),
+    };
+    if (
+      !existing
+      || (efforts.length > 0 && existing.supportedReasoningEfforts.length === 0)
+      || (efforts.length === 0 && nextEntry.confirmedZeroTier && !existing.confirmedZeroTier)
+    ) {
+      byFamily.set(familyKey, nextEntry);
+    }
+  }
+  return byFamily;
+}
+
+function readCachedAntigravityColdFamilyMap(): Map<string, AntigravityFamilyEffortFallback> {
+  const combined = new Map<string, AntigravityFamilyEffortFallback>();
+  try {
+    const parsed = JSON.parse(
+      readFileSync(getDefaultRuntimeModelCatalogCachePath(), "utf8"),
+    ) as { entries?: Record<string, { models?: unknown[] }> };
+    if (!parsed?.entries || typeof parsed.entries !== "object") return combined;
+    for (const [key, entry] of Object.entries(parsed.entries)) {
+      if (!key.startsWith("antigravity\u0000") || !Array.isArray(entry?.models)) continue;
+      const validModels = entry.models.filter(
+        (item): item is RuntimeModelInfo =>
+          Boolean(item)
+          && typeof item === "object"
+          && typeof (item as { value?: unknown }).value === "string"
+          && typeof (item as { displayName?: unknown }).displayName === "string",
+      );
+      const extracted = extractFamilyEffortFallbacks(validModels);
+      for (const [familyKey, info] of extracted) {
+        const existing = combined.get(familyKey);
+        if (
+          !existing
+          || (info.supportedReasoningEfforts.length > 0 && existing.supportedReasoningEfforts.length === 0)
+          || (info.confirmedZeroTier && !existing.confirmedZeroTier && existing.supportedReasoningEfforts.length === 0)
+        ) {
+          combined.set(familyKey, info);
+        }
+      }
+    }
+  } catch {
+    // Missing or unreadable cache file: degrade cleanly.
+  }
+  return combined;
+}
+
+let cachedColdFamilyCatalog: {
+  byFamily: Map<string, AntigravityFamilyEffortFallback>;
+  fetchedAt: number;
+} | null = null;
+let coldFamilyProbeInFlight: Promise<Map<string, AntigravityFamilyEffortFallback>> | null = null;
+let coldFamilyLastFailedAt = 0;
+const knownLiveFamilyEfforts = new Map<string, AntigravityFamilyEffortFallback>();
+
+function rememberColdFamilyCatalog(models: readonly RuntimeModelInfo[]): void {
+  const byFamily = extractFamilyEffortFallbacks(models, { authoritativeCold: true });
+  if (byFamily.size === 0) return;
+  cachedColdFamilyCatalog = { byFamily, fetchedAt: Date.now() };
+  coldFamilyLastFailedAt = 0;
+}
+
+export function resetAntigravityColdCatalogCacheForTest(): void {
+  cachedColdFamilyCatalog = null;
+  coldFamilyProbeInFlight = null;
+  coldFamilyLastFailedAt = 0;
+  knownLiveFamilyEfforts.clear();
+}
+
+function parseAgyModelsTable(output: string): RuntimeModelInfo[] {
+  return output.split(/\r?\n/).flatMap((line) => {
+    const [value, displayName] = line.split("\t").map((part) => part.trim());
+    return value && displayName ? [{ value, displayName }] : [];
+  });
+}
+
+function awaitWithAbortSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+async function resolveColdFamilyEffortFallbacks(
+  modelIds: readonly string[],
+  options?: { envPolicy?: RuntimeEnvPolicy; signal?: AbortSignal },
+): Promise<Map<string, AntigravityFamilyEffortFallback>> {
+  const merged = new Map<string, AntigravityFamilyEffortFallback>();
+  const applyLayer = (layer: Map<string, AntigravityFamilyEffortFallback>) => {
+    for (const [familyKey, info] of layer) {
+      const existing = merged.get(familyKey);
+      if (
+        !existing
+        || (info.supportedReasoningEfforts.length > 0 && existing.supportedReasoningEfforts.length === 0)
+        || (existing.supportedReasoningEfforts.length === 0 && info.confirmedZeroTier && !existing.confirmedZeroTier)
+      ) {
+        merged.set(familyKey, info);
+      }
+    }
+  };
+
+  // Layer 1: durable on-disk catalog cache (0ms, zero spawn).
+  applyLayer(readCachedAntigravityColdFamilyMap());
+
+  // Layer 2: in-process authoritative folded cold catalog cache.
+  const now = Date.now();
+  const memoryCacheFresh =
+    cachedColdFamilyCatalog !== null
+    && now - cachedColdFamilyCatalog.fetchedAt < COLD_FAMILY_CACHE_TTL_MS;
+  if (cachedColdFamilyCatalog) {
+    applyLayer(cachedColdFamilyCatalog.byFamily);
+  }
+
+  // Layer 3: live ACP thought_level values observed earlier in this process.
+  applyLayer(knownLiveFamilyEfforts);
+
+  const hasMissingFamily = modelIds.some((id) => {
+    const key = splitAntigravityModelSlug(id).familyId.toLowerCase();
+    if (!key) return false;
+    const entry = merged.get(key);
+    if (!entry) return true;
+    return entry.supportedReasoningEfforts.length === 0 && !entry.confirmedZeroTier;
+  });
+
+  if (
+    !memoryCacheFresh
+    && hasMissingFamily
+    && now - coldFamilyLastFailedAt >= COLD_FAMILY_FAILURE_COOLDOWN_MS
+  ) {
+    options?.signal?.throwIfAborted();
+    if (!coldFamilyProbeInFlight) {
+      // Run the shared single-flight probe detached from any individual caller's
+      // AbortSignal so one cancelled caller never kills the probe for sibling
+      // waiters or poisons the global failure cooldown.
+      const probe = (async () => {
+        try {
+          const { output } = await queryCli("models", options?.envPolicy);
+          const models = parseAgyModelsTable(output);
+          if (models.length === 0) {
+            coldFamilyLastFailedAt = Date.now();
+            return new Map<string, AntigravityFamilyEffortFallback>();
+          }
+          rememberColdFamilyCatalog(models);
+          return cachedColdFamilyCatalog?.byFamily ?? new Map<string, AntigravityFamilyEffortFallback>();
+        } catch {
+          coldFamilyLastFailedAt = Date.now();
+          return new Map<string, AntigravityFamilyEffortFallback>();
+        }
+      })();
+      coldFamilyProbeInFlight = probe;
+      void probe.finally(() => {
+        if (coldFamilyProbeInFlight === probe) {
+          coldFamilyProbeInFlight = null;
+        }
+      });
+    }
+    const probed = await awaitWithAbortSignal(coldFamilyProbeInFlight, options?.signal);
+    options?.signal?.throwIfAborted();
+    applyLayer(probed);
+    // Keep live-observed efforts authoritative over cold fallback when both exist.
+    applyLayer(knownLiveFamilyEfforts);
+  }
+
+  return merged;
+}
+
 function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve) => {
@@ -1571,8 +1810,17 @@ export class AntigravityRuntime implements AgentRuntime {
       options.signal?.throwIfAborted();
       const currentModel = s.getCurrentModel();
       const currentReasoningEffort = s.selectedOption("thought_level");
-      const supportedReasoningEfforts = s.selectOptions("thought_level")
+      const liveSupportedReasoningEfforts = s.selectOptions("thought_level")
         .map((option) => ({ reasoningEffort: option.value, description: option.name }));
+      if (currentModel && liveSupportedReasoningEfforts.length > 0) {
+        knownLiveFamilyEfforts.set(
+          splitAntigravityModelSlug(currentModel).familyId.toLowerCase(),
+          {
+            supportedReasoningEfforts: liveSupportedReasoningEfforts,
+            defaultReasoningEffort: s.getDefaultThoughtLevel(),
+          },
+        );
+      }
       const families = s.modelFamilies();
       const modelOptions = families.length
         ? families
@@ -1580,27 +1828,52 @@ export class AntigravityRuntime implements AgentRuntime {
             value: model.modelId,
             name: model.name,
           }));
-      return modelOptions.map((model) => ({
-        value: model.value,
-        displayName: model.name,
-        ...(model.value === s.defaultModel ? { isDefault: true } : {}),
-        ...(model.value === currentModel ? {
-          isCurrent: true,
-          supportedReasoningEfforts,
-          currentReasoningEffort,
-          defaultReasoningEffort: s.getDefaultThoughtLevel(),
-        } : {}),
-      }));
+      const coldFallbacks = await resolveColdFamilyEffortFallbacks(
+        modelOptions.map((model) => model.value),
+        { envPolicy: options.envPolicy, signal: options.signal },
+      );
+      return modelOptions.map((model) => {
+        const familyKey = splitAntigravityModelSlug(model.value).familyId.toLowerCase();
+        const fallback = coldFallbacks.get(familyKey);
+        if (model.value === currentModel) {
+          const effectiveEfforts = liveSupportedReasoningEfforts.length > 0
+            ? liveSupportedReasoningEfforts
+            : (fallback?.supportedReasoningEfforts ?? []);
+          const effectiveDefault =
+            s.getDefaultThoughtLevel()
+            ?? (effectiveEfforts.length > 0 ? fallback?.defaultReasoningEffort : undefined);
+          return {
+            value: model.value,
+            displayName: model.name,
+            ...(model.value === s.defaultModel ? { isDefault: true } : {}),
+            isCurrent: true,
+            supportedReasoningEfforts: effectiveEfforts,
+            currentReasoningEffort,
+            defaultReasoningEffort: effectiveDefault,
+          };
+        }
+        const fallbackEfforts = fallback?.supportedReasoningEfforts ?? [];
+        return {
+          value: model.value,
+          displayName: model.name,
+          ...(model.value === s.defaultModel ? { isDefault: true } : {}),
+          ...(fallbackEfforts.length > 0
+            ? {
+                supportedReasoningEfforts: fallbackEfforts,
+                ...(fallback?.defaultReasoningEffort
+                  ? { defaultReasoningEffort: fallback.defaultReasoningEffort }
+                  : {}),
+              }
+            : {}),
+        };
+      });
     }
     const { output } = await queryCli(
       "models",
       options?.envPolicy,
       options?.signal,
     );
-    const models = output.split(/\r?\n/).flatMap((line) => {
-      const [value, displayName] = line.split("\t").map((part) => part.trim());
-      return value && displayName ? [{ value, displayName }] : [];
-    });
+    const models = parseAgyModelsTable(output);
     // An exit-0 probe with no parsable rows is a failed catalogue read, not a
     // valid empty catalogue: caching and presenting it would look like an
     // unauthenticated account.
@@ -1610,6 +1883,7 @@ export class AntigravityRuntime implements AgentRuntime {
         "agy 模型目录返回为空：未解析到任何模型",
       );
     }
+    rememberColdFamilyCatalog(models);
     return models;
   }
   async startSession(options: SessionStartOptions, emit: UnifiedEventCallback) {
@@ -1627,7 +1901,7 @@ export class AntigravityRuntime implements AgentRuntime {
     ];
     const args = buildAntigravitySpawnArgs(path, trustedAdditionalDirs);
     const child = spawn(args, {
-      env,
+      env: { ...env, AGENTEAM_SESSION_ID: options.sessionId },
       cwd: effectiveCwd,
       stdin: "pipe",
       stdout: "pipe",

@@ -22,6 +22,23 @@ import {
   useProjectManagementReminders,
 } from './useProjectManagementReminders';
 
+const DAY_MS = 86_400_000;
+
+/**
+ * Anchor fixtures to a relative window around the real clock instead of fixed
+ * calendar dates, so overdue/due-soon alert logic stays deterministic no matter
+ * which year or UTC/local timezone the suite runs in. A hardcoded dueDate such
+ * as 2026-12-20 silently turns in_progress/waiting fixtures overdue the next
+ * UTC day and keeps them in the decision queue after acknowledgement.
+ */
+function relativeLocalDate(offsetDays: number): string {
+  return formatLocalDateIso(new Date(Date.now() + offsetDays * DAY_MS));
+}
+
+function relativeIso(offsetMs: number): string {
+  return new Date(Date.now() + offsetMs).toISOString();
+}
+
 const mocks = vi.hoisted(() => ({
   displayName: '',
   items: [] as ProjectItem[],
@@ -131,16 +148,16 @@ function makeItem(overrides: Partial<ProjectItem> = {}): ProjectItem {
     targetSessionId: 'sess-atm-leader',
     status: 'waiting_user',
     blockerNote: '需要你拍板最终色值',
-    startDate: '2026-12-13',
-    dueDate: '2026-12-20',
+    startDate: relativeLocalDate(-7),
+    dueDate: relativeLocalDate(7),
     reminderEnabled: true,
     remindAfterHours: 2,
     snoozedUntil: null,
     lastNotifiedAt: null,
     progressPercent: 40,
     updates: [],
-    createdAt: '2026-12-13T01:00:00.000Z',
-    updatedAt: '2026-12-13T01:00:00.000Z',
+    createdAt: relativeIso(-7 * DAY_MS),
+    updatedAt: relativeIso(-7 * DAY_MS),
     ...overrides,
   };
 }
@@ -656,7 +673,7 @@ describe('ProjectManagementPage', () => {
         status: 'done',
         blockerNote: undefined,
         progressPercent: 100,
-        dueDate: '2026-12-14',
+        dueDate: relativeLocalDate(-3),
       }),
     ];
 
@@ -1607,12 +1624,16 @@ describe('Project Management sidebar badge', () => {
 describe('dispatchProjectManagementReminders', () => {
   it('uses the current project name in the actual notification payload', async () => {
     const invokeFn = vi.fn(async () => undefined);
+    // Pin one explicit clock so the reminder is due regardless of the real date.
+    const nowMs = Date.parse('2026-12-15T12:00:00Z');
     const items = aggregateProjectManagementItems({
       projects: [{ id: 'p', providerId: 'default', permissionMode: 'auto', name: 'ATM修改', displayName: '当前团队', path: '/work/atm', agentId: 'agent-atm' }],
-      manualItems: [makeItem()], sessions: [], tasks: [], employees: [], sessionActivity: new Map(),
+      manualItems: [makeItem({ updatedAt: new Date(nowMs - 3 * 3_600_000).toISOString() })],
+      sessions: [], tasks: [], employees: [], sessionActivity: new Map(),
+      nowMs,
     });
     await dispatchProjectManagementReminders({
-      items, nowMs: Date.parse('2026-12-15T12:00:00Z'), osNotificationsEnabled: true,
+      items, nowMs, osNotificationsEnabled: true,
       isTauri: true, invokeFn: invokeFn as never, markNotifiedFn: vi.fn(async () => undefined),
     });
     expect(invokeFn).toHaveBeenCalledWith('cmd_show_notification', expect.objectContaining({
@@ -1629,7 +1650,7 @@ describe('dispatchProjectManagementReminders', () => {
     const dueItem = makeItem({
       id: 'pm-due',
       status: 'waiting_user',
-      updatedAt: '2026-12-14T08:00:00.000Z',
+      updatedAt: new Date(nowMs - 4 * 3_600_000).toISOString(),
       remindAfterHours: 2,
       targetSessionId: 'sess-atm-leader',
       workspacePath: '/work/atm',
@@ -1637,8 +1658,8 @@ describe('dispatchProjectManagementReminders', () => {
     const snoozedItem = makeItem({
       id: 'pm-snoozed',
       status: 'waiting_user',
-      updatedAt: '2026-12-14T08:00:00.000Z',
-      snoozedUntil: '2026-12-14T13:00:00.000Z',
+      updatedAt: new Date(nowMs - 4 * 3_600_000).toISOString(),
+      snoozedUntil: new Date(nowMs + 3_600_000).toISOString(),
     });
 
     // Disabled osNotifications must not fire.
@@ -1701,7 +1722,7 @@ describe('dispatchProjectManagementReminders', () => {
     const snoozedAfterNotify = makeItem({
       id: 'pm-snooze-expiry',
       status: 'waiting_user',
-      updatedAt: '2026-12-14T07:00:00.000Z',
+      updatedAt: new Date(t0 - 3 * 3_600_000).toISOString(),
       lastNotifiedAt: new Date(t0).toISOString(),
       snoozedUntil: new Date(snoozeExpiry).toISOString(),
       remindAfterHours: 2,

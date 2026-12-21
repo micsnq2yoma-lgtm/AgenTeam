@@ -154,4 +154,23 @@ describe('QueuedMessagesPanel', () => {
     expect(screen.getAllByText('系统消息')).toHaveLength(2);
     expect(screen.getByText('diagram.png')).toBeInTheDocument();
   });
+
+  it('caps the queued message list height with vertical scrolling when many items are queued', () => {
+    const { container } = render(
+      <QueuedMessagesPanel
+        messages={Array.from({ length: 6 }, (_, index) => ({
+          queueId: `q-${index + 1}`,
+          text: `排队任务 ${index + 1}`,
+          timestamp: Date.now() + index,
+        }))}
+        onCancel={vi.fn()}
+        onForceExecute={vi.fn()}
+      />,
+    );
+
+    const list = container.querySelector('[data-queued-messages-list]');
+    expect(list).not.toBeNull();
+    expect(list?.className).toContain('max-h-40');
+    expect(list?.className).toContain('overflow-y-auto');
+  });
 });

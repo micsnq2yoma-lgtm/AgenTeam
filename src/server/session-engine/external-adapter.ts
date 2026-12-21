@@ -1,5 +1,5 @@
 import { recordExternalNotificationEvent } from '../runtimes/external-session';
-import { getExternalChannelSnapshot } from '../runtimes/external-session';
+import { getExternalChannelSnapshot, getExternalMatterGrant } from '../runtimes/external-session';
 import { updateExternalRuntimeConfig } from '../runtimes/external-session';
 import { retryDesktopRequest } from './retry';
 import { randomUUID } from 'node:crypto';
@@ -419,6 +419,8 @@ export function createExternalSessionEngine(): SessionEngine {
 
     getQueuedWorkSnapshot() { return getExternalQueuedWorkSnapshot(); },
 
+    getActiveMatterGrant() { return getExternalMatterGrant(); },
+
     getActiveImBridgeTurnContext() {
       return getActiveExternalImBridgeTurnContext();
     },
@@ -610,6 +612,8 @@ export function createExternalSessionEngine(): SessionEngine {
             permissionMode: config.permissionMode,
             reasoningEffort: config.reasoningEffort ?? 'default',
           } : {}),
+          independentTurn: request.independentTurn,
+          inboxInput: true,
           inboxMeta: request.inboxMeta,
           metadataBirthPending: request.allowLazySessionMaterialization === true,
           analyticsOrigin: request.analyticsOrigin,

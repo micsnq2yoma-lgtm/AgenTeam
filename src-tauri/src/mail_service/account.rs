@@ -53,7 +53,7 @@ pub struct MailAccessPolicy {
     /// Allow read-only mail (`accounts`/`search`/`read`) during 1v1 private IM turns.
     #[serde(default)]
     pub allow_private_im: bool,
-    /// Allow read-only mail (`accounts`/`search`/`read`) during same-team 1-hop delegated turns.
+    /// Legacy persisted setting. Desktop delegation is governed by verified origin and team.
     #[serde(default)]
     pub allow_same_team_delegation: bool,
     /// Allow safe-whitelist attachments (`.pdf/.ofd/.png/.jpg/.jpeg`) in authorized

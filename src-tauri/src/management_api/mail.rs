@@ -153,8 +153,9 @@ pub(super) enum CallerRefusal {
     NoSidecar,
     NotAttendedDesktop,
     NotBornOnDesktop,
-    NonDesktopTurn,
+    Denied(&'static str),
     DesktopOnlyAction,
+    AttachmentNotAllowed,
     TaskAuthorizationStale,
     TaskRequiresBuiltinRuntime,
 }
@@ -199,7 +200,7 @@ pub(super) fn admit_caller(
             }
             TurnOriginKind::ImPrivate => {
                 if !policy.allow_private_im {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                    return Err(CallerRefusal::Denied("private_im_disabled"));
                 }
                 return match operation {
                     MailOperation::ReadOnly => Ok(AdmittedCaller {
@@ -209,7 +210,7 @@ pub(super) fn admit_caller(
                     }),
                     MailOperation::Attachment => {
                         if !policy.allow_safe_attachments_in_authorized_contexts {
-                            return Err(CallerRefusal::DesktopOnlyAction);
+                            return Err(CallerRefusal::AttachmentNotAllowed);
                         }
                         Ok(AdmittedCaller {
                             workspace: source.workspace_path.clone(),
@@ -222,21 +223,21 @@ pub(super) fn admit_caller(
             }
             TurnOriginKind::SessionInbox => {
                 let Some(delegation) = source.active_delegation.as_ref() else {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                    return Err(CallerRefusal::Denied(super::missing_delegation_reason(source.active_turn_id.as_deref())));
                 };
-                if delegation.hop != 1 || !policy.allow_same_team_delegation {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                if delegation.hop != 1 {
+                    return Err(CallerRefusal::Denied("delegation_hop_limit"));
                 }
                 if delegation.root_origin == DelegationRootOrigin::ImPrivate
                     && !policy.allow_private_im
                 {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                    return Err(CallerRefusal::Denied("private_im_disabled"));
                 }
                 let Some(target_team) = resolve_team_agent_id(&source.workspace_path) else {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                    return Err(CallerRefusal::Denied("workspace_identity_unresolved"));
                 };
                 if target_team != delegation.origin_team_agent_id {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                    return Err(CallerRefusal::Denied("caller_not_in_same_team"));
                 }
                 return match operation {
                     MailOperation::ReadOnly => Ok(AdmittedCaller {
@@ -246,7 +247,7 @@ pub(super) fn admit_caller(
                     }),
                     MailOperation::Attachment => {
                         if !policy.allow_safe_attachments_in_authorized_contexts {
-                            return Err(CallerRefusal::DesktopOnlyAction);
+                            return Err(CallerRefusal::AttachmentNotAllowed);
                         }
                         Ok(AdmittedCaller {
                             workspace: source.workspace_path.clone(),
@@ -259,14 +260,14 @@ pub(super) fn admit_caller(
             }
             TurnOriginKind::Automation => {
                 let Some(task_id) = source.active_task_id.as_deref() else {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                    return Err(CallerRefusal::Denied("cron_task_not_authorized"));
                 };
                 let Some(auth) = policy
                     .authorized_tasks
                     .iter()
                     .find(|entry| entry.task_id == task_id)
                 else {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                    return Err(CallerRefusal::Denied("cron_task_not_authorized"));
                 };
                 if !source.is_builtin_runtime {
                     return Err(CallerRefusal::TaskRequiresBuiltinRuntime);
@@ -275,16 +276,16 @@ pub(super) fn admit_caller(
                     return Err(CallerRefusal::TaskAuthorizationStale);
                 };
                 if live_task.workspace_id != auth.workspace_id {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                    return Err(CallerRefusal::Denied("task_workspace_mismatch"));
                 }
-                let expected_ws = crate::workspace_path::normalize_workspace_path_identity(
+                let expected_ws = crate::workspace_path::workspace_path_identity_for_access(
                     &live_task.workspace_path.to_string_lossy(),
                 );
-                let actual_ws = crate::workspace_path::normalize_workspace_path_identity(
+                let actual_ws = crate::workspace_path::workspace_path_identity_for_access(
                     &source.workspace_path.to_string_lossy(),
                 );
-                if expected_ws != actual_ws {
-                    return Err(CallerRefusal::NonDesktopTurn);
+                if expected_ws.is_empty() || expected_ws != actual_ws {
+                    return Err(CallerRefusal::Denied("task_workspace_mismatch"));
                 }
                 let Some(current_hash) = live_task.current_task_md_sha256.as_deref() else {
                     return Err(CallerRefusal::TaskAuthorizationStale);
@@ -300,7 +301,7 @@ pub(super) fn admit_caller(
                     }),
                     MailOperation::Attachment => {
                         if !auth.allow_safe_attachments {
-                            return Err(CallerRefusal::DesktopOnlyAction);
+                            return Err(CallerRefusal::AttachmentNotAllowed);
                         }
                         Ok(AdmittedCaller {
                             workspace: source.workspace_path.clone(),
@@ -311,8 +312,9 @@ pub(super) fn admit_caller(
                     MailOperation::DraftReply => Err(CallerRefusal::DesktopOnlyAction),
                 };
             }
-            TurnOriginKind::ImGroup | TurnOriginKind::Unknown => {
-                return Err(CallerRefusal::NonDesktopTurn);
+            TurnOriginKind::Unknown => return Err(CallerRefusal::Denied("turn_origin_unknown")),
+            TurnOriginKind::ImGroup => {
+                return Err(CallerRefusal::Denied("group_chat_blocked"));
             }
         }
     }
@@ -327,6 +329,20 @@ pub(super) fn admit_caller(
         safe_attachment_only: false,
         turn_key,
     })
+}
+
+fn diagnostic(mut value: Value, stage: &str, reason: &str, retryable: bool) -> Value {
+    let trace = uuid::Uuid::new_v4().to_string();
+    crate::ulog_warn!("[mail] denied trace={} stage={} reason={}", trace, stage, reason);
+    value["reason"] = json!(reason);
+    value["stage"] = json!(stage);
+    value["traceId"] = json!(trace);
+    value["retryable"] = json!(retryable);
+    value
+}
+
+fn read_policy(store: &crate::mail_service::account::MailAccountStore) -> Result<MailAccessPolicy, Value> {
+    store.access_policy().map_err(|_| diagnostic(session_required(), "policy", "policy_unreadable", true))
 }
 
 fn session_required() -> Value {
@@ -376,17 +392,19 @@ fn unavailable() -> Value {
 
 async fn resolve_live_task_fingerprint(task_id: &str) -> Option<ResolvedTaskFingerprint> {
     let store = crate::task::get_task_store()?;
-    let task = store
-        .get_task_snapshot(task_id)
-        .await
-        .filter(|t| !t.deleted)?;
-    let md_path = store.task_md_file_path(&task.id);
-    let current_task_md_sha256 = compute_file_sha256_hex(&md_path);
-    Some(ResolvedTaskFingerprint {
-        workspace_id: task.workspace_id,
+    let task = store.get_task_snapshot(task_id).await?;
+    spawn_blocking(move || {
+        crate::mail_service::commands::eligible_runtime(&task)
+            .then(|| task_fingerprint(store, &task))
+    }).await.ok().flatten()
+}
+
+fn task_fingerprint(store: &crate::task::TaskStore, task: &crate::task::Task) -> ResolvedTaskFingerprint {
+    ResolvedTaskFingerprint {
+        workspace_id: task.workspace_id.clone(),
         workspace_path: PathBuf::from(&task.workspace_path),
-        current_task_md_sha256,
-    })
+        current_task_md_sha256: compute_file_sha256_hex(&store.task_md_file_path(&task.id)),
+    }
 }
 
 /// Resolve the caller's admitted workspace and attachment mode, or the refusal response.
@@ -397,17 +415,20 @@ async fn resolve_caller(
 ) -> Result<AdmittedCaller, Value> {
     let sidecar_id = sidecar_id.trim();
     if sidecar_id.is_empty() {
-        return Err(session_required());
+        return Err(diagnostic(session_required(), "caller", "caller_sidecar_unresolved", false));
     }
-    let generation = request_sidecar_generation(headers).map_err(|Json(value)| value)?;
-    let sidecars = get_sidecar_state().ok_or_else(unavailable)?;
+    let generation = request_sidecar_generation(headers)
+        .map_err(|Json(value)| diagnostic(value, "caller", "generation_unresolved", false))?;
+    let sidecars = get_sidecar_state()
+        .ok_or_else(|| diagnostic(unavailable(), "caller", "sidecar_unavailable", true))?;
     let source = sidecars
         .lock()
-        .map_err(|_| unavailable())?
+        .map_err(|_| diagnostic(unavailable(), "caller", "sidecar_unavailable", true))?
         .resolve_session_process_source(sidecar_id, generation);
-    let policy = crate::mail_service::app::global()
-        .and_then(|app| app.store.access_policy().ok())
-        .unwrap_or_default();
+    let app = crate::mail_service::app::global().ok_or_else(|| {
+        diagnostic(session_required(), "policy", "policy_unreadable", true)
+    })?;
+    let policy = read_policy(&app.store)?;
     let live_task_fingerprint = match source.as_ref().and_then(|s| s.active_task_id.as_deref()) {
         Some(task_id) => resolve_live_task_fingerprint(task_id).await,
         None => None,
@@ -424,17 +445,43 @@ async fn resolve_caller(
         },
         |_| live_task_fingerprint.clone(),
     )
-    .map_err(|reason| match reason {
-        CallerRefusal::DesktopOnlyAction => desktop_only_action(),
-        CallerRefusal::TaskAuthorizationStale => task_authorization_stale(),
-        CallerRefusal::TaskRequiresBuiltinRuntime => task_requires_builtin_runtime(),
-        _ => session_required(),
+    .map_err(|refusal| {
+        let (value, stage, reason) = match refusal {
+            CallerRefusal::AttachmentNotAllowed => (desktop_only_action(), "operation", "attachment_not_allowed"),
+            CallerRefusal::DesktopOnlyAction => (desktop_only_action(), "operation", "desktop_only_action"),
+            CallerRefusal::TaskAuthorizationStale => (task_authorization_stale(), "task", "task_content_changed"),
+            CallerRefusal::TaskRequiresBuiltinRuntime => (task_requires_builtin_runtime(), "task", "task_builtin_required"),
+            CallerRefusal::NoSidecar => (session_required(), "caller", "caller_sidecar_unresolved"),
+            CallerRefusal::NotAttendedDesktop => (session_required(), "caller", "desktop_unattended"),
+            CallerRefusal::NotBornOnDesktop => (session_required(), "caller", "session_origin_blocked"),
+            CallerRefusal::Denied(reason) => {
+                let stage = if reason == "delegation_dropped_on_delivery" {
+                    "delivery"
+                } else if source.as_ref().is_some_and(|s| {
+                    s.active_turn_origin == Some(TurnOriginKind::SessionInbox) && s.active_delegation.is_none()
+                }) {
+                    "mint"
+                } else {
+                    "admission"
+                };
+                (session_required(), stage, reason)
+            }
+        };
+        let mut error = diagnostic(value, stage, reason, false);
+        if matches!(reason, "cron_task_not_authorized" | "task_content_changed") {
+            if let Some(id) = source.as_ref().and_then(|s| s.active_task_id.as_deref()) {
+                error["taskId"] = json!(id);
+            }
+        }
+        error
     })
 }
 
-fn safe_attachment_turn_counts() -> &'static Mutex<HashMap<String, usize>> {
-    static COUNTS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
-    COUNTS.get_or_init(|| Mutex::new(HashMap::new()))
+type TurnCounts = HashMap<String, (usize, std::time::Instant)>;
+
+fn safe_attachment_turn_counts() -> &'static Mutex<TurnCounts> {
+    static COUNTS: OnceLock<Mutex<TurnCounts>> = OnceLock::new();
+    COUNTS.get_or_init(Default::default)
 }
 
 struct TurnAttachmentReservation {
@@ -456,7 +503,7 @@ impl Drop for TurnAttachmentReservation {
         let mut guard = safe_attachment_turn_counts()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(count) = guard.get_mut(&self.turn_key) {
+        if let Some((count, _)) = guard.get_mut(&self.turn_key) {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 guard.remove(&self.turn_key);
@@ -469,10 +516,14 @@ fn reserve_turn_attachment_slot(turn_key: &str) -> MailResult<TurnAttachmentRese
     let mut guard = safe_attachment_turn_counts()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if guard.len() > 256 && !guard.contains_key(turn_key) {
-        guard.clear();
+    if guard.len() >= 256 && !guard.contains_key(turn_key) {
+        if let Some(oldest) = guard.iter().min_by_key(|(_, (_, at))| *at).map(|(key, _)| key.clone()) {
+            guard.remove(&oldest);
+        }
     }
-    let count = guard.entry(turn_key.to_string()).or_insert(0);
+    let now = std::time::Instant::now();
+    let (count, last_used) = guard.entry(turn_key.to_string()).or_insert((0, now));
+    *last_used = now;
     if *count >= MAX_SAFE_ATTACHMENTS_PER_TURN {
         return Err(MailError::new(
             MailErrorCode::InvalidRequest,
@@ -707,6 +758,141 @@ mod tests {
     use super::*;
     use crate::sidecar::SessionProcessSource;
 
+    #[test]
+    fn attachment_pressure_preserves_recent_turn_limit() {
+        for i in 0..256 {
+            reserve_turn_attachment_slot(&format!("old-{i}")).unwrap().commit();
+        }
+        for (_, at) in safe_attachment_turn_counts().lock().unwrap().values_mut() {
+            *at -= Duration::from_secs(1);
+        }
+        for _ in 0..MAX_SAFE_ATTACHMENTS_PER_TURN {
+            reserve_turn_attachment_slot("active-mail").unwrap().commit();
+        }
+        reserve_turn_attachment_slot("new-mail").unwrap().commit();
+        assert!(reserve_turn_attachment_slot("active-mail").is_err());
+        assert!(safe_attachment_turn_counts().lock().unwrap().len() <= 256);
+    }
+
+    #[tokio::test]
+    async fn canonical_workspace_mail_delegation_round_trip() {
+        use crate::im::config_store::project_agent_from_file;
+        use crate::inbox::PendingInboxMessage;
+        use crate::mail_service::account::{MailAccountStore, MailAuthorizedTask};
+        use crate::mail_service::vault::MemoryVault;
+        use crate::management_api::mint_delegation_provenance_for_caller as mint;
+        use crate::session_activity::ActivityReport::{Complete, Running};
+        use crate::sidecar::{SidecarManager, SidecarOwner};
+        use crate::task::TaskStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("团队");
+        let other = dir.path().join("other");
+        std::fs::create_dir(&ws).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let projects = dir.path().join("projects.json");
+        let ws = std::fs::canonicalize(ws).unwrap();
+        let other = std::fs::canonicalize(other).unwrap();
+        let plain = crate::workspace_path::normalize_workspace_path_identity(&ws.to_string_lossy());
+        std::fs::write(&projects, json!([
+            {"id":"p1", "agentId":"a1", "path":plain},
+            {"id":"p2", "agentId":"a2", "path":other}
+        ]).to_string()).unwrap();
+        let lookup = |path: &Path| project_agent_from_file(&projects, path);
+        let sessions = json!([
+            {"id":"root", "origin":{"kind":"desktop"}, "cronTaskId":"old"},
+            {"id":"helper", "origin":{"kind":"desktop"}, "cronTaskId":"old"}
+        ]).to_string();
+        let born = |id: &str| crate::session_visibility::session_born_on_desktop_from_json(id, &sessions);
+        assert!(born("root") && born("helper"));
+        let config = dir.path().join("config.json");
+        let store = MailAccountStore::new(config.clone(), std::sync::Arc::new(MemoryVault::default()));
+        std::fs::write(&config, "{").unwrap();
+        assert_eq!(read_policy(&store).unwrap_err()["reason"], "policy_unreadable");
+        std::fs::write(&config, r#"{"mailAccessPolicy":{"allowPrivateIm":true,"allowSameTeamDelegation":true}}"#).unwrap();
+        let mut allowed = read_policy(&store).unwrap();
+
+        let tasks = TaskStore::with_test_docs_root(dir.path().into());
+        let row = tasks.create_direct(serde_json::from_value(json!({
+            "name":"mail", "workspaceId":"p1", "workspacePath":plain,
+            "taskMdContent":"check", "executionMode":"once", "executor":"agent"
+        })).unwrap()).await.unwrap();
+        let fp = task_fingerprint(&tasks, &tasks.get_task_snapshot(&row.id).await.unwrap());
+        allowed.authorized_tasks.push(MailAuthorizedTask {
+            task_id: row.id.clone(), workspace_id: "p1".into(),
+            task_md_sha256: fp.current_task_md_sha256.clone().unwrap(),
+            authorized_at_ms: 1, allow_safe_attachments: false,
+        });
+        let mut manager = SidecarManager::new();
+        let tab = SidecarOwner::Tab("tab".into());
+        manager.insert_test_ready_frontend_sidecar("root", 32111, tab.clone());
+        manager.get_session_sidecar_mut("root").unwrap().workspace_path = ws.clone();
+        let root = manager.test_activity_token("root");
+        let generation = manager.generation_for("root").unwrap();
+        let request = || PendingInboxMessage::new_request(
+            "root".into(), "Root".into(), "helper".into(), "read".into(), false,
+        );
+        for (index, origin) in [TurnOriginKind::Desktop, TurnOriginKind::Desktop, TurnOriginKind::ImPrivate]
+            .into_iter().enumerate()
+        {
+            if index == 1 {
+                manager.get_session_sidecar_mut("root").unwrap().owners =
+                    [SidecarOwner::BackgroundCompletion("bg".into())].into_iter().collect();
+            }
+            assert!(manager.report_session_activity_with_context(&root, Running, Some(origin), Some("root-turn")));
+            let caller = manager.resolve_session_process_source("root", generation).unwrap();
+            let msg = request();
+            let grant = mint(&msg, Some(&caller), born, lookup).unwrap();
+            assert_eq!(crate::management_api::missing_delegation_reason(Some(&msg.message_id)),
+                "delegation_dropped_on_delivery");
+            if index == 0 {
+                manager.insert_test_ready_frontend_sidecar("helper", 32112, tab.clone());
+                manager.get_session_sidecar_mut("helper").unwrap().workspace_path = ws.clone();
+            }
+            let helper = manager.test_activity_token("helper");
+            let gen_id = manager.generation_for("helper").unwrap();
+            let inbox = Some(TurnOriginKind::SessionInbox);
+            if index == 2 {
+                assert!(manager.report_session_activity_with_context(&helper, Running, inbox, Some("busy")));
+            }
+            assert!(manager.register_session_delegation("helper", gen_id, msg.message_id.clone(), grant));
+            if index == 2 {
+                let busy = manager.resolve_session_process_source("helper", gen_id).unwrap();
+                assert!(admit_caller(Some(&busy), MailOperation::ReadOnly, &allowed, born, lookup, no_task).is_err());
+                assert!(manager.report_session_activity_with_context(&helper, Complete, None, Some("busy")));
+            }
+            let turn = Some(msg.message_id.as_str());
+            assert!(manager.report_session_activity_with_context(&helper, Running, inbox, turn));
+            let target = manager.resolve_session_process_source("helper", gen_id).unwrap();
+            let admitted = admit_caller(Some(&target), MailOperation::ReadOnly, &allowed, born, lookup, no_task).unwrap();
+            assert_eq!(admitted.workspace, std::fs::canonicalize(&ws).unwrap());
+            let mut second = request();
+            second.from_session_id = Some("helper".into());
+            assert!(mint(&second, Some(&target), born, lookup).is_none());
+            manager.get_session_sidecar_mut("helper").unwrap().workspace_path = other.clone();
+            let cross = manager.resolve_session_process_source("helper", gen_id).unwrap();
+            assert_eq!(admit_caller(Some(&cross), MailOperation::ReadOnly, &allowed, born, lookup, no_task),
+                Err(CallerRefusal::Denied("caller_not_in_same_team")));
+            manager.get_session_sidecar_mut("helper").unwrap().workspace_path = ws.clone();
+            assert!(manager.report_session_activity_with_context(&helper, Complete, None, turn));
+        }
+        manager.get_session_sidecar_mut("root").unwrap().owners =
+            [tab, SidecarOwner::Task(row.id.clone())].into_iter().collect();
+        for origin in [TurnOriginKind::Desktop, TurnOriginKind::ImGroup, TurnOriginKind::Automation] {
+            assert!(manager.report_session_activity_with_context(&root, Running, Some(origin), Some("shared")));
+            let shared = manager.resolve_session_process_source("root", generation).unwrap();
+            let denied = request();
+            assert!(mint(&denied, Some(&shared), born, lookup).is_none());
+            if origin == TurnOriginKind::ImGroup {
+                assert_eq!(crate::management_api::missing_delegation_reason(Some(&denied.message_id)),
+                    "group_chat_blocked");
+            }
+            let result = admit_caller(Some(&shared), MailOperation::ReadOnly, &allowed, born, lookup,
+                |id| { assert_eq!(id, row.id); Some(fp.clone()) });
+            assert_eq!(result.is_ok(), origin == TurnOriginKind::Automation);
+        }
+    }
+
     fn source(attended: bool) -> SessionProcessSource {
         SessionProcessSource {
             product_session_id: "s-1".into(),
@@ -780,13 +966,13 @@ mod tests {
     fn turn_origin_admits_desktop_turn_on_channel_bound_session_and_blocks_non_desktop_when_policy_off() {
         let off = MailAccessPolicy::default();
 
-        // Channel-bound main agent (attended_desktop = false, born on IM) with
+        // A channel-born session with only a desktop owner and
         // an active interactive desktop turn -> ADMITTED for all 3 operation tiers.
         let channel_bound_desktop_turn = SessionProcessSource {
             product_session_id: "s-main-agent".into(),
             workspace_path: PathBuf::from("/ws"),
             interactive: true,
-            attended_desktop: false,
+            attended_desktop: true,
             background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::Desktop),
             active_delegation: None,
@@ -811,6 +997,7 @@ mod tests {
         // Headless non-interactive process even if claiming Desktop -> REFUSED.
         let headless_desktop = SessionProcessSource {
             interactive: false,
+            attended_desktop: false,
             ..channel_bound_desktop_turn.clone()
         };
         assert_eq!(
@@ -818,7 +1005,7 @@ mod tests {
             Err(CallerRefusal::NotAttendedDesktop)
         );
 
-        // Default policy (all toggles false): every non-desktop turn is strictly refused.
+        // Without provenance or an authorization, non-desktop turns are refused.
         for blocked_origin in [
             TurnOriginKind::ImGroup,
             TurnOriginKind::ImPrivate,
@@ -840,7 +1027,13 @@ mod tests {
             };
             assert_eq!(
                 admit_caller(Some(&non_desktop_turn), MailOperation::ReadOnly, &off, |_| true, same_team, no_task),
-                Err(CallerRefusal::NonDesktopTurn),
+                Err(CallerRefusal::Denied(match blocked_origin {
+                    TurnOriginKind::ImGroup => "group_chat_blocked",
+                    TurnOriginKind::ImPrivate => "private_im_disabled",
+                    TurnOriginKind::Automation => "cron_task_not_authorized",
+                    TurnOriginKind::SessionInbox => "delegation_not_minted_origin_unknown",
+                    _ => "turn_origin_unknown",
+                })),
                 "non-desktop turn {:?} must be refused when toggles are off",
                 blocked_origin
             );
@@ -866,7 +1059,7 @@ mod tests {
         assert!(admit_caller(Some(&private_turn), MailOperation::ReadOnly, &im_readonly, |_| false, same_team, no_task).is_ok());
         assert_eq!(
             admit_caller(Some(&private_turn), MailOperation::Attachment, &im_readonly, |_| false, same_team, no_task),
-            Err(CallerRefusal::DesktopOnlyAction),
+            Err(CallerRefusal::AttachmentNotAllowed),
             "attachment must be refused when safe attachment toggle is off"
         );
         let att_admitted = admit_caller(
@@ -893,7 +1086,7 @@ mod tests {
         for op in [MailOperation::ReadOnly, MailOperation::Attachment, MailOperation::DraftReply] {
             assert_eq!(
                 admit_caller(Some(&group_turn), op, &all_on, |_| true, same_team, no_task),
-                Err(CallerRefusal::NonDesktopTurn),
+                Err(CallerRefusal::Denied("group_chat_blocked")),
                 "group IM must stay hard-blocked even when all toggles are enabled"
             );
         }
@@ -911,6 +1104,7 @@ mod tests {
             background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::SessionInbox),
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -921,10 +1115,12 @@ mod tests {
         };
 
         let del_only = policy(false, true, false);
+        assert!(admit_caller(Some(&desktop_delegated), MailOperation::ReadOnly,
+            &MailAccessPolicy::default(), |_| false, same_team, no_task).is_ok());
         assert!(admit_caller(Some(&desktop_delegated), MailOperation::ReadOnly, &del_only, |_| false, same_team, no_task).is_ok());
         assert_eq!(
             admit_caller(Some(&desktop_delegated), MailOperation::Attachment, &del_only, |_| false, same_team, no_task),
-            Err(CallerRefusal::DesktopOnlyAction)
+            Err(CallerRefusal::AttachmentNotAllowed)
         );
         let del_with_att = policy(false, true, true);
         assert!(
@@ -948,12 +1144,13 @@ mod tests {
                 |_| Some("team-other".into()),
                 no_task
             ),
-            Err(CallerRefusal::NonDesktopTurn)
+            Err(CallerRefusal::Denied("caller_not_in_same_team"))
         );
 
         // Multi-hop (hop >= 2) -> refused.
         let two_hop = SessionProcessSource {
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 2,
@@ -962,12 +1159,13 @@ mod tests {
         };
         assert_eq!(
             admit_caller(Some(&two_hop), MailOperation::ReadOnly, &all_on, |_| false, same_team, no_task),
-            Err(CallerRefusal::NonDesktopTurn)
+            Err(CallerRefusal::Denied("delegation_hop_limit"))
         );
 
-        // Private IM-rooted delegation requires BOTH allowPrivateIm AND allowSameTeamDelegation (interlock).
+        // Private IM-rooted delegation requires allowPrivateIm even when the legacy flag is set.
         let im_delegated = SessionProcessSource {
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::ImPrivate,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -976,9 +1174,11 @@ mod tests {
         };
         assert_eq!(
             admit_caller(Some(&im_delegated), MailOperation::ReadOnly, &del_only, |_| false, same_team, no_task),
-            Err(CallerRefusal::NonDesktopTurn),
+            Err(CallerRefusal::Denied("private_im_disabled")),
             "closing allowPrivateIm must interlock-block IM-rooted 1-hop delegation"
         );
+        assert!(admit_caller(Some(&im_delegated), MailOperation::ReadOnly,
+            &policy(true, false, false), |_| false, same_team, no_task).is_ok());
         assert!(admit_caller(Some(&im_delegated), MailOperation::ReadOnly, &all_on, |_| false, same_team, no_task).is_ok());
         assert!(
             admit_caller(Some(&im_delegated), MailOperation::Attachment, &all_on, |_| false, same_team, no_task)
@@ -1038,6 +1238,12 @@ mod tests {
         };
 
         // 1. Authorized Builtin Task -> ReadOnly & safe Attachment admitted, DraftReply refused.
+        let mut text_only = policy_with_task.clone();
+        text_only.authorized_tasks[0].allow_safe_attachments = false;
+        assert_eq!(
+            admit_caller(Some(&task_source), MailOperation::Attachment, &text_only, |_| false, same_team, resolve_ok),
+            Err(CallerRefusal::AttachmentNotAllowed)
+        );
         assert!(admit_caller(Some(&task_source), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, resolve_ok).is_ok());
         assert!(
             admit_caller(Some(&task_source), MailOperation::Attachment, &policy_with_task, |_| false, same_team, resolve_ok)
@@ -1066,7 +1272,7 @@ mod tests {
         };
         assert_eq!(
             admit_caller(Some(&other_task), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, no_task),
-            Err(CallerRefusal::NonDesktopTurn)
+            Err(CallerRefusal::Denied("cron_task_not_authorized"))
         );
         let cross_ws = SessionProcessSource {
             workspace_path: dir.path().join("other-ws"),
@@ -1074,7 +1280,7 @@ mod tests {
         };
         assert_eq!(
             admit_caller(Some(&cross_ws), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, resolve_ok),
-            Err(CallerRefusal::NonDesktopTurn)
+            Err(CallerRefusal::Denied("task_workspace_mismatch"))
         );
 
         // 4. Modify task.md by 1 byte -> immediately returns TaskAuthorizationStale!
@@ -1088,7 +1294,7 @@ mod tests {
         let revoked_policy = MailAccessPolicy::default();
         assert_eq!(
             admit_caller(Some(&task_source), MailOperation::ReadOnly, &revoked_policy, |_| false, same_team, resolve_ok),
-            Err(CallerRefusal::NonDesktopTurn)
+            Err(CallerRefusal::Denied("cron_task_not_authorized"))
         );
     }
 
@@ -1109,7 +1315,7 @@ mod tests {
             product_session_id: "s-boss".into(),
             workspace_path: PathBuf::from("/ws-butler"),
             interactive: true,
-            attended_desktop: false,
+            attended_desktop: true,
             background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::Desktop),
             active_delegation: None,
@@ -1121,6 +1327,7 @@ mod tests {
         assert_eq!(
             mint_delegation_provenance_for_caller(&req, Some(&desktop_caller), |_| false, same_team),
             Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1135,6 +1342,7 @@ mod tests {
         assert_eq!(
             mint_delegation_provenance_for_caller(&req, Some(&private_caller), |_| false, same_team),
             Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::ImPrivate,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1144,6 +1352,7 @@ mod tests {
         let hop1_caller = SessionProcessSource {
             active_turn_origin: Some(TurnOriginKind::SessionInbox),
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1227,6 +1436,7 @@ mod tests {
         assert_eq!(
             minted,
             DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1235,7 +1445,7 @@ mod tests {
 
         // 2. Target SessionInbox turn registered with this delegation is admitted for
         //    ReadOnly when allow_same_team_delegation=true (regardless of allow_private_im),
-        //    refused when allow_same_team_delegation=false, and never allowed DraftReply.
+        //    also admitted with the legacy flag off, and never allowed DraftReply.
         let target_inbox_turn = SessionProcessSource {
             product_session_id: "s-mail-helper".into(),
             workspace_path: PathBuf::from("/ws-butler"),
@@ -1274,7 +1484,7 @@ mod tests {
                 Err(CallerRefusal::DesktopOnlyAction)
             );
         }
-        assert_eq!(
+        assert!(
             admit_caller(
                 Some(&target_inbox_turn),
                 MailOperation::ReadOnly,
@@ -1282,8 +1492,7 @@ mod tests {
                 |_| false,
                 same_team,
                 no_task,
-            ),
-            Err(CallerRefusal::NonDesktopTurn)
+            ).is_ok()
         );
 
         // 3. Direct mail access on the BackgroundCompletion desktop turn itself is also
@@ -1369,6 +1578,7 @@ mod tests {
         assert_eq!(
             mint_delegation_provenance_for_caller(&req, Some(&im_private_bg), |_| true, same_team),
             Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::ImPrivate,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1427,6 +1637,7 @@ mod tests {
             background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::SessionInbox),
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1437,7 +1648,7 @@ mod tests {
         };
 
         let policy_before = store.access_policy().unwrap();
-        assert_eq!(
+        assert!(
             admit_caller(
                 Some(&delegated_turn),
                 MailOperation::ReadOnly,
@@ -1445,8 +1656,7 @@ mod tests {
                 |_| false,
                 same_team,
                 no_task,
-            ),
-            Err(CallerRefusal::NonDesktopTurn)
+            ).is_ok()
         );
 
         // Mutate config.json on disk in-place without recreating store or restarting process.

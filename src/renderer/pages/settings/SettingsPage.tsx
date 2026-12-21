@@ -80,14 +80,12 @@ import SubscriptionProviderCardContent from '@/components/SubscriptionProviderCa
 import { discoverGrokModels } from '@/config/services/grokSubscriptionService';
 import UsageStatsPanel from '@/components/UsageStatsPanel';
 import {
-  getEffectiveModelAliases,
   CODEX_SUBSCRIPTION_PROVIDER_ID,
   XAI_SUBSCRIPTION_PROVIDER_ID,
   ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID,
   normalizeDisabledProviderIds,
   normalizeProviderOrder,
   type AppConfig,
-  type ModelAliases,
   type Provider,
   type McpServerDefinition,
   type McpServerType,
@@ -138,7 +136,7 @@ import {
 } from '@/utils/developerMode';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import { DefaultModelSetting } from './sections/DefaultModelSetting';
 import {
   AGENT_RUNTIME_DISTRIBUTION_POLICY,
@@ -420,7 +418,6 @@ export default function Settings({
     savePresetCustomModels,
     removePresetCustomModel: _removePresetCustomModel,
     savePrimaryModel,
-    saveProviderModelAliases,
     refreshConfig,
     managedCodexRuntimeUpdateInFlight,
     requestManagedCodexRuntimeUpdate,
@@ -2752,19 +2749,11 @@ export default function Settings({
     if (provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID) return;
     // For preset providers, we allow adding custom models
     // For custom providers, we can edit all fields
-    const effectiveAliases = getEffectiveModelAliases(
-      provider,
-      config.providerModelAliases,
-    );
     setEditingProvider({
       provider,
       customModels: [], // TODO: Load from persisted custom models if any
       removedModels: [], // 标记要删除的已保存模型
       newModelInput: '',
-      editModelAliases: effectiveAliases
-        ? { ...effectiveAliases }
-        : { fable: '', sonnet: '', opus: '', haiku: '' },
-      showAdvanced: false,
       // 为自定义供应商初始化编辑字段
       ...(provider.isBuiltin
         ? {}
@@ -2797,22 +2786,7 @@ export default function Settings({
       editApiProtocol,
       editBaseUrl,
       editAuthType,
-      editModelAliases,
     } = editingProvider;
-
-    // Save model aliases for preset providers (custom providers store aliases on the Provider object itself)
-    if (
-      provider.isBuiltin &&
-      editModelAliases &&
-      provider.id !== 'anthropic-sub' &&
-      provider.id !== 'anthropic-api'
-    ) {
-      try {
-        await saveProviderModelAliases(provider.id, editModelAliases);
-      } catch (error) {
-        console.error('[Settings] Failed to save model aliases:', error);
-      }
-    }
 
     if (provider.isBuiltin) {
       // For preset providers: save user-added custom models
@@ -2902,11 +2876,6 @@ export default function Settings({
           editingProvider?.editUpstreamFormat !== 'chat_completions'
             ? editingProvider?.editUpstreamFormat
             : undefined,
-        modelAliases: editModelAliases
-          ? (Object.fromEntries(
-              Object.entries(editModelAliases).filter(([, v]) => v),
-            ) as ModelAliases)
-          : undefined,
         config: {
           ...provider.config,
           baseUrl: editBaseUrl.trim(),
@@ -4631,10 +4600,7 @@ export default function Settings({
                 : provider.id === 'anthropic-api'
                   ? tSettings('providers.cardTitles.claudeApi')
                   : normalizeProviderDisplayName(provider.name);
-            const iconHint =
-              provider.id === SUBSCRIPTION_PROVIDER_ID || provider.id === 'anthropic-api'
-                ? 'claude'
-                : provider.models[0]?.model || provider.vendor || provider.id;
+            const iconHint = resolveProviderIconHint(provider);
             const modelSummary = provider.models
               .map((model) => model.modelName || model.model)
               .join(', ');
@@ -4685,7 +4651,6 @@ export default function Settings({
                 icon={
                   <ModelVendorIcon
                     modelId={iconHint}
-                    modelName={displayTitle}
                     className="h-6 w-6"
                   />
                 }
@@ -9144,106 +9109,6 @@ export default function Settings({
                 </p>
               </div>
 
-              {/* Advanced Options - Model Alias Mapping (not shown for Anthropic providers) */}
-              {editingProvider.provider.id !== 'anthropic-sub' &&
-                editingProvider.provider.id !== 'anthropic-api' && (
-                  <div className="border-t border-[var(--line)] pt-3">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingProvider((p) =>
-                          p ? { ...p, showAdvanced: !p.showAdvanced } : null,
-                        )
-                      }
-                      className="flex w-full items-center gap-1.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
-                    >
-                      <ChevronDownIcon
-                        className={`h-4 w-4 transition-transform ${editingProvider.showAdvanced ? '' : '-rotate-90'}`}
-                      />
-                      {tSettings('providers.custom.advanced')}
-                    </button>
-                    {editingProvider.showAdvanced &&
-                      (() => {
-                        const aliasModels = [
-                          {
-                            value: '',
-                            label: tSettings('providers.custom.unset'),
-                          },
-                          ...editingProvider.provider.models
-                            .filter(
-                              (m) =>
-                                !editingProvider.removedModels.includes(
-                                  m.model,
-                                ),
-                            )
-                            .map((m) => ({
-                              value: m.model,
-                              label: m.modelName,
-                            })),
-                          ...editingProvider.customModels.map((m) => ({
-                            value: m,
-                            label: m,
-                          })),
-                        ];
-                        const ALIAS_LABELS: Record<string, string> = {
-                          fable: tSettings('providers.custom.aliasFable'),
-                          opus: tSettings('providers.custom.aliasOpus'),
-                          sonnet: tSettings('providers.custom.aliasSonnet'),
-                          haiku: tSettings('providers.custom.aliasHaiku'),
-                        };
-                        return (
-                          <div className="mt-3">
-                            <label className="mb-1 block text-sm font-medium text-[var(--ink)]">
-                              {tSettings('providers.custom.aliasMapping')}
-                            </label>
-                            <p className="mb-3 text-xs leading-relaxed text-[var(--ink-muted)]">
-                              {tSettings('providers.custom.aliasDescription')}
-                            </p>
-                            <div className="space-y-2.5">
-                              {(
-                                ['fable', 'opus', 'sonnet', 'haiku'] as const
-                              ).map((alias) => (
-                                <div
-                                  key={alias}
-                                  className="flex items-center gap-2.5"
-                                >
-                                  <span className="w-[90px] shrink-0 text-xs text-[var(--ink-muted)]">
-                                    {ALIAS_LABELS[alias]}
-                                  </span>
-                                  <CustomSelect
-                                    value={
-                                      editingProvider.editModelAliases?.[
-                                        alias
-                                      ] || ''
-                                    }
-                                    options={aliasModels}
-                                    onChange={(v) =>
-                                      setEditingProvider((p) =>
-                                        p
-                                          ? {
-                                              ...p,
-                                              editModelAliases: {
-                                                ...p.editModelAliases,
-                                                [alias]: v,
-                                              },
-                                            }
-                                          : null,
-                                      )
-                                    }
-                                    placeholder={tSettings(
-                                      'providers.custom.unset',
-                                    )}
-                                    compact
-                                    className="flex-1"
-                                  />
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                  </div>
-                )}
             </div>
 
             <div className="flex-shrink-0 border-t border-[var(--line)] px-6 pt-6 pb-4">

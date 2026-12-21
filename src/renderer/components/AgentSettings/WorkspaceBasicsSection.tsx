@@ -3,8 +3,7 @@ import {
   formatReasoningEffortLabel,
   type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
-import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import {
   ANTIGRAVITY_CLI_PROVIDER_ID,
   CLAUDE_CODE_CLI_PROVIDER_ID,
@@ -349,10 +348,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
 
 
   const groups: ModelPickerGroup[] = availableProviders.map((p) => {
-    const iconVendorHint =
-      p.id === CODEX_SUBSCRIPTION_PROVIDER_ID
-        ? 'openai'
-        : (p.models[0]?.model || p.vendor || p.id);
+    const iconVendorHint = resolveProviderIconHint(p);
     return {
       id: p.id,
       name: p.name,

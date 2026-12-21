@@ -49,37 +49,37 @@ describe('purgeRetiredProviders', () => {
     expect(config.availableProvidersJson).toContain('deepseek');
   });
 
-  it('removes ZenMux settings left by older versions, including legacy customProviders and cache entries', () => {
+  it('removes TokenDance settings left by older versions, including legacy customProviders and cache entries', () => {
     const config: Record<string, unknown> = {
-      providerApiKeys: { zenmux: 'sk-zen-secret', deepseek: 'ds-key' },
-      providerVerifyStatus: { zenmux: { status: 'valid' }, deepseek: { status: 'valid' } },
+      providerApiKeys: { tokendance: 'sk-td-secret', deepseek: 'ds-key' },
+      providerVerifyStatus: { tokendance: { status: 'valid' }, deepseek: { status: 'valid' } },
       presetCustomModels: {
-        zenmux: [{ model: 'anthropic/claude-sonnet-4.6' }],
+        tokendance: [{ model: 'anthropic/claude-sonnet-4.6' }],
         deepseek: [{ model: 'deepseek-custom' }],
       },
-      presetRemovedModels: { zenmux: ['z-ai/glm-5.1'], deepseek: ['deepseek-chat'] },
-      providerPrimaryModels: { zenmux: 'anthropic/claude-sonnet-4.6', deepseek: 'deepseek-chat' },
-      providerDefaultReasoningEfforts: { zenmux: 'high', deepseek: 'medium' },
+      presetRemovedModels: { tokendance: ['z-ai/glm-5.1'], deepseek: ['deepseek-chat'] },
+      providerPrimaryModels: { tokendance: 'anthropic/claude-sonnet-4.6', deepseek: 'deepseek-chat' },
+      providerDefaultReasoningEfforts: { tokendance: 'high', deepseek: 'medium' },
       providerModelAliases: {
-        zenmux: { sonnet: 'anthropic/claude-sonnet-4.6' },
+        tokendance: { sonnet: 'anthropic/claude-sonnet-4.6' },
         deepseek: { sonnet: 'deepseek-chat' },
       },
-      providerOrder: ['anthropic-sub', 'zenmux', 'deepseek'],
-      disabledProviderIds: ['zenmux', 'deepseek'],
-      defaultProviderId: 'zenmux',
-      defaultModelSelection: { providerId: 'zenmux', model: 'anthropic/claude-sonnet-4.6' },
-      embeddingModel: { enabled: true, providerId: 'zenmux', model: 'bytedance/doubao-seed-2.0-lite' },
+      providerOrder: ['anthropic-sub', 'tokendance', 'deepseek'],
+      disabledProviderIds: ['tokendance', 'deepseek'],
+      defaultProviderId: 'tokendance',
+      defaultModelSelection: { providerId: 'tokendance', model: 'anthropic/claude-sonnet-4.6' },
+      embeddingModel: { enabled: true, providerId: 'tokendance', model: 'bytedance/doubao-seed-2.0-lite' },
       launcherLastUsed: {
-        providerId: 'zenmux',
+        providerId: 'tokendance',
         model: 'anthropic/claude-opus-4.8',
         permissionMode: 'auto',
         mcpEnabledServers: ['fs'],
       },
       customProviders: [
         {
-          id: 'zenmux',
-          name: 'ZenMux',
-          config: { baseUrl: 'https://zenmux.ai/api/anthropic' },
+          id: 'tokendance',
+          name: 'TokenDance',
+          config: { baseUrl: 'https://example.com/api' },
           models: [],
         },
         {
@@ -90,7 +90,7 @@ describe('purgeRetiredProviders', () => {
         },
       ],
       availableProvidersJson: JSON.stringify([
-        { id: 'zenmux', name: 'ZenMux', apiKey: 'sk-zen-secret', models: [] },
+        { id: 'tokendance', name: 'TokenDance', apiKey: 'sk-td-secret', models: [] },
         { id: 'deepseek', name: 'DeepSeek', apiKey: 'ds-key', models: [] },
       ]),
       uiLanguage: 'zh-CN',
@@ -98,9 +98,9 @@ describe('purgeRetiredProviders', () => {
 
     expect(purgeRetiredProviders(config)).toBe(true);
     const serialized = JSON.stringify(config);
-    expect(serialized).not.toContain('zenmux');
-    expect(serialized).not.toContain('ZenMux');
-    expect(serialized).not.toContain('sk-zen-secret');
+    expect(serialized).not.toContain('tokendance');
+    expect(serialized).not.toContain('TokenDance');
+    expect(serialized).not.toContain('sk-td-secret');
     expect(config).toEqual({
       providerApiKeys: { deepseek: 'ds-key' },
       providerVerifyStatus: { deepseek: { status: 'valid' } },
@@ -128,11 +128,11 @@ describe('purgeRetiredProviders', () => {
   it('drops retired ids from a legacy customProviders map and keeps a clean cache', () => {
     const config: Record<string, unknown> = {
       customProviders: {
-        zenmux: { name: 'ZenMux' },
+        tokendance: { name: 'TokenDance' },
         'my-relay': { name: 'My Relay' },
       },
       availableProvidersJson: JSON.stringify([
-        { id: 'zenmux', name: 'ZenMux', apiKey: 'sk-zen-legacy' },
+        { id: 'tokendance', name: 'TokenDance', apiKey: 'sk-td-legacy' },
       ]),
     };
 
@@ -161,6 +161,18 @@ describe('purgeRetiredProviders', () => {
       expect(PRESET_PROVIDERS.some(provider => provider.id === id), id).toBe(false);
       expect(getModelsDevProviderBinding(id), id).toBeUndefined();
     }
-    expect(PRESET_PROVIDERS.some(provider => provider.id === 'zenmux')).toBe(false);
+  });
+
+  it('preserves ZenMux selections and its metered catalog binding', () => {
+    const config = {
+      defaultProviderId: 'zenmux',
+      launcherLastUsed: { providerId: 'zenmux' },
+      embeddingModel: { enabled: true, providerId: 'zenmux' },
+      availableProvidersJson: JSON.stringify([{ id: 'zenmux' }]),
+    };
+    const before = JSON.stringify(config);
+    expect(purgeRetiredProviders(config)).toBe(false);
+    expect(JSON.stringify(config)).toBe(before);
+    expect(getModelsDevProviderBinding('zenmux')).toEqual({ modelsDevProviderId: 'zenmux', billing: 'metered' });
   });
 });

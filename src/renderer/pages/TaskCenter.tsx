@@ -1,3 +1,4 @@
+import { ruleSummary, safeRuleText } from '@/features/task-center/automationDisplay';
 // TaskCenter — Unified Automation Task card grid wall.
 // Displays both independent automation task agents and team workspace
 // scheduled/recurring/active automation tasks with source attribution & filters.
@@ -8,13 +9,12 @@ import { PlusIcon, SearchIcon, TasksIcon } from '@/components/icons';
 import {
   taskCenterAvailable,
   taskList,
-  taskReadDoc,
+  taskSetAudience,
 } from '@/api/taskCenter';
 import { AutomationTaskCard } from '@/components/task-center/AutomationTaskCard';
 import { AutomationTaskChatModal } from '@/components/task-center/AutomationTaskChatModal';
 import { CreateAutomationTaskModal } from '@/components/task-center/CreateAutomationTaskModal';
 import { TaskDetailOverlay } from '@/components/task-center/TaskDetailOverlay';
-import { extractErrorMessage } from '@/components/task-center/errors';
 import {
   AUTOMATION_SOURCE_ALL,
   AUTOMATION_SOURCE_INDEPENDENT,
@@ -26,7 +26,6 @@ import {
   resolveAutomationTaskStatusBucket,
   resolveTaskModelDisplay,
   resolveTaskNavigationSessionId,
-  summarizeAutomationInstructions,
   toggleAutomationTaskEnabled,
   type AutomationStatusFilter,
   type AutomationTaskSource,
@@ -71,7 +70,8 @@ export default function TaskCenter({
   pendingCreateIntent,
   onCreateIntentConsumed,
 }: Props) {
-  const { t } = useTranslation('task');
+  const { t, i18n } = useTranslation('task');
+  const locale = i18n?.language ?? 'zh-CN';
   const { config, projects, providers, apiKeys, providerVerifyStatus } = useConfig();
 
   const [allTasks, setAllTasks] = useState<Task[]>([]);
@@ -85,26 +85,6 @@ export default function TaskCenter({
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [activeChatTaskId, setActiveChatTaskId] = useState<string | null>(null);
   const [activeDetailTaskId, setActiveDetailTaskId] = useState<string | null>(null);
-  const [docSummaryByTaskId, setDocSummaryByTaskId] = useState<Record<string, string>>({});
-  const docSummaryLoadedIdsRef = useRef<Set<string>>(new Set());
-  const docSummaryInFlightIdsRef = useRef<Set<string>>(new Set());
-  const mountedRef = useRef(true);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
   const searchInputRef = useRef<HTMLInputElement>(null);
   const reloadInflightRef = useRef(false);
   const reloadPendingRef = useRef(false);
@@ -126,8 +106,8 @@ export default function TaskCenter({
       const list = await taskList({});
       setAllTasks(list);
       setLoadError(null);
-    } catch (error) {
-      setLoadError(extractErrorMessage(error));
+    } catch {
+      setLoadError('automation.rules.error');
     } finally {
       setLoading(false);
       reloadInflightRef.current = false;
@@ -219,41 +199,7 @@ export default function TaskCenter({
     [allTasks, independentLabel, projects, unknownTeamLabel],
   );
 
-  // Fallback for legacy tasks created before `description` was populated: lazily read
-  // `task.md` once per task id and derive a clean 2-line summary.
-  useEffect(() => {
-    if (!taskCenterAvailable()) return;
-    const missing = visibleEntries
-      .map((entry) => entry.task)
-      .filter(
-        (task) =>
-          !task.lastExecution?.error
-          && !task.description?.trim()
-          && !docSummaryLoadedIdsRef.current.has(task.id)
-          && !docSummaryInFlightIdsRef.current.has(task.id),
-      );
-    if (missing.length === 0) return;
-
-    for (const task of missing) {
-      const taskId = task.id;
-      docSummaryInFlightIdsRef.current.add(taskId);
-      void taskReadDoc(taskId, 'task')
-        .then((content) => {
-          docSummaryLoadedIdsRef.current.add(taskId);
-          const summary = summarizeAutomationInstructions(content);
-          if (!mountedRef.current || !summary) return;
-          setDocSummaryByTaskId((prev) =>
-            prev[taskId] === summary ? prev : { ...prev, [taskId]: summary },
-          );
-        })
-        .catch(() => {
-          // Leave taskId out of `docSummaryLoadedIdsRef` so a subsequent refresh can retry.
-        })
-        .finally(() => {
-          docSummaryInFlightIdsRef.current.delete(taskId);
-        });
-    }
-  }, [visibleEntries]);
+  const legacy = allTasks.filter(task => !task.deleted && !task.managedKind && task.effectiveAudience === 'unclassified');
 
   // Build dynamic source filter pills: All + Independent (if present) + teams with visible tasks.
   const sourceTabs = useMemo(() => {
@@ -337,14 +283,12 @@ export default function TaskCenter({
         apiKeys,
         providerVerifyStatus,
       });
-      const scheduleLabel = formatAutomationScheduleLabel(task);
+      const scheduleLabel = formatAutomationScheduleLabel(task, locale);
       const haystack = [
-        task.name,
-        task.description ?? '',
-        docSummaryByTaskId[task.id] ?? '',
-        task.lastExecution?.error ?? '',
+        safeRuleText(task.name),
+        ruleSummary(task),
         source.label,
-        modelLabel,
+        safeRuleText(modelLabel),
         scheduleLabel,
       ]
         .join(' ')
@@ -354,7 +298,7 @@ export default function TaskCenter({
   }, [
     apiKeys,
     config,
-    docSummaryByTaskId,
+    locale,
     projects,
     providerVerifyStatus,
     providers,
@@ -418,16 +362,9 @@ export default function TaskCenter({
     });
     try {
       await toggleAutomationTaskEnabled(task, nextEnabled);
-      setAllTasks((prev) =>
-        prev.map((item) =>
-          item.id === task.id
-            ? { ...item, status: nextEnabled ? 'todo' : 'stopped' }
-            : item,
-        ),
-      );
       void reloadRef.current?.();
-    } catch (error) {
-      setActionError(extractErrorMessage(error));
+    } catch {
+      setActionError('automation.rules.error');
     } finally {
       setPendingIds((prev) => {
         const next = new Set(prev);
@@ -436,6 +373,21 @@ export default function TaskCenter({
       });
     }
   }, []);
+
+  const classify = async (task: Task, audience: 'user_automation' | 'internal_watcher', summary?: string) => {
+    setActionError(null);
+    setPendingIds(prev => new Set(prev).add(task.id));
+    try {
+      await taskSetAudience(task.id, audience, summary);
+      await reload();
+      return true;
+    } catch {
+      setActionError('automation.rules.error');
+      return false;
+    } finally {
+      setPendingIds(prev => { const next = new Set(prev); next.delete(task.id); return next; });
+    }
+  };
 
   const handleTaskCreated = useCallback((created: Task) => {
     setCreateModalOpen(false);
@@ -446,7 +398,7 @@ export default function TaskCenter({
 
   const handleTaskUpdated = useCallback((updated: Task) => {
     setAllTasks((prev) =>
-      prev.map((item) => (item.id === updated.id ? updated : item)),
+      prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)),
     );
     void reloadRef.current?.();
   }, []);
@@ -467,7 +419,7 @@ export default function TaskCenter({
       });
       return;
     }
-    setAllTasks((prev) => prev.map((item) => (item.id === next.id ? next : item)));
+    setAllTasks((prev) => prev.map((item) => (item.id === next.id ? { ...item, ...next } : item)));
     void reloadRef.current?.();
   }, []);
 
@@ -601,7 +553,7 @@ export default function TaskCenter({
           data-automation-wall-error
           className="mx-6 mt-3 flex items-center justify-between rounded-xl border border-[var(--error)]/30 bg-[var(--error-bg)] px-4 py-2.5 text-xs text-[var(--error)]"
         >
-          <span>{loadError ?? actionError}</span>
+          <span>{t('automation.rules.error')}</span>
           <div className="flex items-center gap-2">
             {loadError && (
               <button
@@ -683,11 +635,7 @@ export default function TaskCenter({
                 apiKeys,
                 providerVerifyStatus,
               });
-              const summaryText =
-                task.lastExecution?.error
-                || summarizeAutomationInstructions(task.description)
-                || docSummaryByTaskId[task.id]
-                || '';
+              const summaryText = ruleSummary(task);
               const openLabel =
                 source.kind === 'independent'
                   ? t('automation.card.openChat', '单击对话')
@@ -698,12 +646,12 @@ export default function TaskCenter({
                 <AutomationTaskCard
                   key={task.id}
                   task={task}
-                  modelLabel={modelLabel}
+                  modelLabel={safeRuleText(modelLabel) || t('automation.rules.defaultModel')}
                   summaryText={summaryText}
+                  onClassify={classify}
                   sourceLabel={source.label}
                   sourceKind={source.kind}
                   openLabel={openLabel}
-                  nowMs={nowMs}
                   busy={pendingIds.has(task.id)}
                   onOpenChat={() => handleOpenTaskCard(entry)}
                   onToggleEnabled={(target, nextEnabled) =>
@@ -713,6 +661,19 @@ export default function TaskCenter({
               );
             })}
           </div>
+        )}
+        {legacy.length > 0 && !searchQuery.trim() && (
+          <details className="mt-4 text-sm text-[var(--ink-secondary)]">
+            <summary className="cursor-pointer">{t('automation.rules.organize', { count: legacy.length })}</summary>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              {legacy.map(task => {
+                const source = resolveAutomationTaskSource(task, projects, { independentLabel, fallbackTeamLabel: unknownTeamLabel });
+                return <AutomationTaskCard key={task.id} task={task} sourceLabel={source.label}
+                  summaryText={ruleSummary(task)} modelLabel="" organizing busy={pendingIds.has(task.id)}
+                  onClassify={classify} onOpenChat={() => {}} onToggleEnabled={handleToggleEnabled} />;
+              })}
+            </div>
+          </details>
         )}
       </div>
 

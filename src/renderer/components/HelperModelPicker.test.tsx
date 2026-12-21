@@ -9,10 +9,30 @@ import type { Provider } from '@/config/types';
 import { describe, expect, it, vi } from 'vitest';
 import { MANAGED_CODEX_PROVIDER } from '@/config/types';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
-import { resolveInitialHelperModel } from './HelperModelPicker';
+import { HelperModelPicker, resolveInitialHelperModel } from './HelperModelPicker';
 
 describe('helper managed model selection', () => {
     const provider = { ...MANAGED_CODEX_PROVIDER, runtimeReady: true };
+
+    it('shows OpenRouter on the provider rail and individual brands on model rows', async () => {
+        const user = userEvent.setup();
+        const router: Provider = {
+            id: 'openrouter', name: 'OpenRouter', vendor: 'OpenRouter', cloudProvider: 'OpenRouter',
+            type: 'api', config: {}, isBuiltin: true, primaryModel: 'google/gemini-3.1-pro-preview',
+            models: [
+                { model: 'google/gemini-3.1-pro-preview', modelName: 'Gemini', modelSeries: 'gemini' },
+                { model: 'anthropic/claude-sonnet-4.6', modelName: 'Claude', modelSeries: 'claude' },
+            ],
+        };
+        render(<HelperModelPicker providers={[router]} apiKeys={{ openrouter: 'test' }} verifyStatus={{}}
+            value={{ providerId: router.id, model: router.models[0].model }} onChange={vi.fn()} />);
+        await user.click(screen.getByRole('button', { name: 'Gemini' }));
+        const rail = screen.getByRole('button', { name: 'OpenRouter' });
+        expect(rail.querySelector('[data-vendor="openrouter"]')).not.toBeNull();
+        const panel = document.querySelector('[data-model-picker-panel]');
+        expect(panel?.querySelector('[title="Gemini"] [data-vendor="gemini"]')).toBeTruthy();
+        expect(panel?.querySelector('[title="Claude"] [data-vendor="claude"]')).toBeTruthy();
+    });
 
     it('preserves the saved managed model when discovery is unavailable', () => {
         const saved = { providerId: provider.id, model: 'saved-native-model' };

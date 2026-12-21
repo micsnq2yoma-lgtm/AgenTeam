@@ -1,3 +1,4 @@
+import { formatAutomationScheduleLabel } from '@/features/task-center/automationDisplay';
 // TaskCardItem — richer card rendered in the 2-column card view.
 //
 // v0.1.69 visual rebuild (driven by the mock in
@@ -19,7 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { taskGetRunStats } from '@/api/taskCenter';
 import type { Task, TaskExecutionMode, TaskRunStats } from '@/../shared/types/task';
 import { CUSTOM_EVENTS } from '@/../shared/constants';
-import { humanizeCron, relativeTime } from '@/utils/taskCenterUtils';
+import { relativeTime } from '@/utils/taskCenterUtils';
 import { TaskCategoryBadge } from '../TaskCategoryBadge';
 import { TaskTriggerBadge } from '../TaskTriggerBadge';
 import { TaskItemActions, deriveTaskRowStatus } from './TaskItemActions';
@@ -326,7 +327,7 @@ export function ViewSessionButton({ task }: { task?: Task }) {
 function formatRecurring(task: Task | undefined, locale: SupportedLocale, t: TaskTranslator): string | null {
   if (!task) return null;
   if (task.cronExpression) {
-    return humanizeCron(task.cronExpression, locale) ?? task.cronExpression;
+    return formatAutomationScheduleLabel(task, locale);
   }
   if (task.intervalMinutes) {
     const m = task.intervalMinutes;

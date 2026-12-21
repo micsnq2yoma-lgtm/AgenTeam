@@ -12,11 +12,13 @@ export interface SessionActivityPayload {
   activity: ActivityReport;
   turnOrigin?: ActiveTurnOriginKind;
   turnId?: string;
+  matterGrant?: string;
   queuedMessages?: QueuedWorkSnapshot[];
 }
 
 export interface SessionActivityDetails {
   turnId?: string;
+  matterGrant?: string;
   queuedMessages?: QueuedWorkSnapshot[];
 }
 
@@ -91,19 +93,20 @@ const TRANSITION_EVENTS = /^(?:chat:(?:status|message-complete|message-stopped|m
 
 export function createSessionActivityReporter(
   getEngine: () => Pick<SessionEngine, 'getLiveSessionState' | 'getSessionCompletionTerminal'>
-    & Partial<Pick<SessionEngine, 'getCurrentTurnOrigin' | 'getExecutionTurnId' | 'getCurrentTurnIdentity' | 'getQueuedWorkSnapshot'>>,
+    & Partial<Pick<SessionEngine, 'getCurrentTurnOrigin' | 'getActiveMatterGrant' | 'getExecutionTurnId' | 'getCurrentTurnIdentity' | 'getQueuedWorkSnapshot'>>,
   send: (activity: ActivityReport, turnOrigin?: ActiveTurnOriginKind, details?: SessionActivityDetails) => Promise<void>,
   options?: { canSample: () => boolean; previousTerminalId?: string },
 ): (() => void) & { flush: () => Promise<void> } {
   let lastTerminalTurnId = options?.previousTerminalId;
-  let lastReport: ActivityReport = 'idle';
-  let lastTurnOrigin: ActiveTurnOriginKind | undefined;
-  let lastTurnId: string | undefined;
-  let lastQueuedKey: string | undefined;
+  let sequence = 0;
+  let ackedReport: string | undefined;
+  let pendingReport: string | undefined;
+  let sampleValid = false;
   let scheduled = false;
   let inFlight = Promise.resolve();
 
-  const sampleNow = (): void => {
+  const sampleNow = (force = false): void => {
+    sampleValid = false;
     if (options && !options.canSample()) return;
     try {
       const engine = getEngine();
@@ -115,7 +118,6 @@ export function createSessionActivityReporter(
       if (live === 'waiting_user_action') report = 'waiting_for_user';
       else if (live === 'running') report = 'running';
       else if (terminal && terminal.turnId !== lastTerminalTurnId) {
-        lastTerminalTurnId = terminal.turnId;
         terminalTurnId = terminal.turnId;
         report = terminal.status;
       } else {
@@ -128,28 +130,33 @@ export function createSessionActivityReporter(
         ? (engine.getExecutionTurnId?.() ?? engine.getCurrentTurnIdentity?.()?.queueId ?? undefined)
         : terminalTurnId;
       const queuedMessages = engine.getQueuedWorkSnapshot?.();
-      const queuedKey = queuedMessages === undefined ? undefined : JSON.stringify(queuedMessages);
-      if (
-        report === lastReport
-        && turnOrigin === lastTurnOrigin
-        && turnId === lastTurnId
-        && queuedKey === lastQueuedKey
-      ) return;
-      lastReport = report;
-      lastTurnOrigin = turnOrigin;
-      lastTurnId = turnId;
-      lastQueuedKey = queuedKey;
+      const matterGrant = turnOrigin === 'im_private' ? engine.getActiveMatterGrant?.() : undefined;
+      const key = JSON.stringify([report, turnOrigin, turnId, queuedMessages, matterGrant]);
+      sampleValid = true;
+      if (!force && sequence === 0 && report === 'idle' && queuedMessages === undefined) return;
+      if (key === pendingReport || key === ackedReport) return;
+      const seq = ++sequence;
+      ackedReport = undefined;
+      pendingReport = key;
       const details: SessionActivityDetails = {};
       if (turnId !== undefined) details.turnId = turnId;
+      if (matterGrant) details.matterGrant = matterGrant;
       if (queuedMessages !== undefined) details.queuedMessages = queuedMessages;
       const hasDetails = turnId !== undefined || queuedMessages !== undefined;
       // Serialize reports so an older request cannot arrive after a newer
       // state for this same generation. Failure never gates a turn.
-      inFlight = inFlight.then(() => {
-        if (hasDetails) return send(report, turnOrigin, details);
-        return turnOrigin !== undefined ? send(report, turnOrigin) : send(report);
-      }).catch((error: unknown) => {
-        console.warn('[session-activity] Could not report an activity transition', error);
+      inFlight = inFlight.then(async () => {
+        if (hasDetails) await send(report, turnOrigin, details);
+        else if (turnOrigin !== undefined) await send(report, turnOrigin);
+        else await send(report);
+        if (seq === sequence) {
+          ackedReport = key;
+          if (terminalTurnId) lastTerminalTurnId = terminalTurnId;
+        }
+      }).catch(() => {
+        console.warn('[session-activity] Activity acknowledgement unavailable');
+      }).finally(() => {
+        if (seq === sequence) pendingReport = undefined;
       });
     } catch (error) {
       console.warn('[session-activity] Could not read Runtime activity', error);
@@ -169,8 +176,13 @@ export function createSessionActivityReporter(
 
   trigger.flush = async () => {
     scheduled = false;
-    sampleNow();
-    await inFlight;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      sampleNow(true);
+      const seq = sequence;
+      await inFlight;
+      if (sampleValid && sequence === seq && ackedReport && (!options || options.canSample())) return;
+    }
+    throw new Error('Session activity unconfirmed');
   };
 
   return trigger;
@@ -179,14 +191,20 @@ export function createSessionActivityReporter(
 let sampleActivity: ((() => void) & { flush: () => Promise<void> }) | undefined;
 let getReportingEngine: (() => SessionEngine) | undefined;
 let transitionInProgress = false;
+let reportingRequired = false;
 
 /**
  * Flush any pending host-side activity + turn-origin report to Rust before
  * forwarding a turn-origin-gated capability request (e.g. `agenteam mail`).
  */
 export async function flushPendingSessionActivityReports(): Promise<void> {
-  if (!sampleActivity) return;
-  await sampleActivity.flush();
+  if (!sampleActivity) {
+    if (activityToken || reportingRequired) throw new Error('Session activity unavailable');
+    return;
+  }
+  const reporter = sampleActivity;
+  await reporter.flush();
+  if (reporter !== sampleActivity) throw new Error('Session activity changed');
 }
 
 function installActivityReporter(
@@ -199,6 +217,7 @@ function installActivityReporter(
     const body: Record<string, unknown> = { activity };
     if (turnOrigin) body.turnOrigin = turnOrigin;
     if (details?.turnId) body.turnId = details.turnId;
+    if (details?.matterGrant) body.matterGrant = details.matterGrant;
     if (details?.queuedMessages !== undefined) body.queuedMessages = details.queuedMessages;
     if (!details?.turnId && (activity === 'complete' || activity === 'stopped' || activity === 'error')) {
       const terminalTurnId = getEngine().getSessionCompletionTerminal()?.turnId;
@@ -210,7 +229,7 @@ function installActivityReporter(
       timeoutMs: 1_000,
       sessionActivityToken: token,
     });
-    if (result.ok !== true) console.warn('[session-activity] Rust did not accept the activity report');
+    if (result.ok !== true) throw new Error('Activity not acknowledged');
   }, {
     canSample: () => !transitionInProgress && activityToken === token,
     previousTerminalId,
@@ -221,6 +240,7 @@ function installActivityReporter(
 let observeNetworkTurn: ((errorText: string | null) => void) | undefined;
 
 export function startSessionActivityReporting(getEngine: () => SessionEngine): void {
+  reportingRequired = Boolean(process.env.AGENTEAM_SIDECAR_GENERATION && process.env.AGENTEAM_SIDECAR_ID !== '__global__');
   if (!activityToken) return;
   getReportingEngine = getEngine;
   observeNetworkTurn = createProductionNetworkResume(getEngine, currentSessionActivityToken);
