@@ -1482,12 +1482,15 @@ impl StoreFiles {
         let policies = self.read_json::<BTreeMap<String,Vec<String>>>("memory/redaction.json")?.unwrap_or_default();
         let fields = policies.get(feed).map(Vec::as_slice).unwrap_or_default();
         let path = format!("knowledge/vault/{kb}/{id}/{rev}/content.raw.enc");
-        let bytes = crate::privacy::encrypted(text, &format!("{kb}/{id}"), rev, fields);
-        // Different texts can produce the same placeholder projection.
-        if bytes.is_some() || self.app.join(&path).exists() {
-            write_workspace_file_no_follow(&self.app,&path,&bytes.unwrap_or_default())
-                .map_err(|_| KbStoreUnavailable)?;
-        }
+        let existing_slot = self.app.join(&path).exists();
+        let bytes = match crate::privacy::encrypted(text, &format!("{kb}/{id}"), rev, fields, existing_slot) {
+            Err(crate::privacy::VaultUnavailable) => return Ok(()),
+            Ok(Some(bytes)) => bytes,
+            Ok(None) if existing_slot => Vec::new(),
+            Ok(None) => return Ok(()),
+        };
+        write_workspace_file_no_follow(&self.app, &path, &bytes)
+            .map_err(|_| KbStoreUnavailable)?;
         Ok(())
     }
 }

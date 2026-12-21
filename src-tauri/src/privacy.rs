@@ -214,7 +214,18 @@ pub(crate) fn memory_placeholder_fields(window: tauri::WebviewWindow,
     window.label()=="main" && store.set_placeholder_fields(feed,fields).is_ok()
 }
 
-pub(crate) fn encrypted(input: &str, source: &str, rev: &str, fields: &[String]) -> Option<Vec<u8>> {
+#[derive(Debug)]
+pub(crate) struct VaultUnavailable;
+
+/// Only Ok(None) authorizes clearing an existing slot. A locked vault or
+/// encryption failure must leave the last recoverable ciphertext intact.
+pub(crate) fn encrypted(
+    input: &str,
+    source: &str,
+    rev: &str,
+    fields: &[String],
+    existing_slot: bool,
+) -> Result<Option<Vec<u8>>, VaultUnavailable> {
     let clean = hard(input);
     let (_,mut map) = mask(&clean);
     let clean = FIELDS.replace_all(&clean, |c: &regex::Captures<'_>| {
@@ -228,11 +239,17 @@ pub(crate) fn encrypted(input: &str, source: &str, rev: &str, fields: &[String])
         "name" => token.starts_with("[姓名#"),
         _ => false,
     }));
-    if map.is_empty() { return None; }
-    let data = Zeroizing::new(serde_json::to_vec(&(clean,map)).ok()?);
-    let guard = SESSION.lock().ok()?;
-    let key = guard.clone().or_else(|| device_key(None))?;
-    seal(&key,source,rev,&data)
+    // Avoid creating a device credential for ordinary text with no vault slot.
+    if map.is_empty() && !existing_slot {
+        return Ok(None);
+    }
+    let guard = SESSION.lock().map_err(|_| VaultUnavailable)?;
+    let key = guard.clone().or_else(|| device_key(None)).ok_or(VaultUnavailable)?;
+    if map.is_empty() {
+        return Ok(None);
+    }
+    let data = Zeroizing::new(serde_json::to_vec(&(clean, map)).map_err(|_| VaultUnavailable)?);
+    seal(&key, source, rev, &data).map(Some).ok_or(VaultUnavailable)
 }
 
 #[tauri::command]
