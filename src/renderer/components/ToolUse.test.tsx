@@ -8,6 +8,19 @@ import { TabApiContext } from '@/context/TabContext';
 import ToolUse from './ToolUse';
 
 describe('ToolUse specialized result ownership', () => {
+  it('offers private mail recovery on structured CLI errors only', () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {});
+    try {
+      const result = JSON.stringify({ success: false, code: 'MAIL_SESSION_REQUIRED', reason: 'private_im_disabled' });
+      const tool = { id: 'mail', streamIndex: 0, name: 'Bash', input: { command: 'agenteam mail search --json' }, result, isError: true };
+      const view = render(<ToolUse tool={tool} />);
+      expect(screen.getByText('开启私聊读信')).toBeInTheDocument();
+      view.unmount();
+      render(<ToolUse tool={{ ...tool, result: 'example ' + result }} />);
+      expect(screen.queryByText('开启私聊读信')).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('renders DSH file and web tool names through the existing cards without changing their result', () => {
     const edit = render(<ToolUse tool={{
       id: 'dsh-edit', name: 'edit', streamIndex: 0,

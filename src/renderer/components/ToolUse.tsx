@@ -1,3 +1,4 @@
+import { MailRecovery } from '@/features/plugins/MailGrants';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -154,7 +155,12 @@ function renderToolBody(fullTool: ToolUseSimple, t: ChatTranslator): React.JSX.E
     case 'pwsh':
     case 'Bash':
     case 'PowerShell':
-      return <BashTool tool={tool} />;
+    {
+      const input = effectiveToolInput(tool);
+      const command = typeof input === 'object' && input && 'command' in input ? input.command : undefined;
+      const mail = typeof command === 'string' && /^\s*agenteam(?:\.cmd|\.exe)?\s+mail\s+(?:accounts|search|read|attachment)\b/i.test(command);
+      return <><BashTool tool={tool} />{mail && <MailRecovery key={tool.id} result={tool.result} />}</>;
+    }
     case 'BashOutput':
       return <BashOutputTool tool={tool} />;
     case 'KillShell':

@@ -74,7 +74,7 @@ impl RuntimeIdentity {
     }
 }
 
-pub(super) fn distribution_default_runtime_identity() -> RuntimeIdentity {
+pub(crate) fn distribution_default_runtime_identity() -> RuntimeIdentity {
     let policy = crate::runtime_distribution_policy::policy();
     let configured = crate::app_dirs::agenteam_data_dir()
         .and_then(|dir| std::fs::read_to_string(dir.join("config.json")).ok())
@@ -109,7 +109,7 @@ fn configured_distribution_default_runtime_identity_for(
 const RETIRED_DSH_MESSAGE: &str =
     "Integrated DSH has been retired. This Session's history is kept, but it cannot continue; start a new Session.";
 
-pub(super) fn admit_runtime_identity(identity: RuntimeIdentity) -> RuntimeIdentity {
+pub(crate) fn admit_runtime_identity(identity: RuntimeIdentity) -> RuntimeIdentity {
     admit_runtime_identity_for(identity, crate::runtime_distribution_policy::policy())
 }
 
@@ -614,51 +614,55 @@ pub(super) fn resolve_session_runtime_identity_full_from_json(
 
     for session in sessions_arr {
         if session.get("id").and_then(|v| v.as_str()) == Some(session_id) {
-            if let Some(compatibility) = session.get("runtimeBindingCompatibility") {
-                let code = compatibility
-                    .get("code")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("unknown");
-                return Some(RuntimeIdentity::incompatible(format!(
-                    "Session Runtime binding is quarantined: {code}"
-                )));
-            }
-            let base_identity = if let Some(binding) = session.get("runtimeBinding") {
-                match runtime_identity_from_binding(binding) {
-                    Ok(identity) => admit_runtime_identity(identity),
-                    Err(error) => RuntimeIdentity::incompatible(error),
-                }
-            } else {
-                match runtime_identity_from_legacy_session(session) {
-                    Ok(identity) => admit_runtime_identity(identity),
-                    Err(error) => RuntimeIdentity::incompatible(error),
-                }
-            };
-            // Quarantined or retired (e.g., DSH) sessions remain refused even if
-            // a stray activeTarget field is present.
-            if base_identity.compatibility_error.is_some() {
-                return Some(base_identity);
-            }
-            // ISS-002 Phase 2A: honor the latest in-session `activeTarget`
-            // (written by multi-runtime Turn routing) while keeping legacy
-            // sessions without `activeTarget` 100% backward compatible.
-            if let Some(target_identity) = session
-                .get("activeTarget")
-                .and_then(runtime_identity_from_active_target)
-            {
-                let admitted = admit_runtime_identity(target_identity);
-                return Some(if let Some(binding_json) = &base_identity.runtime_binding_json {
-                    let mut with_binding = admitted;
-                    with_binding.runtime_binding_json = Some(binding_json.clone());
-                    with_binding
-                } else {
-                    admitted
-                });
-            }
-            return Some(base_identity);
+            return Some(persisted_session_identity(session));
         }
     }
     None
+}
+
+pub(crate) fn persisted_session_identity(session: &serde_json::Value) -> RuntimeIdentity {
+    if let Some(compatibility) = session.get("runtimeBindingCompatibility") {
+        let code = compatibility
+            .get("code")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown");
+        return RuntimeIdentity::incompatible(format!(
+            "Session Runtime binding is quarantined: {code}"
+        ));
+    }
+    let base_identity = if let Some(binding) = session.get("runtimeBinding") {
+        match runtime_identity_from_binding(binding) {
+            Ok(identity) => admit_runtime_identity(identity),
+            Err(error) => RuntimeIdentity::incompatible(error),
+        }
+    } else {
+        match runtime_identity_from_legacy_session(session) {
+            Ok(identity) => admit_runtime_identity(identity),
+            Err(error) => RuntimeIdentity::incompatible(error),
+        }
+    };
+    // Quarantined or retired (e.g., DSH) sessions remain refused even if
+    // a stray activeTarget field is present.
+    if base_identity.compatibility_error.is_some() {
+        return base_identity;
+    }
+    // ISS-002 Phase 2A: honor the latest in-session `activeTarget`
+    // (written by multi-runtime Turn routing) while keeping legacy
+    // sessions without `activeTarget` 100% backward compatible.
+    if let Some(target_identity) = session
+        .get("activeTarget")
+        .and_then(runtime_identity_from_active_target)
+    {
+        let admitted = admit_runtime_identity(target_identity);
+        return if let Some(binding_json) = &base_identity.runtime_binding_json {
+            let mut with_binding = admitted;
+            with_binding.runtime_binding_json = Some(binding_json.clone());
+            with_binding
+        } else {
+            admitted
+        };
+    }
+    base_identity
 }
 
 /// Lazy validation for tab restore (Issue #232 / PRD 0.2.25).

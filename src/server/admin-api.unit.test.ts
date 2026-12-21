@@ -1041,6 +1041,20 @@ describe('admin-api mail forwarding', () => {
     });
   });
 
+  it('forwards the task id only for recoverable mail refusals', async () => {
+    enableMailForCurrentSession();
+    const { handleMail } = await import('./admin-api');
+    for (const reason of ['task_content_changed', 'cron_task_not_authorized', 'caller_not_in_same_team']) {
+      managementApiMocks.managementApi.mockResolvedValue({
+        ok: false, code: reason === 'task_content_changed' ? 'MAIL_TASK_AUTHORIZATION_STALE' : 'MAIL_SESSION_REQUIRED',
+        reason, taskId: 't-1', confirmationNonce: 'never-forward',
+      });
+      const result = await handleMail('search', {});
+      expect(result.taskId).toBe(reason === 'caller_not_in_same_team' ? undefined : 't-1');
+      expect(result).not.toHaveProperty('confirmationNonce');
+    }
+  });
+
   it('refuses before Rust when the Session has not enabled the mail tool', async () => {
     enableMailForCurrentSession(['speech-recognition']);
     const { handleMail } = await import('./admin-api');

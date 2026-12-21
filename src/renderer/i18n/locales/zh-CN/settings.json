@@ -2596,9 +2596,25 @@
   "mailAccounts": {
     "accessPolicy": {
       "title": "只读访问授权",
-      "allowPrivateIm": "允许本人 1v1 私聊 IM 访问（仅只读）",
-      "allowSameTeamDelegation": "允许同团队受托跨会话访问（仅只读）",
-      "allowSafeAttachments": "允许在已授权私聊/受托会话落盘安全附件（PDF/OFD/图片）"
+      "advanced": "高级选项",
+      "allowPrivateIm": "允许私聊读信",
+      "allowSafeAttachments": "允许在私聊与团队协作中保存安全附件（PDF/OFD/图片）",
+      "all": "已启用全部邮箱（共 {{count}} 个）· 只读",
+      "single": "{{address}} · 只读",
+      "none": "请先连接或启用邮箱",
+      "attachments": "允许保存 PDF/OFD/图片附件",
+      "text": "仅正文",
+      "files": "含安全附件",
+      "search": "搜索任务或团队",
+      "builtin": "定时读信需内置执行",
+      "independent": "请改用独立内置任务会话",
+      "mail": "邮箱读信",
+      "retry": "任务或授权已变化，请重新确认",
+      "grant": "允许此任务读信",
+      "renew": "重新确认读信",
+      "enable": "开启私聊读信",
+      "cancel": "取消",
+      "create": "定时读信需内置执行，创建后在任务详情授权"
     },
     "authorizedTasks": {
       "title": "已授权定时任务",
@@ -2608,7 +2624,6 @@
       "revoke": "撤销",
       "noCandidates": "暂无可授权的定时任务",
       "confirmTitle": "授权定时任务访问邮箱",
-      "confirmMessage": "确认授权「{{name}}」只读检索邮箱并落盘安全附件（PDF/OFD/图片）？任务内容变更后授权自动失效。",
       "confirmButton": "确认授权",
       "status": {
         "active": "生效中",

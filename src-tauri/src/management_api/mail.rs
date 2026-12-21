@@ -155,6 +155,7 @@ pub(super) enum CallerRefusal {
     NotBornOnDesktop,
     Denied(&'static str),
     DesktopOnlyAction,
+    AttachmentNotAllowed,
     TaskAuthorizationStale,
     TaskRequiresBuiltinRuntime,
 }
@@ -209,7 +210,7 @@ pub(super) fn admit_caller(
                     }),
                     MailOperation::Attachment => {
                         if !policy.allow_safe_attachments_in_authorized_contexts {
-                            return Err(CallerRefusal::DesktopOnlyAction);
+                            return Err(CallerRefusal::AttachmentNotAllowed);
                         }
                         Ok(AdmittedCaller {
                             workspace: source.workspace_path.clone(),
@@ -226,9 +227,6 @@ pub(super) fn admit_caller(
                 };
                 if delegation.hop != 1 {
                     return Err(CallerRefusal::Denied("delegation_hop_limit"));
-                }
-                if !policy.allow_same_team_delegation {
-                    return Err(CallerRefusal::Denied("team_delegation_disabled"));
                 }
                 if delegation.root_origin == DelegationRootOrigin::ImPrivate
                     && !policy.allow_private_im
@@ -249,7 +247,7 @@ pub(super) fn admit_caller(
                     }),
                     MailOperation::Attachment => {
                         if !policy.allow_safe_attachments_in_authorized_contexts {
-                            return Err(CallerRefusal::DesktopOnlyAction);
+                            return Err(CallerRefusal::AttachmentNotAllowed);
                         }
                         Ok(AdmittedCaller {
                             workspace: source.workspace_path.clone(),
@@ -303,7 +301,7 @@ pub(super) fn admit_caller(
                     }),
                     MailOperation::Attachment => {
                         if !auth.allow_safe_attachments {
-                            return Err(CallerRefusal::DesktopOnlyAction);
+                            return Err(CallerRefusal::AttachmentNotAllowed);
                         }
                         Ok(AdmittedCaller {
                             workspace: source.workspace_path.clone(),
@@ -394,21 +392,19 @@ fn unavailable() -> Value {
 
 async fn resolve_live_task_fingerprint(task_id: &str) -> Option<ResolvedTaskFingerprint> {
     let store = crate::task::get_task_store()?;
-    task_fingerprint(store, task_id).await
+    let task = store.get_task_snapshot(task_id).await?;
+    spawn_blocking(move || {
+        crate::mail_service::commands::eligible_runtime(&task)
+            .then(|| task_fingerprint(store, &task))
+    }).await.ok().flatten()
 }
 
-async fn task_fingerprint(store: &crate::task::TaskStore, task_id: &str) -> Option<ResolvedTaskFingerprint> {
-    let task = store
-        .get_task_snapshot(task_id)
-        .await
-        .filter(|t| !t.deleted)?;
-    let md_path = store.task_md_file_path(&task.id);
-    let current_task_md_sha256 = compute_file_sha256_hex(&md_path);
-    Some(ResolvedTaskFingerprint {
-        workspace_id: task.workspace_id,
+fn task_fingerprint(store: &crate::task::TaskStore, task: &crate::task::Task) -> ResolvedTaskFingerprint {
+    ResolvedTaskFingerprint {
+        workspace_id: task.workspace_id.clone(),
         workspace_path: PathBuf::from(&task.workspace_path),
-        current_task_md_sha256,
-    })
+        current_task_md_sha256: compute_file_sha256_hex(&store.task_md_file_path(&task.id)),
+    }
 }
 
 /// Resolve the caller's admitted workspace and attachment mode, or the refusal response.
@@ -451,6 +447,7 @@ async fn resolve_caller(
     )
     .map_err(|refusal| {
         let (value, stage, reason) = match refusal {
+            CallerRefusal::AttachmentNotAllowed => (desktop_only_action(), "operation", "attachment_not_allowed"),
             CallerRefusal::DesktopOnlyAction => (desktop_only_action(), "operation", "desktop_only_action"),
             CallerRefusal::TaskAuthorizationStale => (task_authorization_stale(), "task", "task_content_changed"),
             CallerRefusal::TaskRequiresBuiltinRuntime => (task_requires_builtin_runtime(), "task", "task_builtin_required"),
@@ -470,7 +467,13 @@ async fn resolve_caller(
                 (session_required(), stage, reason)
             }
         };
-        diagnostic(value, stage, reason, false)
+        let mut error = diagnostic(value, stage, reason, false);
+        if matches!(reason, "cron_task_not_authorized" | "task_content_changed") {
+            if let Some(id) = source.as_ref().and_then(|s| s.active_task_id.as_deref()) {
+                error["taskId"] = json!(id);
+            }
+        }
+        error
     })
 }
 
@@ -814,7 +817,7 @@ mod tests {
             "name":"mail", "workspaceId":"p1", "workspacePath":plain,
             "taskMdContent":"check", "executionMode":"once", "executor":"agent"
         })).unwrap()).await.unwrap();
-        let fp = task_fingerprint(&tasks, &row.id).await.unwrap();
+        let fp = task_fingerprint(&tasks, &tasks.get_task_snapshot(&row.id).await.unwrap());
         allowed.authorized_tasks.push(MailAuthorizedTask {
             task_id: row.id.clone(), workspace_id: "p1".into(),
             task_md_sha256: fp.current_task_md_sha256.clone().unwrap(),
@@ -1002,7 +1005,7 @@ mod tests {
             Err(CallerRefusal::NotAttendedDesktop)
         );
 
-        // Default policy (all toggles false): every non-desktop turn is strictly refused.
+        // Without provenance or an authorization, non-desktop turns are refused.
         for blocked_origin in [
             TurnOriginKind::ImGroup,
             TurnOriginKind::ImPrivate,
@@ -1056,7 +1059,7 @@ mod tests {
         assert!(admit_caller(Some(&private_turn), MailOperation::ReadOnly, &im_readonly, |_| false, same_team, no_task).is_ok());
         assert_eq!(
             admit_caller(Some(&private_turn), MailOperation::Attachment, &im_readonly, |_| false, same_team, no_task),
-            Err(CallerRefusal::DesktopOnlyAction),
+            Err(CallerRefusal::AttachmentNotAllowed),
             "attachment must be refused when safe attachment toggle is off"
         );
         let att_admitted = admit_caller(
@@ -1111,10 +1114,12 @@ mod tests {
         };
 
         let del_only = policy(false, true, false);
+        assert!(admit_caller(Some(&desktop_delegated), MailOperation::ReadOnly,
+            &MailAccessPolicy::default(), |_| false, same_team, no_task).is_ok());
         assert!(admit_caller(Some(&desktop_delegated), MailOperation::ReadOnly, &del_only, |_| false, same_team, no_task).is_ok());
         assert_eq!(
             admit_caller(Some(&desktop_delegated), MailOperation::Attachment, &del_only, |_| false, same_team, no_task),
-            Err(CallerRefusal::DesktopOnlyAction)
+            Err(CallerRefusal::AttachmentNotAllowed)
         );
         let del_with_att = policy(false, true, true);
         assert!(
@@ -1155,7 +1160,7 @@ mod tests {
             Err(CallerRefusal::Denied("delegation_hop_limit"))
         );
 
-        // Private IM-rooted delegation requires BOTH allowPrivateIm AND allowSameTeamDelegation (interlock).
+        // Private IM-rooted delegation requires allowPrivateIm even when the legacy flag is set.
         let im_delegated = SessionProcessSource {
             active_delegation: Some(DelegationProvenance {
                 root_origin: DelegationRootOrigin::ImPrivate,
@@ -1169,6 +1174,8 @@ mod tests {
             Err(CallerRefusal::Denied("private_im_disabled")),
             "closing allowPrivateIm must interlock-block IM-rooted 1-hop delegation"
         );
+        assert!(admit_caller(Some(&im_delegated), MailOperation::ReadOnly,
+            &policy(true, false, false), |_| false, same_team, no_task).is_ok());
         assert!(admit_caller(Some(&im_delegated), MailOperation::ReadOnly, &all_on, |_| false, same_team, no_task).is_ok());
         assert!(
             admit_caller(Some(&im_delegated), MailOperation::Attachment, &all_on, |_| false, same_team, no_task)
@@ -1228,6 +1235,12 @@ mod tests {
         };
 
         // 1. Authorized Builtin Task -> ReadOnly & safe Attachment admitted, DraftReply refused.
+        let mut text_only = policy_with_task.clone();
+        text_only.authorized_tasks[0].allow_safe_attachments = false;
+        assert_eq!(
+            admit_caller(Some(&task_source), MailOperation::Attachment, &text_only, |_| false, same_team, resolve_ok),
+            Err(CallerRefusal::AttachmentNotAllowed)
+        );
         assert!(admit_caller(Some(&task_source), MailOperation::ReadOnly, &policy_with_task, |_| false, same_team, resolve_ok).is_ok());
         assert!(
             admit_caller(Some(&task_source), MailOperation::Attachment, &policy_with_task, |_| false, same_team, resolve_ok)
@@ -1425,7 +1438,7 @@ mod tests {
 
         // 2. Target SessionInbox turn registered with this delegation is admitted for
         //    ReadOnly when allow_same_team_delegation=true (regardless of allow_private_im),
-        //    refused when allow_same_team_delegation=false, and never allowed DraftReply.
+        //    also admitted with the legacy flag off, and never allowed DraftReply.
         let target_inbox_turn = SessionProcessSource {
             product_session_id: "s-mail-helper".into(),
             workspace_path: PathBuf::from("/ws-butler"),
@@ -1464,7 +1477,7 @@ mod tests {
                 Err(CallerRefusal::DesktopOnlyAction)
             );
         }
-        assert_eq!(
+        assert!(
             admit_caller(
                 Some(&target_inbox_turn),
                 MailOperation::ReadOnly,
@@ -1472,8 +1485,7 @@ mod tests {
                 |_| false,
                 same_team,
                 no_task,
-            ),
-            Err(CallerRefusal::Denied("team_delegation_disabled"))
+            ).is_ok()
         );
 
         // 3. Direct mail access on the BackgroundCompletion desktop turn itself is also
@@ -1627,7 +1639,7 @@ mod tests {
         };
 
         let policy_before = store.access_policy().unwrap();
-        assert_eq!(
+        assert!(
             admit_caller(
                 Some(&delegated_turn),
                 MailOperation::ReadOnly,
@@ -1635,8 +1647,7 @@ mod tests {
                 |_| false,
                 same_team,
                 no_task,
-            ),
-            Err(CallerRefusal::Denied("team_delegation_disabled"))
+            ).is_ok()
         );
 
         // Mutate config.json on disk in-place without recreating store or restarting process.
