@@ -1,4 +1,15 @@
 export const KNOWLEDGE_COMMAND_FLAGS = {
+  'memory/search': ['limit', 'cursor'],
+  'memory/timeline': ['limit', 'cursor'],
+  'memory/read': ['limit', 'cursor'],
+  'memory/note': [],
+  'memory/remember': [],
+  'memory/forget': [],
+  'memory/inbox': ['limit', 'cursor'],
+  'memory/approve': [],
+  'memory/dismiss': [],
+  'memory/access': [],
+  'memory/propose': [],
   'kb/list': [],
   'kb/search': ['query', 'kb', 'tag', 'category', 'type', 'limit'],
   'kb/get': ['context'],
@@ -24,9 +35,21 @@ export function isKnowledgeCommand(route: string): route is KnowledgeCommand {
 }
 
 export const KNOWLEDGE_CLI_HELP: Record<
-  KnowledgeCommand | 'kb' | 'kb/meta' | 'kb/curation' | 'kb/wiki' | 'kb/taxonomy' | 'kb/organize',
+  KnowledgeCommand | 'memory' | 'kb' | 'kb/meta' | 'kb/curation' | 'kb/wiki' | 'kb/taxonomy' | 'kb/organize',
   string
 > = {
+  memory: 'agenteam memory search|timeline|read|note|remember|forget|inbox|approve|dismiss|access|propose [--json] (alias: kb memory)',
+  'memory/search': 'agenteam memory search <query> [--limit 1..20] [--cursor <token>] [--json]',
+  'memory/timeline': 'agenteam memory timeline  [--limit 1..20] [--cursor <token>] [--json]',
+  'memory/read': 'agenteam memory read <id> [--limit 1..20] [--cursor <token>] [--json]',
+  'memory/note': 'agenteam memory note <text> [--json]',
+  'memory/remember': 'agenteam memory remember <text> [--json]',
+  'memory/forget': 'agenteam memory forget <id> [--json]',
+  'memory/inbox': 'agenteam memory inbox  [--limit 1..20] [--cursor <token>] [--json]',
+  'memory/approve': 'agenteam memory approve <id> [--json]',
+  'memory/dismiss': 'agenteam memory dismiss <id> [--json]',
+  'memory/access': 'agenteam memory access <on|off> [--json]',
+  'memory/propose': 'agenteam memory propose <JSON> [--json]',
   kb: `agenteam kb — Use knowledge libraries bound to this Session
 
   list                         Show accessible libraries and their source counts

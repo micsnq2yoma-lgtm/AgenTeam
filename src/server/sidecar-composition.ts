@@ -177,7 +177,7 @@ const SESSION_ADMIN_ROUTES = new Set([
   'reload',
 ]);
 
-const SESSION_ADMIN_PREFIXES = ['goal/', 'kb/', 'mail/', 'session/'] as const;
+const SESSION_ADMIN_PREFIXES = ['goal/', 'kb/', 'memory/', 'mail/', 'session/'] as const;
 
 const COMMON_ADMIN_PREFIXES = [
   'agent/',

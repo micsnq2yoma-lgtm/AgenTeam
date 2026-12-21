@@ -140,6 +140,7 @@ export const AGENTEAM_CORE_FEATURE_SPECS: readonly SystemFeatureSpec[] = [
     locked: true,
     defaultEnabled: true,
     skills: [
+      'agenteam-memory',
       'agenteam-memory-update',
       'agenteam-memory-gardener',
       'agenteam-memory-molt',

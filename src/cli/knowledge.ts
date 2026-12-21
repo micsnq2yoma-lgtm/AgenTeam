@@ -76,6 +76,30 @@ export function buildKnowledgeInput(
   flags: Flags,
 ): Record<string, unknown> {
   switch (route) {
+    case 'memory/inbox':
+    case 'memory/timeline':
+    case 'memory/search':
+    case 'memory/read': {
+      const page = { limit: integer(flags.limit, '--limit', 1, 20), cursor: value(flags.cursor, '--cursor') };
+      if (route === 'memory/search') return { ...page, query: oneArgument(args, '<query>') };
+      if (route === 'memory/read') return { ...page, id: oneArgument(args, '<id>') };
+      if (args.length) throw new Error('Unexpected arguments.');
+      return page;
+    }
+    case 'memory/note':
+    case 'memory/remember':
+      return { text: oneArgument(args, '<text>') };
+    case 'memory/approve':
+    case 'memory/dismiss':
+    case 'memory/forget':
+      return { id: oneArgument(args, '<id>') };
+    case 'memory/access': {
+      const mode = oneArgument(args, '<on|off>');
+      if (mode !== 'on' && mode !== 'off') throw new Error('Expected on or off.');
+      return { enabled: mode === 'on' };
+    }
+    case 'memory/propose':
+      return { proposal: JSON.parse(oneArgument(args, '<JSON>')) };
     case 'kb/list':
       if (args.length) throw new Error('kb list takes no positional arguments.');
       return {};
