@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import {
   isCrossRuntimeNonAntigravityModel,
   isLikelyValidAntigravityModel,
   parseAntigravityHttpMcpToolName,
+  resetAntigravityColdCatalogCacheForTest,
   resolveAntigravityPermissionOption,
   setAntigravitySetModelRetryDelaysForTest,
 } from "./antigravity";
@@ -211,6 +212,7 @@ async function setup() {
 }
 afterEach(async () => {
   setAntigravitySetModelRetryDelaysForTest();
+  resetAntigravityColdCatalogCacheForTest();
   if (processHandle) await runtime.stopSession(processHandle);
   processHandle = undefined;
   vi.restoreAllMocks();
@@ -968,4 +970,387 @@ it("reports a malformed media ACP rejection as a failed turn with recovery guida
   await expect.poll(() => events.filter(e => e.kind === "turn_complete")).toEqual([
     expect.objectContaining({ status: "failed", error: expect.stringContaining("开启新轮次") }),
   ]);
+});
+
+it("enriches hot ACP catalog with folded cold reasoning efforts for non-current families and preserves 0-tier Orchestrator", async () => {
+  const coldLines = [
+    "gemini-4-neon-low\tGemini 4 Neon (Low)",
+    "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+    "gemini-4-neon-high\tGemini 4 Neon (High)",
+    "gemini-4-neon-xhigh\tGemini 4 Neon (Extra)",
+    "gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+    "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+    "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+    "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+    "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+    "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+    "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (Extra)",
+    "claude-opus-5-5-low\tClaude Opus 5.5 (Low)",
+    "claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)",
+    "claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+    "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)",
+    "claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)",
+    "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
+    "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+    "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+    "gemini-pro-orchestrator-argon\tOrchestrator (Argon)",
+  ].join("\\n");
+
+  const eightFamilyFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let model = 'gemini-4-neon';
+let thought = 'high';
+const families = [
+  {value:'gemini-4-neon',name:'Gemini 4 Neon'},
+  {value:'gemini-4-carbon',name:'Gemini 4 Carbon'},
+  {value:'gemini-4-hydrogen',name:'Gemini 4 Hydrogen'},
+  {value:'claude-opus-5-5',name:'Claude Opus 5.5'},
+  {value:'claude-sonnet-5-5',name:'Claude Sonnet 5.5'},
+  {value:'gemini-pro-orchestrator-neon',name:'Orchestrator (Neon)'},
+  {value:'gemini-pro-orchestrator',name:'Orchestrator (Carbon)'},
+  {value:'gemini-pro-orchestrator-argon',name:'Orchestrator (Argon)'},
+];
+const opts = () => [
+  {id:'model',name:'model',type:'select',currentValue:model,options:families},
+  {id:'thought_level',name:'thought_level',type:'select',currentValue:thought,options:[
+    {value:'low',name:'Low'},{value:'medium',name:'Medium'},{value:'high',name:'High'},{value:'xhigh',name:'Extra'},
+  ]},
+  {id:'mode',name:'mode',type:'select',currentValue:'accept-edits',options:[{value:'accept-edits',name:'Accept Edits'}]},
+];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'hot-8', configOptions:opts()}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:opts()}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  directory = await mkdtemp(join(tmpdir(), "AgenTeam-hot-catalog-"));
+  vi.spyOn(subprocess, "spawn").mockImplementation((argv, options) => {
+    if (argv.includes("models")) {
+      return originalSpawn([process.execPath, "-e", `console.log("${coldLines}")`], options);
+    }
+    return originalSpawn([process.execPath, "-e", eightFamilyFixture], options);
+  });
+
+  const events: UnifiedEvent[] = [];
+  processHandle = await runtime.startSession(
+    { workspacePath: directory, sessionId: "hot-8-product", scenario: { type: "desktop" } },
+    (e) => { events.push(e); },
+  );
+  const catalog = await runtime.queryModels({ process: processHandle });
+  const byId = new Map(catalog.map((m) => [m.value, m]));
+
+  expect(byId.get("gemini-4-neon")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+    "low", "medium", "high", "xhigh",
+  ]);
+  expect(byId.get("gemini-4-carbon")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+    "low", "medium", "high",
+  ]);
+  expect(byId.get("gemini-4-hydrogen")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+    "low", "medium", "high", "xhigh",
+  ]);
+  expect(byId.get("claude-opus-5-5")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+    "low", "medium", "high",
+  ]);
+  expect(byId.get("claude-sonnet-5-5")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+    "low", "medium", "high",
+  ]);
+  // 0-tier Orchestrator models must NEVER get fabricated reasoning efforts
+  expect(byId.get("gemini-pro-orchestrator-neon")?.supportedReasoningEfforts ?? []).toEqual([]);
+  expect(byId.get("gemini-pro-orchestrator")?.supportedReasoningEfforts ?? []).toEqual([]);
+  expect(byId.get("gemini-pro-orchestrator-argon")?.supportedReasoningEfforts ?? []).toEqual([]);
+});
+
+it("falls back to folded cold reasoning efforts when active session thought_level is temporarily empty during startup/restart", async () => {
+  const coldLines = [
+    "gemini-4-neon-low\tGemini 4 Neon (Low)",
+    "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+    "gemini-4-neon-high\tGemini 4 Neon (High)",
+    "gemini-4-neon-xhigh\tGemini 4 Neon (Extra)",
+    "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+  ].join("\\n");
+
+  const emptyThoughtFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let model = 'gemini-4-neon';
+const opts = () => [
+  {id:'model',name:'model',type:'select',currentValue:model,options:[
+    {value:'gemini-4-neon',name:'Gemini 4 Neon'},
+    {value:'gemini-pro-orchestrator-neon',name:'Orchestrator (Neon)'},
+  ]},
+  {id:'thought_level',name:'thought_level',type:'select',currentValue:'',options:[]},
+  {id:'mode',name:'mode',type:'select',currentValue:'accept-edits',options:[{value:'accept-edits',name:'Accept Edits'}]},
+];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'hot-empty-thought', configOptions:opts()}});
+  if (f.method === 'session/set_config_option') {
+    if (f.params.configId === 'model') model = f.params.value;
+    return send({id:f.id, result:{configOptions:opts()}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  directory = await mkdtemp(join(tmpdir(), "AgenTeam-empty-thought-"));
+  vi.spyOn(subprocess, "spawn").mockImplementation((argv, options) => {
+    if (argv.includes("models")) {
+      return originalSpawn([process.execPath, "-e", `console.log("${coldLines}")`], options);
+    }
+    return originalSpawn([process.execPath, "-e", emptyThoughtFixture], options);
+  });
+
+  const events: UnifiedEvent[] = [];
+  processHandle = await runtime.startSession(
+    { workspacePath: directory, sessionId: "hot-empty-thought-product", scenario: { type: "desktop" } },
+    (e) => { events.push(e); },
+  );
+  const catalog = await runtime.queryModels({ process: processHandle });
+  const neon = catalog.find((m) => m.value === "gemini-4-neon");
+  expect(neon?.isCurrent).toBe(true);
+  expect(neon?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+    "low", "medium", "high", "xhigh",
+  ]);
+
+  // Switching to 0-tier Orchestrator with empty thought_level must stay empty (not adjustable)
+  await runtime.setModel(processHandle, "gemini-pro-orchestrator-neon");
+  const orchCatalog = await runtime.queryModels({ process: processHandle });
+  const orch = orchCatalog.find((m) => m.value === "gemini-pro-orchestrator-neon");
+  expect(orch?.isCurrent).toBe(true);
+  expect(orch?.supportedReasoningEfforts ?? []).toEqual([]);
+});
+
+it("degrades gracefully without throwing when cold agy models probe fails during hot queryModels", async () => {
+  const offlineFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+const opts = () => [
+  {id:'model',name:'model',type:'select',currentValue:'offline-model-a',options:[
+    {value:'offline-model-a',name:'Offline Model A'},
+    {value:'offline-model-b',name:'Offline Model B'},
+  ]},
+  {id:'thought_level',name:'thought_level',type:'select',currentValue:'high',options:[
+    {value:'medium',name:'Medium'},{value:'high',name:'High'},
+  ]},
+  {id:'mode',name:'mode',type:'select',currentValue:'accept-edits',options:[{value:'accept-edits',name:'Accept Edits'}]},
+];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'hot-offline', configOptions:opts()}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:opts()}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  directory = await mkdtemp(join(tmpdir(), "AgenTeam-offline-hot-"));
+  vi.spyOn(subprocess, "spawn").mockImplementation((argv, options) => {
+    if (argv.includes("models")) {
+      return originalSpawn([process.execPath, "-e", "console.error('network unreachable'); process.exitCode = 1;"], options);
+    }
+    return originalSpawn([process.execPath, "-e", offlineFixture], options);
+  });
+
+  const events: UnifiedEvent[] = [];
+  processHandle = await runtime.startSession(
+    { workspacePath: directory, sessionId: "hot-offline-product", scenario: { type: "desktop" } },
+    (e) => { events.push(e); },
+  );
+  const catalog = await runtime.queryModels({ process: processHandle });
+  expect(catalog).toMatchObject([
+    {
+      value: "offline-model-a",
+      isCurrent: true,
+      currentReasoningEffort: "high",
+      supportedReasoningEfforts: [
+        { reasoningEffort: "medium", description: "Medium" },
+        { reasoningEffort: "high", description: "High" },
+      ],
+    },
+    { value: "offline-model-b" },
+  ]);
+});
+
+it("recovers reasoning efforts from cold probe even when disk cache has empty-effort hot catalog entries, while keeping Orchestrator 0-tier", async () => {
+  const coldLines = [
+    "gemini-4-neon-low\tGemini 4 Neon (Low)",
+    "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+    "gemini-4-neon-high\tGemini 4 Neon (High)",
+    "gemini-4-neon-xhigh\tGemini 4 Neon (Extra)",
+    "gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+    "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+    "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+    "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+  ].join("\\n");
+
+  const hotFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+const opts = () => [
+  {id:'model',name:'model',type:'select',currentValue:'gemini-4-neon',options:[
+    {value:'gemini-4-neon',name:'Gemini 4 Neon'},
+    {value:'gemini-4-carbon',name:'Gemini 4 Carbon'},
+    {value:'gemini-pro-orchestrator-neon',name:'Orchestrator (Neon)'},
+  ]},
+  {id:'thought_level',name:'thought_level',type:'select',currentValue:'high',options:[
+    {value:'low',name:'Low'},{value:'medium',name:'Medium'},{value:'high',name:'High'},{value:'xhigh',name:'Extra'},
+  ]},
+  {id:'mode',name:'mode',type:'select',currentValue:'accept-edits',options:[{value:'accept-edits',name:'Accept Edits'}]},
+];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'hot-disk-recover', configOptions:opts()}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:opts()}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  directory = await mkdtemp(join(tmpdir(), "AgenTeam-disk-recover-"));
+  const prevDataDir = process.env.AGENTEAM_DATA_DIR;
+  process.env.AGENTEAM_DATA_DIR = directory;
+  try {
+    // Seed disk cache with a previously persisted hot catalog where non-current families have empty/missing efforts
+    await mkdir(join(directory, "cache"), { recursive: true });
+    await writeFile(
+      join(directory, "cache", "runtime-model-catalogs.json"),
+      JSON.stringify({
+        version: 1,
+        entries: {
+          "antigravity\u0000system-cli\u0000\u0000\u0000": {
+            storedAt: Date.now(),
+            models: [
+              {
+                value: "gemini-4-neon",
+                displayName: "Gemini 4 Neon",
+                isCurrent: true,
+                supportedReasoningEfforts: [
+                  { reasoningEffort: "low", description: "Low" },
+                  { reasoningEffort: "medium", description: "Medium" },
+                  { reasoningEffort: "high", description: "High" },
+                  { reasoningEffort: "xhigh", description: "Extra" },
+                ],
+              },
+              { value: "gemini-4-carbon", displayName: "Gemini 4 Carbon", supportedReasoningEfforts: [] },
+              { value: "gemini-pro-orchestrator-neon", displayName: "Orchestrator (Neon)", supportedReasoningEfforts: [] },
+            ],
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    let coldProbeCalls = 0;
+    vi.spyOn(subprocess, "spawn").mockImplementation((argv, options) => {
+      if (argv.includes("models")) {
+        coldProbeCalls += 1;
+        return originalSpawn([process.execPath, "-e", `console.log("${coldLines}")`], options);
+      }
+      return originalSpawn([process.execPath, "-e", hotFixture], options);
+    });
+
+    const events: UnifiedEvent[] = [];
+    processHandle = await runtime.startSession(
+      { workspacePath: directory, sessionId: "hot-disk-recover-product", scenario: { type: "desktop" } },
+      (e) => { events.push(e); },
+    );
+
+    const catalog = await runtime.queryModels({ process: processHandle });
+    expect(coldProbeCalls).toBe(1);
+    const byId = new Map(catalog.map((m) => [m.value, m]));
+    expect(byId.get("gemini-4-carbon")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+      "low", "medium", "high",
+    ]);
+    // Native 0-tier Orchestrator stays empty and must NOT trigger repeated cold probes once authoritative memory cache is populated
+    expect(byId.get("gemini-pro-orchestrator-neon")?.supportedReasoningEfforts ?? []).toEqual([]);
+
+    const secondCatalog = await runtime.queryModels({ process: processHandle });
+    expect(coldProbeCalls).toBe(1);
+    expect(secondCatalog.find((m) => m.value === "gemini-4-carbon")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+      "low", "medium", "high",
+    ]);
+  } finally {
+    if (prevDataDir === undefined) delete process.env.AGENTEAM_DATA_DIR;
+    else process.env.AGENTEAM_DATA_DIR = prevDataDir;
+  }
+});
+
+it("isolates caller abort from shared single-flight cold probe and never triggers failure cooldown on caller cancel", async () => {
+  const coldLines = [
+    "gemini-4-neon-low\tGemini 4 Neon (Low)",
+    "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+    "gemini-4-neon-high\tGemini 4 Neon (High)",
+    "gemini-4-neon-xhigh\tGemini 4 Neon (Extra)",
+    "gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+    "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+    "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+  ].join("\\n");
+
+  const hotFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+const opts = () => [
+  {id:'model',name:'model',type:'select',currentValue:'gemini-4-neon',options:[
+    {value:'gemini-4-neon',name:'Gemini 4 Neon'},
+    {value:'gemini-4-carbon',name:'Gemini 4 Carbon'},
+  ]},
+  {id:'thought_level',name:'thought_level',type:'select',currentValue:'high',options:[
+    {value:'low',name:'Low'},{value:'medium',name:'Medium'},{value:'high',name:'High'},{value:'xhigh',name:'Extra'},
+  ]},
+  {id:'mode',name:'mode',type:'select',currentValue:'accept-edits',options:[{value:'accept-edits',name:'Accept Edits'}]},
+];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'hot-abort-iso', configOptions:opts()}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:opts()}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  directory = await mkdtemp(join(tmpdir(), "AgenTeam-abort-iso-"));
+  const prevDataDir = process.env.AGENTEAM_DATA_DIR;
+  process.env.AGENTEAM_DATA_DIR = directory;
+  try {
+    let coldProbeCalls = 0;
+    vi.spyOn(subprocess, "spawn").mockImplementation((argv, options) => {
+      if (argv.includes("models")) {
+        coldProbeCalls += 1;
+        return originalSpawn(
+          [process.execPath, "-e", `setTimeout(() => console.log("${coldLines}"), 250)`],
+          options,
+        );
+      }
+      return originalSpawn([process.execPath, "-e", hotFixture], options);
+    });
+
+    const events: UnifiedEvent[] = [];
+    processHandle = await runtime.startSession(
+      { workspacePath: directory, sessionId: "hot-abort-iso-product", scenario: { type: "desktop" } },
+      (e) => { events.push(e); },
+    );
+
+    const firstController = new AbortController();
+    const firstQuery = runtime.queryModels({ process: processHandle, signal: firstController.signal });
+    const secondQuery = runtime.queryModels({ process: processHandle });
+
+    // Abort only the first caller while the shared cold probe is still in-flight
+    setTimeout(() => firstController.abort(new Error("caller-cancelled")), 40);
+
+    await expect(firstQuery).rejects.toThrow(/caller-cancelled|aborted/i);
+    const secondCatalog = await secondQuery;
+    expect(secondCatalog.find((m) => m.value === "gemini-4-carbon")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+      "low", "medium", "high",
+    ]);
+
+    // Immediate retry must also succeed with full efforts (no 30s failure cooldown triggered)
+    const retryCatalog = await runtime.queryModels({ process: processHandle });
+    expect(retryCatalog.find((m) => m.value === "gemini-4-carbon")?.supportedReasoningEfforts?.map((e) => e.reasoningEffort)).toEqual([
+      "low", "medium", "high",
+    ]);
+    expect(coldProbeCalls).toBe(1);
+  } finally {
+    if (prevDataDir === undefined) delete process.env.AGENTEAM_DATA_DIR;
+    else process.env.AGENTEAM_DATA_DIR = prevDataDir;
+  }
 });

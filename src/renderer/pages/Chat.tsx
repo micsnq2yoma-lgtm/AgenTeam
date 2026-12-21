@@ -2310,6 +2310,9 @@ export default function Chat({
         // clear the ref to allow a retry when conditions change (e.g., sessionRuntime
         // populates later and matches currentRuntime).
         const data = res as { prewarmed?: boolean } | undefined;
+        if (currentRuntime === 'antigravity' && data?.prewarmed && !controller.signal.aborted) {
+          retryRuntimeModels();
+        }
         if (managedProviderRuntimeActive && !controller.signal.aborted) {
           void apiGet(runtimeModelCatalogPath('codex', 'managed-provider'), {
             signal: controller.signal,
