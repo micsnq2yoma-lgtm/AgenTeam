@@ -299,10 +299,19 @@ pub async fn cmd_kb_unpin_source(
 /// and is not captured again.
 #[tauri::command]
 pub async fn cmd_kb_dismiss_library_source(
+    app: AppHandle,
     state: State<'_, Arc<KnowledgeStore>>,
     source_id: String,
 ) -> StoreResult<()> {
-    run_store(state, move |store| store.dismiss_pool_source(&source_id)).await
+    let engine = app.try_state::<Arc<SearchEngine>>().map(|e| Arc::clone(e.inner()));
+    run_store(state, move |store| {
+        let kb = store.pool_id()?.ok_or(KnowledgeErrorCode::KbNotFound)?;
+        store.dismiss_pool_source(&source_id)?;
+        if let Some(engine) = engine {
+            engine.purge_knowledge_projection(store, &kb, &source_id)?;
+        }
+        Ok(())
+    }).await
 }
 
 #[tauri::command]
@@ -613,7 +622,7 @@ pub struct KnowledgeGlobalSearchResult {
     pub mode: &'static str,
     pub hits: Vec<crate::search::KnowledgeSearchHit>,
     pub total: usize,
-    pub next_cursor: Option<usize>,
+    pub next_cursor: Option<String>,
 }
 
 #[tauri::command]
@@ -622,7 +631,7 @@ pub async fn cmd_kb_global_search(
     state: State<'_, Arc<KnowledgeStore>>,
     query: String,
     limit: Option<usize>,
-    cursor: Option<usize>,
+    cursor: Option<String>,
 ) -> StoreResult<KnowledgeGlobalSearchResult> {
     let trimmed = query.trim().to_string();
     if trimmed.is_empty() {
@@ -634,7 +643,7 @@ pub async fn cmd_kb_global_search(
         });
     }
     let page_size = limit.unwrap_or(20).clamp(1, 50);
-    let offset = cursor.unwrap_or(0);
+
     let store = Arc::clone(state.inner());
     let kb_ids: Vec<String> = spawn_blocking(move || {
         Ok::<Vec<String>, KnowledgeErrorCode>(
@@ -658,34 +667,32 @@ pub async fn cmd_kb_global_search(
         .try_state::<Arc<SearchEngine>>()
         .map(|s| Arc::clone(s.inner()))
         .ok_or(KnowledgeErrorCode::KbStoreUnavailable)?;
-    let fetch_limit = (offset + page_size + 1).min(200);
-    let result = search
-        .search_knowledge(
-            Arc::clone(state.inner()),
-            kb_ids,
-            vec![trimmed],
-            KnowledgeSearchFilters::default(),
-            Some(fetch_limit),
-        )
-        .await?;
-    let total = result.hits.len();
-    let page_hits: Vec<_> = result
-        .hits
-        .into_iter()
-        .skip(offset)
-        .take(page_size)
-        .collect();
-    let next_cursor = if offset + page_hits.len() < total {
-        Some(offset + page_hits.len())
-    } else {
-        None
-    };
-    Ok(KnowledgeGlobalSearchResult {
-        mode: result.mode,
-        hits: page_hits,
-        total,
-        next_cursor,
-    })
+    let store = Arc::clone(state.inner());
+    spawn_blocking(move || {
+        use super::store::memory::{open, seal};
+        use sha2::{Digest, Sha256};
+        let result = search.desktop_knowledge(&store, &kb_ids, &trimmed)?;
+        let version = format!("{:x}", Sha256::digest(
+            serde_json::to_vec(&result.hits).map_err(|_| KnowledgeErrorCode::KbStoreCorrupt)?
+        ));
+        let context = ("global", &trimmed, page_size, &kb_ids, version);
+        let offset = match cursor {
+            Some(token) => open(&token, &context)?.parse::<usize>()
+                .map_err(|_| KnowledgeErrorCode::KbInvalidInput)?,
+            None => 0,
+        };
+        let total = result.hits.len();
+        let end = offset.saturating_add(page_size);
+        let next_cursor = if end < total {
+            Some(seal(&end.to_string(), &context)?)
+        } else { None };
+        Ok(KnowledgeGlobalSearchResult {
+            mode: result.mode,
+            hits: result.hits.into_iter().skip(offset).take(page_size).collect(),
+            total,
+            next_cursor,
+        })
+    }).await.map_err(|_| KnowledgeErrorCode::KbStoreUnavailable)?
 }
 
 /// User-only online embedding connection test (K21-a).

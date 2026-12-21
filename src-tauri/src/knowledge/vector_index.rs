@@ -353,6 +353,13 @@ impl KnowledgeVectorIndex {
         query_scale: f32,
         limit: usize,
     ) -> Vec<KnowledgeSearchHit> {
+        self.search_allowed(kb_ids, active_revision, query_vec, query_scale, limit, |_, _| true)
+    }
+
+    pub(crate) fn search_allowed(
+        &self, kb_ids: &[String], active_revision: &str, query_vec: &[i8],
+        query_scale: f32, limit: usize, allowed: impl Fn(&str, &str) -> bool,
+    ) -> Vec<KnowledgeSearchHit> {
         if kb_ids.is_empty() || query_vec.is_empty() || limit == 0 {
             return Vec::new();
         }
@@ -374,6 +381,7 @@ impl KnowledgeVectorIndex {
                 continue;
             }
             for entry in &loaded.entries {
+                if !allowed(&entry.kb_id, &entry.source_id) { continue; }
                 let sim = cosine_similarity_int8(query_vec, query_scale, &entry.vector, entry.scale);
                 if sim > 0.0 {
                     scored.push((sim, entry));

@@ -351,6 +351,10 @@ async fn dispatch(action: &str, headers: &HeaderMap, request: Value) -> StoreRes
     let session_dir = data_dir.clone();
     let project_prompt = action == "prompt";
     let scope = spawn_blocking(move || {
+        // No group audience grant exists in legacy library bindings.
+        if crate::session_metadata::is_group_chat_session(&session_dir, &session)? {
+            return Err(KbAccessDenied);
+        }
         if project_prompt {
             crate::session_metadata::knowledge_base_ids_for_prompt(&session_dir, &session).map(Scope)
         } else {

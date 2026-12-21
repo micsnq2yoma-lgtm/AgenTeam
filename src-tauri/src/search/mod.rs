@@ -266,6 +266,22 @@ impl SearchEngine {
         });
     }
 
+    pub(crate) fn purge_knowledge_projection(&self, store: &KnowledgeStore, kb: &str, id: &str)
+        -> Result<(), KnowledgeErrorCode> {
+        if let Some(index) = self.knowledge_vectors.read().ok().and_then(|g| g.clone()) {
+            index.remove_source_entries(kb, id);
+        }
+        let change = crate::knowledge::store::KnowledgeChange::SourceRemoved {
+            kb_id: kb.into(), source_id: id.into(),
+        };
+        self.knowledge_index.update(store, &change).or_else(|_| self.knowledge_index.rebuild(store))
+    }
+
+    pub(crate) fn desktop_knowledge(&self, store: &KnowledgeStore, ids: &[String], query: &str)
+        -> Result<KnowledgeSearchResult, KnowledgeErrorCode> {
+        self.knowledge_index.desktop_search(store, ids, query)
+    }
+
     pub async fn search_knowledge(
         &self,
         store: Arc<KnowledgeStore>,

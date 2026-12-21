@@ -13,7 +13,7 @@ interface KnowledgeOverlayState {
     total: number;
     hasMore: boolean;
     loadingMore: boolean;
-    nextCursor: number | null;
+    nextCursor: string | null;
     mode: string;
 }
 
@@ -66,7 +66,7 @@ export function useKnowledgeOverlaySearch({
                 nextCursor: null,
             }));
             try {
-                const res = await searchKnowledgeGlobal({ query: trimmed, limit: 20, cursor: 0 });
+                const res = await searchKnowledgeGlobal({ query: trimmed, limit: 20 });
                 if (disposed || generation.current !== myGen) return;
                 setState({
                     status: 'ready',

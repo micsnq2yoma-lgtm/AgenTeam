@@ -72,7 +72,7 @@ export interface KnowledgeGlobalSearchResult {
     mode: string;
     hits: KnowledgeGlobalSearchHit[];
     total: number;
-    nextCursor: number | null;
+    nextCursor: string | null;
 }
 
 export interface FileSearchResult {
@@ -147,7 +147,7 @@ export async function searchRecords(
 export async function searchKnowledgeGlobal(params: {
     query: string;
     limit?: number;
-    cursor?: number;
+    cursor?: string;
 }): Promise<KnowledgeGlobalSearchResult> {
     if (!params.query.trim()) {
         return { mode: 'bm25', hits: [], total: 0, nextCursor: null };
@@ -155,7 +155,7 @@ export async function searchKnowledgeGlobal(params: {
     return invoke<KnowledgeGlobalSearchResult>('cmd_kb_global_search', {
         query: params.query,
         limit: params.limit ?? 20,
-        cursor: params.cursor ?? 0,
+        cursor: params.cursor ?? null,
     });
 }
 

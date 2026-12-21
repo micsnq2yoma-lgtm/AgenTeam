@@ -33,7 +33,7 @@ describe('useKnowledgeOverlaySearch (K20)', () => {
           },
         ],
         total: 2,
-        nextCursor: 1,
+        nextCursor: 'opaque-page',
       })
       .mockResolvedValueOnce({
         mode: 'bm25',
@@ -67,12 +67,16 @@ describe('useKnowledgeOverlaySearch (K20)', () => {
       await result.current.loadMore();
     });
 
+    expect(mocks.searchKnowledgeGlobal).toHaveBeenNthCalledWith(1, {
+      query: 'architecture',
+      limit: 20,
+    });
     expect(result.current.hits).toHaveLength(2);
     expect(result.current.hasMore).toBe(false);
     expect(mocks.searchKnowledgeGlobal).toHaveBeenLastCalledWith({
       query: 'architecture',
       limit: 20,
-      cursor: 1,
+      cursor: 'opaque-page',
     });
   });
 

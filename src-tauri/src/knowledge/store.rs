@@ -16,6 +16,7 @@ pub(crate) mod linked;
 pub use linked::{LinkedFolder, LinkedSourceSnapshot};
 mod wiki;
 pub mod pool;
+pub(crate) mod memory;
 pub(crate) use wiki::MAX_WIKI_PAGE_BYTES;
 pub use wiki::{LintItem, LintKind, LintReport, LintReportEntry, WikiPageEntry};
 pub mod ingest;
@@ -614,6 +615,14 @@ impl KnowledgeStore {
     ) -> StoreResult<T> {
         fs::create_dir_all(&self.app_data_dir).map_err(|_| KbStoreUnavailable)?;
         let app = fs::canonicalize(&self.app_data_dir).map_err(|_| KbStoreUnavailable)?;
+        let meta = fs::symlink_metadata(&self.app_data_dir).map_err(|_| KbStoreUnavailable)?;
+        if metadata_is_link_like(&meta) {
+            return Err(KbStoreUnavailable);
+        }
+        #[cfg(windows)]
+        if crate::commands::normalize_security_path(app.clone()).to_string_lossy().starts_with(r"\\") {
+            return Err(KbStoreUnavailable);
+        }
         let (root, _handle) = ensure_workspace_directory_no_follow(&app, "knowledge")
             .map_err(|_| KbStoreUnavailable)?;
         let files = StoreFiles { app, root };
@@ -623,6 +632,7 @@ impl KnowledgeStore {
             || {
                 Ok(files.read_registry().and_then(|mut registry| {
                     files.recover_removed_kbs(&registry)?;
+                    files.replay_memory()?;
                     action(&files, &mut registry)
                 }))
             },

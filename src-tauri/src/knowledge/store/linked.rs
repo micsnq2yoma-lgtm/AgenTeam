@@ -85,7 +85,7 @@ fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
 /// - Strip Windows `\\?\` verbatim prefix.
 /// - Strip macOS `/System/Volumes/Data` APFS firmlink prefix.
 pub(crate) fn normalize_linked_path(path: &Path) -> PathBuf {
-    let external = crate::sidecar::normalize_external_path(path.to_path_buf());
+    let external = crate::commands::normalize_security_path(path.to_path_buf());
     let no_verbatim = strip_windows_verbatim_prefix(&external);
     strip_macos_firmlink_prefix(&no_verbatim)
 }
@@ -576,4 +576,11 @@ impl KnowledgeStore {
             files.write_json(&source_path(kb_id, source_id), &record)
         })
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn verbatim_unc_preserves_network_root() {
+    assert_eq!(normalize_linked_path(Path::new(r"\\?\UNC\server\share\x")),
+        PathBuf::from(r"\\server\share\x"));
 }

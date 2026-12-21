@@ -21,7 +21,7 @@ pub const SCHEMA_VERSION: u32 = 3;
 // their existing schema so a history-search upgrade does not rebuild them.
 pub const SESSION_SCHEMA_VERSION: u32 = 4;
 pub const RECORD_SCHEMA_VERSION: u32 = 2;
-pub(super) const KNOWLEDGE_SCHEMA_VERSION: u32 = 2;
+pub(super) const KNOWLEDGE_SCHEMA_VERSION: u32 = 3;
 
 fn chinese_text_options() -> TextOptions {
     TextOptions::default().set_stored().set_indexing_options(
@@ -150,6 +150,7 @@ pub struct RecordFields {
 pub(super) struct KnowledgeFields {
     pub kb_id: Field,
     pub source_id: Field,
+    pub admission: Field,
     pub source_key: Field,
     pub chunk_id: Field,
     pub doc_kind: Field,
@@ -171,6 +172,7 @@ pub(super) fn knowledge_schema() -> (Schema, KnowledgeFields) {
     let fields = KnowledgeFields {
         kb_id: builder.add_text_field("kb_id", raw_id.clone()),
         source_id: builder.add_text_field("source_id", raw_id.clone()),
+        admission: builder.add_text_field("admission", STRING),
         source_key: builder.add_text_field("source_key", STRING),
         chunk_id: builder.add_text_field("chunk_id", raw_id),
         doc_kind: builder.add_text_field("doc_kind", STRING),
