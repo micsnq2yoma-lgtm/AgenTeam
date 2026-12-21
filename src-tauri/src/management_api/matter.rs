@@ -254,13 +254,78 @@ fn non_group(data: &std::path::Path, id: &str) -> Option<bool> {
     )
 }
 
+fn receipt_matches(msg: &crate::inbox::PendingInboxMessage, actor: &str, non_group: bool) -> bool {
+    use crate::inbox::{InboxMessageKind, InboxSourceKind};
+    let Some(event) = msg.session_event.as_ref() else {
+        return false;
+    };
+    non_group
+        && msg.source_kind == InboxSourceKind::InternalSession
+        && !msg.reply_back
+        && msg.network_return.is_none()
+        && msg.from_session_id.as_deref() == Some(actor)
+        && event["sourceSessionId"] == actor
+        && event["targetSessionId"] == msg.to_session_id
+        && event["eventId"] == msg.message_id
+        && matches!(
+            (msg.kind, event["type"].as_str()),
+            (InboxMessageKind::Reply, Some("send.result"))
+                | (
+                    InboxMessageKind::Event,
+                    Some("watch.completed" | "watch.error")
+                )
+        )
+}
+
+pub(super) fn receipt_authority(
+    headers: &HeaderMap,
+    msg: &crate::inbox::PendingInboxMessage,
+    source: &SessionProcessSource,
+) -> Option<crate::session_activity::InboxAuthority> {
+    let actor = &source.product_session_id;
+    if usage_reporter_session(headers)?.as_str() != actor
+        || matches!(
+            source.active_turn_origin,
+            Some(TurnOriginKind::ImGroup | TurnOriginKind::Unknown)
+        )
+    {
+        return None;
+    }
+    if !receipt_matches(
+        msg,
+        actor,
+        non_group(&crate::app_dirs::agenteam_data_dir()?, actor)?,
+    ) {
+        return None;
+    }
+    let team = config_store::project_agent_for_workspace(&source.workspace_path).ok()??;
+    Some(crate::session_activity::InboxAuthority::Receipt { team })
+}
+
+fn check_inbox_turn(
+    origin: TurnOriginKind,
+    delegated: bool,
+    receipt_team: Option<&str>,
+    team: &str,
+) -> Result<(), StatusCode> {
+    if origin == TurnOriginKind::SessionInbox && !delegated && receipt_team != Some(team) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(())
+}
+
 async fn resolve(headers: &HeaderMap, action: &str, request: &Request) -> Option<Caller> {
     let generation = request_sidecar_generation(headers).ok()?;
     let session_id = usage_reporter_session(headers)?;
-    let source = get_sidecar_state()?
-        .lock()
-        .ok()?
-        .resolve_session_process_source(&request.sidecar_id, generation)?;
+    let (source, receipt_team) = {
+        let state = get_sidecar_state()?.lock().ok()?;
+        (
+            state.resolve_session_process_source(&request.sidecar_id, generation)?,
+            state
+                .active_receipt_team(&session_id, generation)
+                .map(str::to_owned),
+        )
+    };
     let origin = source.active_turn_origin?;
     let turn_id = source.active_turn_id.as_deref()?;
     if source.product_session_id != session_id
@@ -298,6 +363,7 @@ async fn resolve(headers: &HeaderMap, action: &str, request: &Request) -> Option
             return None;
         }
     }
+    check_inbox_turn(origin, delegated, receipt_team.as_deref(), &team_id).ok()?;
     let bound_only = bound_action(action, origin);
     let mut watcher = None;
     let mut employee_ids = vec![];

@@ -147,6 +147,12 @@ export class InboxEventCoalescer {
   admit(admission: CoalescedInboxAdmission, options: { busy?: boolean } = {}): Promise<DrainResponse> {
     const key = admission.message.toSessionId;
     let batch = this.batches.get(key);
+    // Only the first queue ID runs. Never lend its receipt authority to
+    // an event whose sender the host did not verify.
+    if (batch && Boolean(batch.items[0].message.matterReceipt) !== Boolean(admission.message.matterReceipt)) {
+      void this.flush(key);
+      batch = undefined;
+    }
     if (!batch) {
       const busy = options.busy === true;
       batch = {
@@ -215,7 +221,10 @@ export class InboxEventCoalescer {
         `[inbox/coalesce] aggregate injection failed to=${key} ids=[${ids}]: ${response.reason}`,
       );
     }
-    for (const settle of batch.settle) settle(response);
+    batch.settle.forEach((settle, index) => {
+      settle(index > 0 && items[index].message.matterReceipt && response.accepted
+        ? { ...response, mergedReceipt: true } : response);
+    });
   }
 
   /// Flush every open batch. Used on shutdown and by tests.

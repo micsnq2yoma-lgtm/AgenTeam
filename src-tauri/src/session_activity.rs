@@ -795,3 +795,13 @@ mod tests {
         );
     }
 }
+
+/// Process-local only. Receipt authority is never exposed as a delegation.
+#[derive(Clone, Debug)]
+pub(crate) enum InboxAuthority {
+    Request(DelegationProvenance),
+    Receipt { team: String },
+}
+impl From<DelegationProvenance> for InboxAuthority {
+    fn from(grant: DelegationProvenance) -> Self { Self::Request(grant) }
+}

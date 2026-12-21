@@ -6939,6 +6939,9 @@ async fn inbox_deliver_handler(
         grant.matter_root = matter::root_for_delegation(source);
     }
 
+    let delegation = delegation.map(crate::session_activity::InboxAuthority::Request)
+        .or_else(|| matter::receipt_authority(&headers, &req.message, caller_source.as_ref()?));
+
     let resume_path = req
         .resume_workspace_path
         .as_ref()

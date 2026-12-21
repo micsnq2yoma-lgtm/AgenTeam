@@ -94,6 +94,17 @@ describe('InboxEventCoalescer', () => {
     expect(coalescer.pendingCount()).toBe(0);
   });
 
+  it('keeps an unverified event out of a receipt-authorized turn', async () => {
+    const coalescer = new InboxEventCoalescer({ quietMs: 50 });
+    const inject = vi.fn<InjectMock>(async () => ({ queued: false }));
+    const trusted = { ...makeMessage({ messageId: 'a' }), matterReceipt: true };
+    const first = coalescer.admit(makeAdmission(trusted, 'A', inject));
+    const second = coalescer.admit(makeAdmission(makeMessage({ messageId: 'b' }), 'B', inject));
+    await coalescer.flushAll();
+    await Promise.all([first, second]);
+    expect(inject.mock.calls.map(([prompt]) => prompt)).toEqual(['A', 'B']);
+  });
+
   it('flushes at maxWait under a steady trickle', async () => {
     const coalescer = new InboxEventCoalescer({ quietMs: 100, maxWaitMs: 250, maxBatchSize: 10 });
     const inject = vi.fn<InjectMock>(async () => ({ queued: false }));

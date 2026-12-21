@@ -255,7 +255,9 @@ function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
       allowLazySessionMaterialization,
       channelHandoff,
       taskNotification,
-      ...(msg.kind === 'request' ? { independentTurn: true } : {}),
+      // A receipt must not steer an already authorized turn or inherit it.
+      ...(msg.kind === 'request' || msg.kind === 'reply' || isCoalescableInboxMessage(msg)
+        ? { independentTurn: true } : {}),
       queueId: msg.messageId,
       ...(queuedMessageRecoveryQueueId ? { queuedMessageRecoveryQueueId } : {}),
       ...(queuedAttachments ? { attachments: queuedAttachments } : {}),
@@ -354,6 +356,7 @@ export async function handleInboxDrain(
 
   for (const admission of coalescedAdmissions) {
     const response = await admission.response;
+    if (response.mergedReceipt && messages.length === 1) return response;
     if (response.accepted) {
       acceptedAny = true;
       console.log(

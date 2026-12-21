@@ -1,3 +1,4 @@
+import { currentSessionActivityToken } from '../session-engine/activity-reporter';
 // Session Inbox reply pushback (PRD 0.2.18 §5.5).
 //
 // 由 target sidecar 的 turn-end hook 调用:
@@ -207,12 +208,14 @@ export async function deliverInboxReply(
     }
 
     try {
+      const token = currentSessionActivityToken();
       const resp = await cancellableFetch(
         `http://127.0.0.1:${managementPort}/api/inbox/deliver`,
         {
           method: 'POST',
-          headers: managementRequestHeaders(),
+          headers: { ...managementRequestHeaders(), ...(token ? { 'X-AgenTeam-Session-Activity-Token': token } : {}) },
           body: JSON.stringify({
+            callerSidecarId: process.env.AGENTEAM_SIDECAR_ID,
             message,
             resumeWorkspacePath,
           }),

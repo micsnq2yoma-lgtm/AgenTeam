@@ -146,23 +146,26 @@ pub async fn cmd_inbox_deliver(
 }
 
 /// HTTP POST the message to target sidecar's `/api/inbox/drain`.
-async fn http_post_drain(port: u16, message: &PendingInboxMessage, network_handoff: bool) -> DeliverOutcome {
+async fn http_post_drain(port: u16, message: &PendingInboxMessage, network_handoff: bool, receipt: bool, merged: &mut bool) -> DeliverOutcome {
     let url = format!("http://127.0.0.1:{}/api/inbox/drain", port);
     let client = crate::local_http::json_client(Duration::from_secs(30));
     let message_id = message.message_id.clone();
 
+    let mut wire = serde_json::json!(message);
+    if receipt { wire["matterReceipt"] = serde_json::Value::Bool(true); }
     match client
         .post(&url)
         .header(
             crate::external_cli::INTERNAL_TOKEN_HEADER,
             crate::external_cli::internal_token(),
         )
-        .json(&serde_json::json!({ "messages": [message] }))
+        .json(&serde_json::json!({ "messages": [wire] }))
         .send()
         .await
     {
         Ok(resp) => {
             let status = resp.status();
+            *merged = receipt && resp.headers().get("x-agenteam-receipt-merged").is_some_and(|v| v == "1");
             let acknowledgement = resp
                 .json::<DrainResponse>()
                 .await
@@ -686,7 +689,7 @@ pub(crate) async fn deliver_with_resume_and_delegation(
     manager: &ManagedSidecarManager,
     message: PendingInboxMessage,
     resume_workspace_path: Option<std::path::PathBuf>,
-    delegation: Option<crate::session_activity::DelegationProvenance>,
+    delegation: Option<crate::session_activity::InboxAuthority>,
 ) -> DeliverOutcome {
     let tracked = record_inbox_work_before_dispatch(&message, resume_workspace_path.as_ref());
     let outcome = deliver_with_resume_policy(
@@ -746,7 +749,7 @@ async fn deliver_with_resume_policy<F>(
     message: PendingInboxMessage,
     resume_workspace_path: Option<std::path::PathBuf>,
     birth_policy: SessionBirthPolicy,
-    delegation: Option<crate::session_activity::DelegationProvenance>,
+    delegation: Option<crate::session_activity::InboxAuthority>,
     session_metadata_exists: F,
 ) -> DeliverOutcome
 where
@@ -769,7 +772,7 @@ pub(crate) struct PreparedDelivery {
     owner:Option<SidecarOwner>,
     lifecycle:Option<std::sync::Arc<crate::sidecar::SessionLifecycleGuard>>,
     birth_policy:SessionBirthPolicy,
-    delegation:Option<crate::session_activity::DelegationProvenance>,
+    delegation:Option<crate::session_activity::InboxAuthority>,
 }
 impl Drop for PreparedDelivery {
     fn drop(&mut self) {
@@ -815,7 +818,7 @@ impl PreparedDelivery {
         tauri::async_runtime::spawn(async move {
             let is_request = self.message.kind == InboxMessageKind::Request;
             let message_id = self.message.message_id.clone();
-            let attached_delegation = if is_request && !network_handoff {
+            let attached_delegation = if !network_handoff {
                 let verified = self.delegation.as_ref().and_then(|delegation| {
                     let target_ws = self
                         .manager
@@ -827,7 +830,12 @@ impl PreparedDelivery {
                         crate::im::config_store::project_agent_for_workspace(&target_ws)
                             .ok()
                             .flatten()?;
-                    (target_team == delegation.origin_team_agent_id).then(|| delegation.clone())
+                    use crate::session_activity::InboxAuthority;
+                    match delegation {
+                        InboxAuthority::Request(grant) if is_request && target_team == grant.origin_team_agent_id => Some(delegation.clone()),
+                        InboxAuthority::Receipt { team } if !is_request && &target_team == team => Some(delegation.clone()),
+                        _ => None,
+                    }
                 });
                 if let Some(delegation) = verified {
                     self.manager.lock().ok().is_some_and(|mut state| {
@@ -844,8 +852,10 @@ impl PreparedDelivery {
             } else {
                 false
             };
-            let outcome=http_post_drain(self.port,&self.message,network_handoff).await;
-            if attached_delegation && !should_start_headless_completion(&outcome) {
+            let receipt = attached_delegation && !is_request;
+            let mut merged = false;
+            let outcome=http_post_drain(self.port,&self.message,network_handoff,receipt,&mut merged).await;
+            if attached_delegation && (merged || !should_start_headless_completion(&outcome)) {
                 if let Ok(mut state) = self.manager.lock() {
                     state.remove_session_delegation(&to_sid, self.process_generation, &message_id);
                 }
@@ -872,7 +882,7 @@ pub(crate) async fn prepare_live_only_delivery(app:&AppHandle,manager:&ManagedSi
         crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(session).is_some()).await
 }
 async fn prepare_delivery<F:FnOnce(&str)->bool>(app:&AppHandle,manager:&ManagedSidecarManager,message:PendingInboxMessage,
-    path:Option<std::path::PathBuf>,birth_policy:SessionBirthPolicy,delegation:Option<crate::session_activity::DelegationProvenance>,metadata_exists:F)->Result<PreparedDelivery,DeliverOutcome> {
+    path:Option<std::path::PathBuf>,birth_policy:SessionBirthPolicy,delegation:Option<crate::session_activity::InboxAuthority>,metadata_exists:F)->Result<PreparedDelivery,DeliverOutcome> {
     let to_sid=message.to_session_id.clone();
     let lifecycle=std::sync::Arc::new(crate::sidecar::acquire_session_lifecycle(&[&to_sid]).await);
     if crate::employee_store::is_session_deleted(&to_sid) {
@@ -1195,7 +1205,7 @@ mod tests {
             });
             let mut message = PendingInboxMessage::new_request("source".into(), "Source".into(), "target".into(), "payload".into(), false);
             message.session_event = Some(serde_json::json!({"type":"send.request","channelHandoff":{"context":"context"}}));
-            let outcome = http_post_drain(port, &message, false).await;
+            let outcome = http_post_drain(port, &message, false, false, &mut false).await;
             assert!(matches!(outcome, DeliverOutcome::Unconfirmed { .. }));
             assert!(should_start_headless_completion(&outcome));
             assert!(matches!(drain_ack_outcome(&message, 409, Ok(DrainResponse {accepted:false,reason:None})), DeliverOutcome::Rejected {..}));
