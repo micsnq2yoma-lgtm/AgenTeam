@@ -353,7 +353,41 @@ impl KnowledgeStore {
                 admission: Admission::Admitted,
             };
 
-            if let Some(source_id) = existing_source_id {
+            let aliases = files.aliases(&pool, feed, &owner)?;
+            let mut catalog = files.snapshot()?;
+            if aliases.iter().any(|a| catalog.denied.contains(a)) {
+                return Ok(None);
+            }
+            let mut found = aliases.iter().find_map(|a| catalog.owners.get(a).cloned());
+            if let Some(id) = &found {
+                if files.read_record(&pool, id)?.is_none() { found = None; }
+            }
+            if found.is_none() && existing_source_id.is_none() {
+                // Legacy P0 sources have no uniqueness index.
+                for id in files.source_ids(&pool)? {
+                    if catalog.entries.contains_key(&id) { continue; }
+                    let source = files.require_source(&pool, &id)?;
+                    if source.provenance.as_ref().and_then(|p| p.owner.as_ref())
+                        .is_some_and(|o| owner_key(&o.kind, &o.id) == key) {
+                        found = Some(id);
+                        break;
+                    }
+                }
+            }
+            if let (Some(a), Some(b)) = (existing_source_id, found.as_deref()) {
+                if a != b { return Err(KbInvalidInput); }
+            }
+            let mut save = |record: SourceRecord| -> StoreResult<Option<KnowledgeSource>> {
+                let source = record.source.clone();
+                for alias in &aliases { catalog.owners.insert(alias.clone(), source.id.clone()); }
+                catalog.upsert_projection(&source.id, &pool, &aliases);
+                files.commit_memory(&catalog, memory::Projection {
+                    kb: pool.clone(), id: source.id.clone(), value: Some((record, markdown.into())),
+                })?;
+                self.source_upserted(&pool, &source);
+                Ok(Some(source))
+            };
+            if let Some(source_id) = existing_source_id.or(found.as_deref()) {
                 let mut record = files.require_record(&pool, source_id)?;
                 let current = record
                     .source
@@ -368,17 +402,14 @@ impl KnowledgeStore {
                     .provenance
                     .as_ref()
                     .map_or_else(now_ms, |provenance| provenance.captured_at_ms);
-                if record.source.facts.content_hash.as_deref() != Some(content_hash.as_str()) {
-                    files
-                        .write_text(&format!("{pool}/sources/{source_id}/content.md"), markdown)?;
-                    record.source.facts.content_hash = Some(content_hash.clone());
+                if current.is_some_and(|o| o.revision > owner.revision) {
+                    return Ok(Some(record.source));
                 }
+                record.source.facts.content_hash = Some(content_hash.clone());
                 record.source.display_name = Some(title.to_owned());
                 record.source.facts.status = SourceStatus::Ready;
                 record.source.provenance = Some(provenance(captured_at_ms));
-                files.write_json(&source_path(&pool, source_id), &record)?;
-                self.source_upserted(&pool, &record.source);
-                return Ok(Some(record.source));
+                return save(record);
             }
 
             ingest::check_source_limit(&parent)?;
@@ -401,16 +432,7 @@ impl KnowledgeStore {
                 linked: None,
                 curation_pending: false,
             };
-            let staged_id = format!("{STAGING}{source_id}");
-            let staged = parent.join(&staged_id);
-            files.write_text(&format!("{pool}/sources/{staged_id}/content.md"), markdown)?;
-            files.write_json(&source_path(&pool, &staged_id), &record)?;
-            rename_directory_noreplace(&staged, &parent.join(&source_id))
-                .map_err(|_| KbStoreUnavailable)?;
-            sync_directory(&parent).map_err(|_| KbStoreUnavailable)?;
-            sync_directory(&files.root.join(&pool)).map_err(|_| KbStoreUnavailable)?;
-            self.source_upserted(&pool, &record.source);
-            Ok(Some(record.source))
+            save(record)
         })
     }
 
@@ -418,7 +440,19 @@ impl KnowledgeStore {
     /// nothing left to project.
     pub fn remove_projected_source(&self, source_id: &str) -> StoreResult<()> {
         let pool = self.require_pool()?;
-        self.remove_source(&pool, source_id)?;
+        self.locked_kb(&pool, Some(source_id), |files, _| {
+            files.require_source(&pool, source_id)?;
+            let mut catalog = files.snapshot()?;
+            catalog.remove(source_id);
+            files.commit_memory(&catalog, memory::Projection {
+                kb: pool.clone(), id: source_id.into(), value: None,
+            })?;
+            let _ = self.changes.send(KnowledgeChange::SourceRemoved {
+                kb_id: pool.clone(), source_id: source_id.into(),
+            });
+            self.emit_ui("source-removed", &pool, Some(source_id));
+            Ok(())
+        })?;
         self.unpin_everywhere(source_id)
     }
 
@@ -426,20 +460,24 @@ impl KnowledgeStore {
     /// projected again.
     pub fn dismiss_pool_source(&self, source_id: &str) -> StoreResult<()> {
         let pool = self.require_pool()?;
-        let source = self.get_source(&pool, source_id)?;
-        let key = source
-            .provenance
-            .as_ref()
-            .and_then(|provenance| provenance.owner.as_ref())
-            .map(|owner| owner_key(&owner.kind, &owner.id));
-        if let Some(key) = key {
-            self.locked_kb(&pool, None, |files, _| {
-                let mut tombstones = files.tombstones(&pool)?;
-                tombstones.insert(key);
-                files.write_json(&format!("{pool}/{TOMBSTONES}"), &tombstones)
+        self.locked_kb(&pool, Some(source_id), |files, _| {
+            let source = files.require_source(&pool, source_id)?;
+            let provenance = source.provenance.ok_or(KbInvalidInput)?;
+            let owner = provenance.owner.ok_or(KbInvalidInput)?;
+            let aliases = files.aliases(&pool, &provenance.feed, &owner)?;
+            let mut catalog = files.snapshot()?;
+            catalog.entries.entry(source_id.into()).or_insert_with(|| memory::Entry::legacy(&pool, vec![]));
+            catalog.forget(source_id, &aliases);
+            files.commit_memory(&catalog, memory::Projection {
+                kb: pool.clone(), id: source_id.into(), value: None,
             })?;
-        }
-        self.remove_projected_source(source_id)
+            let _ = self.changes.send(KnowledgeChange::SourceRemoved {
+                kb_id: pool.clone(), source_id: source_id.into(),
+            });
+            self.emit_ui("source-removed", &pool, Some(source_id));
+            Ok(())
+        })?;
+        self.unpin_everywhere(source_id)
     }
 
     pub(super) fn require_user_kb(files: &StoreFiles, kb_id: &str) -> StoreResult<KnowledgeBase> {
@@ -623,17 +661,6 @@ impl KnowledgeStore {
         {
             return Err(KbInvalidInput);
         }
-        let cursor = match query.cursor.as_deref() {
-            None => None,
-            Some(cursor) => {
-                let (at, id) = cursor.split_once(':').ok_or(KbInvalidInput)?;
-                let at: i64 = at.parse().map_err(|_| KbInvalidInput)?;
-                if !is_knowledge_source_id(id) {
-                    return Err(KbInvalidInput);
-                }
-                Some((at, id.to_owned()))
-            }
-        };
         let mut items = self.locked(|files, registry| {
             let mut user_kbs = Vec::new();
             let mut pool = None;
@@ -700,21 +727,40 @@ impl KnowledgeStore {
             }
             Ok(items)
         })?;
+        let denied = self.memory_denials()?;
+        items.retain(|item| !denied.contains(&(item.home_kb_id.clone(), item.source_id.clone())));
         items.sort_by(|a, b| {
             b.occurred_at_ms
                 .cmp(&a.occurred_at_ms)
                 .then_with(|| b.source_id.cmp(&a.source_id))
         });
-        if let Some((at, id)) = cursor {
-            items.retain(|item| {
-                item.occurred_at_ms < at || (item.occurred_at_ms == at && item.source_id < id)
-            });
+        let context = ("stream", &query.feed, &query.kb_id, limit,
+            format!("{:x}", Sha256::digest(serde_json::to_vec(&items).map_err(|_| KbStoreCorrupt)?)));
+        if let Some(token) = query.cursor.as_deref() {
+            let pos = memory::open(token, &context)?;
+            let index = items.iter().position(|item| item.source_id == pos).ok_or(KbInvalidInput)?;
+            items.drain(..=index);
         }
-        let next_cursor = (items.len() > limit).then(|| {
-            let last = &items[limit - 1];
-            format!("{}:{}", last.occurred_at_ms, last.source_id)
-        });
+        let next_cursor = if items.len() > limit {
+            Some(memory::seal(&items[limit - 1].source_id, &context)?)
+        } else { None };
         items.truncate(limit);
+        if denied != self.memory_denials()? { return Err(KnowledgeErrorCode::KbAccessDenied); }
         Ok(KnowledgeStreamPage { items, next_cursor })
     }
+}
+
+#[test]
+fn concurrent_discovery_does_not_create_duplicate_projections() {
+    let data = tempfile::tempdir().unwrap();
+    let store = KnowledgeStore::new(data.path().into());
+    let pool = store.ensure_pool().unwrap();
+    let publish = || store.publish_projected_source(None, RECORD_FEED,
+        SourceOwner { kind: "record".into(), id: "abc".into(), revision: 1 },
+        "title", "body", 42).unwrap().unwrap();
+    let first = publish();
+    assert_eq!(first.id, publish().id);
+    assert_eq!(store.list_sources(&pool).unwrap().len(), 1);
+    store.dismiss_pool_source(&first.id).unwrap();
+    assert!(store.get_source(&pool, &first.id).is_err());
 }

@@ -156,6 +156,7 @@ fn exact(field: Field, values: impl IntoIterator<Item = impl AsRef<str>>) -> Box
 /// the pool items that at least one bound knowledge base's scope includes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct KbFilter {
+    denied: BTreeSet<(String, String)>,
     homes: Vec<String>,
     pool: Option<PoolFilter>,
     scopes: Vec<ResolvedScope>,
@@ -204,6 +205,7 @@ impl KbFilter {
                 .then_some(filter)
         });
         Ok(Self {
+            denied: store.memory_denials()?,
             homes,
             pool,
             scopes,
@@ -536,6 +538,17 @@ impl KnowledgeIndex {
             .unwrap_or(KnowledgeSearchStatus::Pending))
     }
 
+    pub(super) fn desktop_search(&self, store: &KnowledgeStore, ids: &[String], query: &str)
+        -> SearchResult<KnowledgeSearchResult> {
+        let filter = KbFilter::resolve(store, ids)?;
+        let result = self.search_filtered(store, &filter, &[query.to_owned()],
+            &KnowledgeSearchFilters::default(), usize::MAX)?;
+        if filter != KbFilter::resolve(store, ids)? {
+            return Err(KnowledgeErrorCode::KbAccessDenied);
+        }
+        Ok(result)
+    }
+
     pub(super) fn search(
         &self,
         store: &KnowledgeStore,
@@ -550,6 +563,9 @@ impl KnowledgeIndex {
         }
         let filter = KbFilter::resolve(store, kb_ids)?;
         let mut result = self.search_filtered(store, &filter, queries, filters, limit)?;
+        if filter != KbFilter::resolve(store, kb_ids)? {
+            return Err(KnowledgeErrorCode::KbAccessDenied);
+        }
         result.hits = filter.scope_hits(store, result.hits);
         Ok(result)
     }
@@ -742,17 +758,23 @@ pub(super) async fn search_hybrid(
         }
     };
 
-    let raw_vector_hits = vec_idx.search_top_k(
+    let vector_hits = vec_idx.search_allowed(
         &vector_kbs,
         &qvec.model_revision,
         &qvec.vector,
         qvec.scale,
         resolved_limit.max(20),
+        |kb, id| {
+            !kb_filter.denied.contains(&(kb.into(), id.into()))
+                && (kb_filter.homes.iter().any(|home| home == kb)
+                    || kb_filter.pool.as_ref().is_some_and(|pool| pool.pool_id == kb &&
+                        kb_filter.scopes.iter().any(|s| store.pool_source_in_scope(kb, id, &s.scope))))
+                && source_matches_filters(&store, kb, id, &filters)
+        },
     );
-    let vector_hits: Vec<KnowledgeSearchHit> = raw_vector_hits
-        .into_iter()
-        .filter(|hit| source_matches_filters(&store, &hit.kb_id, &hit.source_id, &filters))
-        .collect();
+    if kb_filter != KbFilter::resolve(&store, &kb_ids)? {
+        return Err(KnowledgeErrorCode::KbAccessDenied);
+    }
     let vector_hits = kb_filter.scope_hits(&store, vector_hits);
 
     if vector_hits.is_empty() {
@@ -897,6 +919,10 @@ impl IndexState {
         doc.add_text(f.kb_id, kb);
         doc.add_text(f.source_id, &source.id);
         doc.add_text(f.source_key, source_key(kb, &source.id));
+        if source.provenance.as_ref().is_none_or(|p|
+            p.admission == crate::knowledge::store::Admission::Admitted) {
+            doc.add_text(f.admission, "active");
+        }
         doc.add_text(f.doc_kind, kind);
         let source_kind = match source.facts.kind {
             SourceKind::File => "file",
@@ -1025,6 +1051,9 @@ impl IndexState {
         let mut clauses = vec![
             (Occur::Must, query),
             (Occur::Must, self.kb_clause(kb_filter)),
+            (Occur::Must, exact(f.admission, ["active"])),
+            (Occur::MustNot, exact(f.source_key,
+                kb_filter.denied.iter().map(|(kb, id)| source_key(kb, id)))) ,
             (Occur::Must, exact(f.doc_kind, [kind])),
         ];
         for (field, val) in [
@@ -1057,6 +1086,9 @@ impl IndexState {
             return Ok(response);
         }
         let searcher = self.reader.searcher();
+        let retrieval = if limit == usize::MAX {
+            (searcher.num_docs() as usize).max(1)
+        } else { RETRIEVAL_LIMIT };
         let mut rankings = Vec::with_capacity(queries.len());
         for input in queries
             .iter()
@@ -1069,7 +1101,7 @@ impl IndexState {
                 .map_err(QueryFailure::Invalid)?;
             let mut related = Vec::new();
             for (_, address) in
-                searcher.search(&summary_query, &TopDocs::with_limit(RETRIEVAL_LIMIT))?
+                searcher.search(&summary_query, &TopDocs::with_limit(retrieval))?
             {
                 let doc = searcher.doc::<TantivyDocument>(address)?;
                 related.push(source_key(
@@ -1082,7 +1114,7 @@ impl IndexState {
                 .map_err(QueryFailure::Invalid)?;
             let mut candidates = Vec::new();
             for (_, address) in
-                searcher.search(&chunk_query, &TopDocs::with_limit(RETRIEVAL_LIMIT))?
+                searcher.search(&chunk_query, &TopDocs::with_limit(retrieval))?
             {
                 let doc = searcher.doc::<TantivyDocument>(address)?;
                 candidates.push(

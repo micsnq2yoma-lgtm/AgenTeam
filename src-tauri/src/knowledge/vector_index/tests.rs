@@ -155,3 +155,17 @@ fn ten_thousand_int8_vector_search_p95_under_300ms() {
         "10k int8 vector search p95={p95:.2}ms exceeded 300ms budget"
     );
 }
+
+#[test]
+fn rejected_nearest_neighbor_cannot_consume_the_only_slot() {
+    let dir = TempDir::new().unwrap();
+    let index = KnowledgeVectorIndex::new(dir.path().to_path_buf());
+    let kb = "kb_111111111111";
+    let denied = make_entry(kb, "src_0000000000000001", "0000000000000001", "a", &[1., 0., 0., 0.]);
+    let allowed = make_entry(kb, "src_0000000000000002", "0000000000000002", "b", &[1., 1., 0., 0.]);
+    index.publish_revision(kb, "kb-embed-v1", 4, vec![denied, allowed]).unwrap();
+    let (q, s) = quantize_l2_int8(&[1., 0., 0., 0.], true);
+    let hits = index.search_allowed(&[kb.into()], "kb-embed-v1", &q, s, 1, |_, id| id.ends_with('2'));
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source_id, "src_0000000000000002");
+}

@@ -16,6 +16,7 @@ pub(crate) mod linked;
 pub use linked::{LinkedFolder, LinkedSourceSnapshot};
 mod wiki;
 pub mod pool;
+pub(crate) mod memory;
 pub(crate) use wiki::MAX_WIKI_PAGE_BYTES;
 pub use wiki::{LintItem, LintKind, LintReport, LintReportEntry, WikiPageEntry};
 pub mod ingest;
@@ -614,6 +615,27 @@ impl KnowledgeStore {
     ) -> StoreResult<T> {
         fs::create_dir_all(&self.app_data_dir).map_err(|_| KbStoreUnavailable)?;
         let app = fs::canonicalize(&self.app_data_dir).map_err(|_| KbStoreUnavailable)?;
+        let meta = fs::symlink_metadata(&self.app_data_dir).map_err(|_| KbStoreUnavailable)?;
+        if metadata_is_link_like(&meta) {
+            return Err(KbStoreUnavailable);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+            let local = crate::commands::normalize_security_path(app.clone());
+            let Some(std::path::Component::Prefix(prefix)) = local.components().next() else {
+                return Err(KbStoreUnavailable);
+            };
+            if !matches!(prefix.kind(), std::path::Prefix::Disk(_)) {
+                return Err(KbStoreUnavailable);
+            }
+            let volume: Vec<u16> = prefix.as_os_str().encode_wide().chain([92, 0]).collect();
+            // SAFETY: NUL-terminated drive root, valid for the duration of the call.
+            if unsafe { GetDriveTypeW(volume.as_ptr()) } != 3 { // DRIVE_FIXED
+                return Err(KbStoreUnavailable);
+            }
+        }
         let (root, _handle) = ensure_workspace_directory_no_follow(&app, "knowledge")
             .map_err(|_| KbStoreUnavailable)?;
         let files = StoreFiles { app, root };
@@ -623,6 +645,7 @@ impl KnowledgeStore {
             || {
                 Ok(files.read_registry().and_then(|mut registry| {
                     files.recover_removed_kbs(&registry)?;
+                    files.replay_memory()?;
                     action(&files, &mut registry)
                 }))
             },
@@ -903,13 +926,22 @@ impl KnowledgeStore {
         self.locked_kb(kb_id, Some(source_id), |files, _| {
             files.require_source(kb_id, source_id)?;
             let parent = files.root.join(kb_id).join("sources");
-            let tombstone = files.detach(&parent, source_id)?;
+            let mut catalog = files.snapshot()?;
+            let tombstone = if catalog.has_entry(kb_id, source_id) {
+                catalog.forget(source_id, &[]);
+                files.commit_memory(&catalog, memory::Projection {
+                    kb: kb_id.into(), id: source_id.into(), value: None,
+                })?;
+                None
+            } else {
+                Some(files.detach(&parent, source_id)?)
+            };
             let _ = self.changes.send(KnowledgeChange::SourceRemoved {
                 kb_id: kb_id.into(),
                 source_id: source_id.into(),
             });
             self.emit_ui("source-removed", kb_id, Some(source_id));
-            files.cleanup(&tombstone);
+            if let Some(path) = tombstone { files.cleanup(&path); }
             Ok(())
         })
     }

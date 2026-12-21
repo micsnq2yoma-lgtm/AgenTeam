@@ -372,7 +372,7 @@ K9 新增 11 个仅面向桌面 UI 的 Tauri 命令（均不暴露到 Management
 ### 资料池
 
 - 每个数据目录恰好一个 `role: "pool"` 的系统知识库，由 `KnowledgeStore::ensure_pool` 在首次需要时创建（名称跟随 `uiLanguage`，不挂整理 Agent，不建规则模板）。发现多个时返回 `KB_STORE_CORRUPT`。
-- 资料池照常登记在 `kbs.json`，所以摄取、切块、BM25、向量目录与 `resolve_ref` 原样可用；但 `KnowledgeStore::list` 不返回它，`list_all` 才返回。凡是面向用户或 Agent 的入口都用 `list`：资料池不出现在知识库列表、不能被 `cmd_kb_update` / `cmd_kb_delete` 修改、不能导入文件或关联文件夹，也不能作为 Agent 绑定（`check_binding_ids` / `existing_bindings` 返回 `KB_NOT_FOUND` / 过滤掉）。索引基线、在线嵌入与桌面全局搜索用 `list_all`。
+- 资料池照常登记在 `kbs.json`，所以摄取、切块、BM25、向量目录与 `resolve_ref` 原样可用；但 `KnowledgeStore::list` 不返回它，`list_all` 才返回。凡是面向用户或 Agent 的入口都用 `list`：资料池不出现在知识库列表、不能被 `cmd_kb_update` / `cmd_kb_delete` 修改、不能导入文件或关联文件夹，也不能作为 Agent 绑定（`check_binding_ids` / `existing_bindings` 返回 `KB_NOT_FOUND` / 过滤掉）。索引基线与桌面全局搜索用 `list_all`。在线嵌入只处理用户库，隐藏池禁止在线嵌入。
 - 资料池里的条目带 `provenance`：`feed`（数据源 id）、可选 `owner {kind, id, revision}`、`occurredAtMs`、`capturedAtMs`、`admission`（`admitted` / `pending`，缺省 admitted）。`search_document` 对 `pending` 返回 `None`，所以待确认条目永远不进索引和任何范围。
 
 ### 数据源与记录投影

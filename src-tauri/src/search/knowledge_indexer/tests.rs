@@ -802,3 +802,13 @@ fn knowledge_scopes_reach_pool_items_only_through_their_rules_and_rewrite_refere
     // The desktop global search passes the pool itself and sees every item.
     assert_eq!(lookup(&index, &store, &pool, "quince")[0].kb_id, pool);
 }
+
+#[test]
+fn desktop_first_page_can_probe_past_twenty() {
+    let tmp = tempdir().unwrap();
+    let store = KnowledgeStore::new(tmp.path().into());
+    let kb = library(&store, "Desktop");
+    let index = KnowledgeIndex::new(tmp.path().into());
+    index.rebuild(&store).unwrap();
+    assert!(index.desktop_search(&store, &[kb], "needle").unwrap().hits.is_empty());
+}

@@ -162,7 +162,16 @@ fn resolve_caller(sidecar_id: &str, generation: u64) -> StoreResult<SessionProce
         .lock()
         .map_err(|_| KbStoreUnavailable)?
         .resolve_session_process_source(sidecar_id, generation);
-    caller.ok_or(KbAccessDenied)
+    let caller = caller.ok_or(KbAccessDenied)?;
+    require_private_turn(caller.active_turn_origin)?;
+    Ok(caller)
+}
+
+fn require_private_turn(origin: Option<crate::session_activity::TurnOriginKind>) -> StoreResult<()> {
+    if matches!(origin, Some(crate::session_activity::TurnOriginKind::ImGroup)) {
+        return Err(KbAccessDenied);
+    }
+    Ok(())
 }
 
 struct WriteAuthority {
@@ -351,6 +360,10 @@ async fn dispatch(action: &str, headers: &HeaderMap, request: Value) -> StoreRes
     let session_dir = data_dir.clone();
     let project_prompt = action == "prompt";
     let scope = spawn_blocking(move || {
+        // No group audience grant exists in legacy library bindings.
+        if crate::session_metadata::is_group_chat_session(&session_dir, &session)? {
+            return Err(KbAccessDenied);
+        }
         if project_prompt {
             crate::session_metadata::knowledge_base_ids_for_prompt(&session_dir, &session).map(Scope)
         } else {
@@ -398,8 +411,18 @@ async fn dispatch(action: &str, headers: &HeaderMap, request: Value) -> StoreRes
                 .try_state::<Arc<SearchEngine>>()
                 .ok_or(KbStoreUnavailable)?;
             let result = engine
-                .search_knowledge(store, kb_ids, query.queries, query.filters, query.limit)
+                .search_knowledge(store, kb_ids.clone(), query.queries, query.filters, query.limit)
                 .await?;
+            let latest = resolve_caller(&sidecar_id, generation)?;
+            if latest.product_session_id != caller.product_session_id
+                || latest.active_turn_origin != caller.active_turn_origin {
+                return Err(KbAccessDenied);
+            }
+            spawn_blocking(move || {
+                let ids = crate::session_metadata::knowledge_base_ids_for_session(
+                    &data_dir, &latest.product_session_id)?;
+                Scope(ids).select(kb_ids)
+            }).await.map_err(|_| KbStoreUnavailable)??;
             Ok(json!({"ok": true, "mode": result.mode, "hits": result.hits}))
         }
         "get" => {
@@ -681,6 +704,10 @@ fn get_chunks(
             "prefix": chunk.prefix, "ordinal": chunk.ordinal, "byteRange": chunk.byte_range,
             "text": chunk.text, "utf16Range": chunk.utf16_range, "headingPath": chunk.heading_path,
         }));
+    }
+    if store.locate_source(&reference.kb_id, &reference.source_id)? != home
+        || store.memory_denials()?.contains(&(home, reference.source_id.clone())) {
+        return Err(KbAccessDenied);
     }
     Ok(
         json!({"ok": true, "fragmentStatus": "available", "sourceReference": source_ref, "chunks": result}),
@@ -999,3 +1026,10 @@ mod tests {
         assert!(matches!(check_binding_ids(&store, std::slice::from_ref(&pool)), Err(KbNotFound)));
         assert!(existing_bindings(&store, vec![pool]).unwrap().is_empty());
     }
+
+#[test]
+fn active_group_turn_cannot_reuse_desktop_knowledge_grants() {
+    use crate::session_activity::TurnOriginKind;
+    assert!(require_private_turn(Some(TurnOriginKind::Desktop)).is_ok());
+    assert!(matches!(require_private_turn(Some(TurnOriginKind::ImGroup)), Err(KbAccessDenied)));
+}
