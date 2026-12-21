@@ -109,9 +109,20 @@ struct ActivityChanged<'a> {
     activity: Option<SessionActivity>,
 }
 
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InteractiveBlock {
+    pub session_id: String,
+    pub generation: u64,
+    pub turn_id: String,
+    pub request_id: String,
+    pub kind: String,
+}
+
 #[derive(Default)]
 struct RegistryState {
     entries: HashMap<String, ActivityEntry>,
+    blocks: Vec<InteractiveBlock>,
     persist_version: u64,
 }
 
@@ -401,6 +412,10 @@ impl SessionActivityRegistry {
             }) {
                 return;
             }
+            state.blocks.retain(|b| {
+                b.session_id != session_id
+                    || (b.generation == generation && report == ActivityReport::WaitingForUser)
+            });
             let next = report.projection();
             match next {
                 Some(activity) => {
@@ -441,6 +456,7 @@ impl SessionActivityRegistry {
             .get(session_id)
             .is_some_and(|entry| entry.generation == generation && !entry.activity.is_result())
         {
+            state.blocks.retain(|b| b.session_id != session_id);
             state.entries.remove(session_id);
             self.emit(session_id, None);
         }
@@ -458,14 +474,18 @@ impl SessionActivityRegistry {
             if entry.activity.is_result() && !from.starts_with("pending-") {
                 return;
             }
+            for b in &mut state.blocks {
+                if b.session_id == from && b.generation == generation {
+                    b.session_id = to.to_owned();
+                }
+            }
             state.entries.remove(from);
             self.emit(from, None);
             let previous = state.entries.insert(to.to_owned(), entry);
             if previous.map(|prev| prev.activity) != Some(entry.activity) {
                 self.emit(to, Some(entry.activity));
             }
-            if entry.activity.is_result()
-                || previous.is_some_and(|prev| prev.activity.is_result())
+            if entry.activity.is_result() || previous.is_some_and(|prev| prev.activity.is_result())
             {
                 Some(Self::next_persist_snapshot(&mut state))
             } else {
@@ -510,6 +530,36 @@ impl SessionActivityRegistry {
             }
         };
         self.enqueue_persist(pending_persist);
+    }
+
+    pub(crate) fn interactive(&self) -> Vec<InteractiveBlock> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .blocks
+            .iter()
+            .filter(|b| {
+                state.entries.get(&b.session_id).is_some_and(|e| {
+                    e.generation == b.generation && e.activity == SessionActivity::WaitingForUser
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn set_interactive(&self, block: InteractiveBlock, open: bool) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.blocks.retain(|b| b != &block);
+        if open
+            && state.entries.get(&block.session_id).is_some_and(|e| {
+                e.generation == block.generation && e.activity == SessionActivity::WaitingForUser
+            })
+        {
+            state.blocks.push(block);
+        }
+        drop(state);
+        if let Some(app) = self.app.get() {
+            let _ = app.emit("matter:interactive", ());
+        }
     }
 
     pub(crate) fn snapshot(&self) -> HashMap<String, SessionActivity> {
@@ -561,6 +611,34 @@ pub(crate) fn cmd_acknowledge_session_result(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn interactive_requests_are_ephemeral_and_generation_scoped() {
+        let registry = SessionActivityRegistry::default();
+        let block = InteractiveBlock {
+            session_id: "s".into(),
+            generation: 1,
+            turn_id: "t".into(),
+            request_id: "r".into(),
+            kind: "permission".into(),
+        };
+        registry.record("s", 1, ActivityReport::WaitingForUser);
+        registry.set_interactive(block.clone(), true);
+        registry.set_interactive(block.clone(), true);
+        registry.set_interactive(
+            InteractiveBlock {
+                kind: "ask-user-question".into(),
+                ..block.clone()
+            },
+            true,
+        );
+        assert_eq!(registry.interactive().len(), 2);
+        registry.set_interactive(block.clone(), false);
+        assert_eq!(registry.interactive().len(), 1);
+        registry.record("s", 2, ActivityReport::WaitingForUser);
+        registry.set_interactive(block, true);
+        assert!(registry.interactive().is_empty());
+    }
 
     #[test]
     fn projects_run_wait_resume_and_terminal_states() {
@@ -803,5 +881,7 @@ pub(crate) enum InboxAuthority {
     Receipt { team: String },
 }
 impl From<DelegationProvenance> for InboxAuthority {
-    fn from(grant: DelegationProvenance) -> Self { Self::Request(grant) }
+    fn from(grant: DelegationProvenance) -> Self {
+        Self::Request(grant)
+    }
 }

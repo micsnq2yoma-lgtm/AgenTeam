@@ -1,5 +1,6 @@
 //! One local writer for host IPC and internal, live-turn management calls.
 mod evidence;
+mod interaction;
 pub(crate) mod ipc;
 mod storage;
 #[cfg(test)]
@@ -114,9 +115,19 @@ impl MatterRecord {
         self.update_status();
     }
 
+    fn awaiting_acceptance(&self, root: &Path) -> bool {
+        self.status == Status::InProgress
+            && self.confidence_tier == Confidence::Confirmed
+            && self.require_human_acceptance
+            && self.accepted_at_ms.is_none()
+            && !self.blocked()
+            && self.clone().preflight(root).is_ok()
+    }
+
     fn projection(&self, root: &Path) -> Result<Value, String> {
         let mut out = serde_json::to_value(self).map_err(err)?;
         out.as_object_mut().unwrap().remove("watcherGenerations");
+        out["awaitingAcceptance"] = json!(self.awaiting_acceptance(root));
         out["undoHistory"] = Value::Array(self.undo_history.iter().map(|step|
             json!({"revision":step.revision,"fields":step.before.keys().collect::<Vec<_>>()})
         ).collect());
@@ -371,7 +382,7 @@ impl MatterStore {
             if !manual {
                 evidence::check_anchor(&self.root, &row.source_anchor, true)?;
             }
-            if row.mutate_wait(action, input, caller)? {
+            if row.mutate_wait(action, input, caller, &self.root)? {
                 row.bump();
                 state.save(&row)?;
             }
@@ -402,6 +413,7 @@ impl MatterStore {
                 }
                 row.preflight(&self.root)?;
                 row.accepted_at_ms = Some(now());
+                row.snoozed_until_ms = None;
             }
             "dismiss" if manual => {
                 let id = req.decision_id.ok_or("Missing decisionId")?;
@@ -414,7 +426,8 @@ impl MatterStore {
                 decision.resolved_at_ms = Some(now());
             }
             "ask-decision" => {
-                let d = req.decision.ok_or("Missing decision")?;
+                let mut d = req.decision.ok_or("Missing decision")?;
+                d.request_kind = interaction::bound_kind(&d);
                 if [
                     &d.decision_id,
                     &d.request_id,
@@ -426,7 +439,12 @@ impl MatterStore {
                 .any(|s| s.trim().is_empty())
                     || d.source_generation == 0
                     || row.decisions.iter().any(|q| {
-                        q.input.decision_id == d.decision_id || q.input.request_id == d.request_id
+                        q.input.decision_id == d.decision_id
+                            || (q.input.request_id == d.request_id
+                                && q.input.source_session_id == d.source_session_id
+                                && q.input.source_generation == d.source_generation
+                                && q.input.source_turn_id == d.source_turn_id
+                                && q.input.request_kind == d.request_kind)
                     })
                     || d.expires_at_ms.is_some_and(|t| t <= now())
                 {

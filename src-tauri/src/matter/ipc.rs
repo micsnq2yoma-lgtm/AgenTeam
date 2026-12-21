@@ -65,6 +65,11 @@ pub(crate) async fn dispatch(
     let mut result = tauri::async_runtime::spawn_blocking(move || {
         let store = store()?;
         match action.as_str() {
+            "update" if input.get("hostInteraction").is_some() => interaction::report(
+                store,
+                caller.as_ref().ok_or("Host only")?,
+                &input["hostInteraction"],
+            ),
             "claim" if caller.is_none() => store.claim_decision(
                 required(&input, "id")?,
                 required(&input, "decisionId")?,
@@ -109,7 +114,13 @@ pub(super) fn broadcast() {
 }
 
 #[tauri::command]
-pub(crate) async fn cmd_matter_list(include_archived: Option<bool>) -> Result<Value, String> {
+pub(crate) async fn cmd_matter_list(
+    include_archived: Option<bool>,
+    interactive_only: Option<bool>,
+) -> Result<Value, String> {
+    if interactive_only == Some(true) {
+        return interaction::snapshot();
+    }
     dispatch(
         "list".into(),
         json!({"includeArchived":include_archived}),

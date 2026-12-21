@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { trackInboxDelivery } from '../inbox/delivery-tracker';
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
 import { refreshSubscriptionQuotaAfterTurn } from '../subscription-quota-refresh';
-import { currentSessionActivityToken, notifySessionActivityTransition } from '../session-engine/activity-reporter';
+import { managementApi } from '../utils/management-api-client';
+import { currentSessionActivityToken, flushPendingSessionActivityReports, notifySessionActivityTransition } from '../session-engine/activity-reporter';
 import { persistQueuedWorkSnapshot } from '../session-engine/queued-work-report';
 import { isEgressPauseText } from '../session-engine/network-resume';
 import { antigravityToolTelemetryName } from '../../shared/antigravityToolTelemetry';
@@ -448,6 +449,7 @@ import {
   bindExternalTurn,
   getExternalTurnTerminalGeneration,
   getExternalCurrentTurnContextUsage,
+  getExternalCurrentTurnOrigin,
   getExternalCurrentTurnPlan,
   getExternalCurrentTurnEstimatedInputTokens,
   getExternalCurrentTurnUsage,
@@ -1397,8 +1399,36 @@ function getTranscriptPresentation(): TranscriptPresentation | undefined {
   return ensureTranscriptPresentation(content);
 }
 
+// Only the original handler supplies an outcome. Expiry never implies approval.
+function reportInteraction(kind: string, requestId: string, outcome: 'open' | 'answered' | 'denied' | 'cancelled' | 'interrupted') {
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID;
+  if (!sidecarId) return;
+  const hostProof = currentSessionActivityToken();
+  const turnId = getExternalExecutionTurnId();
+  const origin = getExternalCurrentTurnOrigin();
+  if (!hostProof || !turnId || !origin || origin === 'im_group') return;
+  const send = () => managementApi('/api/matter/update', 'POST', {
+    sidecarId, turnId, origin, input: { hostInteraction: { kind, requestId, outcome, hostProof } },
+  }, { sessionActivityToken: hostProof });
+  if (outcome === 'open') {
+    void flushPendingSessionActivityReports().then(() => {
+      const pending = getExternalInteractiveRequest(requestId)?.type === kind + ':request';
+      if (pending && turnId === getExternalExecutionTurnId() && currentSessionActivityToken() === hostProof) return send();
+    }).catch(() => undefined);
+  } else {
+    void send().catch(() => undefined);
+  }
+}
+
 function broadcast(event: string, data: unknown): void {
   notifySessionActivityTransition(event, data);
+  const match = /^(permission|ask-user-question|enter-plan-mode|exit-plan-mode):(request|expired)$/.exec(event);
+  if (match) {
+    const row = data as {requestId?: string; blocksRoot?: boolean; reason?: string};
+    if (row?.requestId && row.blocksRoot !== false && row.reason !== 'resolved') {
+      reportInteraction(match[1], row.requestId, match[2] === 'request' ? 'open' : 'interrupted');
+    }
+  }
   // Results are recorded from the full native content before asynchronous spill;
   // the SSE preview must never replace that canonical value.
   if (!/^chat:(?:subagent-)?tool-result-(?:start|complete)$/.test(event)) {
@@ -7581,6 +7611,7 @@ export async function respondExternalPermission(
     );
     return false;
   }
+  const responseTurn = getExternalExecutionTurnId();
   // Peek first; consume/delete only after runtime delivery succeeds so a transient
   // stdin/process write failure does not make the approval impossible to retry.
   const suggestions = getExternalPermissionSuggestions(requestId);
@@ -7593,6 +7624,8 @@ export async function respondExternalPermission(
     if (!active.runtime.respondPermissionOption) return false;
     await active.runtime.respondPermissionOption(active.process, requestId, optionId);
   }
+  if (responseTurn !== getExternalExecutionTurnId() || getExternalActivePair()?.process !== active.process) return true;
+  reportInteraction('permission', requestId, decision === 'deny' ? 'denied' : 'answered');
   // Integrated runtimes may synchronously emit interactive_request_resolved while
   // the response call is awaiting its authoritative effect. Do not settle twice.
   if (!getExternalInteractiveRequest(requestId)) return true;
@@ -7610,6 +7643,7 @@ export async function respondExternalPlanApproval(
 ): Promise<boolean> {
   const active = getExternalActivePair();
   const pending = getExternalInteractiveRequest(requestId);
+  const responseTurn = getExternalExecutionTurnId();
   if (!active || pending?.type !== 'exit-plan-mode:request') return false;
   await active.runtime.respondPermission(
     active.process,
@@ -7619,6 +7653,8 @@ export async function respondExternalPlanApproval(
     undefined,
     { approved, ...(feedback?.trim() ? { feedback: feedback.trim() } : {}) },
   );
+  if (responseTurn !== getExternalExecutionTurnId() || getExternalActivePair()?.process !== active.process) return true;
+  reportInteraction('exit-plan-mode', requestId, approved ? 'answered' : 'denied');
   if (!getExternalInteractiveRequest(requestId)) return true;
   deleteExternalInteractiveRequest(requestId);
   broadcastExternalInteractiveExpired(requestId, pending, 'resolved');
@@ -7660,6 +7696,7 @@ export async function respondExternalAskUserQuestion(
   requestId: string,
   answers: AskUserQuestionAnswers | null,
 ): Promise<boolean> {
+  const responseTurn = getExternalExecutionTurnId();
   const pending = getExternalAskUserQuestion(requestId);
   if (!pending) {
     console.warn(
@@ -7731,6 +7768,8 @@ export async function respondExternalAskUserQuestion(
         updatedInput,
       );
     }
+    if (responseTurn !== getExternalExecutionTurnId() || getExternalActivePair()?.process !== active.process) return true;
+    reportInteraction('ask-user-question', requestId, answers === null ? 'cancelled' : 'answered');
     // Delete only after successful delivery — if respondPermission throws
     // (e.g. stdin closed mid-write) the caller can retry.
     const interactiveRequest = getExternalInteractiveRequest(requestId);

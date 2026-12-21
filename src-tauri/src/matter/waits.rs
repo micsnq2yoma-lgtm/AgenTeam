@@ -19,6 +19,7 @@ impl MatterRecord {
         action: &str,
         mut input: Value,
         caller: Option<&Caller>,
+        root: &Path,
     ) -> Result<bool, String> {
         if matches!(self.status, Status::Archived | Status::Delivered) {
             return Err("Closed matter".into());
@@ -28,7 +29,7 @@ impl MatterRecord {
         fields.remove("id");
         fields.remove("expectedRevision");
         match action {
-            "snooze" if caller.is_none() && self.blocked() => {
+            "snooze" if caller.is_none() && (self.blocked() || self.awaiting_acceptance(root)) => {
                 self.check_revision(revision)?;
                 let until: Option<i64> = serde_json::from_value(
                     fields.remove("snoozedUntilMs").ok_or("Missing snooze")?,

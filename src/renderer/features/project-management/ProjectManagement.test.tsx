@@ -1,6 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
+import * as browserMock from '@/utils/browserMock';
+import { invoke } from '@tauri-apps/api/core';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +11,11 @@ import { ToastProvider } from '@/components/Toast';
 import { i18n } from '@/i18n';
 import type { MatterRecord } from '../../../shared/types/matter';
 import ProjectManagementPage from './ProjectManagementPage';
+
+vi.mock('@tauri-apps/api/core', async (original) => ({
+  ...await original<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
+}));
+vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn() }));
 
 const mockMatterApi = vi.hoisted(() => ({
   matterStoreAvailable: vi.fn(() => true),
@@ -125,6 +132,30 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     await i18n.changeLanguage('zh-CN');
   });
 
+  it('routes all four live blockers to chat and restores a deferred request without answering', async () => {
+    const user = userEvent.setup();
+    const jump = vi.fn();
+    const tauri = vi.spyOn(browserMock, 'isTauriEnvironment').mockReturnValue(true);
+    mockMatterApi.matterList.mockResolvedValue([]);
+    const kinds = ['permission', 'ask-user-question', 'enter-plan-mode', 'exit-plan-mode'];
+    vi.mocked(invoke).mockResolvedValue(kinds.map((kind,i) => ({
+      kind, sessionId:'live-'+i, generation:3, turnId:'t', requestId:'q',
+    })));
+    try {
+      render(<ToastProvider><ProjectManagementPage isActive onOpenSession={jump} /></ToastProvider>);
+      for (const [i,label] of ['权限审批','回答问题','进入计划模式','审核计划'].entries()) {
+        await user.click(await screen.findByRole('button',{name:new RegExp(label)}));
+        expect(jump).toHaveBeenLastCalledWith('live-'+i,undefined);
+      }
+      expect(mockMatterApi.submitMatterDecision).not.toHaveBeenCalled();
+      await user.click(screen.getAllByText('稍后提醒 · 1 小时')[0]);
+      await user.click(await screen.findByText('已延后 (1)'));
+      await user.click(screen.getByRole('button',{name:'恢复'}));
+      expect(screen.queryByText('已延后 (1)')).toBeNull();
+      expect(screen.getAllByText('稍后提醒 · 1 小时')).toHaveLength(4);
+    } finally { tauri.mockRestore(); }
+  });
+
   it('renders 4-state layout with pinned needs_me deck, candidate section, zero hidden-automation banners, and zero Gantt', async () => {
     const user = userEvent.setup();
     const onOpenSession = vi.fn();
@@ -151,12 +182,29 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
             answer: null,
             resolvedAtMs: null,
           },
+          {
+            decisionId: 'dec-2',
+            kind: 'approval',
+            prompt: '第二项审批',
+            options: ['启用联合索引', '保持单列'],
+            sourceSessionId: 'sess-origin-1',
+            sourceGeneration: 1,
+            sourceTurnId: 'turn-1',
+            requestId: 'req-2',
+            expiresAtMs: null,
+            status: 'pending',
+            claimedActionId: null,
+            claimedRevision: null,
+            answer: null,
+            resolvedAtMs: null,
+          },
         ],
       }),
       makeRecord({
         id: 'm-prog',
         status: 'in_progress',
         title: '重构同步模块',
+        waitingOn: [{kind:'agent',ref:'r',reason:'reply',targetSessionId:'child'}],
         progressSummary: '已完成单元测试',
       }),
       makeRecord({
@@ -197,7 +245,7 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
       </ToastProvider>,
     );
 
-    await screen.findByText('拍板数据库索引方案');
+    expect(await screen.findAllByText('拍板数据库索引方案')).toHaveLength(2);
 
     // No legacy hidden automation prompt, no toggle, no Gantt chart
     expect(screen.queryByText(/已隐藏.*后台自动化/)).toBeNull();
@@ -209,6 +257,9 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     expect(needsSection).not.toBeNull();
     expect(within(needsSection).getByText('是否启用联合索引？')).toBeVisible();
 
+    expect(within(needsSection).getByText('第二项审批')).toBeVisible();
+    expect(screen.getByText('等别的')).toBeVisible();
+    expect(screen.getByText(/等 1 个子任务/)).toBeVisible();
     // Candidate section indicates no red badge
     const candSection = document.querySelector('[data-matter-section="candidate"]') as HTMLElement;
     expect(candSection).not.toBeNull();
