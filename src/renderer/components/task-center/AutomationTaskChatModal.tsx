@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import {
   lazy,
   Suspense,
@@ -21,6 +22,7 @@ import ChatBootOverlay from '@/components/ChatBootOverlay';
 import TabProvider from '@/context/TabProvider';
 import { useConfig } from '@/hooks/useConfig';
 import {
+  automationSchedulePatch,
   buildAutomationSchedulePayload,
   deleteAutomationTaskAgent,
   ensureAutomationTaskSession,
@@ -30,7 +32,6 @@ import {
   resolveAutomationModelOptions,
   resolveAutomationTaskStatusBucket,
   resolveTaskModelValue,
-  summarizeAutomationInstructions,
   toggleAutomationTaskEnabled,
   updateAutomationTaskModel,
   type AutomationScheduleKind,
@@ -59,12 +60,7 @@ type BootState =
   | { status: 'ready'; taskId: string; retrySeq: number; sessionId: string; agentDir: string }
   | { status: 'error'; taskId: string; retrySeq: number; message: string };
 
-const TRIGGER_OPTIONS: Array<{ kind: AutomationScheduleKind; label: string }> = [
-  { kind: 'daily', label: '每天定时' },
-  { kind: 'interval', label: '周期循环' },
-  { kind: 'condition', label: '条件触发' },
-  { kind: 'once', label: '仅执行一次' },
-];
+const TRIGGER_OPTIONS = ['daily', 'interval', 'condition', 'once'] as const;
 
 export function AutomationTaskChatModal({
   task,
@@ -73,6 +69,7 @@ export function AutomationTaskChatModal({
   onTaskUpdated,
   onTaskDeleted,
 }: AutomationTaskChatModalProps) {
+  const { t, i18n } = useTranslation('task');
   const { config, providers, apiKeys, providerVerifyStatus, patchProject, removeProject } = useConfig();
 
   const [bootRetrySeq, setBootRetrySeq] = useState(0);
@@ -85,6 +82,9 @@ export function AutomationTaskChatModal({
   const [deleting, setDeleting] = useState(false);
 
   // Drawer form states
+  const [scheduleSnapshot, setScheduleSnapshot] = useState<Task | null>(null);
+  const [editCron, setEditCron] = useState('');
+  const [originalDoc, setOriginalDoc] = useState('');
   const [editName, setEditName] = useState('');
   const [editScheduleKind, setEditScheduleKind] = useState<AutomationScheduleKind>('daily');
   const [editDailyTime, setEditDailyTime] = useState('09:00');
@@ -301,10 +301,7 @@ export function AutomationTaskChatModal({
     try {
       const nextEnabled = !isAutomationTaskEnabled(task);
       await toggleAutomationTaskEnabled(task, nextEnabled);
-      onTaskUpdated({
-        ...task,
-        status: nextEnabled ? 'todo' : 'stopped',
-      });
+      onTaskUpdated(task);
     } catch (error) {
       setHeaderError(extractErrorMessage(error));
     } finally {
@@ -314,7 +311,9 @@ export function AutomationTaskChatModal({
 
   const handleOpenDrawer = useCallback(() => {
     if (!task) return;
+    setScheduleSnapshot(task);
     const parsed = parseTaskScheduleForEditor(task);
+    setEditCron(task.cronExpression ?? '');
     setEditName(task.name);
     setEditScheduleKind(parsed.kind);
     setEditDailyTime(parsed.dailyTime);
@@ -327,10 +326,12 @@ export function AutomationTaskChatModal({
     setLoadingDoc(true);
     void taskReadDoc(task.id, 'task')
       .then((content) => {
-        setEditInstructions(content || task.description || '');
+        setOriginalDoc(content || '');
+        setEditInstructions(content || '');
       })
       .catch(() => {
-        setEditInstructions(task.description || '');
+        setOriginalDoc('');
+        setEditInstructions('');
       })
       .finally(() => {
         setLoadingDoc(false);
@@ -344,37 +345,24 @@ export function AutomationTaskChatModal({
       const trimmedName = editName.trim();
       const trimmedPrompt = editInstructions.trim();
       if (!trimmedName) {
-        setDrawerError('请输入任务名称');
+        setDrawerError(t('automation.editor.noName'));
         return;
       }
-      if (!trimmedPrompt) {
-        setDrawerError('请输入任务指令');
+      if (!trimmedPrompt && originalDoc) {
+        setDrawerError(t('automation.editor.noPrompt'));
         return;
       }
       setDrawerError(null);
       setSavingConfig(true);
       try {
-        const schedulePayload = buildAutomationSchedulePayload({
-          kind: editScheduleKind,
-          dailyTime: editDailyTime,
-          intervalMinutes: editIntervalMinutes,
-          conditionCommand: editConditionCommand,
-          onceAt: editOnceAt,
-        });
-        const summaryDescription = summarizeAutomationInstructions(trimmedPrompt);
         const updated = await taskUpdate({
           id: task.id,
-          name: trimmedName,
-          ...(summaryDescription ? { description: summaryDescription } : {}),
-          prompt: trimmedPrompt,
-          executionMode: schedulePayload.executionMode,
-          intervalMinutes: schedulePayload.intervalMinutes,
-          cronExpression: schedulePayload.cronExpression ?? '',
-          cronTimezone: schedulePayload.cronTimezone,
-          dispatchAt: schedulePayload.dispatchAt,
-          ...(schedulePayload.trigger
-            ? { trigger: schedulePayload.trigger }
-            : { clearTrigger: true }),
+          ...(trimmedName !== task.name ? { name: trimmedName } : {}),
+          ...(editInstructions !== originalDoc && trimmedPrompt ? { prompt: trimmedPrompt } : {}),
+          ...automationSchedulePatch(scheduleSnapshot ?? task, {
+            kind: editScheduleKind, cronExpression: editCron, dailyTime: editDailyTime,
+            intervalMinutes: editIntervalMinutes, conditionCommand: editConditionCommand, onceAt: editOnceAt,
+          }),
         });
         if (project && trimmedName !== project.displayName) {
           await patchProject(project.id, { displayName: trimmedName });
@@ -388,6 +376,10 @@ export function AutomationTaskChatModal({
       }
     },
     [
+      t,
+      editCron,
+      originalDoc,
+      scheduleSnapshot,
       editConditionCommand,
       editDailyTime,
       editInstructions,
@@ -434,13 +426,24 @@ export function AutomationTaskChatModal({
 
   const bucket = resolveAutomationTaskStatusBucket(task);
   const enabled = isAutomationTaskEnabled(task);
-  const scheduleLabel = formatAutomationScheduleLabel(task);
+  const scheduleLabel = formatAutomationScheduleLabel(task, i18n?.language);
+  let preview = scheduleLabel;
+  if (drawerOpen) {
+    try {
+      const draft = { kind: editScheduleKind, cronExpression: editCron, dailyTime: editDailyTime,
+        intervalMinutes: editIntervalMinutes, conditionCommand: editConditionCommand, onceAt: editOnceAt };
+      const payload = buildAutomationSchedulePayload(draft);
+      preview = formatAutomationScheduleLabel({ ...payload, cronTimezone: task.cronTimezone || payload.cronTimezone }, i18n?.language);
+    } catch {
+      preview = '—';
+    }
+  }
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`自动化任务对话：${task.name}`}
+      aria-label={t('automation.editor.dialog', { name: task.name })}
       data-automation-chat-modal={task.id}
       className="absolute inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/35 p-4 backdrop-blur-[2px]"
       onClick={(event) => {
@@ -471,7 +474,7 @@ export function AutomationTaskChatModal({
                 options={modelSelectOptions}
                 disabled={modelUpdating}
                 onChange={(next) => void handleModelChange(next)}
-                ariaLabel="切换任务执行模型"
+                ariaLabel={t('automation.editor.toggleModel')}
                 compact={true}
                 popoverMinWidth={240}
               />
@@ -483,7 +486,7 @@ export function AutomationTaskChatModal({
               type="button"
               role="switch"
               aria-checked={enabled}
-              aria-label={enabled ? '暂停自动化任务' : '启用自动化任务'}
+              aria-label={enabled ? t('automation.editor.pause') : t('automation.editor.enable')}
               disabled={toggleUpdating}
               onClick={() => void handleToggle()}
               className={`automation-toggle-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
@@ -504,7 +507,7 @@ export function AutomationTaskChatModal({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
             >
               <SettingsIcon className="h-3.5 w-3.5" />
-              <span>任务配置</span>
+              <span>{t('automation.editor.config')}</span>
             </button>
 
             <button
@@ -514,7 +517,7 @@ export function AutomationTaskChatModal({
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
             >
               <CloseIcon className="h-3.5 w-3.5" />
-              <span>返回</span>
+              <span>{t('automation.editor.back')}</span>
             </button>
           </div>
         </header>
@@ -531,7 +534,7 @@ export function AutomationTaskChatModal({
               onClick={() => setHeaderError(null)}
               className="ml-3 underline hover:opacity-80"
             >
-              关闭
+              {t('automation.editor.close')}
             </button>
           </div>
         )}
@@ -575,11 +578,11 @@ export function AutomationTaskChatModal({
               className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[380px] flex-col border-l border-[var(--line)] bg-[var(--paper-elevated)] shadow-xl"
             >
               <div className="flex items-center justify-between border-b border-[var(--line-subtle)] px-5 py-3.5">
-                <h3 className="text-sm font-semibold text-[var(--ink)]">任务配置</h3>
+                <h3 className="text-sm font-semibold text-[var(--ink)]">{t('automation.editor.config')}</h3>
                 <button
                   type="button"
                   onClick={() => setDrawerOpen(false)}
-                  aria-label="关闭任务配置"
+                  aria-label={t('automation.editor.closeSettings')}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
                 >
                   <CloseIcon className="h-4 w-4" />
@@ -603,7 +606,7 @@ export function AutomationTaskChatModal({
 
                   <div>
                     <label className="block text-xs font-medium text-[var(--ink-secondary)]">
-                      任务名称
+                      {t('automation.editor.name')}
                     </label>
                     <input
                       type="text"
@@ -618,33 +621,43 @@ export function AutomationTaskChatModal({
 
                   <div>
                     <span className="block text-xs font-medium text-[var(--ink-secondary)]">
-                      触发方式
+                      {t('automation.rules.previous')} · {scheduleLabel}
+                      {(preview !== scheduleLabel || (editScheduleKind === 'cron' && editCron !== task.cronExpression)) && <span className="block">{t('automation.rules.next')} · {preview}</span>}
                     </span>
                     <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                      {TRIGGER_OPTIONS.map((option) => {
-                        const selected = editScheduleKind === option.kind;
+                      {task.cronExpression && (
+                        <button type="button" className="rounded-lg border p-2 text-xs" aria-pressed={editScheduleKind === 'cron'}
+                          onClick={() => setEditScheduleKind('cron')}>{t('automation.rules.cron')}</button>
+                      )}
+                      {TRIGGER_OPTIONS.map((kind) => {
+                        const selected = editScheduleKind === kind;
                         return (
                           <button
-                            key={option.kind}
+                            key={kind}
                             type="button"
-                            onClick={() => setEditScheduleKind(option.kind)}
+                            onClick={() => setEditScheduleKind(kind)}
                             className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
                               selected
                                 ? 'automation-segment-active'
                                 : 'border-[var(--line)] bg-[var(--paper)] text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)]'
                             }`}
                           >
-                            {option.label}
+                            {t(`automation.editor.${kind}`)}
                           </button>
                         );
                       })}
                     </div>
 
                     <div className="mt-2">
+                      {editScheduleKind === 'cron' && (
+                        <input aria-label={t('automation.rules.cron')} value={editCron}
+                          className="w-full rounded-lg border border-[var(--line)] p-2 text-sm"
+                          onChange={event => setEditCron(event.target.value)} />
+                      )}
                       {editScheduleKind === 'daily' && (
                         <input
                           type="time"
-                          aria-label="编辑每日时间"
+                          aria-label={t('automation.editor.editDaily')}
                           value={editDailyTime}
                           onChange={(event) => setEditDailyTime(event.target.value)}
                           className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-sm text-[var(--ink)]"
@@ -655,26 +668,26 @@ export function AutomationTaskChatModal({
                           <input
                             type="number"
                             min={1}
-                            aria-label="编辑循环间隔"
+                            aria-label={t('automation.editor.editInterval')}
                             value={editIntervalMinutes}
                             onChange={(event) => setEditIntervalMinutes(Number(event.target.value))}
                             className="w-24 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-sm text-[var(--ink)]"
                           />
-                          <span className="text-xs text-[var(--ink-muted)]">分钟</span>
+                          <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.minutes')}</span>
                         </div>
                       )}
                       {editScheduleKind === 'condition' && (
                         <div className="space-y-2">
                           <input
                             type="text"
-                            aria-label="编辑检测命令"
+                            aria-label={t('automation.editor.editCommand')}
                             value={editConditionCommand}
                             onChange={(event) => setEditConditionCommand(event.target.value)}
-                            placeholder="检测命令"
+                            placeholder={t('automation.editor.command')}
                             className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-sm text-[var(--ink)]"
                           />
                           <div className="flex items-center gap-2">
-                            <span className="text-xs text-[var(--ink-muted)]">每</span>
+                            <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.every')}</span>
                             <input
                               type="number"
                               min={1}
@@ -682,14 +695,14 @@ export function AutomationTaskChatModal({
                               onChange={(event) => setEditIntervalMinutes(Number(event.target.value))}
                               className="w-20 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1 text-sm text-[var(--ink)]"
                             />
-                            <span className="text-xs text-[var(--ink-muted)]">分钟检测一次</span>
+                            <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.check')}</span>
                           </div>
                         </div>
                       )}
                       {editScheduleKind === 'once' && (
                         <input
                           type="datetime-local"
-                          aria-label="编辑单次时间"
+                          aria-label={t('automation.editor.editOnce')}
                           value={editOnceAt}
                           onChange={(event) => setEditOnceAt(event.target.value)}
                           className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-xs text-[var(--ink)]"
@@ -700,7 +713,7 @@ export function AutomationTaskChatModal({
 
                   <div>
                     <label className="block text-xs font-medium text-[var(--ink-secondary)]">
-                      任务指令
+                      {t('automation.editor.instructions')}
                     </label>
                     <textarea
                       rows={6}
@@ -724,12 +737,12 @@ export function AutomationTaskChatModal({
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--error)]/30 px-3 py-1.5 text-xs font-medium text-[var(--error)] transition-colors hover:bg-[var(--error-bg)]"
                       >
                         <TrashIcon className="h-3.5 w-3.5" />
-                        <span>删除该自动化任务</span>
+                        <span>{t('automation.editor.remove')}</span>
                       </button>
                     ) : (
                       <div className="rounded-lg border border-[var(--error)]/30 bg-[var(--error-bg)] p-3">
                         <p className="text-xs text-[var(--error)]">
-                          确定删除「{task.name}」？删除后将停止定时调度。
+                          {t('automation.editor.deleteConfirm', { name: task.name })}
                         </p>
                         <div className="mt-2.5 flex items-center gap-2">
                           <button
@@ -739,7 +752,7 @@ export function AutomationTaskChatModal({
                             onClick={() => void handleDeleteTask()}
                             className="rounded-md bg-[var(--error)] px-3 py-1 text-xs font-medium text-[var(--paper-elevated)] disabled:opacity-60"
                           >
-                            {deleting ? '删除中...' : '确认删除'}
+                            {deleting ? t('automation.editor.deleting') : t('automation.editor.confirm')}
                           </button>
                           <button
                             type="button"
@@ -747,7 +760,7 @@ export function AutomationTaskChatModal({
                             onClick={() => setConfirmDelete(false)}
                             className="rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-3 py-1 text-xs text-[var(--ink-secondary)]"
                           >
-                            取消
+                            {t('automation.editor.cancel')}
                           </button>
                         </div>
                       </div>
@@ -762,7 +775,7 @@ export function AutomationTaskChatModal({
                     onClick={() => setDrawerOpen(false)}
                     className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)]"
                   >
-                    取消
+                    {t('automation.editor.cancel')}
                   </button>
                   <button
                     type="submit"
@@ -770,7 +783,7 @@ export function AutomationTaskChatModal({
                     data-automation-save-config
                     className="automation-primary-btn rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-60"
                   >
-                    {savingConfig ? '保存中...' : '保存配置'}
+                    {savingConfig ? t('automation.editor.saving') : t('automation.editor.submit')}
                   </button>
                 </div>
               </form>

@@ -1,4 +1,5 @@
-import { memo } from 'react';
+import { ruleTime, safeRuleText } from '@/features/task-center/automationDisplay';
+import { memo, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowRightIcon, ClockIcon, HelperIcon } from '@/components/icons';
 import type { Task } from '../../../shared/types/task';
@@ -16,19 +17,11 @@ export interface AutomationTaskCardProps {
   sourceLabel?: string;
   sourceKind?: AutomationTaskSourceKind;
   openLabel?: string;
-  nowMs?: number;
+  organizing?: boolean;
+  onClassify: (task: Task, audience: 'user_automation' | 'internal_watcher', summary?: string) => Promise<boolean>;
   busy?: boolean;
   onOpenChat: (task: Task) => void;
   onToggleEnabled: (task: Task, nextEnabled: boolean) => void;
-}
-
-function formatNextFireTime(nextFireAt: number): string {
-  const d = new Date(nextFireAt);
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mi = String(d.getMinutes()).padStart(2, '0');
-  return `${mm}-${dd} ${hh}:${mi}`;
 }
 
 export const AutomationTaskCard = memo(function AutomationTaskCard({
@@ -38,58 +31,43 @@ export const AutomationTaskCard = memo(function AutomationTaskCard({
   sourceLabel,
   sourceKind,
   openLabel,
-  nowMs,
+  organizing,
+  onClassify,
   busy = false,
   onOpenChat,
   onToggleEnabled,
 }: AutomationTaskCardProps) {
-  const { t } = useTranslation('task');
+  const { t, i18n } = useTranslation('task');
+  const [purpose, setPurpose] = useState<string | null>(null);
+  const [showError, setShowError] = useState(false);
+  const details = useRef<HTMLDialogElement>(null);
+  const name = safeRuleText(task.name) || t('automation.rules.title');
   const bucket = resolveAutomationTaskStatusBucket(task);
   const enabled = isAutomationTaskEnabled(task);
-  const scheduleLabel = formatAutomationScheduleLabel(task);
-
-  const formatRelativeTime = (timestampMs?: number): string => {
-    if (!timestampMs) return t('automation.card.neverRun', '尚未执行');
-    const referenceMs = nowMs ?? timestampMs;
-    const diffMs = Math.max(0, referenceMs - timestampMs);
-    if (diffMs < 60_000) return t('automation.card.justRan', '刚刚执行');
-    const mins = Math.floor(diffMs / 60_000);
-    if (mins < 60) return t('automation.card.lastMinutesAgo', { count: mins, defaultValue: `上次 ${mins} 分钟前` });
-    const hours = Math.floor(mins / 60);
-    if (hours < 24) return t('automation.card.lastHoursAgo', { count: hours, defaultValue: `上次 ${hours} 小时前` });
-    const days = Math.floor(hours / 24);
-    return t('automation.card.lastDaysAgo', { count: days, defaultValue: `上次 ${days} 天前` });
-  };
-
-  const nextFireAt =
-    typeof task.dispatchAt === 'number' && Number.isFinite(task.dispatchAt) && task.dispatchAt > 0
-      ? task.dispatchAt
-      : undefined;
-
-  const statusText =
-    bucket === 'running'
-      ? t('automation.card.running', '运行中…')
-      : bucket === 'paused'
-        ? t('automation.card.paused', '已暂停')
-        : nextFireAt
-          ? t('automation.card.nextRun', {
-              time: formatNextFireTime(nextFireAt),
-              defaultValue: `下次 ${formatNextFireTime(nextFireAt)}`,
-            })
-          : formatRelativeTime(task.lastExecutedAt ?? task.lastExecution?.at);
+  const scheduleLabel = formatAutomationScheduleLabel(task, i18n?.language);
+  const next = task.nextExecutionAt ?? (task.executionMode === 'scheduled' ? task.dispatchAt : undefined);
+  const statusText = bucket === 'running' ? t('automation.card.running')
+    : bucket === 'paused' ? t('automation.card.paused') : t('automation.rules.scheduled');
+  const error = task.lastExecution?.error ?? '';
+  const lastResult = !task.lastExecution ? '' : task.lastExecution.success ? t('automation.rules.success')
+    : /execution stopped|cancelled|aborted/i.test(error) ? t('automation.rules.stopped')
+    : /usage limit|quota (?:exceeded|exhausted)|insufficient_quota/i.test(error) ? t('automation.rules.quota')
+    : /429|rate.limit/i.test(error) ? t('automation.rules.limited')
+    : /timed? ?out/i.test(error) ? t('automation.rules.timeout') : t('automation.rules.failed');
 
   const ctaText = openLabel ?? t('automation.card.openChat', '单击对话');
   const trimmedSummary = summaryText.trim();
 
   return (
     <article
-      role="button"
-      tabIndex={0}
-      data-automation-task-card={task.id}
+      role={organizing ? undefined : "button"}
+      tabIndex={organizing ? undefined : 0}
+      data-automation-task-card={organizing ? undefined : task.id}
       data-automation-task-status={bucket}
       data-automation-task-source={sourceKind ?? 'independent'}
-      onClick={() => onOpenChat(task)}
+      onClick={organizing ? undefined : () => onOpenChat(task)}
       onKeyDown={(event) => {
+        if (organizing || event.target !== event.currentTarget) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           onOpenChat(task);
@@ -109,7 +87,7 @@ export const AutomationTaskCard = memo(function AutomationTaskCard({
               className={`automation-status-dot automation-status-dot--${bucket} h-2 w-2 shrink-0 rounded-full`}
             />
             <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">
-              {task.name}
+              {name}
             </h3>
           </div>
 
@@ -119,8 +97,8 @@ export const AutomationTaskCard = memo(function AutomationTaskCard({
             aria-checked={enabled}
             aria-label={
               enabled
-                ? t('automation.card.pauseAria', { name: task.name, defaultValue: `暂停任务 ${task.name}` })
-                : t('automation.card.enableAria', { name: task.name, defaultValue: `启用任务 ${task.name}` })
+                ? t('automation.card.pauseAria', { name: name, defaultValue: `暂停任务 ${name}` })
+                : t('automation.card.enableAria', { name: name, defaultValue: `启用任务 ${name}` })
             }
             disabled={busy}
             data-automation-task-toggle={task.id}
@@ -161,24 +139,50 @@ export const AutomationTaskCard = memo(function AutomationTaskCard({
             <ClockIcon className="h-3 w-3 shrink-0" />
             <span>{scheduleLabel}</span>
           </span>
-          <span
+          {modelLabel && <span
             data-automation-model-badge={task.id}
             className="automation-model-pill inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium"
           >
             <HelperIcon className="h-3 w-3 shrink-0" />
             <span className="truncate">{modelLabel}</span>
-          </span>
+          </span>}
         </div>
 
-        {/* Summary: 2-line clamp; omitted cleanly when empty (no placeholder dash) */}
-        {trimmedSummary && (
-          <p
-            data-automation-card-summary={task.id}
-            className="mt-3 line-clamp-2 text-xs leading-relaxed text-[var(--ink-secondary)]"
-          >
-            {trimmedSummary}
-          </p>
-        )}
+        <p data-automation-card-summary={task.id} className="mt-3 line-clamp-2 text-xs text-[var(--ink-secondary)]">
+          {trimmedSummary || t('automation.rules.fallback', { team: sourceLabel })}
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-secondary)]">
+          {enabled && next != null && <span>{t('automation.card.nextRun', { time: ruleTime(next, task.cronTimezone) })}</span>}
+          {lastResult && <span>{lastResult}</span>}
+          {error && !organizing && <>
+            <button type="button" onClick={event => { event.stopPropagation(); setShowError(true); details.current?.showModal(); }}>
+              {t('automation.rules.details')}
+            </button>
+            <dialog ref={details} onClose={() => setShowError(false)} onClick={event => event.stopPropagation()}
+              className="m-auto max-h-[70vh] max-w-lg rounded-xl bg-[var(--paper)] p-5 text-[var(--ink)]">
+              <pre className="whitespace-pre-wrap break-words">{showError && error}</pre>
+              <button type="button" onClick={() => details.current?.close()}>{t('automation.rules.close')}</button>
+            </dialog>
+          </>}
+          {organizing ? <>
+            <button type="button" disabled={busy} onClick={() => void onClassify(task, 'user_automation')}>{t('automation.rules.claim')}</button>
+            <button type="button" disabled={busy} onClick={() => void onClassify(task, 'internal_watcher')}>{t('automation.rules.background')}</button>
+          </> : purpose === null ? (
+            <button type="button" onClick={event => { event.stopPropagation(); setPurpose(trimmedSummary); }}>
+              {trimmedSummary ? t('automation.rules.editSummary') : t('automation.rules.summary')}
+            </button>
+          ) : (
+            <form className="flex w-full gap-2" onClick={event => event.stopPropagation()} onSubmit={event => {
+              event.preventDefault();
+              if (safeRuleText(purpose)) void onClassify(task, 'user_automation', purpose.trim()).then(saved => { if (saved) setPurpose(null); });
+            }}>
+              <input className="min-w-0 flex-1 rounded border border-[var(--line)] p-1" maxLength={180}
+                aria-label={t('automation.rules.summary')} value={purpose} onChange={event => setPurpose(event.target.value)} />
+              <button disabled={busy || !safeRuleText(purpose)}>{t('automation.rules.save')}</button>
+              <button type="button" onClick={() => setPurpose(null)}>{t('automation.rules.cancel')}</button>
+            </form>
+          )}
+        </div>
       </div>
 
       {/* Bottom row: last/next status + action CTA */}
@@ -193,7 +197,7 @@ export const AutomationTaskCard = memo(function AutomationTaskCard({
           {statusText}
         </span>
 
-        <button
+        {!organizing && <button
           type="button"
           data-automation-open-chat={task.id}
           onClick={(event) => {
@@ -204,7 +208,7 @@ export const AutomationTaskCard = memo(function AutomationTaskCard({
         >
           <span>{ctaText}</span>
           <ArrowRightIcon className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
-        </button>
+        </button>}
       </div>
     </article>
   );

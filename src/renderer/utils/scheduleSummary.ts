@@ -98,7 +98,7 @@ export async function summarizeSchedule(
     const next = formatKnownNext(nextExecutionAtMs, locale);
     return {
       mode,
-      title: title ?? (locale === 'zh-CN' ? `周期 · ${expr}` : `Recurring · ${expr}`),
+      title: title ?? (locale === 'zh-CN' ? '自定义周期' : 'Custom schedule'),
       next,
       timezone: tz,
     };

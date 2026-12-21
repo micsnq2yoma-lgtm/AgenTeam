@@ -1,4 +1,4 @@
-import { useTranslation as useMailTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
 import { CloseIcon } from '@/components/icons';
@@ -10,7 +10,6 @@ import {
   type AutomationScheduleKind,
 } from '@/features/task-center/automationTaskAgentService';
 import type { Task } from '../../../shared/types/task';
-import { extractErrorMessage } from './errors';
 
 export interface CreateAutomationTaskModalProps {
   open: boolean;
@@ -18,19 +17,15 @@ export interface CreateAutomationTaskModalProps {
   onCreated: (task: Task) => void;
 }
 
-const TRIGGER_OPTIONS: Array<{ kind: AutomationScheduleKind; label: string }> = [
-  { kind: 'daily', label: '每天定时' },
-  { kind: 'interval', label: '周期循环' },
-  { kind: 'condition', label: '条件触发' },
-  { kind: 'once', label: '仅执行一次' },
-];
+const TRIGGER_OPTIONS = ['daily', 'interval', 'condition', 'once'] as const;
 
 export function CreateAutomationTaskModal({
   open,
   onClose,
   onCreated,
 }: CreateAutomationTaskModalProps) {
-  const { t: mailLabel } = useMailTranslation('settings');
+  const { t: mailLabel } = useTranslation('settings');
+  const { t } = useTranslation('task');
   const { config, providers, apiKeys, providerVerifyStatus, addProject, patchProject } = useConfig();
 
   const [name, setName] = useState('');
@@ -115,8 +110,8 @@ export function CreateAutomationTaskModal({
         setInstructions('');
         setErrorMessage(null);
         onCreated(result.task);
-      } catch (error) {
-        setErrorMessage(extractErrorMessage(error));
+      } catch {
+        setErrorMessage('automation.rules.error');
       } finally {
         setSubmitting(false);
       }
@@ -163,17 +158,14 @@ export function CreateAutomationTaskModal({
               id="create-automation-task-title"
               className="text-base font-semibold text-[var(--ink)]"
             >
-              新建自动化任务
+              {t('automation.editor.newRule')}
             </h2>
-            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-              将自动创建独立智能体，不显示在团队管理，彼此互不相通
-            </p>
           </div>
           <button
             type="button"
             disabled={submitting}
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={t('automation.editor.close')}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-50"
           >
             <CloseIcon className="h-4 w-4" />
@@ -188,7 +180,7 @@ export function CreateAutomationTaskModal({
                 data-create-automation-error
                 className="rounded-lg border border-[var(--error)]/30 bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error)]"
               >
-                {errorMessage}
+                {t('automation.rules.error')}
               </div>
             )}
 
@@ -198,7 +190,7 @@ export function CreateAutomationTaskModal({
                 htmlFor="automation-task-name"
                 className="block text-xs font-medium text-[var(--ink-secondary)]"
               >
-                任务名称 <span className="text-[var(--error)]">*</span>
+                {t('automation.editor.name')} <span className="text-[var(--error)]">*</span>
               </label>
               <input
                 id="automation-task-name"
@@ -209,7 +201,7 @@ export function CreateAutomationTaskModal({
                   setName(event.target.value);
                   if (errorMessage) setErrorMessage(null);
                 }}
-                placeholder="例如：每日 AI 行业简报"
+                placeholder={t('automation.editor.example')}
                 className="mt-1.5 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
               />
             </div>
@@ -221,11 +213,11 @@ export function CreateAutomationTaskModal({
                   htmlFor="automation-task-model"
                   className="block text-xs font-medium text-[var(--ink-secondary)]"
                 >
-                  执行模型（独立智能体专用）
+                  {t('automation.editor.model')}
                 </label>
                 {modelValue === GLOBAL_DEFAULT_MODEL_VALUE && (
                   <span className="rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
-                    全局默认
+                    {t('automation.editor.global')}
                   </span>
                 )}
               </div>
@@ -237,14 +229,14 @@ export function CreateAutomationTaskModal({
                     setModelValue(next);
                     if (errorMessage) setErrorMessage(null);
                   }}
-                  ariaLabel="执行模型（独立智能体专用）"
+                  ariaLabel={t('automation.editor.model')}
                   size="md"
                   className="w-full"
                 />
               </div>
               {modelOptions.length <= 1 && !globalDefault.model && (
                 <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  当前尚未配置可用模型提供商，任务将在配置默认模型后按全局默认执行。
+                  {t('automation.editor.defaultHint')}
                 </p>
               )}
             </div>
@@ -252,19 +244,19 @@ export function CreateAutomationTaskModal({
             {/* Trigger mode */}
             <div>
               <span className="block text-xs font-medium text-[var(--ink-secondary)]">
-                触发方式
+                {t('automation.editor.trigger')}
               </span>
               <div className="mt-1.5 grid grid-cols-4 gap-1.5">
-                {TRIGGER_OPTIONS.map((option) => {
-                  const selected = scheduleKind === option.kind;
+                {TRIGGER_OPTIONS.map((kind) => {
+                  const selected = scheduleKind === kind;
                   return (
                     <button
-                      key={option.kind}
+                      key={kind}
                       type="button"
-                      data-automation-trigger-mode={option.kind}
+                      data-automation-trigger-mode={kind}
                       aria-pressed={selected}
                       onClick={() => {
-                        setScheduleKind(option.kind);
+                        setScheduleKind(kind);
                         if (errorMessage) setErrorMessage(null);
                       }}
                       className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
@@ -273,7 +265,7 @@ export function CreateAutomationTaskModal({
                           : 'border-[var(--line)] bg-[var(--paper)] text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)]'
                       }`}
                     >
-                      {option.label}
+                      {t(`automation.editor.${kind}`)}
                     </button>
                   );
                 })}
@@ -282,10 +274,10 @@ export function CreateAutomationTaskModal({
               <div className="mt-2.5">
                 {scheduleKind === 'daily' && (
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-[var(--ink-muted)]">每天执行时间</span>
+                    <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.time')}</span>
                     <input
                       type="time"
-                      aria-label="每天执行时间"
+                      aria-label={t('automation.editor.time')}
                       value={dailyTime}
                       onChange={(event) => setDailyTime(event.target.value)}
                       className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
@@ -295,17 +287,17 @@ export function CreateAutomationTaskModal({
 
                 {scheduleKind === 'interval' && (
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-[var(--ink-muted)]">每隔</span>
+                    <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.intervalLabel')}</span>
                     <input
                       type="number"
                       min={1}
                       max={10080}
-                      aria-label="循环间隔分钟数"
+                      aria-label={t('automation.editor.intervalMin')}
                       value={intervalMinutes}
                       onChange={(event) => setIntervalMinutes(Number(event.target.value))}
                       className="w-24 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                     />
-                    <span className="text-xs text-[var(--ink-muted)]">分钟执行一次</span>
+                    <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.runEvery')}</span>
                   </div>
                 )}
 
@@ -313,34 +305,34 @@ export function CreateAutomationTaskModal({
                   <div className="space-y-2">
                     <input
                       type="text"
-                      aria-label="条件检测命令"
+                      aria-label={t('automation.editor.conditionCmd')}
                       value={conditionCommand}
                       onChange={(event) => setConditionCommand(event.target.value)}
-                      placeholder="检测命令，例如：node scripts/check-ci.mjs"
+                      placeholder={t('automation.editor.command')}
                       className="w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
                     />
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-[var(--ink-muted)]">每</span>
+                      <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.every')}</span>
                       <input
                         type="number"
                         min={1}
                         max={1440}
-                        aria-label="条件检测间隔分钟数"
+                        aria-label={t('automation.editor.conditionMin')}
                         value={intervalMinutes}
                         onChange={(event) => setIntervalMinutes(Number(event.target.value))}
                         className="w-20 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
                       />
-                      <span className="text-xs text-[var(--ink-muted)]">分钟检查一次，命中条件才唤醒智能体</span>
+                      <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.checkEvery')}</span>
                     </div>
                   </div>
                 )}
 
                 {scheduleKind === 'once' && (
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-[var(--ink-muted)]">指定时间（留空则创建后立即执行）</span>
+                    <span className="text-xs text-[var(--ink-muted)]">{t('automation.editor.onceTime')}</span>
                     <input
                       type="datetime-local"
-                      aria-label="单次定时时间"
+                      aria-label={t('automation.editor.onceLabel')}
                       value={onceAt}
                       onChange={(event) => setOnceAt(event.target.value)}
                       className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1 text-xs text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
@@ -357,7 +349,7 @@ export function CreateAutomationTaskModal({
                 htmlFor="automation-task-instructions"
                 className="block text-xs font-medium text-[var(--ink-secondary)]"
               >
-                任务指令（创建后也可直接对话调整） <span className="text-[var(--error)]">*</span>
+                {t('automation.editor.instructions')} <span className="text-[var(--error)]">*</span>
               </label>
               <textarea
                 id="automation-task-instructions"
@@ -368,7 +360,7 @@ export function CreateAutomationTaskModal({
                   setInstructions(event.target.value);
                   if (errorMessage) setErrorMessage(null);
                 }}
-                placeholder="描述这个独立智能体每次触发时需要完成的具体工作、输出格式与注意事项..."
+                placeholder={t('automation.editor.describe')}
                 className="mt-1.5 w-full resize-y rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none"
               />
             </div>
@@ -381,7 +373,7 @@ export function CreateAutomationTaskModal({
               onClick={onClose}
               className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-4 py-1.5 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--paper-inset)] disabled:opacity-50"
             >
-              取消
+              {t('automation.editor.cancel')}
             </button>
             <button
               type="submit"
@@ -389,7 +381,7 @@ export function CreateAutomationTaskModal({
               data-create-automation-submit
               className="automation-primary-btn rounded-lg px-4 py-1.5 text-sm font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {submitting ? '正在创建...' : '创建并启动'}
+              {submitting ? t('automation.editor.creating') : t('automation.editor.start')}
             </button>
           </div>
         </form>
