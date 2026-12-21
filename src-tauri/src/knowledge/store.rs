@@ -15,6 +15,7 @@ mod curation;
 pub(crate) mod linked;
 pub use linked::{LinkedFolder, LinkedSourceSnapshot};
 mod wiki;
+pub mod pool;
 pub(crate) use wiki::MAX_WIKI_PAGE_BYTES;
 pub use wiki::{LintItem, LintKind, LintReport, LintReportEntry, WikiPageEntry};
 pub mod ingest;
@@ -144,6 +145,71 @@ pub struct KnowledgeBase {
     pub pending_category_reasons: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_folders: Vec<LinkedFolder>,
+    /// `pool` marks the one system knowledge base that homes every captured
+    /// item (the Library pool). It is never listed, bound or edited by users.
+    #[serde(default, skip_serializing_if = "KbRole::is_user")]
+    pub role: KbRole,
+    /// Pool items this knowledge base includes besides its own sources.
+    #[serde(default, skip_serializing_if = "KnowledgeScope::is_empty")]
+    pub scope: KnowledgeScope,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KbRole {
+    #[default]
+    User,
+    Pool,
+}
+
+impl KbRole {
+    fn is_user(&self) -> bool {
+        *self == KbRole::User
+    }
+}
+
+/// Which pool items a user knowledge base includes: every item of the listed
+/// feeds, every item carrying one of the tags, and the pinned items.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KnowledgeScope {
+    #[serde(default)]
+    pub feeds: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pinned: Vec<KnowledgeSourceId>,
+}
+
+impl KnowledgeScope {
+    pub fn is_empty(&self) -> bool {
+        self.feeds.is_empty() && self.tags.is_empty() && self.pinned.is_empty()
+    }
+
+    /// Whether this scope includes a pool item. Pending items are never included.
+    pub fn includes(&self, source: &KnowledgeSource) -> bool {
+        let Some(provenance) = &source.provenance else {
+            return self.pinned.iter().any(|id| id == &source.id);
+        };
+        if provenance.admission != Admission::Admitted {
+            return false;
+        }
+        if self.pinned.iter().any(|id| id == &source.id)
+            || self.feeds.iter().any(|feed| feed == &provenance.feed)
+        {
+            return true;
+        }
+        !self.tags.is_empty()
+            && source
+                .metadata
+                .get(&MetadataKey::Tags)
+                .and_then(|field| field.value.as_array())
+                .is_some_and(|tags| {
+                    tags.iter()
+                        .filter_map(Value::as_str)
+                        .any(|tag| self.tags.iter().any(|wanted| wanted == tag))
+                })
+    }
 }
 
 /// Missing fields retain their values. An explicit null clears the curator.
@@ -189,6 +255,8 @@ impl KnowledgeBase {
             pending_categories: Vec::new(),
             pending_category_reasons: BTreeMap::new(),
             linked_folders: Vec::new(),
+            role: KbRole::User,
+            scope: KnowledgeScope::default(),
         };
         kb.apply_patch(patch)?;
         Ok(kb)
@@ -247,6 +315,47 @@ pub enum SourceKind {
     Note,
     Wiki,
     LinkedFile,
+    /// A projection of an AgenTeam Record, homed in the pool.
+    Record,
+}
+
+/// Whether a captured item is part of the knowledge library yet. Only
+/// admitted items are indexed or reachable through any scope.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Admission {
+    #[default]
+    Admitted,
+    Pending,
+}
+
+impl Admission {
+    fn is_admitted(&self) -> bool {
+        *self == Admission::Admitted
+    }
+}
+
+/// The product state an item projects. Only its projector writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceOwner {
+    pub kind: String,
+    pub id: String,
+    pub revision: u64,
+}
+
+/// Where a captured item came from and when. Items imported before feeds
+/// existed carry none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceProvenance {
+    pub feed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<SourceOwner>,
+    pub occurred_at_ms: i64,
+    pub captured_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Admission::is_admitted")]
+    pub admission: Admission,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,6 +429,8 @@ pub struct KnowledgeSource {
     #[serde(flatten)]
     pub facts: SourceFacts,
     pub metadata: BTreeMap<MetadataKey, KnowledgeMetadataField<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<SourceProvenance>,
 }
 
 impl KnowledgeSource {
@@ -536,7 +647,18 @@ impl KnowledgeStore {
         })
     }
 
+    /// User knowledge bases. The pool is internal and never listed.
     pub fn list(&self) -> StoreResult<Vec<KnowledgeBase>> {
+        Ok(self
+            .list_all()?
+            .into_iter()
+            .filter(|kb| kb.role == KbRole::User)
+            .collect())
+    }
+
+    /// Every registered knowledge base including the pool, for derived
+    /// consumers (index, embeddings) that must cover pool items too.
+    pub fn list_all(&self) -> StoreResult<Vec<KnowledgeBase>> {
         self.locked(|files, registry| registry.iter().map(|id| files.read_kb(id)).collect())
     }
 
@@ -574,7 +696,7 @@ impl KnowledgeStore {
 
     pub fn update(&self, kb_id: &str, patch: KnowledgeBasePatch) -> StoreResult<KnowledgeBase> {
         self.locked_kb(kb_id, None, |files, _| {
-            let mut kb = files.read_kb(kb_id)?;
+            let mut kb = Self::require_user_kb(files, kb_id)?;
             kb.apply_patch(patch)?;
             files.write_json(&format!("{kb_id}/kb.json"), &kb)?;
             self.emit_ui("kb-upserted", kb_id, None);
@@ -584,7 +706,7 @@ impl KnowledgeStore {
 
     pub fn delete(&self, kb_id: &str) -> StoreResult<()> {
         self.locked_kb(kb_id, None, |files, registry| {
-            files.read_kb(kb_id)?;
+            Self::require_user_kb(files, kb_id)?;
             // kbs.json decides recovery if interrupted before or after publication.
             let tombstone = files.detach(&files.root, kb_id)?;
             registry.remove(kb_id);
@@ -744,6 +866,7 @@ impl KnowledgeStore {
                 display_name: None,
                 facts,
                 metadata: BTreeMap::new(),
+                provenance: None,
             };
             let staged_id = format!("{STAGING}{}", source.id);
             let staged = parent.join(&staged_id);
@@ -946,12 +1069,29 @@ impl KnowledgeStore {
 
     pub fn resolve_ref(&self, input: &str) -> StoreResult<ResolvedKnowledgeRef> {
         let reference = parse_knowledge_ref(input).ok_or(KbInvalidInput)?;
-        let (record, source_dir) = self.locked(|files, registry| {
-            let kb_id = reference.kb_id.as_str();
+        let (record, source_dir, home) = self.locked(|files, registry| {
+            let bound = reference.kb_id.as_str();
             let source_id = reference.source_id.as_str();
-            if !registry.contains(kb_id) {
+            if !registry.contains(bound) {
                 return Err(KbNotFound);
             }
+            // A user knowledge base reaches pool items through its scope.
+            let home = match files.read_record(bound, source_id)? {
+                Some(_) => bound.to_owned(),
+                None => {
+                    let kb = files.read_kb(bound)?;
+                    let pool = files.pool_in(registry)?.ok_or(KbNotFound)?;
+                    match files.read_record(&pool.id, source_id)? {
+                        Some(record)
+                            if kb.role == KbRole::User && kb.scope.includes(&record.source) =>
+                        {
+                            pool.id
+                        }
+                        _ => return Err(KbNotFound),
+                    }
+                }
+            };
+            let kb_id = home.as_str();
             let record: SourceRecord = files
                 .read_json(&source_path(kb_id, source_id))?
                 .ok_or(KbNotFound)?;
@@ -962,7 +1102,7 @@ impl KnowledgeStore {
             if !StoreFiles::is_plain_directory(&dir)? {
                 return Err(KbStoreCorrupt);
             }
-            Ok((record, dir))
+            Ok((record, dir, home))
         })?;
         let source = record.source;
         let extension = record
@@ -974,8 +1114,12 @@ impl KnowledgeStore {
             .linked
             .as_ref()
             .map(|item| item.folder_root.as_path());
+        let physical = KnowledgeRef {
+            kb_id: home,
+            ..reference.clone()
+        };
         let (fragment, excerpt, preview) = self.resolve_citation_details(
-            &reference,
+            &physical,
             &source,
             extension,
             linked_root,

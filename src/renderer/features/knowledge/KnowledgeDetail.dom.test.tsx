@@ -5,7 +5,7 @@ import { ToastProvider } from '@/components/Toast';
 import { i18n } from '@/i18n';
 
 import KnowledgeDetail from './KnowledgeDetail';
-import type { KnowledgeBaseRecord, KnowledgeSourceView } from './types';
+import type { KnowledgeBaseRecord, KnowledgeScopeFeed, KnowledgeSourceView } from './types';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -255,6 +255,12 @@ describe('KnowledgeDetail', () => {
           return state.kb;
         case 'cmd_kb_curate_now':
           return 'task_1';
+        case 'cmd_kb_set_scope_rules':
+          state.kb = {
+            ...state.kb,
+            scope: { feeds: args?.feeds as KnowledgeScopeFeed[], tags: args?.tags as string[] },
+          };
+          return state.kb;
         case 'cmd_kb_delete':
           return undefined;
         case 'cmd_kb_job_status':
@@ -390,6 +396,24 @@ describe('KnowledgeDetail', () => {
       expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_delete', { kbId: state.kb.id }),
     );
     expect(onDeleted).toHaveBeenCalled();
+  });
+
+  it('includes recordings and records in a knowledge base from its settings', async () => {
+    renderDetail(vi.fn(), vi.fn());
+    await screen.findByText('architecture.pdf');
+    fireEvent.click(screen.getByRole('tab', { name: tl('knowledge.detail.tabs.settings') }));
+    const section = await screen.findByTestId('kb-scope-feeds');
+    const toggle = within(section).getByRole('checkbox', { name: tl('knowledge.stream.feed.record') });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('cmd_kb_set_scope_rules', {
+        kbId: state.kb.id,
+        feeds: ['record'],
+        tags: [],
+      }),
+    );
+    await waitFor(() => expect(within(section).getByRole('checkbox')).toBeChecked());
   });
 
   it('opens and reveals original file from source row without opening the drawer', async () => {

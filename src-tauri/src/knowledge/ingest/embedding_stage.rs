@@ -29,7 +29,7 @@ use crate::knowledge::online_embedding::{
     ResolvedEmbeddingEndpoint, MAX_ONLINE_EMBED_BATCH_CHARS, MAX_ONLINE_EMBED_BATCH_ITEMS,
     MAX_ONLINE_EMBED_ITEM_CHARS,
 };
-use crate::knowledge::store::{KnowledgeSource, KnowledgeStore, SourceStatus};
+use crate::knowledge::store::{KbRole, KnowledgeSource, KnowledgeStore, SourceKind, SourceStatus};
 use crate::knowledge::vector_index::{KnowledgeVectorIndex, VectorChunkEntry};
 use crate::ulog_warn;
 
@@ -62,7 +62,7 @@ pub struct SourceEmbeddingProgress {
     pub error_kind: Option<EmbeddingErrorKind>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryEmbeddingSummary {
     pub kb_id: String,
@@ -448,7 +448,7 @@ impl EmbeddingStage {
         });
     }
 
-    /// Resume all libraries on startup (idempotent via cache key `(model_revision, chunk_content_hash)`).
+    /// Resume user libraries only on startup (idempotent via cache key `(model_revision, chunk_content_hash)`).
     pub fn spawn_resume_all(self: &Arc<Self>) {
         if self.closed.load(Ordering::Acquire) {
             return;
@@ -464,6 +464,12 @@ impl EmbeddingStage {
         }
     }
 
+    // The hidden pool includes private and archived Records. Only a verified
+    // user library may send documents online, even on explicit retries.
+    fn is_user_library(&self, kb_id: &str) -> bool {
+        self.store.get(kb_id).is_ok_and(|kb| kb.role == KbRole::User)
+    }
+
     /// Embed a single `Ready` source and upsert its vectors into `KnowledgeVectorIndex`.
     /// If the active model changed compared to the library's active generation, delegates
     /// to `embed_library_now` so all sources switch atomically under a new generation.
@@ -472,7 +478,12 @@ impl EmbeddingStage {
         kb_id: &str,
         source_id: &str,
     ) -> Result<SourceEmbeddingProgress, EmbeddingError> {
-        let endpoint = match self.service.resolve_active_endpoint() {
+        let resolved = if self.is_user_library(kb_id) {
+            self.service.resolve_active_endpoint()
+        } else {
+            Err(EmbeddingError::new(EmbeddingErrorKind::Disabled))
+        };
+        let endpoint = match resolved {
             Ok(ep) => ep,
             Err(err)
                 if matches!(
@@ -554,6 +565,12 @@ impl EmbeddingStage {
         &self,
         kb_id: &str,
     ) -> Result<LibraryEmbeddingSummary, EmbeddingError> {
+        if !self.is_user_library(kb_id) {
+            return Ok(LibraryEmbeddingSummary {
+                kb_id: kb_id.to_string(),
+                ..Default::default()
+            });
+        }
         let kb_cancel = self.register_kb_cancel(kb_id);
         let sources = self.store.list_sources(kb_id).unwrap_or_default();
         let ready_sources: Vec<KnowledgeSource> = sources
@@ -673,6 +690,10 @@ impl EmbeddingStage {
         let Ok(Some((source, chunks))) = self.store.search_document(kb_id, source_id) else {
             return Ok(None);
         };
+        // Never serialize projected Record text into an embedding batch.
+        if source.facts.kind == SourceKind::Record {
+            return Ok(None);
+        }
         let specs = build_chunk_specs(&source, &chunks);
         let total_chunks = specs.len();
         let total_chars: usize = specs.iter().map(|s| s.char_count).sum();

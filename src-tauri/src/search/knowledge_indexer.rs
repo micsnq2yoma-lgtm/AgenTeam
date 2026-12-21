@@ -16,6 +16,7 @@ use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Ta
 use tokio::sync::broadcast;
 
 use crate::knowledge::chunker::KnowledgeChunk;
+use crate::knowledge::store::pool::ResolvedScope;
 use crate::knowledge::store::{
     KnowledgeChange, KnowledgeSource, KnowledgeStore, MetadataKey, SourceKind,
 };
@@ -149,6 +150,114 @@ fn exact(field: Field, values: impl IntoIterator<Item = impl AsRef<str>>) -> Box
             .into_iter()
             .map(|value| Term::from_field_text(field, value.as_ref())),
     ))
+}
+
+/// Which documents a search may return: every source homed in `homes`, plus
+/// the pool items that at least one bound knowledge base's scope includes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct KbFilter {
+    homes: Vec<String>,
+    pool: Option<PoolFilter>,
+    scopes: Vec<ResolvedScope>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PoolFilter {
+    pool_id: String,
+    kinds: Vec<String>,
+    tags: Vec<String>,
+    pinned: Vec<String>,
+}
+
+impl KbFilter {
+    /// Resolve requested ids. User knowledge bases contribute their own
+    /// sources and their scope; the pool id contributes all of its admitted
+    /// items only when it is requested directly (the desktop global search).
+    pub(crate) fn resolve(store: &KnowledgeStore, kb_ids: &[String]) -> SearchResult<Self> {
+        if kb_ids.iter().any(|kb| !is_knowledge_base_id(kb)) {
+            return Err(KnowledgeErrorCode::KbInvalidInput);
+        }
+        let (scopes, pool) = store.resolve_scopes(kb_ids)?;
+        let mut homes: Vec<String> = scopes.iter().map(|scope| scope.kb_id.clone()).collect();
+        let pool_is_home = pool.as_ref().is_some_and(|pool| kb_ids.contains(pool));
+        if pool_is_home {
+            homes.extend(pool.clone());
+        }
+        let pool = pool.filter(|_| !pool_is_home).and_then(|pool_id| {
+            let mut filter = PoolFilter {
+                pool_id,
+                kinds: Vec::new(),
+                tags: Vec::new(),
+                pinned: Vec::new(),
+            };
+            for scope in &scopes {
+                // Feed ids name the projected source kind one to one.
+                filter.kinds.extend(scope.scope.feeds.iter().cloned());
+                filter.tags.extend(scope.scope.tags.iter().cloned());
+                filter.pinned.extend(scope.scope.pinned.iter().cloned());
+            }
+            for values in [&mut filter.kinds, &mut filter.tags, &mut filter.pinned] {
+                values.sort();
+                values.dedup();
+            }
+            (!filter.kinds.is_empty() || !filter.tags.is_empty() || !filter.pinned.is_empty())
+                .then_some(filter)
+        });
+        Ok(Self {
+            homes,
+            pool,
+            scopes,
+        })
+    }
+
+    /// A filter over whole knowledge bases, with no pool scope.
+    #[cfg(test)]
+    pub(crate) fn homes(ids: &[String]) -> Self {
+        Self {
+            homes: ids.to_vec(),
+            ..Self::default()
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.homes.is_empty() && self.pool.is_none()
+    }
+
+    /// Knowledge base directories whose vectors may hold candidates.
+    pub(crate) fn vector_kbs(&self) -> Vec<String> {
+        let mut kbs = self.homes.clone();
+        kbs.extend(self.pool.as_ref().map(|pool| pool.pool_id.clone()));
+        kbs
+    }
+
+    /// Keep hits a bound knowledge base can reach. A pool hit is re-addressed
+    /// to the first bound knowledge base whose scope includes it, so the
+    /// reference an Agent sees always names a base it is bound to.
+    pub(crate) fn scope_hits(
+        &self,
+        store: &KnowledgeStore,
+        hits: Vec<KnowledgeSearchHit>,
+    ) -> Vec<KnowledgeSearchHit> {
+        hits.into_iter()
+            .filter_map(|mut hit| {
+                if self.homes.iter().any(|home| home == &hit.kb_id) {
+                    return Some(hit);
+                }
+                let pool = self.pool.as_ref().filter(|pool| pool.pool_id == hit.kb_id)?;
+                let owner = self.scopes.iter().find(|scope| {
+                    store.pool_source_in_scope(&pool.pool_id, &hit.source_id, &scope.scope)
+                })?;
+                hit.kb_id = owner.kb_id.clone();
+                hit.reference = format_knowledge_ref(&KnowledgeRef {
+                    kb_id: owner.kb_id.clone(),
+                    source_id: hit.source_id.clone(),
+                    chunk_id: Some(hit.chunk_id.clone()).filter(|id| !id.is_empty()),
+                    page: hit.page,
+                })?;
+                Some(hit)
+            })
+            .collect()
+    }
 }
 
 fn source_key(kb: &str, source: &str) -> String {
@@ -312,7 +421,7 @@ impl KnowledgeIndex {
             let mut writer = state.writer.lock().map_err(unavailable)?;
             writer.delete_all_documents().map_err(unavailable)?;
             let mut statuses = state.statuses.write().map_err(unavailable)?;
-            for kb in store.list()? {
+            for kb in store.list_all()? {
                 let sources = match store.list_sources(&kb.id) {
                     Ok(sources) => sources,
                     Err(KnowledgeErrorCode::KbNotFound) => continue,
@@ -439,7 +548,21 @@ impl KnowledgeIndex {
         if !(1..=20).contains(&limit) || kb_ids.iter().any(|kb| !is_knowledge_base_id(kb)) {
             return Err(KnowledgeErrorCode::KbInvalidInput);
         }
-        let run = || self.read_state(|state| state.search(kb_ids, queries, filters, limit));
+        let filter = KbFilter::resolve(store, kb_ids)?;
+        let mut result = self.search_filtered(store, &filter, queries, filters, limit)?;
+        result.hits = filter.scope_hits(store, result.hits);
+        Ok(result)
+    }
+
+    fn search_filtered(
+        &self,
+        store: &KnowledgeStore,
+        filter: &KbFilter,
+        queries: &[String],
+        filters: &KnowledgeSearchFilters,
+        limit: usize,
+    ) -> SearchResult<KnowledgeSearchResult> {
+        let run = || self.read_state(|state| state.search(filter, queries, filters, limit));
         match run() {
             Ok(result) => Ok(result),
             Err(QueryFailure::Tantivy(error)) if corrupt(&error) => {
@@ -589,7 +712,15 @@ pub(super) async fn search_hybrid(
         return Ok(bm25_result);
     }
 
-    let has_any_vectors = kb_ids
+    let scope_store = Arc::clone(&store);
+    let scope_ids = kb_ids.clone();
+    let kb_filter = tauri::async_runtime::spawn_blocking(move || {
+        KbFilter::resolve(&scope_store, &scope_ids)
+    })
+    .await
+    .map_err(|_| KnowledgeErrorCode::KbStoreUnavailable)??;
+    let vector_kbs = kb_filter.vector_kbs();
+    let has_any_vectors = vector_kbs
         .iter()
         .any(|kb| vec_idx.active_generation(kb).is_some_and(|p| p.entry_count > 0));
     if !has_any_vectors {
@@ -612,7 +743,7 @@ pub(super) async fn search_hybrid(
     };
 
     let raw_vector_hits = vec_idx.search_top_k(
-        &kb_ids,
+        &vector_kbs,
         &qvec.model_revision,
         &qvec.vector,
         qvec.scale,
@@ -622,9 +753,10 @@ pub(super) async fn search_hybrid(
         .into_iter()
         .filter(|hit| source_matches_filters(&store, &hit.kb_id, &hit.source_id, &filters))
         .collect();
+    let vector_hits = kb_filter.scope_hits(&store, vector_hits);
 
     if vector_hits.is_empty() {
-        let rev_matched = kb_ids.iter().any(|kb| {
+        let rev_matched = vector_kbs.iter().any(|kb| {
             vec_idx
                 .active_generation(kb)
                 .is_some_and(|p| p.model_revision == qvec.model_revision && p.entry_count > 0)
@@ -771,6 +903,7 @@ impl IndexState {
             SourceKind::Note => "note",
             SourceKind::Wiki => "wiki",
             SourceKind::LinkedFile => "linked-file",
+            SourceKind::Record => "record",
         };
         doc.add_text(f.source_kind, source_kind);
         doc.add_text(f.title, source.display_title());
@@ -830,9 +963,43 @@ impl IndexState {
         self.reader.reload()
     }
 
+    fn kb_clause(&self, filter: &KbFilter) -> Box<dyn Query> {
+        let f = &self.fields;
+        let mut allowed: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        if !filter.homes.is_empty() {
+            allowed.push((Occur::Should, exact(f.kb_id, &filter.homes)));
+        }
+        if let Some(pool) = &filter.pool {
+            let mut members: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+            if !pool.kinds.is_empty() {
+                members.push((Occur::Should, exact(f.source_kind, &pool.kinds)));
+            }
+            if !pool.tags.is_empty() {
+                members.push((Occur::Should, exact(f.tag_filter, &pool.tags)));
+            }
+            if !pool.pinned.is_empty() {
+                members.push((
+                    Occur::Should,
+                    exact(
+                        f.source_key,
+                        pool.pinned.iter().map(|id| source_key(&pool.pool_id, id)),
+                    ),
+                ));
+            }
+            allowed.push((
+                Occur::Should,
+                Box::new(BooleanQuery::new(vec![
+                    (Occur::Must, exact(f.kb_id, [&pool.pool_id])),
+                    (Occur::Must, Box::new(BooleanQuery::new(members))),
+                ])),
+            ));
+        }
+        Box::new(BooleanQuery::new(allowed))
+    }
+
     fn query(
         &self,
-        kb_ids: &[String],
+        kb_filter: &KbFilter,
         input: &str,
         filters: &KnowledgeSearchFilters,
         kind: &str,
@@ -857,7 +1024,7 @@ impl IndexState {
         };
         let mut clauses = vec![
             (Occur::Must, query),
-            (Occur::Must, exact(f.kb_id, kb_ids)),
+            (Occur::Must, self.kb_clause(kb_filter)),
             (Occur::Must, exact(f.doc_kind, [kind])),
         ];
         for (field, val) in [
@@ -874,7 +1041,7 @@ impl IndexState {
 
     fn search(
         &self,
-        kb_ids: &[String],
+        kb_filter: &KbFilter,
         queries: &[String],
         filters: &KnowledgeSearchFilters,
         limit: usize,
@@ -886,7 +1053,7 @@ impl IndexState {
             vector_hits: None,
             degraded_reason: None,
         };
-        if kb_ids.is_empty() {
+        if kb_filter.is_empty() {
             return Ok(response);
         }
         let searcher = self.reader.searcher();
@@ -898,7 +1065,7 @@ impl IndexState {
         {
             let needle = input.trim_matches('"').to_lowercase();
             let summary_query = self
-                .query(kb_ids, input, filters, SUMMARY, &[])
+                .query(kb_filter, input, filters, SUMMARY, &[])
                 .map_err(QueryFailure::Invalid)?;
             let mut related = Vec::new();
             for (_, address) in
@@ -911,7 +1078,7 @@ impl IndexState {
                 ));
             }
             let chunk_query = self
-                .query(kb_ids, input, filters, CHUNK, &related)
+                .query(kb_filter, input, filters, CHUNK, &related)
                 .map_err(QueryFailure::Invalid)?;
             let mut candidates = Vec::new();
             for (_, address) in

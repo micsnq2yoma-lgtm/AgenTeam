@@ -57,6 +57,8 @@ export default function KnowledgeSettingsTab({
     kb.agentWriteAccess,
   );
   const [wikiEnabled, setWikiEnabled] = useState(kb.wikiEnabled);
+  const [savingScope, setSavingScope] = useState(false);
+  const includesRecords = kb.scope?.feeds?.includes('record') ?? false;
   const [savingSettings, setSavingSettings] = useState(false);
   const [curating, setCurating] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -499,6 +501,40 @@ export default function KnowledgeSettingsTab({
           </button>
         </div>
       </form>
+
+      {/* Pool feeds this knowledge base includes */}
+      <section
+        data-testid="kb-scope-feeds"
+        className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5"
+      >
+        <h3 className="text-sm font-medium text-[var(--ink)]">
+          {t('knowledge.settings.scopeFeedsTitle')}
+        </h3>
+        <label className="flex items-center gap-2.5 text-sm text-[var(--ink)]">
+          <input
+            type="checkbox"
+            checked={includesRecords}
+            disabled={savingScope}
+            onChange={(event) => {
+              const include = event.target.checked;
+              setSavingScope(true);
+              void knowledgeClient
+                .setScopeRules(kb.id, include ? ['record'] : [], kb.scope?.tags ?? [])
+                .then(() => onMutated())
+                .catch((error: unknown) => {
+                  toastRef.current.error(
+                    t(`knowledge.errors.${knowledgeErrorCode(error)}`, {
+                      defaultValue: t('knowledge.errors.unknown'),
+                    }),
+                  );
+                })
+                .finally(() => setSavingScope(false));
+            }}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+          <span>{t('knowledge.stream.feed.record')}</span>
+        </label>
+      </section>
 
       {/* Curate now */}
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">

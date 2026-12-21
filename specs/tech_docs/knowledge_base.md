@@ -364,3 +364,35 @@ K9 新增 11 个仅面向桌面 UI 的 Tauri 命令（均不暴露到 Management
 
 - **后端分页命令**：`cmd_kb_global_search(query, limit, cursor)` 汇总全部用户知识库 ID 并复用 `SearchEngine::search_knowledge`，返回 `{ mode, hits, total, nextCursor }`（仅作为桌面 Tauri 命令注册）。
 - **取消与分页协议**：`useKnowledgeOverlaySearch` 沿用 `useHistorySearch` 的 200 ms 防抖、IME `composing` 守卫、单调递增 `generation` 取消在途请求（切换分类、修改输入或关闭 Overlay 立即作废旧结果）以及 `nextCursor` 游标分页去重；点击命中项复用 `copyPlainText` 复制 `kb://` 引用。
+
+## K22 资料池、范围与知识流（Agentic 知识库 P0）
+
+知识库从“放资料的容器”改为“资料池上的范围”。设计取舍见《AgenTeam Agentic 知识库设计方案》；本节只记录已实现的事实。
+
+### 资料池
+
+- 每个数据目录恰好一个 `role: "pool"` 的系统知识库，由 `KnowledgeStore::ensure_pool` 在首次需要时创建（名称跟随 `uiLanguage`，不挂整理 Agent，不建规则模板）。发现多个时返回 `KB_STORE_CORRUPT`。
+- 资料池照常登记在 `kbs.json`，所以摄取、切块、BM25、向量目录与 `resolve_ref` 原样可用；但 `KnowledgeStore::list` 不返回它，`list_all` 才返回。凡是面向用户或 Agent 的入口都用 `list`：资料池不出现在知识库列表、不能被 `cmd_kb_update` / `cmd_kb_delete` 修改、不能导入文件或关联文件夹，也不能作为 Agent 绑定（`check_binding_ids` / `existing_bindings` 返回 `KB_NOT_FOUND` / 过滤掉）。索引基线、在线嵌入与桌面全局搜索用 `list_all`。
+- 资料池里的条目带 `provenance`：`feed`（数据源 id）、可选 `owner {kind, id, revision}`、`occurredAtMs`、`capturedAtMs`、`admission`（`admitted` / `pending`，缺省 admitted）。`search_document` 对 `pending` 返回 `None`，所以待确认条目永远不进索引和任何范围。
+
+### 数据源与记录投影
+
+- 数据源（代码名 `KnowledgeFeed`，避免与“来源 source”冲突）登记在 `<app-data>/knowledge/feeds.json`，P0 只有 `record`。关闭某个数据源只停止新采集，已有条目保留。
+- `knowledge::record_projector::RecordProjector` 是 Record 的唯一投影者：先订阅 `RecordStore::subscribe_changes`，再做基线对账，之后跟随变更；广播掉队时重新对账。它只读 RecordStore 的 `search_documents`（与 Record 索引同一只读投影），绝不写 Record，所以不会自激。正文渲染为 Markdown：文字记录取正文，录音记录取按时间排序的转写（`**说话人** mm:ss`）与笔记；没有转写的录音不投影。快照上限 1 MiB，超出截断并注明。
+- 写入只经 `publish_projected_source`（仿照 `publish_linked_source`，只写 `content.md` 与 `source.json`，不复制原件）。Record 删除 → 投影删除；用户在知识流里“从资料池移除” → 投影删除并在 `<pool>/tombstones.json` 记下 `record:<id>`，之后不再投影，Record 本身不受影响。删除投影会同时从所有知识库的手动成员中移除。Plaud 导入的内容先成为 Record，因此自动进入资料池。
+
+### 范围与检索授权
+
+- 用户知识库的 `kb.json` 新增 `scope {feeds, tags, pinned}`，缺省为空，即只含自己的来源，行为与 K21 之前一致。已有知识库不会自动包含任何数据源。
+- `KnowledgeScope::includes` 是唯一的成员判定：已确认条目，且其 feed 在 `feeds`、或带有 `tags` 中的标签、或 ID 在 `pinned`。
+- 检索：`KbFilter::resolve` 把请求的知识库 ID 解析为“自有来源”+“资料池成员条件”，直接写进 Tantivy 查询（`source_kind` / `tag_filter` / `source_key`），范围外条目不会占用召回名额；向量路径搜索同一组目录后用同一条件过滤。命中资料池条目时，`KbFilter::scope_hits` 把 `kbId` 和 `kb://` 引用改写为第一个包含它的已绑定知识库，Agent 看到的引用永远指向它被授权的库。只有直接传入资料池 ID（桌面全局搜索）时才把整个资料池当作自有来源。
+- 读取：`KnowledgeStore::locate_source(kb, src)` 返回条目的物理位置（自有目录或资料池），`resolve_ref`、`kb get`、`kb read` 都先定位再读，引用保持绑定的知识库。范围缩小后，旧引用如实返回 `KB_NOT_FOUND`。
+- 索引 schema 未升级：`source_kind` 只是多了一个取值 `record`，而启动时本就从 Store 重建基线。
+
+### 知识流与桌面命令
+
+`KnowledgeStore::stream` 合并资料池与所有用户知识库的来源（Wiki 页除外），按 `occurredAtMs` 倒序，游标为 `<occurredAtMs>:<sourceId>`，每页 1–50 条，可按 `feed` 或 `kbId` 过滤。导入的旧来源没有 `provenance`，feed 记为 `imported`，时间取 `source.json` 的修改时间。P0 每次请求扫描磁盘，不维护缓存；条目上千后再加 Store 内的派生目录。
+
+新增仅限桌面的 Tauri 命令（不进 Management API / CLI）：`cmd_kb_stream`、`cmd_kb_list_feeds`、`cmd_kb_set_feed_enabled`、`cmd_kb_set_scope_rules`、`cmd_kb_pin_source`、`cmd_kb_unpin_source`、`cmd_kb_dismiss_library_source`。`knowledge:changed` 新增 `kind: "stream"` / `"feeds"`，载荷仍然只有 ID。
+
+前端（设计方案 A）：`KnowledgeHome` 的落地页改为 `KnowledgeStream`，左栏是数据源过滤与知识库列表，主栏按天分组；点击记录条目经 `CUSTOM_EVENTS.OPEN_RECORD` 交给 App 打开记录 Tab，点击导入资料进入其知识库详情。资料池条目的更多菜单提供“加入 / 移出知识库”和“从资料池移除”（需确认）。知识库设置页新增“包含的数据源”开关。知识库的删除只在详情页设置中。

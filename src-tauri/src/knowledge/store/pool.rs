@@ -1,0 +1,720 @@
+//! The Library pool, scopes and the knowledge stream.
+//!
+//! Every captured item (a projected Record today; browser captures and
+//! Agent notes later) is homed in one system knowledge base whose role is
+//! `pool`. User knowledge bases keep their own imported sources and add pool
+//! items through their [`KnowledgeScope`]. The pool is registered in
+//! `kbs.json` like any other knowledge base so the existing ingest, index and
+//! vector paths work unchanged, but it is hidden from [`KnowledgeStore::list`]
+//! and therefore can never be bound to an Agent directly.
+//!
+//! Projections never own their content: the projector publishes a normalized
+//! snapshot plus a [`SourceOwner`] reference and follows the owner's changes.
+//! A user who removes a projection leaves a tombstone so the projector does
+//! not bring it back.
+
+use super::*;
+use crate::knowledge::chunker::{chunk_markdown, ChunkError};
+use sha2::{Digest, Sha256};
+
+const TOMBSTONES: &str = "tombstones.json";
+/// Projected snapshots stay well inside the Store's single-file write limit.
+pub const MAX_PROJECTED_CONTENT_BYTES: usize = 1024 * 1024;
+const MAX_STREAM_PAGE: usize = 50;
+const MAX_SCOPE_ENTRIES: usize = 1000;
+/// Feed id of sources imported before feeds existed (files, notes, linked files).
+pub const IMPORTED_FEED: &str = "imported";
+pub const RECORD_FEED: &str = "record";
+
+/// A feed users can include in a knowledge base scope.
+pub const SCOPE_FEEDS: [&str; 1] = [RECORD_FEED];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeStreamItem {
+    pub home_kb_id: KnowledgeBaseId,
+    pub source_id: KnowledgeSourceId,
+    pub feed: String,
+    pub title: String,
+    pub occurred_at_ms: i64,
+    pub admission: Admission,
+    pub in_kbs: Vec<KnowledgeBaseId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<SourceOwner>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeStreamPage {
+    pub items: Vec<KnowledgeStreamItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KnowledgeStreamQuery {
+    pub cursor: Option<String>,
+    pub feed: Option<String>,
+    pub kb_id: Option<String>,
+    pub limit: Option<usize>,
+}
+
+const FEEDS: &str = "feeds.json";
+
+/// A capture channel and whether it currently captures. Turning a feed off
+/// stops new captures; items already in the pool stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeFeed {
+    pub id: String,
+    pub enabled: bool,
+}
+
+fn default_feeds() -> Vec<KnowledgeFeed> {
+    vec![KnowledgeFeed {
+        id: RECORD_FEED.to_owned(),
+        enabled: true,
+    }]
+}
+
+/// One bound knowledge base, resolved for retrieval: its own sources plus the
+/// pool items its scope includes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedScope {
+    pub kb_id: KnowledgeBaseId,
+    pub scope: KnowledgeScope,
+}
+
+/// A projection currently in the pool, keyed by its owner id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectedEntry {
+    pub source_id: KnowledgeSourceId,
+    pub revision: u64,
+    pub content_hash: Option<String>,
+}
+
+fn owner_key(kind: &str, id: &str) -> String {
+    format!("{kind}:{id}")
+}
+
+fn valid_owner_part(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn now_ms() -> i64 {
+    Utc::now().timestamp_millis()
+}
+
+/// Cut `markdown` to at most `MAX_PROJECTED_CONTENT_BYTES` on a char boundary.
+pub fn clamp_projected_markdown(markdown: &str, truncated_note: &str) -> String {
+    if markdown.len() <= MAX_PROJECTED_CONTENT_BYTES {
+        return markdown.to_owned();
+    }
+    let budget = MAX_PROJECTED_CONTENT_BYTES.saturating_sub(truncated_note.len() + 2);
+    let mut end = budget;
+    while !markdown.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n\n{truncated_note}", &markdown[..end])
+}
+
+impl StoreFiles {
+    pub(super) fn pool_in(
+        &self,
+        registry: &BTreeSet<KnowledgeBaseId>,
+    ) -> StoreResult<Option<KnowledgeBase>> {
+        let mut found = None;
+        for id in registry {
+            let kb = self.read_kb(id)?;
+            if kb.role == KbRole::Pool {
+                if found.is_some() {
+                    return Err(KbStoreCorrupt);
+                }
+                found = Some(kb);
+            }
+        }
+        Ok(found)
+    }
+
+    fn tombstones(&self, pool: &str) -> StoreResult<BTreeSet<String>> {
+        Ok(self
+            .read_json::<Vec<String>>(&format!("{pool}/{TOMBSTONES}"))?
+            .unwrap_or_default()
+            .into_iter()
+            .collect())
+    }
+
+    fn source_ids(&self, kb: &str) -> StoreResult<Vec<KnowledgeSourceId>> {
+        let Some(parent) = self.source_parent(kb)? else {
+            return Ok(Vec::new());
+        };
+        self.recover_source_publications(&parent)?;
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(parent).map_err(|_| KbStoreUnavailable)? {
+            let entry = entry.map_err(|_| KbStoreUnavailable)?;
+            if let Some(id) = entry
+                .file_name()
+                .to_str()
+                .filter(|id| is_knowledge_source_id(id))
+            {
+                ids.push(id.to_owned());
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    fn source_mtime_ms(&self, kb: &str, source_id: &str) -> i64 {
+        fs::metadata(self.root.join(source_path(kb, source_id)))
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |elapsed| elapsed.as_millis() as i64)
+    }
+}
+
+impl KnowledgeStore {
+    /// The pool's id, creating the pool on first use. Exactly one may exist.
+    pub fn ensure_pool(&self) -> StoreResult<KnowledgeBaseId> {
+        self.locked(|files, registry| {
+            if let Some(pool) = files.pool_in(registry)? {
+                return Ok(pool.id);
+            }
+            let id = allocate_id(
+                &files.root,
+                |id| registry.contains(id),
+                |entropy| create_knowledge_base_id(entropy[..6].try_into().expect("six bytes")),
+            )?;
+            let locale = explicit_config_locale(&files.app.join("config.json"));
+            let name = match locale {
+                crate::i18n::SupportedLocale::EnUs => "Library",
+                crate::i18n::SupportedLocale::ZhCn => "资料池",
+            };
+            let mut kb = KnowledgeBase::from_patch(
+                id,
+                KnowledgeBasePatch {
+                    name: Some(name.into()),
+                    wiki_enabled: Some(false),
+                    ..KnowledgeBasePatch::default()
+                },
+            )?;
+            kb.role = KbRole::Pool;
+            files.write_json(&format!("{}/kb.json", kb.id), &kb)?;
+            sync_directory(&files.root).map_err(|_| KbStoreUnavailable)?;
+            registry.insert(kb.id.clone());
+            files.write_json(REGISTRY, registry)?;
+            Ok(kb.id)
+        })
+    }
+
+    /// Registered feeds. Unknown stored feeds are dropped; missing ones take
+    /// their default.
+    pub fn list_feeds(&self) -> StoreResult<Vec<KnowledgeFeed>> {
+        self.locked(|files, _| {
+            let stored: Vec<KnowledgeFeed> = files.read_json(FEEDS)?.unwrap_or_default();
+            Ok(default_feeds()
+                .into_iter()
+                .map(|feed| {
+                    stored
+                        .iter()
+                        .find(|saved| saved.id == feed.id)
+                        .cloned()
+                        .unwrap_or(feed)
+                })
+                .collect())
+        })
+    }
+
+    pub fn feed_enabled(&self, feed: &str) -> bool {
+        self.list_feeds().is_ok_and(|feeds| {
+            feeds
+                .iter()
+                .any(|candidate| candidate.id == feed && candidate.enabled)
+        })
+    }
+
+    pub fn set_feed_enabled(&self, feed: &str, enabled: bool) -> StoreResult<Vec<KnowledgeFeed>> {
+        if !default_feeds().iter().any(|candidate| candidate.id == feed) {
+            return Err(KbInvalidInput);
+        }
+        let mut feeds = self.list_feeds()?;
+        for candidate in &mut feeds {
+            if candidate.id == feed {
+                candidate.enabled = enabled;
+            }
+        }
+        self.locked(|files, _| files.write_json(FEEDS, &feeds))?;
+        self.emit_ui("feeds", "", None);
+        Ok(feeds)
+    }
+
+    /// The pool's id, or `None` before [`Self::ensure_pool`] has run.
+    pub fn pool_id(&self) -> StoreResult<Option<KnowledgeBaseId>> {
+        self.locked(|files, registry| Ok(files.pool_in(registry)?.map(|kb| kb.id)))
+    }
+
+    fn require_pool(&self) -> StoreResult<KnowledgeBaseId> {
+        self.pool_id()?.ok_or(KbNotFound)
+    }
+
+    /// Every projection of one owner kind, keyed by owner id.
+    pub fn projected_entries(
+        &self,
+        owner_kind: &str,
+    ) -> StoreResult<BTreeMap<String, ProjectedEntry>> {
+        let pool = self.require_pool()?;
+        self.locked_kb(&pool, None, |files, _| {
+            let mut entries = BTreeMap::new();
+            for id in files.source_ids(&pool)? {
+                let Some(record) = files.read_record(&pool, &id)? else {
+                    continue;
+                };
+                let Some(owner) = record
+                    .source
+                    .provenance
+                    .as_ref()
+                    .and_then(|provenance| provenance.owner.as_ref())
+                    .filter(|owner| owner.kind == owner_kind)
+                else {
+                    continue;
+                };
+                entries.insert(
+                    owner.id.clone(),
+                    ProjectedEntry {
+                        source_id: id,
+                        revision: owner.revision,
+                        content_hash: record.source.facts.content_hash.clone(),
+                    },
+                );
+            }
+            Ok(entries)
+        })
+    }
+
+    /// Owner keys (`<kind>:<id>`) the user removed from the pool.
+    pub fn pool_tombstones(&self) -> StoreResult<BTreeSet<String>> {
+        let pool = self.require_pool()?;
+        self.locked_kb(&pool, None, |files, _| files.tombstones(&pool))
+    }
+
+    /// Publish or update the snapshot of an owner-backed item in the pool.
+    /// Returns `None` when the user removed this owner's projection before.
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_projected_source(
+        &self,
+        existing_source_id: Option<&str>,
+        feed: &str,
+        owner: SourceOwner,
+        title: &str,
+        markdown: &str,
+        occurred_at_ms: i64,
+    ) -> StoreResult<Option<KnowledgeSource>> {
+        if markdown.trim().is_empty()
+            || markdown.len() > MAX_PROJECTED_CONTENT_BYTES
+            || title.trim().is_empty()
+            || !valid_owner_part(feed)
+            || !valid_owner_part(&owner.kind)
+            || !valid_owner_part(&owner.id)
+        {
+            return Err(KbInvalidInput);
+        }
+        let pool = self.require_pool()?;
+        let content_hash = format!("{:x}", Sha256::digest(markdown.as_bytes()));
+        // Fail fast outside the lock on input the chunker cannot index.
+        let locale = crate::i18n::locale_from_config(&self.app_data_dir.join("config.json"));
+        let check_id = existing_source_id.unwrap_or("src_0000000000000000");
+        chunk_markdown(&pool, check_id, title, markdown, locale).map_err(|err| match err {
+            ChunkError::GraphemeExceedsBudget(_) => KnowledgeErrorCode::KbChunkUnsplittable,
+            ChunkError::InvalidReference => KbStoreCorrupt,
+            ChunkError::InsufficientContextSpace => KbLimitExceeded,
+        })?;
+        let key = owner_key(&owner.kind, &owner.id);
+        self.locked_kb(&pool, existing_source_id, |files, _| {
+            if files.read_kb(&pool)?.role != KbRole::Pool {
+                return Err(KbInvalidInput);
+            }
+            if files.tombstones(&pool)?.contains(&key) {
+                return Ok(None);
+            }
+            if let Some(parent) = files.source_parent(&pool)? {
+                files.recover_source_publications(&parent)?;
+            }
+            let parent = files.root.join(&pool).join("sources");
+            let provenance = |captured_at_ms| SourceProvenance {
+                feed: feed.to_owned(),
+                owner: Some(owner.clone()),
+                occurred_at_ms,
+                captured_at_ms,
+                admission: Admission::Admitted,
+            };
+
+            if let Some(source_id) = existing_source_id {
+                let mut record = files.require_record(&pool, source_id)?;
+                let current = record
+                    .source
+                    .provenance
+                    .as_ref()
+                    .and_then(|provenance| provenance.owner.as_ref());
+                if current.map(|owner| owner_key(&owner.kind, &owner.id)) != Some(key.clone()) {
+                    return Err(KbInvalidInput);
+                }
+                let captured_at_ms = record
+                    .source
+                    .provenance
+                    .as_ref()
+                    .map_or_else(now_ms, |provenance| provenance.captured_at_ms);
+                if record.source.facts.content_hash.as_deref() != Some(content_hash.as_str()) {
+                    files
+                        .write_text(&format!("{pool}/sources/{source_id}/content.md"), markdown)?;
+                    record.source.facts.content_hash = Some(content_hash.clone());
+                }
+                record.source.display_name = Some(title.to_owned());
+                record.source.facts.status = SourceStatus::Ready;
+                record.source.provenance = Some(provenance(captured_at_ms));
+                files.write_json(&source_path(&pool, source_id), &record)?;
+                self.source_upserted(&pool, &record.source);
+                return Ok(Some(record.source));
+            }
+
+            ingest::check_source_limit(&parent)?;
+            let source_id = allocate_id(&parent, |_| false, create_knowledge_source_id)?;
+            let record = SourceRecord {
+                source: KnowledgeSource {
+                    id: source_id.clone(),
+                    display_name: Some(title.to_owned()),
+                    facts: SourceFacts {
+                        kind: SourceKind::Record,
+                        current_path: None,
+                        content_hash: Some(content_hash),
+                        file_fingerprint: None,
+                        status: SourceStatus::Ready,
+                    },
+                    metadata: BTreeMap::new(),
+                    provenance: Some(provenance(now_ms())),
+                },
+                ingest: None,
+                linked: None,
+                curation_pending: false,
+            };
+            let staged_id = format!("{STAGING}{source_id}");
+            let staged = parent.join(&staged_id);
+            files.write_text(&format!("{pool}/sources/{staged_id}/content.md"), markdown)?;
+            files.write_json(&source_path(&pool, &staged_id), &record)?;
+            rename_directory_noreplace(&staged, &parent.join(&source_id))
+                .map_err(|_| KbStoreUnavailable)?;
+            sync_directory(&parent).map_err(|_| KbStoreUnavailable)?;
+            sync_directory(&files.root.join(&pool)).map_err(|_| KbStoreUnavailable)?;
+            self.source_upserted(&pool, &record.source);
+            Ok(Some(record.source))
+        })
+    }
+
+    /// Remove a projection because its owner is gone. No tombstone: there is
+    /// nothing left to project.
+    pub fn remove_projected_source(&self, source_id: &str) -> StoreResult<()> {
+        let pool = self.require_pool()?;
+        self.remove_source(&pool, source_id)?;
+        self.unpin_everywhere(source_id)
+    }
+
+    /// The user removes a pool item. Its owner stays untouched and is never
+    /// projected again.
+    pub fn dismiss_pool_source(&self, source_id: &str) -> StoreResult<()> {
+        let pool = self.require_pool()?;
+        let source = self.get_source(&pool, source_id)?;
+        let key = source
+            .provenance
+            .as_ref()
+            .and_then(|provenance| provenance.owner.as_ref())
+            .map(|owner| owner_key(&owner.kind, &owner.id));
+        if let Some(key) = key {
+            self.locked_kb(&pool, None, |files, _| {
+                let mut tombstones = files.tombstones(&pool)?;
+                tombstones.insert(key);
+                files.write_json(&format!("{pool}/{TOMBSTONES}"), &tombstones)
+            })?;
+        }
+        self.remove_projected_source(source_id)
+    }
+
+    pub(super) fn require_user_kb(files: &StoreFiles, kb_id: &str) -> StoreResult<KnowledgeBase> {
+        let kb = files.read_kb(kb_id)?;
+        if kb.role != KbRole::User {
+            return Err(KbInvalidInput);
+        }
+        Ok(kb)
+    }
+
+    fn write_scope(
+        &self,
+        kb_id: &str,
+        change: impl FnOnce(&mut KnowledgeScope, &KnowledgeBaseId) -> StoreResult<()>,
+    ) -> StoreResult<KnowledgeBase> {
+        self.locked_kb(kb_id, None, |files, registry| {
+            let mut kb = Self::require_user_kb(files, kb_id)?;
+            let pool = files.pool_in(registry)?.ok_or(KbNotFound)?.id;
+            change(&mut kb.scope, &pool)?;
+            if kb.scope.pinned.len() + kb.scope.tags.len() > MAX_SCOPE_ENTRIES {
+                return Err(KbLimitExceeded);
+            }
+            files.write_json(&format!("{kb_id}/kb.json"), &kb)?;
+            self.emit_ui("kb-upserted", kb_id, None);
+            self.emit_ui("stream", kb_id, None);
+            Ok(kb)
+        })
+    }
+
+    /// Replace the feed and tag rules of a user knowledge base.
+    pub fn set_scope_rules(
+        &self,
+        kb_id: &str,
+        feeds: Vec<String>,
+        tags: Vec<String>,
+    ) -> StoreResult<KnowledgeBase> {
+        if feeds
+            .iter()
+            .any(|feed| !SCOPE_FEEDS.contains(&feed.as_str()))
+            || tags
+                .iter()
+                .any(|tag| tag.trim().is_empty() || tag.len() > 128)
+        {
+            return Err(KbInvalidInput);
+        }
+        let feeds: Vec<String> = feeds
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let tags: Vec<String> = tags
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        self.write_scope(kb_id, move |scope, _| {
+            scope.feeds = feeds;
+            scope.tags = tags;
+            Ok(())
+        })
+    }
+
+    /// Add one pool item to a user knowledge base.
+    pub fn pin_pool_source(&self, kb_id: &str, source_id: &str) -> StoreResult<KnowledgeBase> {
+        if !is_knowledge_source_id(source_id) {
+            return Err(KbInvalidInput);
+        }
+        let pool = self.require_pool()?;
+        let source = self.get_source(&pool, source_id)?;
+        if source
+            .provenance
+            .as_ref()
+            .is_some_and(|provenance| provenance.admission != Admission::Admitted)
+        {
+            return Err(KbInvalidInput);
+        }
+        self.write_scope(kb_id, |scope, _| {
+            if !scope.pinned.iter().any(|id| id == source_id) {
+                scope.pinned.push(source_id.to_owned());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn unpin_pool_source(&self, kb_id: &str, source_id: &str) -> StoreResult<KnowledgeBase> {
+        if !is_knowledge_source_id(source_id) {
+            return Err(KbInvalidInput);
+        }
+        self.write_scope(kb_id, |scope, _| {
+            scope.pinned.retain(|id| id != source_id);
+            Ok(())
+        })
+    }
+
+    fn unpin_everywhere(&self, source_id: &str) -> StoreResult<()> {
+        self.locked(|files, registry| {
+            for id in registry.iter() {
+                let mut kb = files.read_kb(id)?;
+                let before = kb.scope.pinned.len();
+                kb.scope.pinned.retain(|pinned| pinned != source_id);
+                if kb.scope.pinned.len() != before {
+                    files.write_json(&format!("{id}/kb.json"), &kb)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Resolve bound knowledge base ids for retrieval. Unknown ids are
+    /// dropped; the pool itself is never a valid binding.
+    pub fn resolve_scopes(
+        &self,
+        kb_ids: &[String],
+    ) -> StoreResult<(Vec<ResolvedScope>, Option<KnowledgeBaseId>)> {
+        self.locked(|files, registry| {
+            let pool = files.pool_in(registry)?.map(|kb| kb.id);
+            let mut scopes = Vec::new();
+            for id in kb_ids {
+                if !registry.contains(id) {
+                    continue;
+                }
+                let kb = files.read_kb(id)?;
+                if kb.role != KbRole::User {
+                    continue;
+                }
+                scopes.push(ResolvedScope {
+                    kb_id: kb.id,
+                    scope: kb.scope,
+                });
+            }
+            Ok((scopes, pool))
+        })
+    }
+
+    /// Where a source a user knowledge base can reach physically lives: its
+    /// own directory, or the pool when its scope includes the item.
+    pub fn locate_source(&self, kb_id: &str, source_id: &str) -> StoreResult<KnowledgeBaseId> {
+        if !is_knowledge_base_id(kb_id) || !is_knowledge_source_id(source_id) {
+            return Err(KbInvalidInput);
+        }
+        self.locked(|files, registry| {
+            if !registry.contains(kb_id) {
+                return Err(KbNotFound);
+            }
+            let kb = files.read_kb(kb_id)?;
+            if files.read_record(kb_id, source_id)?.is_some() {
+                return Ok(kb.id);
+            }
+            if kb.role != KbRole::User {
+                return Err(KbNotFound);
+            }
+            let Some(pool) = files.pool_in(registry)? else {
+                return Err(KbNotFound);
+            };
+            match files.read_record(&pool.id, source_id)? {
+                Some(record) if kb.scope.includes(&record.source) => Ok(pool.id),
+                _ => Err(KbNotFound),
+            }
+        })
+    }
+
+    /// Whether a pool item is inside a scope, read from its committed record.
+    pub fn pool_source_in_scope(
+        &self,
+        pool_id: &str,
+        source_id: &str,
+        scope: &KnowledgeScope,
+    ) -> bool {
+        self.get_source(pool_id, source_id)
+            .is_ok_and(|source| scope.includes(&source))
+    }
+
+    /// Every item across the pool and user knowledge bases, newest first.
+    pub fn stream(&self, query: KnowledgeStreamQuery) -> StoreResult<KnowledgeStreamPage> {
+        let limit = query.limit.unwrap_or(30);
+        if !(1..=MAX_STREAM_PAGE).contains(&limit)
+            || query
+                .kb_id
+                .as_deref()
+                .is_some_and(|id| !is_knowledge_base_id(id))
+        {
+            return Err(KbInvalidInput);
+        }
+        let cursor = match query.cursor.as_deref() {
+            None => None,
+            Some(cursor) => {
+                let (at, id) = cursor.split_once(':').ok_or(KbInvalidInput)?;
+                let at: i64 = at.parse().map_err(|_| KbInvalidInput)?;
+                if !is_knowledge_source_id(id) {
+                    return Err(KbInvalidInput);
+                }
+                Some((at, id.to_owned()))
+            }
+        };
+        let mut items = self.locked(|files, registry| {
+            let mut user_kbs = Vec::new();
+            let mut pool = None;
+            for id in registry.iter() {
+                let kb = files.read_kb(id)?;
+                match kb.role {
+                    KbRole::Pool => pool = Some(kb),
+                    KbRole::User => user_kbs.push(kb),
+                }
+            }
+            let mut items = Vec::new();
+            let homes = pool.iter().chain(user_kbs.iter());
+            for home in homes {
+                for source_id in files.source_ids(&home.id)? {
+                    let Some(record) = files.read_record(&home.id, &source_id)? else {
+                        continue;
+                    };
+                    let source = record.source;
+                    if source.facts.kind == SourceKind::Wiki {
+                        continue;
+                    }
+                    let in_kbs = if home.role == KbRole::Pool {
+                        user_kbs
+                            .iter()
+                            .filter(|kb| kb.scope.includes(&source))
+                            .map(|kb| kb.id.clone())
+                            .collect()
+                    } else {
+                        vec![home.id.clone()]
+                    };
+                    let (feed, occurred_at_ms, admission, owner) = match &source.provenance {
+                        Some(provenance) => (
+                            provenance.feed.clone(),
+                            provenance.occurred_at_ms,
+                            provenance.admission,
+                            provenance.owner.clone(),
+                        ),
+                        None => (
+                            IMPORTED_FEED.to_owned(),
+                            files.source_mtime_ms(&home.id, &source.id),
+                            Admission::Admitted,
+                            None,
+                        ),
+                    };
+                    if query.feed.as_deref().is_some_and(|wanted| wanted != feed)
+                        || query
+                            .kb_id
+                            .as_deref()
+                            .is_some_and(|wanted| !in_kbs.iter().any(|id| id == wanted))
+                    {
+                        continue;
+                    }
+                    items.push(KnowledgeStreamItem {
+                        home_kb_id: home.id.clone(),
+                        title: source.display_title().to_owned(),
+                        source_id: source.id,
+                        feed,
+                        occurred_at_ms,
+                        admission,
+                        in_kbs,
+                        owner,
+                    });
+                }
+            }
+            Ok(items)
+        })?;
+        items.sort_by(|a, b| {
+            b.occurred_at_ms
+                .cmp(&a.occurred_at_ms)
+                .then_with(|| b.source_id.cmp(&a.source_id))
+        });
+        if let Some((at, id)) = cursor {
+            items.retain(|item| {
+                item.occurred_at_ms < at || (item.occurred_at_ms == at && item.source_id < id)
+            });
+        }
+        let next_cursor = (items.len() > limit).then(|| {
+            let last = &items[limit - 1];
+            format!("{}:{}", last.occurred_at_ms, last.source_id)
+        });
+        items.truncate(limit);
+        Ok(KnowledgeStreamPage { items, next_cursor })
+    }
+}

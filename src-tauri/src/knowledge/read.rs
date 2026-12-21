@@ -152,9 +152,10 @@ pub(crate) fn read_page(
         return Err(KbInvalidInput);
     }
     let selection = Selection::of(&request, &reference)?;
-    let source = store.get_source(&reference.kb_id, &reference.source_id)?;
+    let home = store.locate_source(&reference.kb_id, &reference.source_id)?;
+    let source = store.get_source(&home, &reference.source_id)?;
     let hash = source.facts.content_hash.as_deref().ok_or(KbNotFound)?;
-    let text = store.read_published_content(&reference.kb_id, &source)?;
+    let text = store.read_published_content(&home, &source)?;
     let range = selection.range(&text)?;
     if let Selection::Page(page) = selection {
         reference.page = Some(page);

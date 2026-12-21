@@ -10,7 +10,11 @@ import type {
   KnowledgeBaseStats,
   KnowledgeBaseUpdateInput,
   KnowledgeChunk,
+  KnowledgeFeed,
   KnowledgeLinkedFolder,
+  KnowledgeScopeFeed,
+  KnowledgeStreamPage,
+  KnowledgeStreamQuery,
   KnowledgeMetadataKey,
   KnowledgeSearchFilters,
   KnowledgeSearchResult,
@@ -139,6 +143,19 @@ export const knowledgeClient = {
     call<SourceEmbeddingProgress>('cmd_kb_source_embedding_status', { kbId, sourceId }),
   retryEmbedding: (kbId: string, sourceId?: string) =>
     call<void>('cmd_kb_retry_embedding', { kbId, sourceId: sourceId ?? null }),
+  stream: (query: KnowledgeStreamQuery) => call<KnowledgeStreamPage>('cmd_kb_stream', { query }),
+  listFeeds: () => call<KnowledgeFeed[]>('cmd_kb_list_feeds'),
+  setFeedEnabled: (feedId: KnowledgeScopeFeed, enabled: boolean) =>
+    call<KnowledgeFeed[]>('cmd_kb_set_feed_enabled', { feedId, enabled }),
+  setScopeRules: (kbId: string, feeds: KnowledgeScopeFeed[], tags: string[]) =>
+    call<KnowledgeBaseRecord>('cmd_kb_set_scope_rules', { kbId, feeds, tags }),
+  pinSource: (kbId: string, sourceId: string) =>
+    call<KnowledgeBaseRecord>('cmd_kb_pin_source', { kbId, sourceId }),
+  unpinSource: (kbId: string, sourceId: string) =>
+    call<KnowledgeBaseRecord>('cmd_kb_unpin_source', { kbId, sourceId }),
+  /** Remove a captured item from the pool; its owner (e.g. the Record) stays. */
+  dismissLibrarySource: (sourceId: string) =>
+    call<void>('cmd_kb_dismiss_library_source', { sourceId }),
 };
 
 /** Whether this source kind can have a local original file opened or revealed. */

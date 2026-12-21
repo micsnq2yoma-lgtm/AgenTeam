@@ -20,6 +20,7 @@ use super::store::{
     KnowledgeStore, KnowledgeUiEvent, LinkedFolder, LintReportEntry, MetadataKey, MetadataOutcome,
     MetadataPatch, ResolvedKnowledgeRef, RuleDocKind, StoreResult, WikiPageEntry,
 };
+use super::store::pool::{KnowledgeFeed, KnowledgeStreamPage, KnowledgeStreamQuery};
 use super::types::{KnowledgeErrorCode, KnowledgeMetadataOrigin};
 use crate::search::{
     KnowledgeSearchFilters, KnowledgeSearchResult, KnowledgeSearchStatus, SearchEngine,
@@ -239,6 +240,69 @@ pub async fn cmd_kb_set_metadata(
         store.set_metadata(&kb_id, &source_id, KnowledgeMetadataOrigin::User, fields)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn cmd_kb_stream(
+    state: State<'_, Arc<KnowledgeStore>>,
+    query: Value,
+) -> StoreResult<KnowledgeStreamPage> {
+    let query: KnowledgeStreamQuery = decode(query)?;
+    run_store(state, move |store| store.stream(query)).await
+}
+
+#[tauri::command]
+pub async fn cmd_kb_list_feeds(
+    state: State<'_, Arc<KnowledgeStore>>,
+) -> StoreResult<Vec<KnowledgeFeed>> {
+    run_store(state, move |store| store.list_feeds()).await
+}
+
+#[tauri::command]
+pub async fn cmd_kb_set_feed_enabled(
+    state: State<'_, Arc<KnowledgeStore>>,
+    feed_id: String,
+    enabled: bool,
+) -> StoreResult<Vec<KnowledgeFeed>> {
+    run_store(state, move |store| store.set_feed_enabled(&feed_id, enabled)).await
+}
+
+#[tauri::command]
+pub async fn cmd_kb_set_scope_rules(
+    state: State<'_, Arc<KnowledgeStore>>,
+    kb_id: String,
+    feeds: Vec<String>,
+    tags: Vec<String>,
+) -> StoreResult<KnowledgeBase> {
+    run_store(state, move |store| store.set_scope_rules(&kb_id, feeds, tags)).await
+}
+
+#[tauri::command]
+pub async fn cmd_kb_pin_source(
+    state: State<'_, Arc<KnowledgeStore>>,
+    kb_id: String,
+    source_id: String,
+) -> StoreResult<KnowledgeBase> {
+    run_store(state, move |store| store.pin_pool_source(&kb_id, &source_id)).await
+}
+
+#[tauri::command]
+pub async fn cmd_kb_unpin_source(
+    state: State<'_, Arc<KnowledgeStore>>,
+    kb_id: String,
+    source_id: String,
+) -> StoreResult<KnowledgeBase> {
+    run_store(state, move |store| store.unpin_pool_source(&kb_id, &source_id)).await
+}
+
+/// Remove a captured item from the pool. Its owner (e.g. the Record) stays,
+/// and is not captured again.
+#[tauri::command]
+pub async fn cmd_kb_dismiss_library_source(
+    state: State<'_, Arc<KnowledgeStore>>,
+    source_id: String,
+) -> StoreResult<()> {
+    run_store(state, move |store| store.dismiss_pool_source(&source_id)).await
 }
 
 #[tauri::command]
@@ -574,7 +638,8 @@ pub async fn cmd_kb_global_search(
     let store = Arc::clone(state.inner());
     let kb_ids: Vec<String> = spawn_blocking(move || {
         Ok::<Vec<String>, KnowledgeErrorCode>(
-            store.list()?.into_iter().map(|kb| kb.id).collect(),
+            // The desktop global search covers the whole pool as well.
+            store.list_all()?.into_iter().map(|kb| kb.id).collect(),
         )
     })
     .await

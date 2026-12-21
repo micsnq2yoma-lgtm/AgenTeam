@@ -120,6 +120,11 @@ export const CUSTOM_EVENTS = {
      */
     OPEN_SESSION_IN_NEW_TAB: 'open-session-in-new-tab',
     /**
+     * Fired to open or focus a Record detail Tab from a surface that does not
+     * own Tab state (the knowledge stream). Payload: `{ recordId: string }`.
+     */
+    OPEN_RECORD: 'open-record',
+    /**
      * Fired from the global link context menu (LinkContextMenuProvider) when the
      * user picks "预览（内置浏览器）" on an external link. Payload:
      * `{ url: string }`. The currently active Chat tab listens; if its split

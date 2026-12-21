@@ -181,6 +181,37 @@ async fn embed_resume_model_switch_cancel_and_auth_fail_end_to_end() {
         Some(4),
         true,
     );
+    // A ready Record is searchable locally but must never reach the online endpoint.
+    let pool = store.ensure_pool().unwrap();
+    let private = store
+        .publish_projected_source(
+            None,
+            "record",
+            crate::knowledge::store::SourceOwner {
+                kind: "record".into(),
+                id: "private-record".into(),
+                revision: 1,
+            },
+            "Private recording",
+            "Confidential transcript",
+            1,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(store.search_document(&pool, &private.id).unwrap().is_some());
+    let projected = stage.embed_source_now(&pool, &private.id).await.unwrap();
+    assert_eq!(embed_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(projected.status, SourceEmbeddingStatusKind::Skipped);
+
+    // Reopen the persisted store and run the same rebuild used on startup.
+    let restarted = EmbeddingStage::new(
+        Arc::new(KnowledgeStore::new(dir.path().to_path_buf())),
+        Arc::clone(&vec_index),
+        Arc::clone(&svc),
+    );
+    restarted.embed_library_now(&pool).await.unwrap();
+    assert_eq!(embed_calls.load(Ordering::SeqCst), 0);
+
     let ready = stage.embed_source_now(&kb_id, &src1_id).await.unwrap();
     assert_eq!(ready.status, SourceEmbeddingStatusKind::Ready);
     assert_eq!(ready.embedded_chunks, ready.total_chunks);
@@ -206,6 +237,18 @@ async fn embed_resume_model_switch_cancel_and_auth_fail_end_to_end() {
         1,
         "restart resume MUST reuse cached vectors with 0 HTTP calls"
     );
+
+    let startup = Arc::new(restarted);
+    startup.spawn_resume_all();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while Arc::strong_count(&startup) > 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(embed_calls.load(Ordering::SeqCst), 1);
+    assert!(vec_index.active_generation(&pool).is_none());
 
     // 4. Switch model dimension (4 -> 8): atomic generation bump + old revision dir deleted
     write_embedding_config(
