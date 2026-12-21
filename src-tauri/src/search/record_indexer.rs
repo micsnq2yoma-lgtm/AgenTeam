@@ -128,9 +128,9 @@ impl RecordIndex {
             let document = searcher
                 .doc::<tantivy::TantivyDocument>(address)
                 .map_err(|error| format!("read Record search result: {error}"))?;
-            let content = get_text(&document, fields.content);
-            let title = get_text(&document, fields.title);
-            let tags = get_text(&document, fields.tags);
+            let content = crate::privacy::project(&get_text(&document, fields.content));
+            let title = crate::privacy::project(&get_text(&document, fields.title));
+            let tags = crate::privacy::project(&get_text(&document, fields.tags));
             let snippet_source = if content.to_lowercase().contains(&needle) {
                 &content
             } else if tags.to_lowercase().contains(&needle) {
@@ -139,7 +139,7 @@ impl RecordIndex {
                 &title
             };
             let record_id = get_text(&document, fields.record_id);
-            if !matching_records.insert(record_id.clone()) {
+            if !crate::privacy::OutboundMemoryGate::record(&record_id) || !matching_records.insert(record_id.clone()) {
                 continue;
             }
             let snippet = make_snippet(snippet_source, &needle, 180);
@@ -213,6 +213,7 @@ impl RecordIndexState {
     }
 
     fn add_document(&mut self, document: &RecordSearchDocument) -> Result<(), String> {
+        if !crate::privacy::OutboundMemoryGate::record(&document.record_id) { return Ok(()); }
         let kind = match document.kind {
             RecordKind::Text => "text",
             RecordKind::Audio => "audio",
@@ -220,9 +221,9 @@ impl RecordIndexState {
         let mut tantivy_document = doc!(
             self.fields.record_id => document.record_id.clone(),
             self.fields.kind => kind,
-            self.fields.title => document.title.clone(),
-            self.fields.tags => document.tags.join("\n"),
-            self.fields.content => document.content.clone(),
+            self.fields.title => crate::privacy::project(&document.title.clone()),
+            self.fields.tags => crate::privacy::project(&document.tags.join("\n")),
+            self.fields.content => crate::privacy::project(&document.content.clone()),
         );
         if let Some(media_ms) = document.media_ms {
             tantivy_document.add_u64(self.fields.media_ms, media_ms);

@@ -293,6 +293,7 @@ fn convert_loaded_to_markdown(
     let input_path = temp
         .path()
         .join(format!("linked.{}", loaded.scanned.extension));
+    if !crate::privacy::safe_bytes(&loaded.bytes) { return None; }
     fs::write(&input_path, &loaded.bytes).ok()?;
     let stage = tempfile::tempdir().ok()?;
     let cancelled = AtomicBool::new(false);

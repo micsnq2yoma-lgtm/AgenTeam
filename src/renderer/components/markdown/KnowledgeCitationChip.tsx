@@ -57,22 +57,12 @@ type CitationCacheEntry =
   | { state: 'resolved'; data: ResolvedKnowledgeRefPayload }
   | { state: 'unavailable' };
 
-const MAX_CACHE_ENTRIES = 256;
+
 const HOVER_DEBOUNCE_MS = 120;
-const citationCache = new Map<string, CitationCacheEntry>();
+const revoke = new Set<() => void>();
 
 export function clearKnowledgeCitationCache(): void {
-  citationCache.clear();
-}
-
-function writeCitationCache(key: string, entry: CitationCacheEntry): void {
-  if (citationCache.has(key)) {
-    citationCache.delete(key);
-  } else if (citationCache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = citationCache.keys().next().value;
-    if (oldest !== undefined) citationCache.delete(oldest);
-  }
-  citationCache.set(key, entry);
+  revoke.forEach(reset => reset());
 }
 
 function isNotFoundError(error: unknown): boolean {
@@ -159,7 +149,7 @@ export default function KnowledgeCitationChip({
   }, [fileAction, toast]);
 
   const [entry, setEntry] = useState<CitationCacheEntry | null>(
-    () => citationCache.get(reference) ?? null,
+    null,
   );
   const [hoverOpen, setHoverOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -178,28 +168,39 @@ export default function KnowledgeCitationChip({
     requestSeqRef.current += 1;
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const reset = () => {
+      cancelPendingHover();
+      setEntry(null);
+      setHoverOpen(false);
+      setLoading(false);
+    };
+    reset();
+    revoke.add(reset);
+    window.addEventListener('blur', reset);
     mountedRef.current = true;
     return () => {
+      revoke.delete(reset);
+      window.removeEventListener('blur', reset);
       mountedRef.current = false;
       cancelPendingHover();
     };
-  }, [cancelPendingHover]);
+  }, [cancelPendingHover, reference]);
 
   const resolveReference = useCallback(async (): Promise<CitationCacheEntry | null> => {
-    const cached = citationCache.get(reference);
-    if (cached) return cached;
+
     try {
       const data = await invoke<ResolvedKnowledgeRefPayload>('cmd_kb_resolve_ref', {
         reference,
       });
+      if (data.fragment?.status === 'unavailable') return { state: 'unavailable' };
       const next: CitationCacheEntry = { state: 'resolved', data };
-      writeCitationCache(reference, next);
+
       return next;
     } catch (error) {
       if (isNotFoundError(error)) {
         const next: CitationCacheEntry = { state: 'unavailable' };
-        writeCitationCache(reference, next);
+
         return next;
       }
       return null;
@@ -212,13 +213,7 @@ export default function KnowledgeCitationChip({
     }
     setHoverOpen(true);
 
-    const cached = citationCache.get(reference);
-    if (cached) {
-      setEntry(cached);
-      setLoading(false);
-      return;
-    }
-
+    setEntry(null);
     cancelPendingHover();
     const seq = requestSeqRef.current;
     setLoading(true);
@@ -231,7 +226,7 @@ export default function KnowledgeCitationChip({
         if (result) setEntry(result);
       });
     }, HOVER_DEBOUNCE_MS);
-  }, [cancelPendingHover, reference, resolveReference]);
+  }, [cancelPendingHover, resolveReference]);
 
   const handleHoverEnd = useCallback(() => {
     cancelPendingHover();

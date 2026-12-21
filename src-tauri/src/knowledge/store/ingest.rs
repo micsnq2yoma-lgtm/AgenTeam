@@ -591,11 +591,25 @@ impl KnowledgeStore {
             Self::require_user_kb(files, kb)?;
             files.prepare_import(kb, fingerprint.size)
         })?;
-        let hash = copy_checked(
-            &mut file,
-            &stage.path().join(format!("original.{extension}")),
-            fingerprint.size,
-        )?;
+        use std::io::Read;
+        use sha2::Digest;
+        let mut bytes = Vec::new();
+        (&mut file).take(limit+1).read_to_end(&mut bytes).map_err(|_| KbInvalidInput)?;
+        if bytes.len() as u64 != metadata.len() { return Err(KbInvalidInput); }
+        let mut raw = None;
+        if matches!(extension.as_str(), "txt" | "md" | "markdown") {
+            if let Ok(text) = crate::knowledge::ingest::conversion::decode_text(bytes.clone()) {
+                let projection = crate::privacy::project(&text);
+                if projection != text {
+                    raw = Some(text);
+                    bytes = projection.into_bytes();
+                }
+            } else if !crate::privacy::safe_bytes(&bytes) { return Err(KbInvalidInput); }
+        } else if !crate::privacy::safe_bytes(&bytes) { return Err(KbInvalidInput); }
+        let hash = format!("{:x}", sha2::Sha256::digest(&bytes));
+        crate::workspace_files::path_safety::create_workspace_file_no_follow(
+            stage.path(), &format!("original.{extension}"), &bytes
+        ).map_err(|_| KbStoreUnavailable)?;
         let copied = file.metadata().map_err(|_| KbInvalidInput)?;
         if copied.len() != metadata.len()
             || copied.modified().map_err(|_| KbInvalidInput)? != modified
@@ -626,13 +640,14 @@ impl KnowledgeStore {
             }
             check_source_limit(&parent)?;
             let source = allocate_id(&parent, |_| false, create_knowledge_source_id)?;
+            if let Some(text) = raw.as_deref() { files.save_raw(kb,&source,&hash,text)?; }
             let id = files.allocate_job(registry)?;
             let record = SourceRecord {
                 source: KnowledgeSource {
                     id: source.clone(),
                     display_name: path
                         .file_name()
-                        .map(|name| name.to_string_lossy().into_owned()),
+                        .map(|name| crate::privacy::project(&name.to_string_lossy())),
                     metadata: BTreeMap::new(),
                     provenance: None,
                     facts: SourceFacts {

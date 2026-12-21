@@ -96,6 +96,9 @@ trash = "5.2.3"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 sha2 = "0.10"
 zeroize = "1"
+regex = "1"
+ring = "0.17"
+argon2 = "0.5"
 # Mail connector (src/mail_service). io-imap exposes the full IMAP client; it is
 # private to mail_service/transport.rs and guarded by a boundary test. It pulls
 # pre-release imap-codec/imap-types, so the exact versions and Cargo.lock are

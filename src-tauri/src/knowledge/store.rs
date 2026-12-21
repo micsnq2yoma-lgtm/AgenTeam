@@ -1475,3 +1475,26 @@ impl StoreFiles {
 
 #[cfg(test)]
 mod tests;
+
+impl StoreFiles {
+    fn save_raw(&self, kb: &str, id: &str, rev: &str, text: &str) -> StoreResult<()> {
+        if let Some(bytes) = crate::privacy::encrypted(text, &format!("{kb}/{id}"), rev) {
+            write_workspace_file_no_follow(&self.app,
+                &format!("knowledge/vault/{kb}/{id}/{rev}/content.raw.enc"), &bytes)
+                .map_err(|_| KbStoreUnavailable)?;
+        }
+        Ok(())
+    }
+}
+impl KnowledgeStore {
+    pub(crate) fn raw_bytes(&self, kb: &str, id: &str, rev: &str) -> Option<Vec<u8>> {
+        if rev.len()!=64 || !rev.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+        self.locked_kb(kb,Some(id),|files,_| {
+            let source = files.require_source(kb,id)?;
+            if source.facts.content_hash.as_deref()!=Some(rev) { return Err(KbNotFound); }
+            read_workspace_file_no_follow(&files.app,
+                &format!("knowledge/vault/{kb}/{id}/{rev}/content.raw.enc"), 64*1024*1024)
+                .map(|(_,data)|data).map_err(|_| KbNotFound)
+        }).ok()
+    }
+}

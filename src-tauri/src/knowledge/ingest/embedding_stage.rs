@@ -123,20 +123,20 @@ fn truncate_snippet(text: &str) -> String {
 }
 
 fn build_chunk_specs(source: &KnowledgeSource, chunks: &[KnowledgeChunk]) -> Vec<ChunkEmbedSpec> {
-    let title = source.display_title().to_string();
+    let title = crate::privacy::project(&source.display_title());
     chunks
         .iter()
         .map(|chunk| {
-            let embed_text = chunk_embed_text(chunk);
+            let embed_text = crate::privacy::project(&chunk_embed_text(chunk));
             let hash = chunk_content_hash(&embed_text);
             let char_count = embed_text.chars().count().min(MAX_ONLINE_EMBED_ITEM_CHARS);
             ChunkEmbedSpec {
                 chunk_id: chunk.chunk_id.clone(),
                 chunk_content_hash: hash,
                 title: title.clone(),
-                prefix: chunk.prefix.clone(),
+                prefix: crate::privacy::project(&chunk.prefix),
                 page: chunk.page,
-                snippet: truncate_snippet(&chunk.text),
+                snippet: truncate_snippet(&crate::privacy::project(&chunk.text)),
                 embed_text,
                 char_count,
             }
@@ -691,7 +691,8 @@ impl EmbeddingStage {
             return Ok(None);
         };
         // Never serialize projected Record text into an embedding batch.
-        if source.facts.kind == SourceKind::Record {
+        if source.facts.kind == SourceKind::Record || !self.is_user_library(kb_id)
+            || !self.store.memory_denials().is_ok_and(|set| !set.contains(&(kb_id.into(),source_id.into()))) {
             return Ok(None);
         }
         let specs = build_chunk_specs(&source, &chunks);

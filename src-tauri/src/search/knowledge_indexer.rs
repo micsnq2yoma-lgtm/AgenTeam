@@ -709,12 +709,9 @@ pub(super) async fn search_hybrid(
     bm25_result.bm25_hits = Some(bm25_hits.clone());
     bm25_result.vector_hits = Some(Vec::new());
 
-    let combined_query: String = queries
-        .iter()
-        .map(|q| q.trim())
-        .filter(|q| !q.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let Some(combined_query) = crate::privacy::OutboundMemoryGate::query(&queries) else {
+        return Ok(bm25_result);
+    };
     if kb_ids.is_empty() || combined_query.is_empty() {
         return Ok(bm25_result);
     }
@@ -735,6 +732,10 @@ pub(super) async fn search_hybrid(
     })
     .await
     .map_err(|_| KnowledgeErrorCode::KbStoreUnavailable)??;
+    if kb_filter.pool.is_some() || kb_filter.denied.iter().any(|(kb,_)| kb_ids.contains(kb))
+        || kb_ids.iter().any(|id| !store.get(id).is_ok_and(|kb| kb.role == crate::knowledge::store::KbRole::User)) {
+        return Ok(bm25_result);
+    }
     let vector_kbs = kb_filter.vector_kbs();
     let has_any_vectors = vector_kbs
         .iter()
@@ -745,9 +746,10 @@ pub(super) async fn search_hybrid(
     }
 
     let qvec = match embed_svc
-        .embed_query(
+        .embed_scoped(
             &combined_query,
             crate::knowledge::online_embedding::QUERY_EMBED_TIMEOUT,
+            &kb_ids.join(","),
         )
         .await
     {

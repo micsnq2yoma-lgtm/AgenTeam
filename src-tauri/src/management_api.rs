@@ -5845,10 +5845,11 @@ async fn thought_list_handler(Query(q): Query<ThoughtListQuery>) -> Json<serde_j
         )
         .await
         .into_iter()
+        .filter(|r| crate::privacy::OutboundMemoryGate::record(&r.id))
         .map(thought::Thought::try_from)
         .collect::<Result<Vec<_>, _>>();
     match thoughts {
-        Ok(thoughts) => Json(serde_json::json!({ "ok": true, "thoughts": thoughts })),
+        Ok(thoughts) => Json(crate::privacy::OutboundMemoryGate::json(serde_json::json!({ "ok": true, "thoughts": thoughts }))),
         Err(error) => Json(serde_json::json!({ "ok": false, "error": error })),
     }
 }
@@ -5876,7 +5877,7 @@ async fn thought_create_handler(
                 crate::record_analytics::AnalyticsSurface::Unknown,
             );
             match thought::Thought::try_from(record) {
-                Ok(thought) => Json(serde_json::json!({ "ok": true, "thought": thought })),
+                Ok(thought) => Json(crate::privacy::OutboundMemoryGate::json(serde_json::json!({ "ok": true, "thought": thought }))),
                 Err(error) => Json(serde_json::json!({ "ok": false, "error": error })),
             }
         }
@@ -5926,7 +5927,8 @@ async fn record_list_handler(Query(query): Query<RecordListQuery>) -> Json<serde
             archived,
         })
         .await;
-    Json(serde_json::json!({ "ok": true, "records": records }))
+    let records: Vec<_> = records.into_iter().filter(|r| crate::privacy::OutboundMemoryGate::record(&r.id)).collect();
+    Json(crate::privacy::OutboundMemoryGate::json(serde_json::json!({ "ok": true, "records": records })))
 }
 
 #[derive(Deserialize)]
@@ -5940,10 +5942,10 @@ async fn record_get_handler(Query(input): Query<RecordIdInput>) -> Json<serde_js
             serde_json::json!({ "ok": false, "error": "Record store is not initialized" }),
         );
     };
-    match store.get(&input.id).await {
-        Some(record) => Json(serde_json::json!({ "ok": true, "record": record })),
+    match store.get(&input.id).await.filter(|r| crate::privacy::OutboundMemoryGate::record(&r.id)) {
+        Some(record) => Json(crate::privacy::OutboundMemoryGate::json(serde_json::json!({ "ok": true, "record": record }))),
         None => Json(
-            serde_json::json!({ "ok": false, "code": "not_found", "error": format!("Record not found: {}", input.id) }),
+            serde_json::json!({ "ok": false, "code": "not_found", "error": "Record not found" }),
         ),
     }
 }
@@ -5956,7 +5958,7 @@ async fn record_delete_handler(Json(input): Json<RecordIdInput>) -> Json<serde_j
     };
     let Some(record) = store.get(&input.id).await else {
         return Json(
-            serde_json::json!({ "ok": false, "code": "not_found", "error": format!("Record not found: {}", input.id) }),
+            serde_json::json!({ "ok": false, "code": "not_found", "error": "Record not found" }),
         );
     };
     if let Some(speech) = crate::speech_recognition::global() {
@@ -5994,7 +5996,7 @@ async fn record_create_handler(
                 crate::record_analytics::AnalyticsSource::CliAgent,
                 crate::record_analytics::AnalyticsSurface::Unknown,
             );
-            Json(serde_json::json!({ "ok": true, "record": record }))
+            Json(crate::privacy::OutboundMemoryGate::json(serde_json::json!({ "ok": true, "record": record })))
         }
         Err(error) => Json(serde_json::json!({ "ok": false, "error": error })),
     }

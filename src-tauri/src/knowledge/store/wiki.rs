@@ -228,6 +228,9 @@ impl KnowledgeStore {
         if page.eq_ignore_ascii_case(LOG_PAGE) {
             return Err(KbInvalidInput);
         }
+        let raw = text;
+        let projected = crate::privacy::project(raw);
+        let text = projected.as_str();
         if text.len() as u64 > MAX_WIKI_PAGE_BYTES {
             return Err(KbLimitExceeded);
         }
@@ -279,6 +282,7 @@ impl KnowledgeStore {
                 .ok_or(KbStoreCorrupt)?;
             files.write_text(&format!("{kb}/sources/{stage_name}/content.md"), text)?;
             let content_hash = format!("{:x}", Sha256::digest(text.as_bytes()));
+            files.save_raw(kb,&record.source.id,&content_hash,raw)?;
             record.source.facts.content_hash = Some(content_hash.clone());
             let _permit = authorize(&library)?;
             let target = files.wiki_target(kb, page)?;

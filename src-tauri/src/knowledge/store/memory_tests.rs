@@ -142,3 +142,28 @@ fn existing_library_is_not_promoted_and_private_notes_require_project() {
     assert_eq!(store.memory_page(&reader, None, 20).unwrap().0, vec![note.id]);
     assert_eq!(store.get(&kb.id).unwrap().scope, kb.scope);
 }
+
+#[test]
+fn private_record_is_removed_from_all_legacy_grants() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = KnowledgeStore::new(tmp.path().into());
+    let kb = store.ensure_pool().unwrap();
+    let src = store.publish_projected_source(None, "record",
+        SourceOwner {kind:"record".into(),id:"test".into(),revision:1},
+        "fixture", "password=private alice@example.org", 1).unwrap().unwrap();
+    let dir = tmp.path().join("knowledge").join(&kb).join("sources").join(&src.id);
+    let text = std::fs::read_to_string(dir.join("content.md")).unwrap();
+    assert!(!text.contains("private") && !text.contains("alice"));
+    let rev = src.facts.content_hash.unwrap();
+    let bytes = store.raw_bytes(&kb,&src.id,&rev).unwrap();
+    assert!(!bytes.windows(5).any(|s| s==b"alice"));
+    assert!(store.allows_record("test").unwrap());
+    store.locked(|files,_| {
+        let mut catalog = files.snapshot()?;
+        catalog.entries.get_mut(&src.id).unwrap().sensitivity = Sensitivity::Sensitive;
+        let root = files.prepare_memory(&catalog,None)?;
+        files.write_json(ROOT,&root)
+    }).unwrap();
+    assert!(!store.allows_record("test").unwrap());
+    assert!(store.memory_denials().unwrap().contains(&(kb,src.id)));
+}

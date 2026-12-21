@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { __blacklistForCrossCheck } from './path-safety';
+import { homedir } from 'node:os';
+import { validateExternalReadPathNode, __blacklistForCrossCheck } from './path-safety';
 
 /**
  * Node side of the path-safety blacklist cross-check (PRD 0.2.15 §7.2). The
@@ -20,6 +21,10 @@ import { __blacklistForCrossCheck } from './path-safety';
 const fixture = JSON.parse(
   readFileSync(resolve(process.cwd(), 'src/shared/path-safety-blacklist.json'), 'utf-8'),
 ) as Record<string, string[]>;
+
+it.each(['knowledge/kb/sources/id/content.raw.enc', 'records/id/record.json'])('blocks private memory %s', path => {
+  expect(validateExternalReadPathNode(resolve(homedir(), '.agenteam', path), { canonicalizeSymlinks: false }).ok).toBe(false);
+});
 
 describe('path-safety blacklist — Node ↔ shared fixture cross-check', () => {
   const cases: Array<[keyof typeof __blacklistForCrossCheck, string]> = [

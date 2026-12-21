@@ -331,6 +331,9 @@ impl KnowledgeStore {
         fingerprint: SourceFingerprint,
         markdown: &str,
     ) -> StoreResult<KnowledgeSource> {
+        let raw = markdown;
+        let projected = crate::privacy::project(raw);
+        let markdown = projected.as_str();
         if markdown.len() > MAX_LINKED_CONTENT_BYTES
             || !valid_hex_sha256(original_sha256)
             || extension.is_empty()
@@ -400,6 +403,7 @@ impl KnowledgeStore {
                 });
                 if hash_changed {
                     record.curation_pending = true;
+                    files.save_raw(kb_id,source_id,&content_hash,raw)?;
                     files.write_text(&format!("{kb_id}/sources/{source_id}/content.md"), markdown)?;
                 }
                 files.write_json(&source_path(kb_id, source_id), &record)?;
@@ -409,6 +413,7 @@ impl KnowledgeStore {
 
             ingest::check_source_limit(&parent)?;
             let source_id = allocate_id(&parent, |_| false, create_knowledge_source_id)?;
+            files.save_raw(kb_id,&source_id,&content_hash,raw)?;
             let record = SourceRecord {
                 source: KnowledgeSource {
                     id: source_id.clone(),

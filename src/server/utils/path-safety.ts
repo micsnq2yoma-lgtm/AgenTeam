@@ -47,6 +47,8 @@ const CREDENTIAL_PATHS: readonly string[] = [
   '.myagents/credentials',
   '.agenteam/codex/auth.json',
   '.agenteam/credentials',
+  '.agenteam/knowledge',
+  '.agenteam/records',
 ];
 
 const MAC_SENSITIVE_SUBDIRS: readonly string[] = [
@@ -184,7 +186,7 @@ function checkBlacklist(canonical: string): PathSafetyResult {
   // Also protect active data-root credential paths (e.g. under AGENTEAM_DATA_DIR / QA sandbox).
   try {
     const dataDir = resolveAgenteamDataDir();
-    for (const rel of [['codex', 'auth.json'], ['credentials']]) {
+    for (const rel of [['codex', 'auth.json'], ['credentials'], ['knowledge'], ['records']]) {
       if (startsWithPath(canonical, path.join(dataDir, ...rel))) {
         return { ok: false, reason: 'Access denied: protected credential path' };
       }

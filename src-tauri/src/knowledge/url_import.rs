@@ -238,8 +238,7 @@ pub async fn import_url_into_kb(
     let doc = fetch_url_as_markdown(&raw_url).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let temp_dir = tempfile::tempdir().map_err(|_| KbStoreUnavailable)?;
-        let safe_stem: String = doc
-            .title
+        let safe_stem: String = crate::privacy::project(&doc.title)
             .chars()
             .map(|c| {
                 if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
@@ -257,7 +256,7 @@ pub async fn import_url_into_kb(
             format!("{stem}.md")
         };
         let file_path = temp_dir.path().join(filename);
-        std::fs::write(&file_path, doc.markdown.as_bytes()).map_err(|_| KbStoreUnavailable)?;
+        std::fs::write(&file_path, crate::privacy::project(&doc.markdown).as_bytes()).map_err(|_| KbStoreUnavailable)?;
         let mut outcomes = ingest.import_files(&kb_id, vec![file_path]);
         outcomes.pop().ok_or(KbStoreUnavailable)
     })

@@ -314,6 +314,11 @@ impl KnowledgeStore {
         markdown: &str,
         occurred_at_ms: i64,
     ) -> StoreResult<Option<KnowledgeSource>> {
+        let raw = markdown;
+        let markdown = crate::privacy::project(raw);
+        let markdown = markdown.as_str();
+        let title = crate::privacy::project(title);
+        let title = title.as_str();
         if markdown.trim().is_empty()
             || markdown.len() > MAX_PROJECTED_CONTENT_BYTES
             || title.trim().is_empty()
@@ -379,6 +384,7 @@ impl KnowledgeStore {
             }
             let mut save = |record: SourceRecord| -> StoreResult<Option<KnowledgeSource>> {
                 let source = record.source.clone();
+                files.save_raw(&pool, &source.id, &content_hash, raw)?;
                 for alias in &aliases { catalog.owners.insert(alias.clone(), source.id.clone()); }
                 catalog.upsert_projection(&source.id, &pool, &aliases);
                 files.commit_memory(&catalog, memory::Projection {
@@ -421,7 +427,7 @@ impl KnowledgeStore {
                     facts: SourceFacts {
                         kind: SourceKind::Record,
                         current_path: None,
-                        content_hash: Some(content_hash),
+                        content_hash: Some(content_hash.clone()),
                         file_fingerprint: None,
                         status: SourceStatus::Ready,
                     },
