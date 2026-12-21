@@ -698,6 +698,7 @@ fn knowledge_bm25_10k_chunks_keeps_p95_below_100ms() {
                     status: SourceStatus::Ready,
                 },
                 metadata: BTreeMap::new(),
+                provenance: None,
             };
             let chunks = (0..40)
                 .map(|ordinal| KnowledgeChunk {
@@ -719,7 +720,7 @@ fn knowledge_bm25_10k_chunks_keeps_p95_below_100ms() {
         }
         state.commit(&mut writer).unwrap();
     }
-    let scope = [kb.to_owned()];
+    let scope = KbFilter::homes(&[kb.to_owned()]);
     let filters = KnowledgeSearchFilters::default();
     let mut samples = Vec::new();
     for i in 0..140 {
