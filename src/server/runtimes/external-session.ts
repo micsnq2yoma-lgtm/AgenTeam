@@ -1,3 +1,4 @@
+import { joinAssistantTextBlocks } from '../../shared/silentReply';
 import { join } from 'node:path';
 import { trackInboxDelivery } from '../inbox/delivery-tracker';
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
@@ -237,6 +238,7 @@ import {
 } from '../session-core/runtime-config-policy';
 import {
   NO_CHANNEL_DELIVERY,
+  isSilentAssistantChannelText,
   type TurnChannelDelivery,
 } from '../session-core/channel-delivery';
 
@@ -12062,9 +12064,12 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
           blocks,
           source.parentToolUseId,
         );
-        for (const { textDelta } of changes)
+        for (const { target, textDelta } of changes)
           if (textDelta && !source.parentToolUseId) {
-            fireExternalImCallback('delta', textDelta);
+            const confirmed = presentation.content.readBlock(target)?.text;
+            if (typeof confirmed !== 'string' || !isSilentAssistantChannelText(confirmed)) {
+              fireExternalImCallback('delta', textDelta);
+            }
           }
         const product = presentation.content;
         const publish = publishExternalToolPresentation;
@@ -12119,10 +12124,9 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         if (typeof content === 'string') {
           text = content;
         } else if (Array.isArray(content)) {
-          text = (content as Array<Record<string, unknown>>)
+          text = joinAssistantTextBlocks((content as Array<Record<string, unknown>>)
             .filter((b) => b.type === 'text')
-            .map((b) => (b.text as string) || '')
-            .join('');
+            .map((b) => (b.text as string) || ''));
         }
         if (text.trim()) {
           console.log(

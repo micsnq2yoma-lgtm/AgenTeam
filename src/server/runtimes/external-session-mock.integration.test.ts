@@ -6262,6 +6262,34 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
 
+  it.each(['', '真正汇报正文'])('filters silent Antigravity blocks before the IM terminal payload (%s)', async report => {
+    const harness = await createHarness([{ kind: 'silent' }], { runtimeType: 'antigravity' });
+    const sessionId = 'im-silent-phases';
+    const requestId = 'im-silent-request';
+    const { imEventBus } = await import('../utils/im-event-bus');
+    const { imRequestRegistry } = await import('../utils/im-request-registry');
+    const finals: unknown[] = [];
+    const unsubscribe = imEventBus.subscribe(imEventBus.currentSeq(), event => {
+      if (event.requestId === requestId && event.type === 'complete') finals.push(event.data);
+    });
+    try {
+      imRequestRegistry.register(requestId, sessionId, 'feishu_private');
+      await harness.engine.enqueueImMessage({
+        message: 'run', model: 'agy-test-model', requestId, sessionId, workspacePath: join(harness.home, 'workspace'),
+        scenario: { type: 'agent-channel', platform: 'feishu', sourceType: 'private' },
+        permissionMode: getMaxPermissionForRuntime('antigravity'), metadataBirthPending: true,
+      });
+      await waitFor(() => harness.runtime.sentMessages.length === 1, 'IM dispatch');
+      for (const text of ['<NO_REPLY>', report || '<NO_REPLY>']) {
+        harness.runtime.emitForTest({ kind: 'text_delta', text });
+        harness.runtime.emitForTest({ kind: 'text_stop' });
+      }
+      harness.runtime.emitForTest({ kind: 'turn_complete', status: 'success', result: report });
+      await waitFor(() => finals.length > 0, 'IM terminal receipt');
+      expect(finals).toEqual([{ finalPayloads: report ? [{ text: report }] : [] }]);
+    } finally { unsubscribe(); }
+  });
+
   it.each(['codex'] as const)('admits %s IM follow-ups in the active turn and settles every request once', async runtimeType => {
     const harness = await createHarness([{ kind: 'silent' }], { runtimeType, realtimeSteering: true, config: { chatQueueResponseMode: 'realtime' } });
     const sessionId = `im-realtime-${runtimeType}`;

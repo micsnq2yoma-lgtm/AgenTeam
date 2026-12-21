@@ -20,6 +20,7 @@ describe('OpenClaw reply dispatcher shim contract', () => {
     expect(dispatcher.sendBlockReply({ text: 'block' })).toBe(true);
     expect(dispatcher.sendFinalReply({ text: 'final' })).toBe(true);
     expect(dispatcher.sendFinalReply({ text: '  ' })).toBe(false);
+    expect(dispatcher.sendFinalReply({ text: '<NO_REPLY>\nNO_REPLY' })).toBe(false);
     dispatcher.markComplete();
     dispatcher.markComplete();
     await dispatcher.waitForIdle();

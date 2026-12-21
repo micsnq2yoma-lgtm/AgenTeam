@@ -32,7 +32,7 @@ import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
 import { buildReplyMarkdown, downloadMarkdown, localDateStr } from '@/utils/markdownExport';
 import { formatDuration, formatTokens } from '@/utils/formatTokens';
-import { silentReplyDisplay } from '@/utils/chatTimelineRows';
+import { silentReplyDisplay, visibleAssistantBlocks } from '@/utils/chatTimelineRows';
 import { groupContentBlocksForDisplay, isToolContentBlock } from '@/utils/contentBlockDisplay';
 import { parseBackgroundTaskNotificationContent } from '@/utils/backgroundTaskStatus';
 import { copyPlainText } from '@/utils/clipboard';
@@ -166,7 +166,7 @@ function formatLocalCommandOutput(content: string): string {
  */
 function extractAssistantText(content: MessageType['content']): string {
   if (typeof content === 'string') return content;
-  return content
+  return visibleAssistantBlocks(content)
     .filter((b): b is ContentBlock & { type: 'text' } => b.type === 'text')
     .map(b => b.text || '')
     .join('\n\n');
@@ -704,7 +704,7 @@ const Message = memo(function Message({
   // Keep the canonical transcript intact for replay and subsequent streaming deltas.
   const silent = silentReplyDisplay(message, isLoading);
   if (silent === 'hidden') return null;
-  const attachments = silent && message.attachments?.length
+  const attachments = message.attachments?.length
     ? <AttachmentPreviewList attachments={attachmentItems(message)} compact onPreview={openPreview} />
     : null;
   if (typeof message.content === 'string' && !silent) {
@@ -758,7 +758,7 @@ const Message = memo(function Message({
         if (block.type !== 'text') return [block];
         return block.asyncQuestions ? [{ ...block, text: '' }] : [];
       })
-    : blocks;
+    : visibleAssistantBlocks(blocks, isLoading);
   const groupedBlocks = groupContentBlocksForDisplay(visibleBlocks);
 
   // Determine which BlockGroup is the latest active section

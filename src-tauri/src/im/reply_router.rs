@@ -76,9 +76,12 @@ fn is_silent_or_empty_reply_text(text: &str) -> bool {
 }
 
 fn could_be_no_reply_prefix(text: &str) -> bool {
-    let trimmed = text.trim();
-    !trimmed.is_empty()
-        && ("NO_REPLY".starts_with(trimmed) || "<NO_REPLY>".starts_with(trimmed))
+    let mut parts = text.split_whitespace().rev();
+    let Some(last) = parts.next() else {
+        return false;
+    };
+    ("NO_REPLY".starts_with(last) || "<NO_REPLY>".starts_with(last))
+        && parts.all(is_no_reply_text)
 }
 
 fn prepend_context_banner(banner: &str, body: &str) -> String {
@@ -899,12 +902,12 @@ impl ReplyRouter {
                 // tells the caller "use the existing peer_session_id".
                 let trimmed_last = slot.last_block_text.trim();
                 let trimmed_current = slot.block_text.trim();
-                let is_no_reply = ((slot.group_activation_always
-                    || matches!(slot.source_type, ImSourceType::Group))
-                    && (is_no_reply_text(trimmed_last) || is_no_reply_text(trimmed_current)))
-                    || (!slot.any_text_sent
-                        && (is_no_reply_text(trimmed_current)
-                            || (trimmed_current.is_empty() && is_no_reply_text(trimmed_last))));
+                let is_no_reply = slot.buffered_blocks.is_empty()
+                    && (!slot.any_text_sent
+                        || slot.group_activation_always
+                        || matches!(slot.source_type, ImSourceType::Group))
+                    && (is_no_reply_text(trimmed_current)
+                        || (trimmed_current.is_empty() && is_no_reply_text(trimmed_last)));
 
                 if is_no_reply {
                     if let Some(ref did) = slot.draft_id {
@@ -1223,10 +1226,10 @@ impl ReplyRouter {
                     return None;
                 }
                 slot.block_text.push_str(chunk);
-                let partial_text = if !slot.any_text_sent
-                    && !is_silent_or_empty_reply_text(&slot.block_text)
-                    && !could_be_no_reply_prefix(&slot.block_text)
-                {
+                if could_be_no_reply_prefix(&slot.block_text) {
+                    return None;
+                }
+                let partial_text = if !slot.any_text_sent && !slot.block_text.trim().is_empty() {
                     if let Some(ref banner) = banner_text {
                         prepend_context_banner(banner, &slot.block_text)
                     } else {
@@ -1655,11 +1658,9 @@ impl ReplyRouter {
                 // C5 fix: see edit-based path. session_id NOT taken from event payload.
                 let trimmed_last = slot.last_block_text.trim();
                 let trimmed_current = slot.block_text.trim();
-                let is_no_reply = (slot.group_activation_always
-                    && (is_no_reply_text(trimmed_last) || is_no_reply_text(trimmed_current)))
-                    || (!slot.any_text_sent
-                        && (is_no_reply_text(trimmed_current)
-                            || (trimmed_current.is_empty() && is_no_reply_text(trimmed_last))));
+                let is_no_reply = (!slot.any_text_sent || slot.group_activation_always)
+                    && (is_no_reply_text(trimmed_current)
+                        || (trimmed_current.is_empty() && is_no_reply_text(trimmed_last)));
                 if is_no_reply {
                     if let Some(ref sid) = slot.stream_id {
                         let _ = adapter.abort_stream(&chat_id, sid).await;
@@ -2096,8 +2097,16 @@ mod tests {
     use serde_json::json;
 
     use super::{approval_allows_always, ReplyRouter};
+
     use crate::im::adapter::{AdapterResult, ImAdapter, ImStreamAdapter};
     use crate::im::types::{ImDeliveryProtocol, ImSourceType};
+
+    #[test]
+    fn repeated_silent_stream_prefix_waits_for_real_text() {
+        assert!(super::could_be_no_reply_prefix("<NO_REPLY>\n<NO_"));
+        assert!(super::could_be_no_reply_prefix("NO_REPLY <NO_REPLY>"));
+        assert!(!super::could_be_no_reply_prefix("report <NO_REPLY>"));
+    }
 
     #[derive(Default)]
     struct RecordingAdapter {

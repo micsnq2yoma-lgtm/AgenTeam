@@ -53,7 +53,7 @@ export function injectedTurnChannelDelivery(
   return { user: 'none', assistant };
 }
 
-/** Explicit model-level silence tokens are transport control, never content. */
+/** Match a whole block (including repeated tokens) before combining channel output. */
 export const isSilentAssistantChannelText = isSilentAssistantReplyText;
 
 /**

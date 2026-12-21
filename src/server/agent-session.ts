@@ -1,3 +1,4 @@
+import { joinAssistantTextBlocks } from '../shared/silentReply';
 import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
@@ -307,6 +308,7 @@ import {
 } from './utils/im-mirror';
 import {
   SESSION_BOUND_CHANNEL_DELIVERY,
+  isSilentAssistantChannelText,
   type TurnChannelDelivery,
 } from './session-core/channel-delivery';
 import { normalizeClaudeTranscriptCleanupPeriodDays, SUBSCRIPTION_PROVIDER_ID, type ProxySettings } from '../shared/config-types';
@@ -442,6 +444,7 @@ import {
   accumulateCurrentTurnUsage,
   updateCurrentTurnModelUsage,
   appendCurrentTurnTextBlock,
+  finishCurrentTurnTextBlock,
   clearCurrentTurnTextBlocks,
   clearPendingOutputOwners as turnClearPendingOutputOwners,
   getCurrentTurnIdentity as getBuiltinCurrentTurnIdentity,
@@ -8233,14 +8236,16 @@ export function getLastBuiltinAssistantText(): string {
   const product = getBuiltinProductContent();
   if (product) {
     const turnId = product.currentTurn?.id;
-    let text = '';
+    const parts: string[] = [];
     for (const message of product.writer.projection.messages.values()) {
       if (message.role !== 'assistant' || (turnId && message.turnId !== turnId)) continue;
-      const content = typeof message.content === 'string' ? extractAssistantTextFromStoredContent(message.content)
-        : message.content.filter(block => block.type === 'text').map(block => typeof block.text === 'string' ? block.text : '').join('');
-      text = turnId ? text + content : content;
+      if (!turnId) parts.length = 0;
+      if (typeof message.content === 'string') parts.push(extractAssistantTextFromStoredContent(message.content));
+      else for (const block of message.content) {
+        if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+      }
     }
-    return text.trim();
+    return joinAssistantTextBlocks(parts).trim();
   }
   for (let i = transcriptState.messages.length - 1; i >= 0; i -= 1) {
     const msg = transcriptState.messages[i];
@@ -8248,11 +8253,9 @@ export function getLastBuiltinAssistantText(): string {
     const content = msg.content;
     const text = typeof content === 'string'
       ? extractAssistantTextFromStoredContent(content).trim()
-      : content
+      : joinAssistantTextBlocks(content
           .filter((block) => block.type === 'text' && typeof block.text === 'string')
-          .map((block) => block.text)
-          .join('')
-          .trim();
+          .map((block) => block.text ?? '')).trim();
     if (text) return text;
   }
   return '';
@@ -13927,6 +13930,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                 setCurrentOutputOwnerAssistantMessageId(activeAssistantId);
                 emitImEvent('assistant-message-id', activeAssistantId);
               }
+              finishCurrentTurnTextBlock();
               emitImEvent('block-end', '');
               imTextBlockIndices.delete(streamEvent.index);
             }
@@ -14171,10 +14175,14 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           if (belongsToCurrentProductTurn && productPresentation.content.currentTurn?.status === 'running') {
             setAssistantMessagePresent(true);
             isStreamingMessage = true;
-            for (const { textDelta } of changes) if (textDelta) {
+            for (const { target, textDelta } of changes) if (textDelta) {
               appendCurrentTurnTextBlock(textDelta);
+              finishCurrentTurnTextBlock();
               markCurrentTurnHasOutput();
-              emitImEvent('delta', textDelta);
+              const confirmed = productPresentation.content.readBlock(target)?.text;
+              if (typeof confirmed !== 'string' || !isSilentAssistantChannelText(confirmed)) {
+                emitImEvent('delta', textDelta);
+              }
               // V2 stages its stable block through TranscriptPresentation.
             }
           }
@@ -14364,7 +14372,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               if (text) nonStreamedParts.push(text);
             }
           }
-          const nonStreamedText = nonStreamedParts.join('');
+          const nonStreamedText = joinAssistantTextBlocks(nonStreamedParts);
           if (nonStreamedText) {
             console.log(`[agent] Non-streamed assistant text detected (${nonStreamedText.length} chars), broadcasting as message-chunk`);
             // Handler first: appendTextChunk → ensureAssistantMessage() may flush
@@ -14372,7 +14380,8 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             if (appendTextChunk(nonStreamedText)) {
               broadcast('chat:message-chunk', nonStreamedText);
               markCurrentTurnHasOutput();
-              emitImEvent('delta', nonStreamedText);
+              finishCurrentTurnTextBlock();
+              if (!isSilentAssistantChannelText(nonStreamedText)) emitImEvent('delta', nonStreamedText);
               stageSessionBoundAssistantBlock(nonStreamedText);
             }
           }

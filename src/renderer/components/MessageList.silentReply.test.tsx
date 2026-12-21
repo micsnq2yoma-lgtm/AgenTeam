@@ -158,6 +158,33 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
     expect(document.querySelector('[data-message-id="stream-1"]')).toHaveTextContent('<NO_REPLY> 是静默协议标签');
   });
 
+  const marker = { type: 'text' as const, text: '<NO_REPLY>' };
+  const tool = (id: string) => ({ type: 'tool_use' as const, tool: { id, name: 'Read', input: {}, streamIndex: 0 } });
+
+  it('folds multiple silent tool phases together', () => {
+    const { container } = render(<Message message={makeAssistantMessage('multi', [
+      tool('a'), marker, { type: 'thinking', thinking: 'dispatch' }, tool('b'), marker,
+    ])} />);
+    expect(container).not.toHaveTextContent('NO_REPLY');
+    expect(screen.getByRole('button', { expanded: false })).toHaveTextContent('2');
+  });
+
+  it.each(['<NO_REPLY>', '<NO_'])('hides a repeated or live suffix %s', text => {
+    const { container } = render(<Message isLoading={text === '<NO_'} message={makeAssistantMessage('multi', [
+      marker, { type: 'text', text },
+    ])} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('preserves the report and inline discussion after a silent phase', () => {
+    const report = '真正汇报正文，为什么我还是可以看到很多 <NO_REPLY>';
+    const { container } = render(<Message message={makeAssistantMessage('multi', [
+      tool('a'), marker, tool('b'), { type: 'text', text: report },
+    ])} />);
+    expect(container).toHaveTextContent(report);
+    expect(container.textContent?.match(/NO_REPLY/g)).toHaveLength(1);
+  });
+
   function withTool(text: string) {
     return makeAssistantMessage('tool-turn', [
       { type: 'thinking', thinking: 'dispatch', isComplete: true },

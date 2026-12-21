@@ -1,4 +1,4 @@
-import { silentReplyDisplay } from './chatTimelineRows';
+import { silentReplyDisplay, visibleAssistantBlocks } from './chatTimelineRows';
 import type { ContentBlock, Message as MessageType, ToolUseSimple } from '@/types/chat';
 
 export type RowGrowthClass = 'fixed-ish' | 'can-grow';
@@ -208,7 +208,7 @@ function computeMessageRowHeight(message: MessageType, viewportHeight: number): 
     };
   }
 
-  const blocks = estimateContentBlocks(message.content);
+  const blocks = estimateContentBlocks(message.role === 'assistant' ? visibleAssistantBlocks(message.content) : message.content);
   return {
     messageId: message.id,
     estimatedHeight: clampHeight(blocks.height + attachmentHeight),
@@ -258,7 +258,7 @@ function computeMessageLayoutFingerprint(message: MessageType, viewportHeight: n
   if (typeof message.content === 'string') {
     return `${message.id}|${message.role}|${viewportBucket}|${attachmentPart}|${textFingerprint(message.content)}|${message.streamingTextActive ? 1 : 0}`;
   }
-  return `${message.id}|${message.role}|${viewportBucket}|${attachmentPart}|${message.content.map(blockFingerprint).join('|')}`;
+  return `${message.id}|${message.role}|${viewportBucket}|${attachmentPart}|${(message.role === 'assistant' ? visibleAssistantBlocks(message.content) : message.content).map(blockFingerprint).join('|')}`;
 }
 
 // Messages are immutable row values: an update replaces the object. The scroll

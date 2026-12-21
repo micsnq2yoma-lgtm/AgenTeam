@@ -65,10 +65,10 @@ describe('IM desktop mirror projection', () => {
     ]);
   });
 
-  it.each(['NO_REPLY', ' <NO_REPLY> '])('suppresses explicit assistant silence token %j', async (text) => {
+  it.each(['NO_REPLY', ' <NO_REPLY> ', '<NO_REPLY>\n<NO_REPLY>'])('suppresses explicit assistant silence token %j', async (text) => {
     process.env.AGENTEAM_MANAGEMENT_PORT = '12345';
-    const fetch = vi.fn();
-    vi.stubGlobal('fetch', fetch);
+    const fetch = vi.fn(async () => new Response('{}'));
+    _setGeneralFetchTransportForTests(fetch);
 
     await mirrorIfChannelBound({ sessionId: 'session-1', role: 'assistant', text });
 
@@ -153,6 +153,40 @@ describe('IM desktop mirror projection', () => {
 
     expect(warnSpy).not.toHaveBeenCalled();
     warnSpy.mockRestore();
+  });
+
+  it('does not forward repeated control tokens to OpenClaw final payloads', async () => {
+    const { buildImCompletePayload } = await import('./im-terminal-payload');
+    expect(buildImCompletePayload('<NO_REPLY>\nNO_REPLY').finalPayloads).toEqual([]);
+    expect(buildImCompletePayload('不要显示 <NO_REPLY>').finalPayloads).toEqual([{ text: '不要显示 <NO_REPLY>' }]);
+  });
+
+  it('preserves images on silent replies and leaves literal user tokens alone', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '12345';
+    const sent: unknown[] = [];
+    _setGeneralFetchTransportForTests(async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response('{}');
+    });
+    const images = [{ mimeType: 'image/png', dataBase64: 'cG5n' }];
+    await mirrorIfChannelBound({ sessionId: 's', role: 'assistant', text: '<NO_REPLY>', images });
+    await mirrorIfChannelBound({ sessionId: 's', role: 'user', text: '<NO_REPLY>' });
+    expect(sent).toMatchObject([{ text: '', images }, { text: '<NO_REPLY>' }]);
+  });
+
+  it('mirrors only the real report from stored assistant blocks', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '12345';
+    const sent: string[] = [];
+    _setGeneralFetchTransportForTests(async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)).text);
+      return new Response('{}');
+    });
+    const { extractAssistantTextFromStoredContent } = await import('../inbox/latest-result');
+    const text = extractAssistantTextFromStoredContent(JSON.stringify([
+      { type: 'text', text: '<NO_REPLY>' }, { type: 'tool_use' }, { type: 'text', text: 'report' },
+    ]));
+    await mirrorIfChannelBound({ sessionId: 'session-1', role: 'assistant', text });
+    expect(sent).toEqual(['report']);
   });
 
   it('forwards messageId to /api/im/mirror for outbound delivery receipt correlation', async () => {

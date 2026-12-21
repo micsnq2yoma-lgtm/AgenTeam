@@ -37,17 +37,33 @@ export function projectOptimisticUserMessages(
   return [...rows, ...pending.filter(message => !adopted.has(message.metadata?.clientRequestId ?? ''))];
 }
 
+export function visibleAssistantBlocks(blocks: Exclude<Message['content'], string>, streaming = false) {
+  return blocks.flatMap((block, index) => {
+    if (block.type !== 'text' || !block.text) return [block];
+    const match = streaming && index === blocks.length - 1 ? isSilentAssistantReplyPrefix : isSilentAssistantReplyText;
+    if (!match(block.text)) return [block];
+    return block.asyncQuestions ? [{ ...block, text: '' }] : [];
+  });
+}
+
 /** Classify the whole reply before grouping blocks inserts markdown separators. */
 export function silentReplyDisplay(message: Message, streaming = false): 'hidden' | 'retained' | null {
   if (message.role !== 'assistant') return null;
   const match = streaming ? isSilentAssistantReplyPrefix : isSilentAssistantReplyText;
   let retain = Boolean(message.attachments?.length);
   let text = '';
+  let hasSilentBlock = false;
   if (typeof message.content === 'string') {
     text = message.content;
   } else {
     for (const block of message.content) {
       if (block.type === 'text' && block.text) {
+        if (isSilentAssistantReplyText(block.text)) {
+          if (block.asyncQuestions) retain = true;
+          hasSilentBlock = true;
+          continue;
+        }
+        // Preserve recognition of a single sentinel split across SDK blocks.
         text += block.text;
         // Later blocks cannot turn ordinary prose back into a sentinel.
         if (text.trim() && !isSilentAssistantReplyPrefix(text)) return null;
@@ -55,7 +71,7 @@ export function silentReplyDisplay(message: Message, streaming = false): 'hidden
       if (block.type === 'tool_use' || block.type === 'server_tool_use' || block.asyncQuestions) retain = true;
     }
   }
-  if (!match(text)) return null;
+  if (!(hasSilentBlock && !text.trim()) && !match(text)) return null;
   return retain ? 'retained' : 'hidden';
 }
 

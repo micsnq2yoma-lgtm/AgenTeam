@@ -78,6 +78,7 @@ import {
   snapshotTurn,
   terminalCleanup,
   waitForCurrentTurnTerminalObserver,
+  finishCurrentTurnTextBlock,
   appendCurrentTurnTextBlock,
   setAssistantMessagePresent,
 } from './turn';
@@ -568,7 +569,11 @@ describe('builtin-session owners', () => {
       cacheCreationTokens: 0,
     });
     setCurrentTurnSourceItem(item);
+    appendCurrentTurnTextBlock('<NO_');
+    appendCurrentTurnTextBlock('REPLY>');
+    finishCurrentTurnTextBlock();
     appendCurrentTurnTextBlock('hello');
+    expect(getCurrentTurnText()).toBe('hello');
     setAssistantMessagePresent(true);
     expect(getCurrentTurnIdentity()).toEqual({
       queueId: 'turn-a',

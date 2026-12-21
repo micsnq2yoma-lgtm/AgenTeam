@@ -1,3 +1,4 @@
+import { joinAssistantTextBlocks } from '../../shared/silentReply';
 import type { ImEventType } from '../utils/im-event-bus';
 import {
   loadPersistedInboxTurnMetas,
@@ -462,11 +463,16 @@ export function consumePendingInboxInput(queueId: string, joinsCurrentTurn: bool
 }
 
 export function appendCurrentTurnTextBlock(chunk: string): void {
-  currentTurnTextBlocks.push(chunk);
+  if (!currentTurnTextBlocks.length) currentTurnTextBlocks.push('');
+  currentTurnTextBlocks[currentTurnTextBlocks.length - 1] += chunk;
+}
+
+export function finishCurrentTurnTextBlock(): void {
+  if (currentTurnTextBlocks.at(-1)) currentTurnTextBlocks.push('');
 }
 
 export function getCurrentTurnText(): string {
-  return currentTurnTextBlocks.join('').trim();
+  return joinAssistantTextBlocks(currentTurnTextBlocks).trim();
 }
 
 export function clearCurrentTurnTextBlocks(): void {

@@ -1,3 +1,5 @@
+import { isSilentAssistantChannelText } from '../session-core/channel-delivery';
+
 export type ImReplyPayload = Record<string, unknown> & {
   text?: string;
   isError?: boolean;
@@ -14,7 +16,7 @@ export function formatImResumeFailure(text: string): string {
 
 export function buildImCompletePayload(text: string): ImTerminalPayload {
   return {
-    finalPayloads: text.trim() ? [{ text }] : [],
+    finalPayloads: text.trim() && !isSilentAssistantChannelText(text) ? [{ text }] : [],
   };
 }
 
