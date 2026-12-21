@@ -1,3 +1,4 @@
+import { cronLabel } from '@/features/task-center/automationDisplay';
 // Types for scheduled (cron) tasks
 import type { RuntimeConfig, RuntimeType } from '../../shared/types/runtime';
 import type { ManagedTaskKind } from '../../shared/types/task';
@@ -290,7 +291,7 @@ export function formatScheduleDescription(task: CronTask): string {
 
 /**
  * Translate a cron expression to human-readable Chinese text.
- * Falls back to raw expression on parse error.
+ * Use a safe schedule label on parse error.
  */
 let _cronstrueToString: ((expr: string, opts?: Record<string, unknown>) => string) | null = null;
 
@@ -305,30 +306,30 @@ async function loadCronstrue() {
 
 /**
  * Translate a cron expression to human-readable Chinese text (sync).
- * Uses lazy-loaded cronstrue. Falls back to raw expression if not loaded yet or on error.
+ * Use the synchronous label while cronstrue is loading.
  */
 export function formatCronExpression(expr: string): string {
   if (_cronstrueToString) {
     try {
       return _cronstrueToString(expr, { locale: 'zh_CN' });
     } catch {
-      return `Cron: ${expr}`;
+      return cronLabel(expr, false);
     }
   }
   // Trigger async load for next call
-  loadCronstrue();
-  return `Cron: ${expr}`;
+  void loadCronstrue().catch(() => undefined);
+  return cronLabel(expr, false);
 }
 
 /**
  * Async version that guarantees cronstrue is loaded
  */
 export async function formatCronExpressionAsync(expr: string): Promise<string> {
-  const fn = await loadCronstrue();
   try {
+    const fn = await loadCronstrue();
     return fn(expr, { locale: 'zh_CN' });
   } catch {
-    return `Cron: ${expr}`;
+    return cronLabel(expr, false);
   }
 }
 

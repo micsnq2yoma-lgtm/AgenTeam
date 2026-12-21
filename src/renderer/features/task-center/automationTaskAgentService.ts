@@ -1,3 +1,4 @@
+import { isUserRule, safeRuleText } from './automationDisplay';
 import { join } from '@tauri-apps/api/path';
 import { mkdir } from '@tauri-apps/plugin-fs';
 
@@ -9,6 +10,7 @@ import {
   type SessionMetadata,
 } from '@/api/sessionClient';
 import {
+  taskSetAudience,
   taskAppendSession,
   taskCreateDirect,
   taskDelete,
@@ -49,38 +51,7 @@ export const AUTOMATION_TASK_AGENT_TAG = 'automation-agent';
 export const AUTOMATION_SOURCE_ALL = 'all';
 export const AUTOMATION_SOURCE_INDEPENDENT = 'independent';
 
-/**
- * Normalize raw automation task instructions / `task.md` content into a clean
- * single-paragraph summary suitable for the 2-line clamped card preview.
- */
-export function summarizeAutomationInstructions(raw?: string | null, maxChars = 180): string {
-  if (!raw) return '';
-  const cleaned = raw
-    .replace(/\r\n/g, '\n')
-    .replace(/^\s*---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')
-    .split('\n')
-    .map((line) =>
-      line
-        .trim()
-        .replace(/^#{1,6}\s+/, '')
-        .replace(/^[-*+]\s+/, '')
-        .replace(/^\d+\.\s+/, '')
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-        .replace(/`([^`]+)`/g, '$1')
-        .replace(/\*\*([^*]+)\*\*/g, '$1')
-        .replace(/__([^_]+)__/g, '$1'),
-    )
-    .filter(Boolean)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return '';
-  const chars = Array.from(cleaned);
-  if (chars.length <= maxChars) return cleaned;
-  return `${chars.slice(0, Math.max(1, maxChars - 1)).join('').trimEnd()}…`;
-}
-
-export type AutomationScheduleKind = 'daily' | 'interval' | 'condition' | 'once';
+export type AutomationScheduleKind = 'cron' | 'daily' | 'interval' | 'condition' | 'once';
 export type AutomationStatusFilter = 'all' | 'running' | 'scheduled' | 'paused';
 export type AutomationStatusBucket = 'running' | 'scheduled' | 'paused';
 export type AutomationTaskSourceKind = 'independent' | 'team';
@@ -103,6 +74,7 @@ export interface AutomationModelOption {
 
 export interface AutomationScheduleFormInput {
   kind: AutomationScheduleKind;
+  cronExpression?: string;
   /** HH:mm for daily mode */
   dailyTime: string;
   /** Interval in minutes for interval / condition modes */
@@ -210,8 +182,7 @@ export function isVisibleInAutomationTaskCenter(
   task: Task,
   projects: readonly Project[],
 ): boolean {
-  if (task.deleted) return false;
-  if (isManagedScheduledJob(task)) return false;
+  if (!isUserRule(task)) return false;
   if (isIndependentAutomationTask(task, projects)) return true;
   if (isActivelyRunningTask(task)) return true;
   if (task.status === 'archived' || task.status === 'done') return false;
@@ -230,14 +201,6 @@ export function isVisibleInAutomationTaskCenter(
     return false;
   }
   return hasScheduledOrMonitoringTrigger(task);
-}
-
-function extractWorkspaceBasename(workspacePath?: string): string | null {
-  if (!workspacePath) return null;
-  const trimmed = workspacePath.trim().replace(/[\\/]+$/, '');
-  if (!trimmed) return null;
-  const parts = trimmed.split(/[\\/]/).filter(Boolean);
-  return parts.length > 0 ? parts[parts.length - 1] : null;
 }
 
 export function resolveAutomationTaskSource(
@@ -260,9 +223,8 @@ export function resolveAutomationTaskSource(
   }
   const teamProject = findTaskOwnerProject(task, projects);
   const label =
-    teamProject?.displayName?.trim()
-    || teamProject?.name?.trim()
-    || extractWorkspaceBasename(task.workspacePath)
+    safeRuleText(teamProject?.displayName)
+    || safeRuleText(teamProject?.name)
     || fallbackTeamLabel;
   const key = teamProject
     ? `team:${teamProject.id}`
@@ -311,8 +273,6 @@ export function resolveAutomationTaskStatusBucket(
   if (
     task.executionState === 'running'
     || task.executionState === 'checking'
-    || task.status === 'running'
-    || task.status === 'verifying'
   ) {
     return 'running';
   }
@@ -515,6 +475,11 @@ export function buildAutomationSchedulePayload(
   dispatchAt?: number;
   trigger?: TaskTrigger;
 } {
+  if (input.kind === 'cron') {
+    const cronExpression = input.cronExpression?.trim();
+    if (!cronExpression || cronExpression.split(/\s+/).length !== 5) throw new Error('Invalid schedule');
+    return { executionMode: 'recurring', cronExpression };
+  }
   if (input.kind === 'daily') {
     const match = /^(\d{1,2}):(\d{2})$/.exec(input.dailyTime.trim());
     if (!match) {
@@ -592,7 +557,7 @@ export function buildAutomationSchedulePayload(
 }
 
 export function parseTaskScheduleForEditor(task: Task): AutomationScheduleFormInput {
-  if (task.trigger?.detector.type === 'command') {
+  if (!task.cronExpression && task.trigger?.detector.type === 'command') {
     const cmd = task.trigger.detector.command;
     const commandLine = [cmd.executable, ...cmd.args].filter(Boolean).join(' ');
     return {
@@ -616,6 +581,8 @@ export function parseTaskScheduleForEditor(task: Task): AutomationScheduleFormIn
         onceAt: '',
       };
     }
+    return { kind: 'cron', cronExpression: task.cronExpression, dailyTime: '09:00',
+      intervalMinutes: task.intervalMinutes ?? 30, conditionCommand: '', onceAt: '' };
   }
   if (task.executionMode === 'recurring' || task.executionMode === 'loop') {
     return {
@@ -640,36 +607,24 @@ export function parseTaskScheduleForEditor(task: Task): AutomationScheduleFormIn
   };
 }
 
-export function formatAutomationScheduleLabel(task: Pick<
-  Task,
-  'executionMode' | 'cronExpression' | 'intervalMinutes' | 'dispatchAt' | 'trigger'
->): string {
-  if (task.trigger?.detector.type === 'command') {
-    const mins = task.intervalMinutes;
-    return mins ? `条件触发 · 每 ${mins} 分钟` : '条件触发';
+export { formatAutomationScheduleLabel } from './automationDisplay';
+
+export function automationSchedulePatch(task: Task, draft: AutomationScheduleFormInput): Omit<TaskUpdateInput, 'id'> {
+  const initial = parseTaskScheduleForEditor(task);
+  const key = { daily: 'dailyTime', cron: 'cronExpression', interval: 'intervalMinutes',
+    condition: 'conditionCommand', once: 'onceAt' } as const;
+  const field = key[draft.kind];
+  if (draft.kind === initial.kind && draft[field] === initial[field]
+    && (draft.kind !== 'condition' || draft.intervalMinutes === initial.intervalMinutes)) return {};
+  const next = buildAutomationSchedulePayload(draft);
+  if (next.cronExpression) next.cronTimezone = task.cronTimezone || next.cronTimezone;
+  else if (task.cronExpression) {
+    next.cronExpression = '';
+    next.cronTimezone = '';
   }
-  if (task.cronExpression) {
-    const dailyMatch = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/.exec(task.cronExpression.trim());
-    if (dailyMatch) {
-      const mm = dailyMatch[1].padStart(2, '0');
-      const hh = dailyMatch[2].padStart(2, '0');
-      return `每天 ${hh}:${mm}`;
-    }
-    return task.cronExpression;
-  }
-  if (task.executionMode === 'recurring' || task.executionMode === 'loop') {
-    const mins = task.intervalMinutes ?? 30;
-    if (mins % 60 === 0 && mins >= 60) {
-      return `每 ${mins / 60} 小时`;
-    }
-    return `每 ${mins} 分钟`;
-  }
-  if (task.executionMode === 'scheduled' && task.dispatchAt) {
-    const d = new Date(task.dispatchAt);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `定时 ${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
-  return '仅执行一次';
+  // Changing a time must not silently drop a command detector or its configuration.
+  if (next.executionMode === 'recurring' && draft.kind !== 'condition') delete next.trigger;
+  return next;
 }
 
 export async function createIsolatedAutomationWorkspaceDir(slug: string): Promise<string> {
@@ -830,11 +785,9 @@ export async function createIndependentAutomationTask(
     titleSource: 'user',
   }).catch(() => null);
 
-  const summaryDescription = summarizeAutomationInstructions(trimmedInstructions);
   const createPayload: TaskCreateDirectInput & { taskMdContent: string } = {
     name: trimmedName,
     executor: 'agent',
-    ...(summaryDescription ? { description: summaryDescription } : {}),
     workspaceId: project.id,
     workspacePath: project.path,
     taskMdContent: trimmedInstructions,
@@ -857,7 +810,8 @@ export async function createIndependentAutomationTask(
     tags: [AUTOMATION_TASK_AGENT_TAG],
   };
 
-  const createdTask = await taskCreateDirect(createPayload);
+  const created = await taskCreateDirect(createPayload);
+  const createdTask = await taskSetAudience(created.id, 'user_automation');
 
   if (schedulePayload.executionMode === 'once') {
     await taskRun(createdTask.id);
