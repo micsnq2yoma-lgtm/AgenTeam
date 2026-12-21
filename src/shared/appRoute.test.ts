@@ -2,6 +2,7 @@ import routeFixtures from './appRoute.fixtures.json';
 import { describe, expect, it } from 'vitest';
 
 import {
+  createSessionMessageAppRoute,
   createTaskCommentAppRoute,
   parseAppRouteUrl,
   serializeAppRoute,
@@ -23,6 +24,12 @@ describe('AppRoute', () => {
       'agenteam://open/v1/tasks/task_1/comments/comment-2',
     );
     expect(parseAppRouteUrl(serializeAppRoute(commentRoute))).toEqual(commentRoute);
+
+    const messageRoute = createSessionMessageAppRoute('sess_123', 'msg-456');
+    expect(serializeAppRoute(messageRoute)).toBe(
+      'agenteam://open/v1/sessions/sess_123/messages/msg-456',
+    );
+    expect(parseAppRouteUrl(serializeAppRoute(messageRoute))).toEqual(messageRoute);
   });
 
   it.each([
@@ -46,5 +53,6 @@ describe('AppRoute', () => {
 
   it('bounds identifiers before serialization', () => {
     expect(() => createTaskCommentAppRoute('task', '')).toThrow();
+    expect(() => createSessionMessageAppRoute('', 'msg-1')).toThrow();
   });
 });
