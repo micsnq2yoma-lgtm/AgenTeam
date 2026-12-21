@@ -49,7 +49,7 @@ export const KNOWLEDGE_CLI_HELP: Record<
   'memory/approve': 'agenteam memory approve <id> [--json]',
   'memory/dismiss': 'agenteam memory dismiss <id> [--json]',
   'memory/access': 'agenteam memory access <on|off> [--json]',
-  'memory/propose': 'agenteam memory propose <JSON> [--json]',
+  'memory/propose': 'agenteam memory propose [<JSON>] [--json]',
   kb: `agenteam kb — Use knowledge libraries bound to this Session
 
   list                         Show accessible libraries and their source counts

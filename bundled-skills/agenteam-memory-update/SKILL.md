@@ -42,22 +42,15 @@ USER 文件使用固定章节（含 `## 近期观察`）时，只往"近期观�
 
 - 每条一个事实，行首带日期，例如 `- (2026-11-22) 周报偏好表格，不用列表。`；追加前先看是否已有同一事实，有就不重复。
 - 用户明确更正了此前的认识时，把更正本身写进"近期观察"，注明它推翻了什么；主体章节里的旧说法由 Gardener 在整理时改掉，不在这里改。
-- 例外：用户明确更正名字、称呼、语言或时区时，可以直接改"基本信息"，因为那是用户本人说的事实。
+- 例外：用户明确更正名字、称呼、语言或时区时，请用户在桌面确认后再提议更正基本信息，因为那是用户本人说的事实。
 - 背景、沟通风格、工作方式、偏好、写作风格、来源概况由画像 Task（`agenteam-user-profile`）和 Gardener 负责，这里不写。
 - 本文的谨慎原则同样适用：证据不足的推断不写，"本次"限定的要求只留在 Daily。
 
-没有"近期观察"章节的旧式 USER 文件，沿用原有做法，不为它新增章节。
+没有"近期观察"章节的旧式 USER 文件，保留原文，不为它新增章节。
 
-**用脚本写，不要整份改写文件。** `section_edit.py` 只改你点名的 `## ` 章节，其余内容逐字不变；文件在你读取之后被别的 Session 改过时拒绝写入；`--allow` 让程序强制章节归属，而不只靠自觉：
+**只提议，禁止直接写入或新建 USER 文件。** 允许章节：近期观察
 
-```bash
-python3 <skill>/scripts/section_edit.py --file <USER 文件> --show
-python3 <skill>/scripts/section_edit.py --file <USER 文件> --edits <edits.json> --base-sha <上一步的 sha256> --allow 近期观察 --max-bytes 20480
-```
-
-`edits.json` 是列表，每项 `{"op": "replace|add|delete|append", "heading": "章节标题", "content": "内容"}`：`replace` 重写章节正文（章节开头标明谁来写的注释会保留），`append` 在章节末尾追加，`add` 新增章节，`delete` 删除章节。内容里不能出现 `## ` 标题。退出码 2 表示文件已被改动：重新 `--show`、重新判断，再提交一次；3 表示该章节不允许改，不要换别的方式绕过；4 表示结果超出大小上限，先精简。没有任何编辑通过时不会写入。
-
-追加新认识用 `append`。更正基本信息时把 `--allow` 换成 `基本信息`。
+先运行 `agenteam memory propose --json` 读取 revisions。按章节提交 `agenteam memory propose '<JSON>' --json`。JSON 含 section、baseRev（对应章节当前版本）、sources（已获用户级授权的普通记忆 ID 数组）、operationId（每次新提议唯一，重试复用）和 text（无标题、无联系方式的摘要）。章节键为 basic 基本信息、background 背景、communication 沟通风格、working_style 工作方式、preferences 偏好、writing_style 写作风格、observations 近期观察、sources 来源概况。只提议本次获准章节；版本冲突先重读，无合法证据或权限则停止。提交只代表待确认，不宣称已修改画像。
 
 ## 谨慎原则
 

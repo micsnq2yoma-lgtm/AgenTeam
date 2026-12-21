@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -242,4 +243,38 @@ describe('ISS-005 layered soul assembly (L0 global user + L1 team soul + L2 empl
       resolveEmployeePersona({ workspacePath: workspace, employeeId: 'emp-link', homeDir: home }),
     ).toBeNull();
   });
+});
+
+it('withdraws L0 and legacy fallback on denied profile reads for all adapters', async () => {
+  const homeDir = process.env.AGENTEAM_HOME!;
+  const team = join(homeDir, 'projects', 'team');
+  await mkdir(join(team, '.claude', 'rules'), { recursive: true });
+  await mkdir(join(homeDir, 'profile'));
+  await mkdir(join(homeDir, 'knowledge', 'memory'), { recursive: true });
+  await writeFile(join(homeDir, 'profile', 'USER.md'), 'private-global');
+  await writeFile(join(team, '.claude', 'rules', '03-USER.md'), 'private-team');
+  await writeFile(join(homeDir, 'projects.json'), JSON.stringify([{ agentId: 'alice', path: team }]));
+  await writeFile(join(homeDir, 'knowledge', 'memory', 'reader-policy.json'), JSON.stringify({ epoch: 1, blocked: ['alice'] }));
+  for (const resolve of [resolveNativeClaudeLayeredSoulInstructions, resolveCodexWorkspaceInstructions, resolveAntigravityWorkspaceInstructions]) {
+    expect(resolve(team, { homeDir })).not.toMatch(/private-global|private-team/);
+  }
+});
+
+it('verifies the entire projection against its private receipt before injecting it', async () => {
+  const homeDir = process.env.AGENTEAM_HOME!;
+  const team = join(homeDir, 'projects', 'team');
+  const receipts = join(homeDir, 'knowledge', 'memory', 'profile-receipts');
+  await mkdir(receipts, { recursive: true });
+  await mkdir(join(homeDir, 'profile'));
+  await mkdir(team, { recursive: true });
+  const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+  const identity = sha('profile/USER.md');
+  const file = join(homeDir, 'profile', 'USER.md');
+  const original = '# verified\r\nonly-once\r\n';
+  await writeFile(file, original);
+  await writeFile(join(receipts, identity + '.json'), JSON.stringify({ identity, sha256: sha(original), version: 1, policyEpoch: 0 }));
+  const adapters = [resolveNativeClaudeLayeredSoulInstructions, resolveCodexWorkspaceInstructions, resolveAntigravityWorkspaceInstructions];
+  for (const resolve of adapters) expect(resolve(team, { homeDir }).match(/only-once/g)).toHaveLength(1);
+  await writeFile(file, '# forged\nexternal-change');
+  for (const resolve of adapters) expect(resolve(team, { homeDir })).not.toContain('external-change');
 });

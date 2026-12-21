@@ -83,6 +83,61 @@ fn approval_survives_sync_and_user_switch_is_live() {
     store.controlled(&a, "propose", proposal("one")).unwrap();
     store.controlled(&a, "propose", proposal("one")).unwrap();
     assert!(store.controlled(&a, "propose", proposal("two")).is_err());
+    let review = store.review_profiles(Default::default()).unwrap();
+    let row = &review["profiles"][0];
+    assert_eq!(review["proposals"][0]["operationId"], "one");
+    let approve = || {
+        store.review_profiles(serde_json::from_value(json!({"identity":row["identity"],"expected":row["expected"],"version":row["version"],"action":"approve","section":"preferences","operationId":"one"})).unwrap())
+    };
+    approve().unwrap();
+    assert!(approve().is_err());
+    let file = store.app_data_dir.join("profile/USER.md");
+    assert!(fs::read_to_string(&file).unwrap().contains("sample"));
     store.controlled(&a, "forget", json!({"id":id})).unwrap();
+    assert!(!fs::read_to_string(file).unwrap().contains("sample"));
     assert!(publish(3).is_none());
+}
+
+#[test]
+fn profile_access_withdraws_only_the_managed_projection() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let home = app.join("projects/team");
+    let repo = app.join("external");
+    for path in [&home, &repo] {
+        fs::create_dir_all(path.join(".claude/rules")).unwrap();
+        fs::write(path.join(".claude/rules/03-USER.md"), "team private").unwrap();
+    }
+    fs::write(
+        app.join("projects.json"),
+        json!([{"agentId":"alice","path":repo,"teamHomePath":home}]).to_string(),
+    )
+    .unwrap();
+    let store = KnowledgeStore::new(app.to_owned());
+    let actor = Principal {
+        agent: "alice".into(),
+        project: None,
+        session: "s".into(),
+        generation: 1,
+        audience: Audience::Desktop,
+    };
+    store
+        .controlled(&actor, "access", json!({"enabled":false}))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(home.join(".claude/rules/03-USER.md")).unwrap(),
+        ""
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join(".claude/rules/03-USER.md")).unwrap(),
+        "team private"
+    );
+    store
+        .controlled(&actor, "access", json!({"enabled":true}))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(home.join(".claude/rules/03-USER.md")).unwrap(),
+        "team private"
+    );
+    assert!(!app.join("profile/USER.md").exists());
 }

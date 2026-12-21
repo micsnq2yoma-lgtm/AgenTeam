@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod profile;
 use serde_json::{json, Value};
 use KnowledgeErrorCode::{KbAccessDenied, KbJobConflict};
 
@@ -77,15 +78,14 @@ fn propose(
     user: bool,
     mut p: Proposal,
 ) -> StoreResult<Value> {
-    if !matches!(
-        p.section.as_str(),
-        "preferences" | "background" | "communication" | "working_style" | "writing_style"
-    ) || p.operation_id.is_empty()
+    if profile::chapter(&p.section).is_none()
+        || p.operation_id.is_empty()
         || p.operation_id.len() > 96
         || !p
             .operation_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        || p.text.lines().any(|l| l.trim_start().starts_with('#'))
         || p.text.trim().is_empty()
         || p.text.len() > 8192
         || p.sources.is_empty()
@@ -181,11 +181,22 @@ impl KnowledgeStore {
                 }
                 policy.epoch = policy.epoch.checked_add(1).ok_or(KbLimitExceeded)?;
                 files.write_json(POLICY, &policy)?;
+                profile::sync(files, &policy, &Default::default())?;
                 return Ok(json!({"enabled":enabled}));
             }
             let user = !policy.blocked.contains(&a.agent);
             let mut c = files.snapshot()?;
             if action == "propose" {
+                if input.proposal.is_none() && user {
+                    let mut revisions = BTreeMap::new();
+                    for &(section, _) in profile::SECTIONS {
+                        let q: Queue = files
+                            .read_json(&format!("memory/proposals/{section}.json"))?
+                            .unwrap_or_default();
+                        revisions.insert(section, q.rev);
+                    }
+                    return Ok(json!({"revisions":revisions}));
+                }
                 return propose(files, &c, a, user, input.proposal.ok_or(KbInvalidInput)?);
             }
             if matches!(action, "approve" | "dismiss" | "forget") {
@@ -360,6 +371,9 @@ impl KnowledgeStore {
         })?;
         if matches!(action, "forget" | "dismiss") {
             self.unpin_everywhere(id)?;
+            if self.app_data_dir.join("knowledge/memory/profiles").exists() {
+                self.review_profiles(Default::default())?;
+            }
         }
         Ok(crate::privacy::OutboundMemoryGate::json(result))
     }

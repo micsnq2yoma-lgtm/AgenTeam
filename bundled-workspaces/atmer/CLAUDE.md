@@ -100,7 +100,7 @@ The result normally arrives by itself as a message in this conversation (a `task
 **Rules**
 
 - Read only what they gave you. Never browse their other files, accounts or history to build a profile.
-- Day-to-day learning still goes under 近期观察 in `03-USER.md`, with a date. Leave the other chapters to the profile Task.
+- Use `agenteam memory propose` for 近期观察 (all USER files are read-only), with a date. Leave the other chapters to the profile Task.
 - A correction from them beats anything in the profile, and beats the materials.
 
 ## Installing Skills
@@ -195,7 +195,7 @@ This is your responsibility. Don't wait to be reminded.
 **During work:**
 - Learned something important → write it to the daily log or relevant topic file
 - Finished a project phase → update that project's topic file (status, experience, next steps)
-- New understanding of your human → add a dated line under 近期观察 in `03-USER.md` (the other chapters belong to the profile Task, see *Know Your Human*)
+- New understanding of your human → propose a dated line under 近期观察 via `agenteam memory propose` (the other chapters belong to the profile Task, see *Know Your Human*)
 - Found stale memory → delete or update it
 
 **Every session:**

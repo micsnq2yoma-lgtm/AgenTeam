@@ -67,12 +67,12 @@ describe('assistant profile flow rules', () => {
   });
 
   it('day-to-day learning goes under 近期观察 instead of rewriting chapters', () => {
-    expect(CLAUDE).toMatch(/add a dated line under 近期观察/);
+    expect(CLAUDE).toMatch(/propose a dated line under 近期观察/);
     expect(CLAUDE).not.toMatch(/New understanding of your human → update `03-USER.md`\n/);
   });
 
   it('BOOTSTRAP writes only 基本信息, enforced by the edit tool, and never 来源概况 on skip', () => {
-    expect(BOOTSTRAP).toMatch(/section_edit\.py[^\n]*--allow 基本信息/);
+    expect(BOOTSTRAP).toMatch(/agenteam memory propose[^\n]*section basic, baseRev, sources, operationId/);
     expect(BOOTSTRAP).toMatch(/do not write 来源概况/);
   });
 

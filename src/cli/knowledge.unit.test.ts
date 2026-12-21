@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import { buildKnowledgeInput } from './knowledge';
 
+it('reads profile revisions and forwards a controlled chapter proposal intact', () => {
+  expect(buildKnowledgeInput('memory/propose', [], {})).toEqual({});
+  const proposal = { section: 'preferences', baseRev: 4, operationId: 'one', sources: ['evidence'], text: 'short' };
+  expect(buildKnowledgeInput('memory/propose', [JSON.stringify(proposal)], {})).toEqual({ proposal });
+});
+
 describe('buildKnowledgeInput K14 organize commands', () => {
   const kbId = 'kb_0123456789ab';
   const planId = 'plan_20261125_0123456789ab';

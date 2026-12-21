@@ -255,6 +255,24 @@ pub fn reject_managed_global_skill_mutation(
     let Some(agenteam) = crate::app_dirs::agenteam_data_dir() else {
         return Ok(());
     };
+    // Profile files are compatibility projections, including during rollback.
+    // Apply to editor saves, moves and deletions through the common guard.
+    let app = fs::canonicalize(&agenteam).unwrap_or_else(|_| agenteam.clone());
+    let target = if lexical_target.is_absolute() {
+        lexical_target.to_owned()
+    } else {
+        workspace_root.join(lexical_target)
+    };
+    if let Ok(relative) = target.strip_prefix(&app) {
+        let key = relative.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        if key == "profile/user.md"
+            || ((key.starts_with("projects/") || key.starts_with("teams/"))
+                && key.ends_with("/.claude/rules/03-user.md"))
+            || key.starts_with("knowledge/memory/profile")
+        {
+            return Err("Profile projection is read-only".into());
+        }
+    }
     reject_managed_global_skill_mutation_with_root(
         workspace_root,
         lexical_target,
