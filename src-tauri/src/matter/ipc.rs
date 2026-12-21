@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 static STORE: OnceLock<Result<MatterStore, String>> = OnceLock::new();
 // Serializes cross-store link/close. Task control is always taken afterwards,
 // with no std::sync guard held across an await.
-static CONTROL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static CONTROL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn store() -> Result<&'static MatterStore, String> {
     STORE
@@ -31,9 +31,25 @@ async fn drain_retirements() -> Result<(), String> {
 }
 
 pub(crate) async fn recover() {
+    if let Ok(store) = store() {
+        tauri::async_runtime::spawn(async move {
+            loop {
+                if let Err(error) = waits::run(store).await {
+                    crate::ulog_warn!("[matter] deadline failed: {}", error);
+                    waits::on_change().await;
+                }
+            }
+        });
+    }
     let _control = CONTROL.lock().await;
+    let before = store().and_then(|s| Ok(s.lock()?.snapshot.sequence)).ok();
     if let Err(e) = drain_retirements().await {
         crate::ulog_warn!("[matter] pending retirement recovery: {}", e);
+    }
+    let after = store().and_then(|s| Ok(s.lock()?.snapshot.sequence)).ok();
+    drop(_control);
+    if before != after {
+        broadcast();
     }
 }
 
@@ -43,9 +59,9 @@ pub(crate) async fn dispatch(
     caller: Option<Caller>,
 ) -> Result<Value, String> {
     let _control = CONTROL.lock().await;
-    let notify = caller.is_some() && !matches!(action.as_str(), "list" | "get");
+    let before = store()?.lock()?.snapshot.sequence;
     let close = matches!(action.as_str(), "deliver" | "archive");
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let mut result = tauri::async_runtime::spawn_blocking(move || {
         let store = store()?;
         match action.as_str() {
             "claim" if caller.is_none() => store.claim_decision(
@@ -70,13 +86,25 @@ pub(crate) async fn dispatch(
             crate::ulog_warn!("[matter] retirement remains in durable outbox: {}", e);
         }
     }
-    if notify {
+    let after = store()?.lock()?.snapshot.sequence;
+    drop(_control);
+    notify_commit(before, after, broadcast);
+    waits::project(&mut result, &store()?.root).await;
+    Ok(result)
+}
+pub(super) fn notify_commit(before: u64, after: u64, emit: impl FnOnce()) {
+    if before != after {
+        emit();
+    }
+}
+pub(super) fn broadcast() {
+    waits::reset();
+    {
         use tauri::Emitter;
         if let Some(app) = crate::logger::get_app_handle() {
             let _ = app.emit("matter:changed", ());
         }
     }
-    Ok(result)
 }
 
 #[tauri::command]
@@ -118,6 +146,7 @@ desktop_commands! {
     cmd_matter_mark_unavailable => "unavailable",
     cmd_matter_deliver => "deliver",
     cmd_matter_undo => "undo",
+    cmd_matter_snooze => "snooze",
     cmd_matter_archive => "archive",
 }
 
@@ -171,5 +200,7 @@ pub(crate) async fn cmd_matter_create_watcher(
         })
         .collect();
     matters.lock()?.commit(changes)?;
+    drop(_control);
+    broadcast();
     Ok(task)
 }

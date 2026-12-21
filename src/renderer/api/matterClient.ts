@@ -58,6 +58,12 @@ export async function matterCreate(input: MatterCreate): Promise<MatterRecord> {
   return row;
 }
 
+export async function matterSnooze(input: MatterMutation & { snoozedUntilMs: number | null }): Promise<MatterRecord> {
+  const row = await invoke<MatterRecord>('cmd_matter_snooze', { input });
+  emitMatterChanged();
+  return row;
+}
+
 export async function matterUpdate(input: MatterUpdate): Promise<MatterRecord> {
   const row = await invoke<MatterRecord>('cmd_matter_update', { input });
   emitMatterChanged();

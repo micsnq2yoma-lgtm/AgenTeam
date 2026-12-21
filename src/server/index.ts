@@ -11968,7 +11968,9 @@ description: >
             // runtime keeps accumulating work and never interrupts it.
             { isSessionBusy: () => engine.isBusy() },
           );
-          return jsonResponse(result, result.accepted ? 200 : 409);
+          const response = jsonResponse(result, result.accepted ? 200 : 409);
+          if (result.mergedReceipt) response.headers.set('X-AgenTeam-Receipt-Merged', '1');
+          return response;
         } catch (error) {
           console.error('[inbox/drain] Error:', error);
           return jsonResponse(

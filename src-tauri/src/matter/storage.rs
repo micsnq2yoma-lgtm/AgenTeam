@@ -11,7 +11,7 @@ const ID: &str = "matters";
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Snapshot {
-    sequence: u64,
+    pub sequence: u64,
     pub records: BTreeMap<String, MatterRecord>,
     pub archived: BTreeSet<String>,
     pub suppressed_sources: BTreeSet<(String, String)>,

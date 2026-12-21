@@ -1,3 +1,4 @@
+import { exposeTurnRequests } from '../inbox/watch-index';
 import { joinAssistantTextBlocks } from '../../shared/silentReply';
 import type { ImEventType } from '../utils/im-event-bus';
 import {
@@ -437,6 +438,7 @@ export function appendCurrentTurnInboxMeta(
 ): void {
   if (!meta) return;
   pushUniqueInMemoryInboxMeta(meta);
+  exposeTurnRequests(currentTurnInboxMetas);
   persistInboxTurnMeta(meta, sessionId);
 }
 

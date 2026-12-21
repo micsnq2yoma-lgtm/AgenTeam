@@ -1773,7 +1773,7 @@ pub(crate) struct SessionActivityBinding {
     pub(super) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
     pub(super) active_turn_id: Option<String>,
     pub(super) pending_delegations:
-        std::collections::HashMap<String, crate::session_activity::DelegationProvenance>,
+        std::collections::HashMap<String, crate::session_activity::InboxAuthority>,
 }
 
 pub(super) struct PendingActivityBinding {
@@ -1783,7 +1783,7 @@ pub(super) struct PendingActivityBinding {
     pub(super) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
     pub(super) active_turn_id: Option<String>,
     pub(super) pending_delegations:
-        std::collections::HashMap<String, crate::session_activity::DelegationProvenance>,
+        std::collections::HashMap<String, crate::session_activity::InboxAuthority>,
 }
 
 impl Default for SessionActivityBinding {

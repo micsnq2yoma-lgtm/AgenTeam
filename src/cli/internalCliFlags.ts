@@ -8,6 +8,8 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "matter/list": ["input","inputFile"],
   "matter/get": ["id"],
   "matter/create": ["input","inputFile"],
+  "matter/wait-set": ["id","input","inputFile"],
+  "matter/wait-clear": ["id","input","inputFile"],
   "matter/update": ["id","input","inputFile"],
   "matter/ask-decision": ["id","input","inputFile"],
   "matter/add-deliverable": ["id","input","inputFile"],

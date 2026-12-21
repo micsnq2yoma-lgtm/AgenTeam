@@ -234,6 +234,19 @@ describe('handleInboxDrain passive event coalescing', () => {
     };
   }
 
+  it('retains only the first authorized queue ID and isolates the receipt turn', async () => {
+    const coalescer = new InboxEventCoalescer({ quietMs: 500 });
+    const inject = vi.fn<InboxInjector>(async () => ({ queued: true }));
+    const send = (id: string) => handleInboxDrain(
+      [{ ...resultMessage(id, 'child', 'result'), matterReceipt: true }], inject, { coalescer });
+    const first = send('first');
+    const second = send('second');
+    await coalescer.flushAll();
+    await expect(first).resolves.toEqual({ accepted: true });
+    await expect(second).resolves.toEqual({ accepted: true, mergedReceipt: true });
+    expect(inject.mock.calls[0][2]).toMatchObject({ queueId: 'first', independentTurn: true });
+  });
+
   it('merges concurrent send.result replies into one aggregated turn', async () => {
     vi.useFakeTimers();
     const coalescer = new InboxEventCoalescer({ quietMs: 25, maxWaitMs: 200, maxBatchSize: 10 });

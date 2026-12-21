@@ -6,7 +6,7 @@ use crate::im::{
     config_store, platform_capabilities,
     types::{ImMessage, ImPlatform, ImSourceType},
 };
-use crate::matter::Caller;
+use crate::matter::{Caller, WatcherGrant};
 use crate::session_activity::{DelegationRootOrigin, TurnOriginKind};
 use crate::sidecar::SessionProcessSource;
 use axum::{
@@ -186,6 +186,8 @@ fn check_origin(
                 | "update"
                 | "ask-decision"
                 | "add-deliverable"
+                | "wait-set"
+                | "wait-clear"
                 | "deliver"
                 | "undo"
         )
@@ -205,13 +207,125 @@ pub(super) struct Request {
     input: Value,
 }
 
-fn resolve(headers: &HeaderMap, action: &str, request: &Request) -> Option<Caller> {
+fn bound_action(action: &str, origin: TurnOriginKind) -> bool {
+    matches!(
+        origin,
+        TurnOriginKind::Automation | TurnOriginKind::SessionInbox
+    ) && matches!(
+        action,
+        "list"
+            | "get"
+            | "update"
+            | "wait-set"
+            | "wait-clear"
+            | "ask-decision"
+            | "add-deliverable"
+            | "deliver"
+    )
+}
+
+// Knowledge treats every channel as a group. Matter also admits proven
+// private-owner turns, but never an explicit group or an ambiguous channel.
+fn non_group(data: &std::path::Path, id: &str) -> Option<bool> {
+    let raw = match std::fs::read_to_string(data.join("sessions.json")) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(true),
+        Err(_) => return None,
+    };
+    let rows: Vec<Value> = serde_json::from_str(crate::utils::bom::strip_bom(&raw)).ok()?;
+    let mut matches = rows.iter().filter(|r| r["id"] == id);
+    let Some(row) = matches.next() else {
+        return Some(true);
+    };
+    if matches.next().is_some() || row["origin"]["imGroup"] == true {
+        return Some(false);
+    }
+    let source = row["source"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if source.ends_with("_group") || matches!(source.as_str(), "group" | "team_ai") {
+        return Some(false);
+    }
+    Some(
+        !crate::session_metadata::is_group_chat_session_record(row)
+            || source.ends_with("_private")
+            || row["origin"]["imGroup"] == false,
+    )
+}
+
+fn receipt_matches(msg: &crate::inbox::PendingInboxMessage, actor: &str, non_group: bool) -> bool {
+    use crate::inbox::{InboxMessageKind, InboxSourceKind};
+    let Some(event) = msg.session_event.as_ref() else {
+        return false;
+    };
+    non_group
+        && msg.source_kind == InboxSourceKind::InternalSession
+        && !msg.reply_back
+        && msg.network_return.is_none()
+        && msg.from_session_id.as_deref() == Some(actor)
+        && event["sourceSessionId"] == actor
+        && event["targetSessionId"] == msg.to_session_id
+        && event["eventId"] == msg.message_id
+        && matches!(
+            (msg.kind, event["type"].as_str()),
+            (InboxMessageKind::Reply, Some("send.result"))
+                | (
+                    InboxMessageKind::Event,
+                    Some("watch.completed" | "watch.error")
+                )
+        )
+}
+
+pub(super) fn receipt_authority(
+    headers: &HeaderMap,
+    msg: &crate::inbox::PendingInboxMessage,
+    source: &SessionProcessSource,
+) -> Option<crate::session_activity::InboxAuthority> {
+    let actor = &source.product_session_id;
+    if usage_reporter_session(headers)?.as_str() != actor
+        || matches!(
+            source.active_turn_origin,
+            Some(TurnOriginKind::ImGroup | TurnOriginKind::Unknown)
+        )
+    {
+        return None;
+    }
+    if !receipt_matches(
+        msg,
+        actor,
+        non_group(&crate::app_dirs::agenteam_data_dir()?, actor)?,
+    ) {
+        return None;
+    }
+    let team = config_store::project_agent_for_workspace(&source.workspace_path).ok()??;
+    Some(crate::session_activity::InboxAuthority::Receipt { team })
+}
+
+fn check_inbox_turn(
+    origin: TurnOriginKind,
+    delegated: bool,
+    receipt_team: Option<&str>,
+    team: &str,
+) -> Result<(), StatusCode> {
+    if origin == TurnOriginKind::SessionInbox && !delegated && receipt_team != Some(team) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(())
+}
+
+async fn resolve(headers: &HeaderMap, action: &str, request: &Request) -> Option<Caller> {
     let generation = request_sidecar_generation(headers).ok()?;
     let session_id = usage_reporter_session(headers)?;
-    let source = get_sidecar_state()?
-        .lock()
-        .ok()?
-        .resolve_session_process_source(&request.sidecar_id, generation)?;
+    let (source, receipt_team) = {
+        let state = get_sidecar_state()?.lock().ok()?;
+        (
+            state.resolve_session_process_source(&request.sidecar_id, generation)?,
+            state
+                .active_receipt_team(&session_id, generation)
+                .map(str::to_owned),
+        )
+    };
     let origin = source.active_turn_origin?;
     let turn_id = source.active_turn_id.as_deref()?;
     if source.product_session_id != session_id
@@ -223,26 +337,88 @@ fn resolve(headers: &HeaderMap, action: &str, request: &Request) -> Option<Calle
         return None;
     }
     let team_id = config_store::project_agent_for_workspace(&source.workspace_path).ok()??;
+    let data = crate::app_dirs::agenteam_data_dir()?;
+    if !non_group(&data, &session_id)? {
+        return None;
+    }
     let mut root = (session_id, turn_id.to_owned());
     let mut private = origin == TurnOriginKind::ImPrivate;
     let mut delegated = false;
-    if origin == TurnOriginKind::SessionInbox {
-        let grant = source.active_delegation.as_ref()?;
+    if let Some(grant) = source
+        .active_delegation
+        .as_ref()
+        .filter(|_| origin == TurnOriginKind::SessionInbox)
+    {
         if grant.hop != 1 || grant.origin_team_agent_id != team_id {
             return None;
         }
-        root = grant.matter_root.clone()?;
-        private = grant.root_origin == DelegationRootOrigin::ImPrivate;
-        delegated = !private || is_owner(&root.0, &root.1);
+        if let Some(anchor) = grant.matter_root.clone() {
+            root = anchor;
+            private = grant.root_origin == DelegationRootOrigin::ImPrivate;
+            delegated = !private || is_owner(&root.0, &root.1);
+            if !delegated || !non_group(&data, &root.0)? {
+                return None;
+            }
+        } else if grant.root_origin == DelegationRootOrigin::ImPrivate {
+            return None;
+        }
     }
-    check_origin(
-        action,
-        origin,
-        source.is_desktop_turn_attended(),
-        private && is_owner(&root.0, &root.1),
-        delegated,
-    )
-    .ok()?;
+    check_inbox_turn(origin, delegated, receipt_team.as_deref(), &team_id).ok()?;
+    let bound_only = bound_action(action, origin);
+    let mut watcher = None;
+    let mut employee_ids = vec![];
+    if bound_only {
+        if let Some(task_id) = source.active_task_id.as_deref() {
+            let task = crate::task::get_task_store()?
+                .get_task_snapshot(task_id)
+                .await?;
+            if task.deleted
+                || task.audience != Some(crate::task::TaskAudience::InternalWatcher)
+                || !matches!(
+                    task.status,
+                    crate::task::TaskStatus::Running | crate::task::TaskStatus::Verifying
+                )
+            {
+                return None;
+            }
+            let lease = task.lease_policy?;
+            watcher = Some(WatcherGrant {
+                task_id: task.id,
+                workspace: task.workspace_id,
+                generation: lease.generation,
+                parents: lease.parent_ids,
+            });
+        } else {
+            if origin == TurnOriginKind::Automation {
+                use crate::sidecar::SidecarOwner;
+                let (owners, _) = get_sidecar_state()?
+                    .lock()
+                    .ok()?
+                    .session_owners_and_workspace(&source.product_session_id)?;
+                if !owners.iter().any(|o| matches!(o, SidecarOwner::Goal(_)))
+                    || owners.iter().any(|o| matches!(o, SidecarOwner::Task(_)))
+                {
+                    return None;
+                }
+            }
+            employee_ids = crate::employee_store::read_employees_snapshot_in_dir(&data)
+                .into_iter()
+                .filter(|e| {
+                    e.team_agent_id == team_id && e.active_session_id == source.product_session_id
+                })
+                .map(|e| e.id)
+                .collect();
+        }
+    } else {
+        check_origin(
+            action,
+            origin,
+            source.is_desktop_turn_attended(),
+            private && is_owner(&root.0, &root.1),
+            delegated,
+        )
+        .ok()?;
+    }
     if action == "create" {
         let workspace = request.input["workspaceId"].as_str()?;
         if config_store::agent_id_for_project(workspace)? != team_id {
@@ -250,6 +426,10 @@ fn resolve(headers: &HeaderMap, action: &str, request: &Request) -> Option<Calle
         }
     }
     Some(Caller {
+        delegated,
+        bound_only,
+        employee_ids,
+        watcher,
         actor_session_id: source.product_session_id,
         actor_turn_id: turn_id.to_owned(),
         session_id: root.0,
@@ -265,7 +445,7 @@ pub(super) async fn handle(
     headers: HeaderMap,
     Json(request): Json<Request>,
 ) -> (StatusCode, HeaderMap, Json<Value>) {
-    let (status, body) = match resolve(&headers, &action, &request) {
+    let (status, body) = match resolve(&headers, &action, &request).await {
         None => (
             StatusCode::FORBIDDEN,
             json!({"ok":false,"code":"MATTER_FORBIDDEN","error":"Matter access denied"}),
@@ -273,6 +453,10 @@ pub(super) async fn handle(
         Some(caller) => {
             match crate::matter::ipc::dispatch(action, request.input, Some(caller)).await {
                 Ok(data) => (StatusCode::OK, json!({"ok":true,"data":data})),
+                Err(error) if error == "Matter not found" => (
+                    StatusCode::FORBIDDEN,
+                    json!({"ok":false,"code":"MATTER_FORBIDDEN","error":"Matter access denied"}),
+                ),
                 Err(error) => (
                     StatusCode::OK,
                     json!({"ok":false,"code":"MATTER_REJECTED","error":error}),
@@ -282,4 +466,56 @@ pub(super) async fn handle(
     };
     let (headers, json) = no_store_json(body);
     (status, headers, json)
+}
+
+pub(crate) async fn watch_index() -> Vec<Value> {
+    let Some(manager) = get_sidecar_state() else {
+        return vec![];
+    };
+    let dispatches = {
+        let Ok(mut state) = manager.lock() else {
+            return vec![];
+        };
+        state
+            .live_sidecar_set()
+            .into_iter()
+            .filter_map(|(id, generation)| {
+                let dispatch = state.acquire_session_dispatch(&id).ok()??;
+                (dispatch.generation() == generation).then_some((id, generation, dispatch))
+            })
+            .collect::<Vec<_>>()
+    };
+    let client = crate::local_http::json_client(std::time::Duration::from_millis(800));
+    let replies =
+        futures_util::future::join_all(dispatches.into_iter().map(|(id, generation, dispatch)| {
+            let client = client.clone();
+            async move {
+                let url = dispatch.url_for_path("/api/session-watch/index").ok()?;
+                let rows = client
+                    .post(url)
+                    .header(
+                        crate::external_cli::INTERNAL_TOKEN_HEADER,
+                        crate::external_cli::internal_token(),
+                    )
+                    .send()
+                    .await
+                    .ok()?
+                    .error_for_status()
+                    .ok()?
+                    .json::<Vec<Value>>()
+                    .await
+                    .ok()?;
+                Some((id, generation, rows))
+            }
+        }))
+        .await;
+    let Ok(state) = manager.lock() else {
+        return vec![];
+    };
+    replies
+        .into_iter()
+        .flatten()
+        .filter(|(id, g, _)| state.is_live(id, *g))
+        .flat_map(|(id, _, rows)| rows.into_iter().filter(move |r| r["targetSessionId"] == id))
+        .collect()
 }

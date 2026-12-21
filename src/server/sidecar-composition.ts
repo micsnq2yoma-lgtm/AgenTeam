@@ -89,6 +89,7 @@ const SESSION_EXACT_PATHS = new Set([
   '/api/reasoning-effort/set',
   '/api/session-latest-result',
   '/api/session-state',
+  '/api/session-watch/index',
   '/api/session-watch/manage',
   '/api/session-watch/network-remove',
   '/api/session-watch/register',

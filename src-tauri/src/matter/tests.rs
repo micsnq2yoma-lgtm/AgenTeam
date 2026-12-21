@@ -22,6 +22,10 @@ fn fixture() -> (tempfile::TempDir, MatterStore) {
 
 fn agent() -> Caller {
     Caller {
+        delegated: false,
+        bound_only: false,
+        employee_ids: vec![],
+        watcher: None,
         actor_session_id: "s".into(),
         actor_turn_id: "t".into(),
         session_id: "s".into(),
@@ -378,4 +382,161 @@ fn runtime_event_persists_needs_me_across_restart() {
     assert_eq!(rows[0]["status"], "needs_me");
     assert_eq!(rows[0]["decisions"][0]["requestId"], "q");
     assert_eq!(rows[0]["decisions"][0]["status"], "pending");
+}
+
+#[test]
+fn wait_replay_and_aba() {
+    let (_dir, store) = fixture();
+    let row = store.execute("create", create(), None).unwrap();
+    let id = &row["id"];
+    let set = |rev| {
+        store.execute("wait-set",json!({"id":id,"expectedRevision":rev,"waitKey":"ci","kind":"external","ref":"build","reason":"CI"}),None).unwrap()
+    };
+    let first = set(1);
+    assert_eq!(set(2)["revision"], 2);
+    let callback = |added, outcome: &str| {
+        store.execute("wait-clear",json!({"id":id,"expectedRevision":2,"waitKey":"ci","waitId":first["externalWaits"][0]["waitId"],"callback":{"teamId":"team","workspaceId":"ws","matterId":id,"addedRevision":added,"sourceRevision":2,"outcome":outcome}}),None)
+    };
+    assert!(callback(1, "completed").is_err());
+    assert!(callback(2, "revoked").is_err());
+    assert!(store
+        .execute("deliver", json!({"id":id,"expectedRevision":2}), None)
+        .unwrap_err()
+        .contains("wait"));
+    let clear = |rev| {
+        store.execute("wait-clear",json!({"id":id,"expectedRevision":rev,"waitKey":"ci","waitId":first["externalWaits"][0]["waitId"]}),None).unwrap()
+    };
+    clear(2);
+    assert_eq!(clear(3)["revision"], 3);
+    let next = set(3);
+    assert_eq!(clear(4)["externalWaits"], next["externalWaits"]);
+    assert_eq!(next["externalWaits"][0]["addedRevision"], 4);
+    let end = store
+        .execute("archive", json!({"id":id,"expectedRevision":4}), None)
+        .unwrap();
+    assert_eq!(end["externalWaits"], json!([]));
+}
+
+#[test]
+fn confirmed_scope_and_legacy_snapshot() {
+    let (_dir, store) = fixture();
+    let value = store.execute("create", create(), None).unwrap();
+    let id = value["id"].as_str().unwrap();
+    let mut row = store.lock().unwrap().get(id).unwrap();
+    let mut legacy = serde_json::to_value(&row).unwrap();
+    legacy.as_object_mut().unwrap().remove("externalWaits");
+    legacy.as_object_mut().unwrap().remove("snoozedUntilMs");
+    let old: MatterRecord = serde_json::from_value(legacy).unwrap();
+    assert!(old.external_waits.is_empty() && old.snoozed_until_ms.is_none());
+    let mut actor = Caller {
+        bound_only: true,
+        actor_session_id: "other".into(),
+        employee_ids: vec!["owner".into()],
+        ..agent()
+    };
+    assert!(store.execute("create", create(), Some(&actor)).is_err());
+    let patch = json!({"id":id,"expectedRevision":1,"patch":{"title":"changed"}});
+    store.execute("update", patch, Some(&actor)).unwrap();
+    actor.team_id = "wrong".into();
+    assert!(!row.visible(Some(&actor)));
+    actor.team_id = "team".into();
+    actor.employee_ids.clear();
+    assert!(!row.visible(Some(&actor)));
+    row.watcher_generations.insert("task".into(), 3);
+    actor.watcher = Some(WatcherGrant {
+        task_id: "task".into(),
+        workspace: "ws".into(),
+        generation: 3,
+        parents: vec![id.into()],
+    });
+    assert!(row.visible(Some(&actor)));
+    row.watcher_generations.insert("task".into(), 4);
+    assert!(!row.visible(Some(&actor)));
+    actor.watcher = None;
+    row.participant_employee_ids.push("p".into());
+    actor.employee_ids.push("p".into());
+    assert!(row.visible(Some(&actor)));
+    row.confidence_tier = Confidence::Candidate;
+    assert!(!row.visible(Some(&actor)));
+}
+
+#[test]
+fn snooze_requires_desktop_and_new_decision_invalidates_it() {
+    let (_dir, store) = fixture();
+    let row = store.execute("create", create(), None).unwrap();
+    let id = &row["id"];
+    let ask = |rev, key: &str| {
+        store.execute("ask-decision",json!({"id":id,"expectedRevision":rev,"decision":{
+ "kind":"approval","decisionId":key,"prompt":"approve?","options":[],"sourceSessionId":"s","sourceTurnId":"t","sourceGeneration":1,"requestId":key}}),None).unwrap()
+    };
+    ask(1, "d1");
+    let input = json!({"id":id,"expectedRevision":2,"snoozedUntilMs":now()+60000});
+    assert!(store
+        .execute("snooze", input.clone(), Some(&agent()))
+        .is_err());
+    assert!(store.execute("snooze", input, None).unwrap()["snoozedUntilMs"].is_number());
+    assert!(ask(3, "d2")["snoozedUntilMs"].is_null());
+}
+
+#[test]
+fn acceptance_rechecks_required_files_and_version() {
+    let (dir, store) = fixture();
+    let row = store.execute("create", create(), None).unwrap();
+    let id = &row["id"];
+    let path = dir.path().join("evidence.txt");
+    let attach = |rev, v| {
+        store.execute("add-deliverable",json!({"id":id,"expectedRevision":rev,"deliverable":{"id":"file","kind":"local_file","pathOrUrl":path,"required":true,"label":"File","version":v}}),None).unwrap()
+    };
+    fs::write(&path, "ok").unwrap();
+    attach(1, 1);
+    fs::remove_file(&path).unwrap();
+    let accept = json!({"id":id,"expectedRevision":2});
+    assert!(store.execute("accept", accept.clone(), None).is_err());
+    fs::write(&path, "ok").unwrap();
+    assert!(store.execute("accept", accept, None).unwrap()["acceptedAtMs"].is_number());
+    assert!(attach(3, 2)["acceptedAtMs"].is_null());
+}
+
+#[test]
+fn old_deadline_cannot_release_redeclared_time_wait() {
+    let (_dir, store) = fixture();
+    let row = store.execute("create", create(), None).unwrap();
+    let id = &row["id"];
+    let at = now() + 60000;
+    let declare = |rev| {
+        store.execute("wait-set",json!({"id":id,"expectedRevision":rev,"waitKey":"retry","kind":"time","ref":"clock","reason":"retry","notBeforeMs":at}),None).unwrap()
+    };
+    declare(1);
+    let old = store.next_deadline().unwrap().unwrap();
+    store
+        .execute(
+            "wait-clear",
+            json!({"id":id,"expectedRevision":2,"waitKey":"retry"}),
+            None,
+        )
+        .unwrap();
+    declare(3);
+    assert!(!store.expire(&old, at).unwrap());
+    let live = store.next_deadline().unwrap().unwrap();
+    assert!(!store.expire(&live, at - 1).unwrap());
+    assert!(store.expire(&live, at).unwrap());
+    assert!(!store.expire(&live, at).unwrap());
+    assert_eq!(
+        store.execute("get", json!({"id":id}), None).unwrap()["revision"],
+        5
+    );
+}
+
+#[test]
+fn desktop_commit_invalidates_but_reads_do_not() {
+    let (_dir, store) = fixture();
+    let seq = || store.lock().unwrap().snapshot.sequence;
+    let before = seq();
+    store.execute("create", create(), None).unwrap();
+    let mut events = 0;
+    ipc::notify_commit(before, seq(), || events += 1);
+    let before = seq();
+    store.execute("list", json!({}), None).unwrap();
+    ipc::notify_commit(before, seq(), || events += 1);
+    assert_eq!(events, 1);
 }

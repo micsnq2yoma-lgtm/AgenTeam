@@ -16,6 +16,8 @@ export type InboxSourceKind = 'internal-session' | 'external-cli';
 /// Pending inbox message — body shape for POST /api/inbox/deliver +
 /// POST /api/inbox/drain. Stays in sync with Rust `PendingInboxMessage`.
 export interface PendingInboxMessage {
+  /** Host-only drain batching boundary. Never an authorization credential. */
+  matterReceipt?: boolean;
   messageId: string;
   sourceKind?: InboxSourceKind;
   fromSessionId?: string;
@@ -60,6 +62,7 @@ export interface InboxTurnMeta {
 /// `POST /api/inbox/drain` response shape — informs Rust whether the sidecar
 /// accepted the messages or rejected them (e.g. external runtime busy).
 export interface DrainResponse {
+  mergedReceipt?: boolean;
   accepted: boolean;
   /** Reason when accepted=false (e.g. 'external_busy', 'session_aborted') */
   reason?: string;

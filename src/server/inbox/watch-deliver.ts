@@ -1,3 +1,4 @@
+import { currentSessionActivityToken } from '../session-engine/activity-reporter';
 import { materializeReplyBody } from './reply-body';
 import { randomUUID } from 'crypto';
 
@@ -166,12 +167,14 @@ export async function deliverSessionWatchEvents(
     }
 
     try {
+      const token = currentSessionActivityToken();
       const resp = await cancellableFetch(
         `http://127.0.0.1:${managementPort}/api/inbox/deliver`,
         {
           method: 'POST',
-          headers: managementRequestHeaders(),
+          headers: { ...managementRequestHeaders(), ...(token ? { 'X-AgenTeam-Session-Activity-Token': token } : {}) },
           body: JSON.stringify({
+            callerSidecarId: process.env.AGENTEAM_SIDECAR_ID,
             message,
             resumeWorkspacePath: watch.watcherResumeWorkspacePath,
           }),

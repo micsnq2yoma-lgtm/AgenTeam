@@ -5,6 +5,7 @@ import type { SessionEngineLiveOverlay } from '../session-engine/types';
 import { deriveSessionLabel } from '../inbox/derive-label';
 import { getSessionEngine } from '../session-engine';
 import { withSessionReadSource, getSessionMetadata, isHistoryVisibleSession } from '../SessionStore';
+import { readWatchIndex } from '../inbox/watch-index';
 import { pendingSessionWatchCount, registerPendingSessionWatch, removeNetworkSessionWatch, rollbackPendingSessionWatch, manageLocalSessionWatches } from '../inbox/watch-registry';
 import { hasPendingInboxDeliveries } from '../inbox/delivery-tracker';
 import { parseNetworkReturnReference } from '../../shared/agentNetworkReturn';
@@ -235,6 +236,10 @@ export async function handleSessionReadRoute(
     return jsonResponse(await getSessionEngine().getLatestAssistantResult());
   }
 
+  if (pathname === '/api/session-watch/index' && request.method === 'POST') {
+    if (!hasValidInternalCliCredential(request)) return jsonResponse({ success: false }, 401);
+    return jsonResponse(readWatchIndex(getSessionEngine().getExecutionTurnId()));
+  }
   if (pathname === '/api/session-watch/manage' && request.method === 'POST') {
     if (!hasValidInternalCliCredential(request)) return jsonResponse({ success: false }, 401);
     const body = await request.json() as { watcherSessionId?: string; cancel?: string; all?: boolean };

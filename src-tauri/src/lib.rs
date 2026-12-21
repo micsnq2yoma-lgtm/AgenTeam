@@ -1133,6 +1133,7 @@ pub fn run() {
             matter::ipc::cmd_matter_deliver,
             matter::ipc::cmd_matter_undo,
             matter::ipc::cmd_matter_archive,
+            matter::ipc::cmd_matter_snooze,
             matter::ipc::cmd_matter_create_watcher,
             task::cmd_task_create_direct,
             task::cmd_task_list,

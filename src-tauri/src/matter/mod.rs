@@ -5,6 +5,7 @@ mod storage;
 #[cfg(test)]
 mod tests;
 mod types;
+mod waits;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,8 +13,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use storage::{Change, State};
-pub(crate) use types::Caller;
 use types::*;
+pub(crate) use types::{Caller, WatcherGrant};
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -46,9 +47,29 @@ impl MatterRecord {
     fn visible(&self, caller: Option<&Caller>) -> bool {
         self.expires_at_ms.is_none_or(|at| at > now())
             && caller.is_none_or(|c| {
-                self.team_id == c.team_id
+                if self.team_id != c.team_id || self.source_anchor.channel_kind == "im_group" {
+                    return false;
+                }
+                if (!c.bound_only || c.delegated)
                     && self.source_anchor.session_id == c.session_id
                     && self.source_anchor.channel_kind == c.channel_kind
+                {
+                    return true;
+                }
+                if self.confidence_tier != Confidence::Confirmed {
+                    return false;
+                }
+                if let Some(w) = &c.watcher {
+                    return self.workspace_id == w.workspace
+                        && w.parents.contains(&self.id)
+                        && self.watcher_generations.get(&w.task_id) == Some(&w.generation);
+                }
+                c.bound_only
+                    && (c.actor_session_id == self.source_anchor.session_id
+                        || c.employee_ids.iter().any(|id| {
+                            id == &self.owner_employee_id
+                                || self.participant_employee_ids.contains(id)
+                        }))
             })
     }
 
@@ -278,6 +299,8 @@ impl MatterStore {
             decisions: vec![],
             deliverables: vec![],
             linked_watcher_task_ids: vec![],
+            external_waits: vec![],
+            snoozed_until_ms: None,
             watcher_generations: BTreeMap::new(),
             confidence_tier: if caller.is_some() {
                 Confidence::Candidate
@@ -307,6 +330,9 @@ impl MatterStore {
         }
         let mut state = self.lock()?;
         let manual = caller.is_none();
+        if action == "create" && caller.is_some_and(|c| c.bound_only) {
+            return Err("Matter not found".into());
+        }
         if action == "list" {
             let mut rows = Vec::new();
             for row in state
@@ -341,6 +367,17 @@ impl MatterStore {
         if action == "get" {
             return row.projection(&self.root);
         }
+        if matches!(action, "wait-set" | "wait-clear" | "snooze") {
+            if !manual {
+                evidence::check_anchor(&self.root, &row.source_anchor, true)?;
+            }
+            if row.mutate_wait(action, input, caller)? {
+                row.bump();
+                state.save(&row)?;
+            }
+            drop(state);
+            return row.projection(&self.root);
+        }
         let req: Mutation = serde_json::from_value(input).map_err(err)?;
         row.check_revision(req.expected_revision)?;
         if req.id != row.id || row.status == Status::Archived {
@@ -363,6 +400,7 @@ impl MatterStore {
                 if row.blocked() {
                     return Err("Outstanding decision".into());
                 }
+                row.preflight(&self.root)?;
                 row.accepted_at_ms = Some(now());
             }
             "dismiss" if manual => {
@@ -415,6 +453,9 @@ impl MatterStore {
                     row.locked_fields.push(field);
                 }
             }
+            "deliver" if !row.external_waits.is_empty() => {
+                return Err("Clear outstanding waits before delivery".into())
+            }
             "deliver" => row.verify_delivery(&self.root)?,
             "unavailable" if manual && row.status == Status::Delivered => {
                 let id = req.deliverable_id.ok_or("Missing deliverableId")?;
@@ -426,6 +467,7 @@ impl MatterStore {
                 d.verification_status = Verification::Unavailable;
             }
             "archive" if manual && !row.blocked() => {
+                row.external_waits.clear();
                 row.status = Status::Archived;
                 row.expires_at_ms = None;
             }
@@ -445,6 +487,23 @@ impl MatterStore {
                 row.compensate(target, manual)?;
             }
             _ => return Err("Unsupported matter operation".into()),
+        }
+        if matches!(
+            action,
+            "ask-decision" | "add-deliverable" | "archive" | "deliver" | "dismiss"
+        ) || prior.owner_employee_id != row.owner_employee_id
+            || (action == "undo"
+                && (!row.blocked()
+                    || prior
+                        .deliverables
+                        .iter()
+                        .map(|d| (&d.input.id, d.input.version))
+                        .ne(row
+                            .deliverables
+                            .iter()
+                            .map(|d| (&d.input.id, d.input.version)))))
+        {
+            row.snoozed_until_ms = None;
         }
         row.bump();
         if matches!(action, "update" | "add-deliverable" | "ask-decision") {
@@ -530,6 +589,7 @@ impl MatterStore {
         if d.status != DecisionStatus::Confirming {
             return Err("No pending receipt".into());
         }
+        row.snoozed_until_ms = None;
         d.status = DecisionStatus::Resolved;
         d.resolved_at_ms = Some(now());
         row.bump();

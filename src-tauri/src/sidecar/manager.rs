@@ -742,7 +742,10 @@ impl SidecarManager {
                         .active_turn_id
                         .as_deref()
                         .and_then(|turn_id| {
-                            sidecar.activity_binding.pending_delegations.get(turn_id)
+                            match sidecar.activity_binding.pending_delegations.get(turn_id)? {
+                                crate::session_activity::InboxAuthority::Request(grant) => Some(grant),
+                                crate::session_activity::InboxAuthority::Receipt { .. } => None,
+                            }
                         })
                         .cloned()
                 } else {
@@ -776,6 +779,18 @@ impl SidecarManager {
             })
     }
 
+    pub(crate) fn active_receipt_team(&self, session: &str, generation: u64) -> Option<&str> {
+        if !self.is_live(session, generation) { return None; }
+        let binding = &self.sidecars.get(session)?.activity_binding;
+        if binding.active_turn_origin != Some(crate::session_activity::TurnOriginKind::SessionInbox) {
+            return None;
+        }
+        match binding.pending_delegations.get(binding.active_turn_id.as_ref()?)? {
+            crate::session_activity::InboxAuthority::Receipt { team } => Some(team),
+            crate::session_activity::InboxAuthority::Request(_) => None,
+        }
+    }
+
     /// Bind Rust-authoritative delegation provenance to one exact inbox
     /// message / turn ID on a live Session Sidecar generation. Never activates
     /// on any other currently-running turn.
@@ -784,7 +799,7 @@ impl SidecarManager {
         session_id: &str,
         generation: u64,
         turn_id: String,
-        delegation: crate::session_activity::DelegationProvenance,
+        delegation: impl Into<crate::session_activity::InboxAuthority>,
     ) -> bool {
         const MAX_PENDING_DELEGATIONS: usize = 64;
         if turn_id.trim().is_empty() || !self.is_live(session_id, generation) {
@@ -797,7 +812,7 @@ impl SidecarManager {
         if !map.contains_key(&turn_id) && map.len() >= MAX_PENDING_DELEGATIONS {
             return false;
         }
-        map.insert(turn_id, delegation);
+        map.insert(turn_id, delegation.into());
         true
     }
 
@@ -3708,6 +3723,26 @@ mod completion_claim_tests {
                 .active_turn_origin,
             Some(TurnOriginKind::ImGroup)
         );
+    }
+
+    #[test]
+    fn receipt_proof_follows_only_its_own_live_turn() {
+        use crate::session_activity::{ActivityReport, InboxAuthority, TurnOriginKind};
+        let mut manager = SidecarManager::new();
+        manager.insert_test_ready_frontend_sidecar("parent", 32011, SidecarOwner::Tab("tab".into()));
+        let generation = manager.generation_for("parent").unwrap();
+        let token = manager.sidecars["parent"].activity_binding.token;
+        let proof = InboxAuthority::Receipt { team: "team".into() };
+        assert!(manager.register_session_delegation("parent", generation, "receipt".into(), proof));
+        assert!(manager.report_session_activity_with_context(&token, ActivityReport::Running,
+            Some(TurnOriginKind::SessionInbox), Some("request")));
+        assert_eq!(manager.active_receipt_team("parent", generation), None);
+        assert!(manager.report_session_activity_with_context(&token, ActivityReport::Running,
+            Some(TurnOriginKind::SessionInbox), Some("receipt")));
+        assert_eq!(manager.active_receipt_team("parent", generation), Some("team"));
+        assert_eq!(manager.active_receipt_team("parent", generation + 1), None);
+        assert!(manager.report_session_activity_with_context(&token, ActivityReport::Complete, None, Some("receipt")));
+        assert_eq!(manager.active_receipt_team("parent", generation), None);
     }
 
     #[test]
