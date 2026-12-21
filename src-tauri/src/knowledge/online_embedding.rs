@@ -248,6 +248,7 @@ fn is_loopback_host(host: &str) -> bool {
 fn preset_openai_embedding_base_url(provider_id: &str) -> Option<&'static str> {
     match provider_id {
         "openai" | "openai-api" => Some("https://api.openai.com/v1"),
+        "zenmux" => Some("https://zenmux.ai/api/v1"),
         "openrouter" => Some("https://openrouter.ai/api/v1"),
         "siliconflow" => Some("https://api.siliconflow.cn/v1"),
         "google-gemini" => Some("https://generativelanguage.googleapis.com/v1beta/openai"),

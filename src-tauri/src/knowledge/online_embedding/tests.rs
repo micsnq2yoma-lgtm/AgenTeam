@@ -341,15 +341,15 @@ fn retired_tokendance_provider_no_longer_resolves_an_endpoint() {
 }
 
 #[test]
-fn retired_zenmux_provider_no_longer_resolves_an_endpoint() {
+fn retired_opencode_go_provider_no_longer_resolves_an_endpoint() {
     let dir = TempDir::new().unwrap();
     fs::write(
         dir.path().join("config.json"),
         serde_json::to_string(&json!({
-            "providerApiKeys": { "zenmux": "stale-key" },
+            "providerApiKeys": { "opencode-go": "stale-key" },
             "embeddingModel": {
                 "enabled": true,
-                "providerId": "zenmux",
+                "providerId": "opencode-go",
                 "model": "bytedance/doubao-seed-2.0-lite",
                 "dimensions": 1024
             }
@@ -359,6 +359,27 @@ fn retired_zenmux_provider_no_longer_resolves_an_endpoint() {
     .unwrap();
     let svc = KnowledgeEmbeddingService::new(dir.path().to_path_buf());
     assert!(svc.resolve_active_endpoint().is_err());
+}
+
+#[test]
+fn zenmux_provider_resolves_openai_embedding_endpoint() {
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string(&json!({
+            "providerApiKeys": { "zenmux": "test-key" },
+            "embeddingModel": {
+                "enabled": true,
+                "providerId": "zenmux",
+                "model": "openai/text-embedding-3-small",
+                "dimensions": 1024
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let svc = KnowledgeEmbeddingService::new(dir.path().to_path_buf());
+    assert_eq!(svc.resolve_active_endpoint().unwrap().base_url.as_str(), "https://zenmux.ai/api/v1");
 }
 
 #[tokio::test]
