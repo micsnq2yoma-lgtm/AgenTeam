@@ -186,6 +186,11 @@ fn stable_plaud_identity_survives_region_change() {
     };
     let source = publish("ai", "first").unwrap();
     assert_eq!(source.provenance.unwrap().admission, Admission::Pending);
+    assert!(!store.allows_record("first").unwrap());
+    let page = store.stream(pool::KnowledgeStreamQuery::default()).unwrap();
+    assert_eq!(page.items[0].admission, Admission::Pending);
+    store.set_feed_enabled("plaud", false).unwrap();
     store.dismiss_pool_source(&source.id).unwrap();
+    store.set_feed_enabled("plaud", true).unwrap();
     assert!(publish("cn", "next").is_none());
 }

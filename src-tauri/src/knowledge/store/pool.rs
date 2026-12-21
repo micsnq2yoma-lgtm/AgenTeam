@@ -770,7 +770,7 @@ impl KnowledgeStore {
             }
             Ok(items)
         })?;
-        let denied = self.memory_denials()?;
+        let denied = self.projection_denials(true)?;
         items.retain(|item| !denied.contains(&(item.home_kb_id.clone(), item.source_id.clone())));
         items.sort_by(|a, b| {
             b.occurred_at_ms
@@ -788,7 +788,7 @@ impl KnowledgeStore {
             Some(memory::seal(&items[limit - 1].source_id, &context)?)
         } else { None };
         items.truncate(limit);
-        if denied != self.memory_denials()? { return Err(KnowledgeErrorCode::KbAccessDenied); }
+        if denied != self.projection_denials(true)? { return Err(KnowledgeErrorCode::KbAccessDenied); }
         Ok(KnowledgeStreamPage { items, next_cursor })
     }
 }
@@ -823,8 +823,14 @@ fn gateway_conflict_stale_and_pause() {
     assert!(store.feed_enabled(RECORD_FEED));
     assert!(submit(2, "different").is_err());
     assert_eq!(submit(1, "old").unwrap().unwrap().facts.content_hash, first.facts.content_hash);
+    let stale = MemoryIngestGateway::capture(&store).unwrap();
     store.set_feed_enabled(RECORD_FEED, false).unwrap();
     assert!(submit(3, "new").unwrap().is_none());
+    store.set_feed_enabled(RECORD_FEED, true).unwrap();
+    assert!(stale.submit(&store, String::new(), None,
+        SourceOwner { kind: "record".into(), id: "abc".into(), revision: 3 },
+        "title", "new", 42).unwrap().is_none());
+    store.set_feed_enabled(RECORD_FEED, false).unwrap();
     store.remove_projected_source(&first.id).unwrap();
     assert!(store.projected_entries("record").unwrap().is_empty());
 }

@@ -86,8 +86,12 @@ impl Entry {
     }
 
     fn live(&self) -> bool {
+        !self.pending && self.visible_in_inbox()
+    }
+
+    fn visible_in_inbox(&self) -> bool {
         let now = Utc::now().timestamp_millis();
-        !self.pending && self.state == State::Active && self.superseded_by.is_none()
+        self.state == State::Active && self.superseded_by.is_none()
             && self.effective_from.is_none_or(|t| now >= t)
             && self.effective_until.is_none_or(|t| now < t)
     }
@@ -475,11 +479,15 @@ impl KnowledgeStore {
     }
 
     pub(crate) fn memory_denials(&self) -> StoreResult<BTreeSet<(String, String)>> {
+        self.projection_denials(false)
+    }
+
+    pub(super) fn projection_denials(&self, inbox: bool) -> StoreResult<BTreeSet<(String, String)>> {
         let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
         let c = files.snapshot()?;
         let mut denied = c.forgotten;
         for (id, entry) in c.entries {
-            if !entry.live() || entry.sensitivity == Sensitivity::Sensitive || !entry.scopes.is_empty() {
+            if !entry.visible_in_inbox() || (!inbox && entry.pending) || entry.sensitivity == Sensitivity::Sensitive || !entry.scopes.is_empty() {
                 denied.insert((entry.home, id));
             }
         }
