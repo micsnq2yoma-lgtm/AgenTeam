@@ -1,3 +1,4 @@
+import { ExpiredOrganizations } from '../../features/account/ExpiredOrganization';
 import { SubscriptionReportContext } from '@/config/useLiveSubscriptionStatus';
 import { isProjectActiveForUser } from '@/config/types';
 import WorkspaceSelector, { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceSelector';
@@ -4760,6 +4761,7 @@ export default function Settings({
                 </section>
 
                 {/* Group 2: Organization Models (only rendered when joined) */}
+                <ExpiredOrganizations />
                 {orgProviders.length > 0 && (
                   <section data-provider-group="org-models">
                     <div className="mb-2.5 flex items-center gap-2">

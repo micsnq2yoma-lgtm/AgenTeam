@@ -272,6 +272,19 @@ const API_ERROR_RAW_MESSAGE_MAX_LENGTH = 300;
 
 /** Stable Hub error code for an exhausted organization daily quota (ISS-008). */
 export const ORG_QUOTA_EXCEEDED_CODE = 'org_quota_exceeded';
+export function hubErrorMessage(raw: string): string | undefined {
+  if (raw.includes('needs_relogin')) return '组织登录已失效，请重新登录';
+  if (!raw.includes(ORG_QUOTA_EXCEEDED_CODE)) return undefined;
+  const scope = /["']?scope["']?\s*[:=]\s*["']?(org|group|model|member)\b/i.exec(raw)?.[1];
+  switch (scope) {
+    case 'org': return '组织额度已用完';
+    case 'group': return '所在分组额度已用完';
+    case 'model': return '当前模型额度已用完';
+    case 'member': return '个人组织额度已用完';
+    default: return ORG_QUOTA_EXCEEDED_MESSAGE;
+  }
+}
+
 /** User-facing copy for an exhausted organization quota. */
 export const ORG_QUOTA_EXCEEDED_MESSAGE = '组织今日额度已用完';
 
@@ -301,7 +314,8 @@ export function formatApiErrorDetail(opts: {
   const body = typeof opts.rawMessage === 'string' ? opts.rawMessage.trim() : '';
   // A raw `{"code":"org_quota_exceeded"}` JSON blob would leak into the banner;
   // show the actionable sentence instead.
-  if (body.includes(ORG_QUOTA_EXCEEDED_CODE)) return ORG_QUOTA_EXCEEDED_MESSAGE;
+  const hub = hubErrorMessage(body);
+  if (hub) return hub;
   const capped = body.length > API_ERROR_RAW_MESSAGE_MAX_LENGTH
     ? `${body.slice(0, API_ERROR_RAW_MESSAGE_MAX_LENGTH)}…`
     : body;

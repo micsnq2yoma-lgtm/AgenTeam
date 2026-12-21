@@ -1055,6 +1055,8 @@ mod tests {
                     access_expires_at: now + 900,
                     refresh_token: "rt_initial_token".into(),
                     refresh_expires_at: now + 2_592_000,
+                    pending: None,
+                    issued_at: now,
                 },
             )
             .unwrap();
@@ -1174,6 +1176,8 @@ mod tests {
                     access_expires_at: now + 900,
                     refresh_token: "rt_valid_token".into(),
                     refresh_expires_at: now + 2_592_000,
+                    pending: None,
+                    issued_at: now,
                 },
             )
             .unwrap();
@@ -1345,6 +1349,8 @@ mod tests {
                     access_expires_at: now + 900,
                     refresh_token: "rt_dl_token".into(),
                     refresh_expires_at: now + 2_592_000,
+                    pending: None,
+                    issued_at: now,
                 },
             )
             .unwrap();

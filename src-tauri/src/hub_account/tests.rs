@@ -23,6 +23,7 @@ struct FakeHub {
     spent_refresh: Mutex<Vec<String>>,
     serial: AtomicU32,
     refresh_calls: AtomicU32,
+    proofs: Mutex<Vec<axum::http::HeaderMap>>,
     logout_calls: AtomicU32,
     /// Next refresh answers this status instead of rotating (e.g. 503).
     refresh_status: Mutex<Option<StatusCode>>,
@@ -133,7 +134,8 @@ async fn verify(State(hub): State<Shared>, Json(body): Json<Value>) -> Response 
     Json(grant).into_response()
 }
 
-async fn refresh(State(hub): State<Shared>, Json(body): Json<Value>) -> Response {
+async fn refresh(State(hub): State<Shared>, headers: axum::http::HeaderMap, Json(body): Json<Value>) -> Response {
+    hub.proofs.lock().unwrap().push(headers);
     hub.refresh_calls.fetch_add(1, Ordering::SeqCst);
     if let Some(status) = hub.refresh_status.lock().unwrap().take() {
         return error(status, "upstream_unavailable");
@@ -1607,4 +1609,50 @@ async fn speech_upload_surfaces_terminal_speech_not_enabled_on_403() {
         .await
         .unwrap_err();
     assert_eq!(err.code, "speech_not_enabled");
+}
+
+#[tokio::test]
+async fn refresh_pending_survives_restart_and_resigns() {
+    let f = Fixture::new().await;
+    let m = f.signed_in().await;
+    f.advance(900);
+    *f.hub.refresh_status.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
+    assert!(m.access_token().await.is_err());
+    let restarted = f.manager();
+    restarted.access_token().await.unwrap();
+    let proofs = f.hub.proofs.lock().unwrap();
+    assert_eq!(proofs.len(), 2);
+    assert_eq!(proofs[0]["idempotency-key"], proofs[1]["idempotency-key"]);
+    assert_ne!(proofs[0]["x-hub-nonce"], proofs[1]["x-hub-nonce"]);
+    assert_ne!(proofs[0]["x-hub-device-sig"], proofs[1]["x-hub-device-sig"]);
+}
+
+#[tokio::test]
+async fn background_rotation_starts_only_below_one_fifth() {
+    let f = Fixture::new().await;
+    let m = f.signed_in().await;
+    f.advance(720);
+    m.pre_refresh().await;
+    assert_eq!(f.hub.refresh_calls.load(Ordering::SeqCst), 0);
+    f.advance(1);
+    m.pre_refresh().await;
+    assert_eq!(f.hub.refresh_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn production_issuer_migrates_legacy_vault_without_trusting_other_origins() {
+    let f = Fixture::new().await;
+    drop(f.signed_in().await);
+    let legacy = "https://api.agenteamhub.com";
+    let mut file = store::load_file(&f.path);
+    file.base_url = Some(legacy.into());
+    store::save_file(&f.path, &file).unwrap();
+    let tokens = f.vault.load(&f.base).unwrap().unwrap();
+    f.vault.save(legacy, &tokens).unwrap();
+    let manager = f.manager_for(legacy);
+    assert_eq!(manager.status().await.state, AccountState::SignedIn);
+    assert_eq!(f.vault.load("agenteam-production-v1").unwrap(), Some(tokens));
+    assert!(f.vault.load(legacy).unwrap().is_none());
+    let other = f.manager_for("https://api.agenteamhub.com.invalid");
+    assert_eq!(other.status().await.state, AccountState::SignedOut);
 }

@@ -1,3 +1,4 @@
+import { useOrganizationGroups } from '../../features/account/ExpiredOrganization';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../shared/executionTarget';
 import {
   useCallback,
@@ -196,9 +197,10 @@ function ChatModelPickerContent({
   const isMac = useMemo(() => detectIsMac(), []);
 
   // Keep setup notices in Settings. An existing CLI-only session can still retry discovery.
-  const groups = useMemo(() => candidates.filter(group => group.models.length > 0 ||
+  const visibleGroups = useMemo(() => candidates.filter(group => group.models.length > 0 ||
     group.id !== ANTIGRAVITY_CLI_PROVIDER_ID || group.runtimeOnly), [candidates]);
 
+  const groups: ModelPickerGroup[] = useOrganizationGroups(visibleGroups, selectedGroupId);
   const [activeTabId, setActiveTabId] = useState<string>(() => {
     if (selectedGroupId && groups.some(g => g.id === selectedGroupId)) return selectedGroupId;
     return groups[0]?.id ?? '';
@@ -267,7 +269,7 @@ function ChatModelPickerContent({
     const fromSelectedGroup = selectedGroupId
       ? groups.find(g => g.id === selectedGroupId)?.models.find(m => isSameModelId(m.id, selectedModelId))
       : undefined;
-    if (fromSelectedGroup) return fromSelectedGroup;
+    if (fromSelectedGroup || selectedGroupId?.startsWith('org:')) return fromSelectedGroup;
     return allItems.find(m => isSameModelId(m.id, selectedModelId));
   }, [allItems, groups, selectedGroupId, selectedModelId]);
 

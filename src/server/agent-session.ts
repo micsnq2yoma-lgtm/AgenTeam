@@ -1,3 +1,4 @@
+import { hubErrorMessage } from '../shared/terminalReason';
 import { joinAssistantTextBlocks } from '../shared/silentReply';
 import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
@@ -6321,13 +6322,11 @@ function localizeImError(rawError: string): string {
   if (rawError.includes('process exited with code') || rawError.includes('process terminated')) {
     return 'AI 引擎异常退出，正在自动恢复，请稍后重试';
   }
+  const hubMessage = hubErrorMessage(rawError);
+  if (hubMessage) return hubMessage;
   // API authentication errors
   if (rawError.includes('authentication') || rawError.includes('unauthorized') || rawError.includes('401')) {
     return 'API 认证失败，请检查 API Key 配置';
-  }
-  // Organization daily quota (ISS-008): a scoped limit, not an empty balance.
-  if (rawError.includes('org_quota_exceeded')) {
-    return '组织今日额度已用完';
   }
   // Billing / quota errors (check BEFORE rate_limit — quota transcriptState.messages may contain "429")
   if (rawError.includes('billing') || rawError.includes('insufficient_quota')

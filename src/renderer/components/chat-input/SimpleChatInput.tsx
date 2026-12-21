@@ -741,6 +741,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
         : antigravityEffortModel?.defaultReasoningEffort)
     : managedEffort ? effortModel?.defaultReasoningEffort : undefined;
   const effortChoices = onReasoningEffortChange
+    && provider?.models?.find(model => model.model === (selectedModel ?? provider.primaryModel))?.supportsThinking !== false
     ? isAntigravityActive
       ? antigravityEffortChoicesForModel(antigravityModelsNormalized, selectedModel)
       : managedEffort
@@ -2558,7 +2559,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                         const isManagedActiveOverride =
                           runtimeBacked && managedReasoningModel !== undefined && model.model === (selectedModel ?? p.primaryModel);
                         const effectiveManagedModel = isManagedActiveOverride ? managedReasoningModel : model;
-                        const itemEfforts = !onReasoningEffortChange
+                        const itemEfforts = !onReasoningEffortChange || model.supportsThinking === false
                           ? null
                           : runtimeBacked
                             ? (effectiveManagedModel?.supportedReasoningEfforts?.map(option => option.reasoningEffort) ?? [])

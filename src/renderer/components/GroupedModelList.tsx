@@ -1,3 +1,4 @@
+import { useOrganizationGroups } from '../features/account/ExpiredOrganization';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Provider } from '@/config/types';
 import { CheckIcon, ChevronRightIcon } from '@/components/icons';
@@ -104,7 +105,7 @@ function ModelGroupPanel({ id, open, renderRows }: { id: string; open: boolean; 
 }
 
 export function GroupedModelList({
-  groups, selectedGroupId, selectedModelId, preferredGroupId, follow, onDismiss, flat, children,
+  groups: candidates, selectedGroupId, selectedModelId, preferredGroupId, follow, onDismiss, flat, children,
 }: Props) {
   // undefined follows the opening default; null is an explicit collapse for this visit.
   const [browsed, setBrowsed] = useState<string | null>();
@@ -115,6 +116,7 @@ export function GroupedModelList({
   const anchor = useContext(PopoverAnchorContext);
   const focusedRow = useRef<HTMLElement | null>(null);
   const preferred = selectedGroupId ?? preferredGroupId;
+  const groups: ModelListGroup[] = useOrganizationGroups(candidates, preferred);
   if (typeof browsed === 'string' && !groups.some(group => group.id === browsed)) {
     setBrowsed(undefined);
   }

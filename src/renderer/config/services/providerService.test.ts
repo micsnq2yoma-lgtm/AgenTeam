@@ -59,6 +59,11 @@ describe('provider availability with enablement', () => {
         }, {})?.id).toBe('gamma');
     });
 
+    it('does not substitute another provider for a missing organization', () => {
+        expect(resolveBuiltinSelection({}, { ...DEFAULT_CONFIG, defaultProviderId: 'org:lab' },
+            [makeProvider('beta')], { beta: 'beta-key' }, {})).toBeUndefined();
+    });
+
     it('builtin selection falls through from a disabled default provider', () => {
         const providers = applyProviderEnablementAndOrder(
             [makeProvider('alpha'), makeProvider('beta', 'beta-primary')],

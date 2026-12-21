@@ -156,3 +156,9 @@ describe('modelPickerEffort', () => {
     expect(reconcileReasoningEffortForChoices('high', null, { emptyValue: '' })).toBe('');
   });
 });
+
+it('honors a negative Hub thinking capability over model defaults', () => {
+  const provider = makeProvider({ id: 'org:lab' });
+  const model = { ...provider.models[0], supportsThinking: false };
+  expect(resolveProviderModelEffortConfig(provider, model).effortChoices).toBeNull();
+});

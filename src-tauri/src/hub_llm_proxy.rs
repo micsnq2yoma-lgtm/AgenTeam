@@ -88,6 +88,7 @@ fn anthropic_error(status: StatusCode, code: &str, message: &str) -> Response {
         serde_json::to_string(&body).unwrap_or_else(|_| "{}".to_string()),
     ));
     *response.status_mut() = status;
+    response.headers_mut().insert("x-should-retry", HeaderValue::from_static("false"));
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -255,6 +256,7 @@ fn build_gateway_client_builder() -> reqwest::ClientBuilder {
     // cross-border links when multiple agents stream concurrently; short idle
     // timeout + TCP keepalive evict half-open NAT sockets before reuse.
     reqwest::Client::builder()
+        .retry(reqwest::retry::never())
         .http1_only()
         .connect_timeout(GATEWAY_CONNECT_TIMEOUT)
         .read_timeout(GATEWAY_READ_TIMEOUT)
@@ -295,12 +297,25 @@ async fn admit_hub_llm_egress() -> Result<(), Response> {
 }
 
 struct ForwardRequest<'a> {
+    operation_id: &'a str,
     method: Method,
     upstream_path: &'a str,
     query: Option<&'a str>,
     headers: &'a HeaderMap,
     body: Bytes,
     content_encoding_gzip: bool,
+}
+
+#[derive(Clone)]
+struct NotSubmitted;
+
+// Hub Authed rejects invalid_token before entering the LLM route. Reject
+// generic upstream 401s, including Anthropic authentication_error envelopes.
+fn rejected_before_forward(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
+        v.get("type").is_none() && v["error"]["code"] == "invalid_token"
+            && v["error"]["message"] == "token is invalid, expired or revoked"
+    })
 }
 
 async fn forward(
@@ -340,6 +355,7 @@ async fn forward(
     let mut outgoing = client
         .request(request.method.clone(), url)
         .bearer_auth(token)
+        .header("x-operation-id", request.operation_id)
         .header("x-hub-timestamp", timestamp.as_str())
         .header("x-hub-nonce", nonce.as_str())
         .header("x-hub-body-sha256", body_sha256.as_str())
@@ -368,7 +384,12 @@ async fn forward(
                     "transport"
                 }
             );
-            Err(transport_error_response(error.is_timeout()))
+            let mut response = transport_error_response(error.is_timeout());
+            if error.is_connect() {
+                GATEWAY_CLIENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+                response.extensions_mut().insert(NotSubmitted);
+            }
+            Err(response)
         }
     }
 }
@@ -405,6 +426,7 @@ async fn upstream_response(upstream: reqwest::Response) -> Response {
         }
         let mut response = Response::new(Body::from(body_bytes));
         *response.status_mut() = status;
+        response.headers_mut().insert("x-should-retry", HeaderValue::from_static("false"));
         for (name, value) in forwarded {
             response.headers_mut().insert(name, value);
         }
@@ -414,6 +436,7 @@ async fn upstream_response(upstream: reqwest::Response) -> Response {
     // never assembled in memory on this side of the hop.
     let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
     *response.status_mut() = status;
+    response.headers_mut().insert("x-should-retry", HeaderValue::from_static("false"));
     for (name, value) in forwarded {
         response.headers_mut().insert(name, value);
     }
@@ -473,6 +496,9 @@ async fn proxy_inner(
         }
     };
     let status = manager.status().await;
+    if status.state == crate::hub_account::types::AccountState::NeedsRelogin {
+        return anthropic_error(StatusCode::UNAUTHORIZED, codes::NEEDS_RELOGIN, "组织登录已失效，请重新登录");
+    }
     if status.state != crate::hub_account::types::AccountState::SignedIn
         || !status.teams.iter().any(|team| team.slug == slug)
     {
@@ -491,7 +517,9 @@ async fn proxy_inner(
     let upstream_path = format!("/v1/orgs/{slug}/llm/anthropic/{tail}");
     let query = uri.query();
     let wire_body = prepare_wire_body(body);
+    let operation_id = uuid::Uuid::new_v4().to_string();
     let request = || ForwardRequest {
+        operation_id: &operation_id,
         method: method.clone(),
         upstream_path: &upstream_path,
         query,
@@ -500,19 +528,29 @@ async fn proxy_inner(
         content_encoding_gzip: wire_body.gzipped,
     };
 
-    match forward(&manager, &base, &token, request()).await {
+    let (base, token) = match forward(&manager, &base, &token, request()).await {
         Ok(response) if response.status() == StatusCode::UNAUTHORIZED => {
-            // The token may have expired between the freshness check and the
-            // request. Rotate once (single-flight) and replay with the new one.
-            let (base, token) = match manager.refresh_after_rejection(&token).await {
+            let body = response.bytes().await.unwrap_or_default();
+            if !rejected_before_forward(&body) {
+                return anthropic_error(StatusCode::UNAUTHORIZED, "authentication_error", "组织模型认证失败");
+            }
+            match manager.refresh_after_rejection(&token).await {
                 Ok(pair) => pair,
                 Err(error) => return hub_error_response(&error),
-            };
-            match forward(&manager, &base, &token, request()).await {
-                Ok(response) => upstream_response(response).await,
-                Err(response) => response,
             }
         }
+        Err(response) if response.extensions().get::<NotSubmitted>().is_some() => {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            (base, token)
+        }
+        Ok(response) => return upstream_response(response).await,
+        Err(response) => return response,
+    };
+    let current = manager.status().await;
+    if current.generation != status.generation || !current.teams.iter().any(|team| team.slug == slug) {
+        return anthropic_error(StatusCode::FORBIDDEN, "permission_error", "组织身份已变更");
+    }
+    match forward(&manager, &base, &token, request()).await {
         Ok(response) => upstream_response(response).await,
         Err(response) => response,
     }
@@ -532,6 +570,13 @@ pub async fn proxy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_hub_auth_rejection_permits_replay() {
+        assert!(!rejected_before_forward(b"Unauthorized"));
+        assert!(!rejected_before_forward(br#"{"error":{"code":"invalid_token"}}"#));
+        assert!(rejected_before_forward(br#"{"error":{"code":"invalid_token","message":"token is invalid, expired or revoked"}}"#));
+    }
 
     #[test]
     fn sha256_hex_matches_known_vector() {

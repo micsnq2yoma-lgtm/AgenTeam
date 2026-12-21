@@ -101,6 +101,10 @@ pub struct TokenSet {
     pub access_expires_at: i64,
     pub refresh_token: String,
     pub refresh_expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<(String, i64)>,
+    #[serde(default)]
+    pub issued_at: i64,
 }
 
 impl std::fmt::Debug for TokenSet {

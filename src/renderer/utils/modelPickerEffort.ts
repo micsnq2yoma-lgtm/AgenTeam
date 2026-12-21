@@ -58,8 +58,11 @@ export function toEffortDescriptionMap(
  */
 export function resolveProviderModelEffortConfig(
   provider: Provider,
-  model: Pick<ModelEntity, 'model' | 'supportedReasoningEfforts' | 'defaultReasoningEffort'>,
+  model: Pick<ModelEntity, 'model' | 'supportsThinking' | 'supportedReasoningEfforts' | 'defaultReasoningEffort'>,
 ): ResolvedModelEffortConfig {
+  if (model.supportsThinking === false) {
+    return { effortChoices: null, effortDescriptions: REASONING_EFFORT_DESCRIPTIONS };
+  }
   if (isRuntimeBackedProvider(provider)) {
     return {
       effortChoices: model.supportedReasoningEfforts?.map((option) => option.reasoningEffort) ?? [],
