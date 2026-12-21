@@ -2,7 +2,8 @@ import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordi
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
-import { notifySessionActivityTransition } from './session-engine/activity-reporter';
+import { currentSessionActivityToken, notifySessionActivityTransition } from './session-engine/activity-reporter';
+import { persistQueuedWorkSnapshot } from './session-engine/queued-work-report';
 import { isEgressPauseText } from './session-engine/network-resume';
 import { isOfficialClaudeSubscriptionProviderEnv, readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../shared/subscriptionQuota';
 import { reportSubscriptionQuota } from './subscription-quota-reporter';
@@ -396,12 +397,14 @@ import {
   cancelTurnAdmissionTicket,
   cancelPromotedItemWithSettlement,
   clearPromotedItem,
+  clearAllBuiltinPreAdmissionRecovery,
   clearInFlightSlot as queueClearInFlightSlot,
   clearPendingMidTurn,
   dequeueMessage,
   drainQueuedItems,
   getForceTurnBoundaryQueueId,
   getCommittingTurnAdmissionQueueId,
+  getBuiltinQueuedWorkSnapshot,
   getInFlightMetadata,
   getInFlightQueueId,
   isPromotedItemCanceled,
@@ -418,6 +421,7 @@ import {
   hasQueuedTurnByOwner as queueHasQueuedTurnByOwner,
   hasQueuedOrInFlightWork as queueHasQueuedOrInFlightWork,
   moveQueuedItemToFront,
+  preserveBuiltinPreAdmissionRecovery,
   pushMessage,
   pushPendingMidTurn,
   pushTurnBoundary,
@@ -8444,6 +8448,7 @@ function clearMessageState(): void {
  *     队列的清除由 abort 的上游调用者决定）
  */
 function drainQueueWithCancellation(): void {
+  clearAllBuiltinPreAdmissionRecovery();
   const queuedMessages = getMessageQueue();
   const queuedTurnBoundary = getTurnBoundaryQueue();
   if (queuedMessages.length === 0 && queuedTurnBoundary.length === 0) return;
@@ -14949,6 +14954,16 @@ async function* messageGenerator(
           desktopSurface: currentScenario.type === 'desktop' ? currentScenario.surface : undefined,
           inboxMeta: item.inboxMeta,
         });
+        if (!item.surfacedUserMessageId) {
+          // The request never entered conversation history. Preserve its exact
+          // text and saved attachments in the durable work ledger so recovery
+          // re-delivers the original input instead of a generic continuation.
+          preserveBuiltinPreAdmissionRecovery(item.id, item.messageText, item.attachments);
+          await persistQueuedWorkSnapshot(
+            getBuiltinQueuedWorkSnapshot(),
+            currentSessionActivityToken(),
+          );
+        }
         const terminal = recordPreDispatchCompletionTerminal({
           item,
           sessionId,

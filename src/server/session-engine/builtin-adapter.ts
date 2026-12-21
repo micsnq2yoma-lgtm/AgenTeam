@@ -105,6 +105,7 @@ import type {
   ScheduledTurnPreparationResult,
 } from './types';
 import { getBuiltinQueuedWorkSnapshot } from '../agent-session';
+import { clearBuiltinPreAdmissionRecovery } from '../builtin-session/queue';
 import { currentSessionActivityToken } from './activity-reporter';
 import { persistQueuedAdmissionOrRollback } from './queued-work-report';
 import { decideBuiltinInjectedTurnResult } from '../session-core/turn-result-policy';
@@ -588,6 +589,9 @@ export function createBuiltinSessionEngine(): SessionEngine {
           channelDelivery: SESSION_BOUND_CHANNEL_DELIVERY,
         },
       );
+      if (request.queuedMessageRecoveryQueueId && !result.error) {
+        clearBuiltinPreAdmissionRecovery(request.queuedMessageRecoveryQueueId);
+      }
       if (!(await persistQueuedAdmissionOrRollback(
         result.queued,
         result.queueId,

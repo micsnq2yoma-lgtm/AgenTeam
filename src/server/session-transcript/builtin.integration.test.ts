@@ -1789,6 +1789,92 @@ describe('live Claude reasoning effort', () => {
     await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
   });
 
+  it('preserves and replays a guarded original request and image after egress pauses before admission', async () => {
+    const workspace = join(state.home, 'egress-pause-preserve-guarded');
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+    const originalText = '请恢复受保护的原始请求';
+    const queueId = 'builtin-egress-preserve-turn';
+    const photoData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=';
+    const admission = await agent.enqueueUserMessage(
+      originalText,
+      [{ kind: 'inline_base64', name: 'diagram.png', mimeType: 'image/png', data: photoData }],
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      {
+        queueId,
+        channelDelivery: NO_CHANNEL_DELIVERY,
+        queueResponseModeOverride: 'turn',
+        beforeDispatch: async () => ({ accepted: true }),
+      },
+    );
+    expect(admission.queueId).toBe(queueId);
+    await vi.waitFor(() => expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(true));
+    expect(state.sdkInputs).toHaveLength(0);
+    expect(agent.getMessages().filter(message => message.role === 'user')).toEqual([]);
+
+    const { getBuiltinQueuedWorkSnapshot } = await import('../builtin-session/queue');
+    const preserved = getBuiltinQueuedWorkSnapshot().find(item => item.queueId === queueId);
+    expect(preserved).toEqual(expect.objectContaining({
+      queueId,
+      runtimeQueue: 'builtin',
+      payload: expect.objectContaining({
+        text: originalText,
+        attachments: [expect.objectContaining({
+          name: 'diagram.png',
+          mimeType: 'image/png',
+          isImage: true,
+          relativePath: expect.stringContaining(meta.id),
+        })],
+      }),
+    }));
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+
+    const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+    const { handleInboxDrain, queuedWorkAttachmentsToImages } = await import('../inbox/drain-handler');
+    const eventId = 'recovered-queued-event-builtin';
+    const recovered = await handleInboxDrain([{
+      messageId: eventId,
+      fromSessionId: meta.id,
+      fromLabel: '',
+      toSessionId: meta.id,
+      text: preserved!.payload.text,
+      replyBack: false,
+      kind: 'request',
+      attachments: preserved!.payload.attachments,
+      sessionEvent: {
+        version: 1,
+        type: 'queued.message',
+        eventId,
+        createdAt: new Date().toISOString(),
+        targetSessionId: meta.id,
+        reason: 'queued_after_restart',
+        queueId,
+      },
+    }], async (text, inboxMeta, options) => engine.enqueueInboxMessage({
+      text,
+      images: queuedWorkAttachmentsToImages(options?.attachments),
+      beforeDispatch: options?.beforeDispatch,
+      independentTurn: options?.independentTurn,
+      queueId: options?.queueId,
+      queuedMessageRecoveryQueueId: options?.queuedMessageRecoveryQueueId,
+      sessionId: meta.id,
+      workspacePath: workspace,
+      scenario: { type: 'desktop' },
+      inboxMeta,
+      analyticsOrigin: { kind: 'session-inbox', surface: 'session_send' },
+    }), { coalescer: null });
+    expect(recovered).toEqual({ accepted: true });
+    await vi.waitFor(() => expect(state.sdkInputs).toHaveLength(1));
+    const delivered = state.sdkInputs[0] as { message: { content: Array<{ type: string; text?: string; source?: { data?: string } }> } };
+    expect(delivered.message.content.some(block => block.type === 'text' && block.text === originalText)).toBe(true);
+    expect(delivered.message.content.some(block => block.type === 'image' && block.source?.data)).toBe(true);
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(false);
+  });
+
   it('omits a fixed spawn effort for default and clears lower-precedence settings before the first turn', async () => {
     const workspace = join(state.home, 'default-effort');
     await mkdir(workspace);

@@ -8747,6 +8747,92 @@ describe('external SessionEngine with fake runtime', () => {
     await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
   });
 
+  it('preserves and replays the original Antigravity request and attachment after a pre-admission egress pause', async () => {
+    const harness = await createHarness([{ kind: 'success', text: 'recovered answer' }], { runtimeType: 'antigravity' });
+    const sessionId = 'agy-egress-preserve';
+    const workspacePath = join(harness.home, 'workspace');
+    mkdirSync(workspacePath, { recursive: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const originalText = '请继续恢复这个请求';
+    const queueId = 'agy-egress-preserve-turn';
+    const photoData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=';
+    vi.spyOn(harness.runtime, 'startSession').mockRejectedValueOnce(new Error(pauseMessage));
+    const sendMessage = vi.spyOn(harness.runtime, 'sendMessage');
+    const sent = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, originalText),
+      images: [{ kind: 'inline_base64', name: 'diagram.png', mimeType: 'image/png', data: photoData }],
+      permissionMode: 'auto',
+      queueId,
+    });
+    await expect(sent.dispatchAcceptance).resolves.toMatchObject({ accepted: false, error: pauseMessage });
+    await vi.waitFor(() => expect(broadcastEvents.some(event => event.event === 'chat:message-error')).toBe(true));
+
+    const preserved = harness.externalSession.getExternalQueuedWorkSnapshot().find(item => item.queueId === queueId);
+    expect(preserved).toEqual(expect.objectContaining({
+      queueId,
+      runtimeQueue: 'external',
+      payload: expect.objectContaining({
+        text: originalText,
+        attachments: [expect.objectContaining({
+          name: 'diagram.png',
+          mimeType: 'image/png',
+          isImage: true,
+          relativePath: expect.any(String),
+        })],
+      }),
+    }));
+    expect(preserved?.payload.attachments?.[0]?.relativePath).toContain(sessionId);
+
+    const { handleInboxDrain, queuedWorkAttachmentsToImages } = await import('../inbox/drain-handler');
+    const eventId = 'recovered-queued-event-agy';
+    const recovered = await handleInboxDrain([{
+      messageId: eventId,
+      fromSessionId: sessionId,
+      fromLabel: '',
+      toSessionId: sessionId,
+      text: preserved!.payload.text,
+      replyBack: false,
+      kind: 'request',
+      attachments: preserved!.payload.attachments,
+      sessionEvent: {
+        version: 1,
+        type: 'queued.message',
+        eventId,
+        createdAt: new Date().toISOString(),
+        targetSessionId: sessionId,
+        reason: 'queued_after_restart',
+        queueId,
+      },
+    }], async (text, inboxMeta, options) => harness.engine.enqueueInboxMessage({
+      text,
+      images: queuedWorkAttachmentsToImages(options?.attachments),
+      beforeDispatch: options?.beforeDispatch,
+      independentTurn: options?.independentTurn,
+      queueId: options?.queueId,
+      queuedMessageRecoveryQueueId: options?.queuedMessageRecoveryQueueId,
+      sessionId,
+      workspacePath,
+      scenario: { type: 'desktop' },
+      inboxMeta,
+      analyticsOrigin: { kind: 'session-inbox', surface: 'session_send' },
+    }), { coalescer: null });
+    expect(recovered).toEqual({ accepted: true });
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.anything(),
+      originalText,
+      [expect.objectContaining({
+        kind: 'inline_base64',
+        name: 'diagram.png',
+        mimeType: 'image/png',
+        data: photoData,
+      })],
+      expect.objectContaining({ clientUserMessageId: expect.any(String) }),
+    );
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    expect(harness.externalSession.getExternalQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(false);
+  });
+
   it.each(['codex'] as const)('isolates %s Inbox requests behind a manual query, preserving all reply identities', async runtimeType => {
     const harness = await createHarness([
       { kind: 'success', text: 'shared A result', completeDelayMs: 600 },

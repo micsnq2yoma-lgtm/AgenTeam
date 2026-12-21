@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { trackInboxDelivery } from '../inbox/delivery-tracker';
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
 import { refreshSubscriptionQuotaAfterTurn } from '../subscription-quota-refresh';
-import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
+import { currentSessionActivityToken, notifySessionActivityTransition } from '../session-engine/activity-reporter';
+import { persistQueuedWorkSnapshot } from '../session-engine/queued-work-report';
 import { isEgressPauseText } from '../session-engine/network-resume';
 import { antigravityToolTelemetryName } from '../../shared/antigravityToolTelemetry';
 import { projectMessagePage, type MessagePageRequest } from '../session-transcript/message-page';
@@ -337,6 +338,8 @@ import {
   getExternalPendingUserMessageProjections,
   externalOperationToQueueImages,
   getExternalQueueStatusSnapshot,
+  getExternalQueuedWorkSnapshot,
+  preserveExternalPreAdmissionRecovery,
   getExternalReservedMessageByRequestId,
   hasExternalSendInFlight,
   hasExternalQueuedMessageByOwner,
@@ -5422,6 +5425,16 @@ async function _doStartExternalSession(options: {
               : undefined,
           inboxMeta: options.messageOperation?.context.inboxMeta,
         });
+      if (options.messageOperation) {
+        // The request never entered conversation history. Preserve its exact
+        // text and saved attachments in the durable work ledger so recovery
+        // re-delivers the original input instead of a generic continuation.
+        preserveExternalPreAdmissionRecovery(options.messageOperation);
+        await persistQueuedWorkSnapshot(
+          getExternalQueuedWorkSnapshot(),
+          currentSessionActivityToken(),
+        );
+      }
       const terminal = recordExternalPreAdmissionCompletionTerminal({
         sessionId: options.sessionId,
         workspacePath: options.workspacePath,

@@ -152,6 +152,8 @@ export interface QueuedMessageEvent extends SessionEventBase {
   type: 'queued.message';
   targetSessionId: string;
   reason?: string;
+  /** Original durable queue id when this event replays a recovered queued request. */
+  queueId?: string;
 }
 
 export type SessionEvent = TaskResultEvent | NetworkReturnUnavailableEvent | NetworkResumeEvent | QueuedMessageEvent | SendRequestEvent | SendResultEvent | WatchEvent | SpaceIssueDeliveryEvent | TaskCommentEvent;

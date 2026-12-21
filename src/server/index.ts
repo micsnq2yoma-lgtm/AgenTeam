@@ -11976,6 +11976,7 @@ description: >
                 beforeDispatch,
                 independentTurn: options?.independentTurn,
                 queueId: options?.queueId,
+                queuedMessageRecoveryQueueId: options?.queuedMessageRecoveryQueueId,
                 sessionId,
                 workspacePath:
                   sessionMeta?.agentDir ?? currentAgentDir ?? process.cwd(),

@@ -82,6 +82,7 @@ import type {
   SessionEngineReplayMessage,
 } from './types';
 import { getExternalQueuedWorkSnapshot } from '../runtimes/external-session';
+import { clearExternalPreAdmissionRecovery } from '../runtimes/external-session/operation-queue';
 import { currentSessionActivityToken } from './activity-reporter';
 import { persistQueuedAdmissionOrRollback } from './queued-work-report';
 import { decideExternalInjectedTurnResult } from '../session-core/turn-result-policy';
@@ -623,6 +624,9 @@ export function createExternalSessionEngine(): SessionEngine {
         },
         request.images,
       );
+      if (request.queuedMessageRecoveryQueueId && result.queued) {
+        clearExternalPreAdmissionRecovery(request.queuedMessageRecoveryQueueId);
+      }
       if (!(await persistQueuedAdmissionOrRollback(
         result.queued,
         result.queueId,
