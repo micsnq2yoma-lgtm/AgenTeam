@@ -40,6 +40,9 @@ let avatarRequest = 0;
 let avatarFor: string | null = null;
 let orgIconsGeneration: number | null = null;
 const orgIconInFlight = new Set<string>();
+const orgIconLastRevalidatedAt = new Map<string, number>();
+/** Minimum interval between conditional `If-None-Match` (304) revalidations per icon key. */
+export const ORG_ICON_REVALIDATE_MIN_INTERVAL_MS = 5 * 60 * 1000;
 
 function publish(patch: Partial<AccountSnapshot>) {
   snapshot = { ...snapshot, ...patch };
@@ -88,6 +91,7 @@ function syncOrgIcons(status: HubAccountStatus) {
   if (status.state !== 'signedIn') {
     orgIconsGeneration = status.generation;
     orgIconInFlight.clear();
+    orgIconLastRevalidatedAt.clear();
     if (Object.keys(snapshot.orgIcons).length > 0) {
       publish({ orgIcons: {} });
     }
@@ -113,14 +117,26 @@ function syncOrgIcons(status: HubAccountStatus) {
         nextIcons[key] = url;
       }
     }
+    for (const key of orgIconLastRevalidatedAt.keys()) {
+      if (!activeKeys.has(key)) {
+        orgIconLastRevalidatedAt.delete(key);
+      }
+    }
   } else {
     orgIconInFlight.clear();
+    orgIconLastRevalidatedAt.clear();
   }
 
+  const now = Date.now();
   for (const team of status.teams ?? []) {
     if (team.iconMode === 'uploaded' && team.iconSha256) {
       const key = orgIconCacheKey(team.id, team.iconSha256);
-      if (!nextIcons[key] && !orgIconInFlight.has(key)) {
+      if (orgIconInFlight.has(key)) continue;
+      const lastChecked = orgIconLastRevalidatedAt.get(key);
+      const dueForRevalidation =
+        lastChecked === undefined ||
+        now - lastChecked >= ORG_ICON_REVALIDATE_MIN_INTERVAL_MS;
+      if (dueForRevalidation) {
         toFetch.push({ teamId: team.id, key });
       }
     }
@@ -138,10 +154,11 @@ function syncOrgIcons(status: HubAccountStatus) {
   const targetGeneration = status.generation;
   for (const { teamId, key } of toFetch) {
     orgIconInFlight.add(key);
-    void getHubOrgIcon(teamId)
+    // Use conditional revalidation (`If-None-Match` -> 304) so cached icons
+    // verify freshness on load/refresh while falling back cleanly offline.
+    void getHubOrgIcon(teamId, true)
       .then((url) => {
         orgIconInFlight.delete(key);
-        if (!url) return;
         const current = snapshot.status;
         if (
           current?.state !== 'signedIn' ||
@@ -156,7 +173,18 @@ function syncOrgIcons(status: HubAccountStatus) {
         ) {
           return;
         }
-        publish({ orgIcons: { ...snapshot.orgIcons, [key]: url } });
+        orgIconLastRevalidatedAt.set(key, Date.now());
+        if (!url) {
+          if (key in snapshot.orgIcons) {
+            const next = { ...snapshot.orgIcons };
+            delete next[key];
+            publish({ orgIcons: next });
+          }
+          return;
+        }
+        if (snapshot.orgIcons[key] !== url) {
+          publish({ orgIcons: { ...snapshot.orgIcons, [key]: url } });
+        }
       })
       .catch(() => {
         orgIconInFlight.delete(key);
@@ -227,6 +255,7 @@ export function __resetAccountStoreForTest() {
   avatarFor = null;
   orgIconsGeneration = null;
   orgIconInFlight.clear();
+  orgIconLastRevalidatedAt.clear();
   snapshot = initial();
   listeners.clear();
 }

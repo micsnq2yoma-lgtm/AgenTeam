@@ -1322,16 +1322,37 @@ impl HubAccountManager {
             &expected_sha,
         );
         if !revalidate {
-            if let Some(bytes) = cached {
-                return Ok(org_icon::data_url(&bytes));
+            if let Some(bytes) = cached.as_deref() {
+                return Ok(org_icon::data_url(bytes));
             }
         }
+
+        let matches_state = |inner: &Inner| {
+            inner.generation == generation
+                && inner.file.state == AccountState::SignedIn
+                && inner.file.user_id.as_deref() == Some(user_id.as_str())
+                && inner.file.teams.iter().any(|t| {
+                    t.id == team_id
+                        && t.icon_mode.as_deref() == Some("uploaded")
+                        && t.icon_sha256.as_deref() == Some(expected_sha.as_str())
+                })
+        };
 
         let etag = cached
             .as_ref()
             .map(|_| format!("\"{expected_sha}\""));
         let path = format!("/v1/teams/{team_id}/icon");
-        let (base, token) = self.access_token().await?;
+        let (base, token) = match self.access_token().await {
+            Ok(pair) => pair,
+            Err(err) if err.code == codes::NETWORK => {
+                let inner = self.inner.lock().await;
+                if !matches_state(&inner) {
+                    return Ok(None);
+                }
+                return Ok(cached.and_then(|bytes| org_icon::data_url(&bytes)));
+            }
+            Err(err) => return Err(err),
+        };
         let outcome = match self
             .call_raw_with_etag(
                 &base,
@@ -1378,15 +1399,7 @@ impl HubAccountManager {
         match outcome {
             Call::NotModified => {
                 let inner = self.inner.lock().await;
-                let still_matches = inner.generation == generation
-                    && inner.file.state == AccountState::SignedIn
-                    && inner.file.user_id.as_deref() == Some(user_id.as_str())
-                    && inner.file.teams.iter().any(|t| {
-                        t.id == team_id
-                            && t.icon_mode.as_deref() == Some("uploaded")
-                            && t.icon_sha256.as_deref() == Some(expected_sha.as_str())
-                    });
-                if !still_matches {
+                if !matches_state(&inner) {
                     return Ok(None);
                 }
                 Ok(cached.and_then(|bytes| org_icon::data_url(&bytes)))
@@ -1404,15 +1417,7 @@ impl HubAccountManager {
                 // Re-verify under lock right before writing to disk so a stale
                 // in-flight response can never overwrite a newer icon hash.
                 let inner = self.inner.lock().await;
-                let still_matches = inner.generation == generation
-                    && inner.file.state == AccountState::SignedIn
-                    && inner.file.user_id.as_deref() == Some(user_id.as_str())
-                    && inner.file.teams.iter().any(|t| {
-                        t.id == team_id
-                            && t.icon_mode.as_deref() == Some("uploaded")
-                            && t.icon_sha256.as_deref() == Some(expected_sha.as_str())
-                    });
-                if !still_matches {
+                if !matches_state(&inner) {
                     return Ok(None);
                 }
                 let _ = org_icon::store_cached(
@@ -1424,6 +1429,16 @@ impl HubAccountManager {
                     &bytes,
                 );
                 Ok(org_icon::data_url(&bytes))
+            }
+            Call::Failed(err) if err.code == codes::NETWORK => {
+                // Offline or transient network failure during conditional
+                // revalidation falls back smoothly to the verified local cache,
+                // provided the account/team binding still matches.
+                let inner = self.inner.lock().await;
+                if !matches_state(&inner) {
+                    return Ok(None);
+                }
+                Ok(cached.and_then(|bytes| org_icon::data_url(&bytes)))
             }
             Call::Failed(_) | Call::Unauthorized(_) => Ok(None),
         }

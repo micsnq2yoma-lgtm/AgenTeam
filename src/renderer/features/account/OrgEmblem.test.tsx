@@ -11,6 +11,12 @@ import { OrgPluginsSection } from '@/features/plugins/OrgPluginsSection';
 import { i18n } from '@/i18n';
 import { OrgLlmProviderCard } from '@/pages/settings/components/OrgLlmProviderCard';
 
+import {
+  __resetAccountStoreForTest,
+  accountActions,
+  getAccountSnapshot,
+  ORG_ICON_REVALIDATE_MIN_INTERVAL_MS,
+} from './accountStore';
 import { ExpiredOrganizations } from './ExpiredOrganization';
 import { ORG_ICON_PRESETS, OrgEmblem } from './OrgEmblem';
 
@@ -473,5 +479,67 @@ describe('OrgEmblem & 4-slot integration (ISS-029 7A)', () => {
       />,
     );
     expect(multiPicker.querySelector('[role="toolbar"] [data-org-emblem]')).not.toBeNull();
+  });
+
+  it('triggers production conditional revalidation (revalidate=true) from accountStore with throttling and offline cache retention', async () => {
+    __resetAccountStoreForTest();
+    const uploadedTeam = makeTeam({
+      iconMode: 'uploaded',
+      iconPreset: null,
+      iconSha256: SAMPLE_SHA,
+      iconContentType: 'image/png',
+    });
+    const status: HubAccountStatus = {
+      baseUrl: 'https://api.agenteamhub.com',
+      state: 'signedIn',
+      userId: 'u-1',
+      deviceId: 'd-1',
+      identities: [],
+      displayName: 'Dr. Lu',
+      avatarSha256: null,
+      generation: 1,
+      teams: [uploadedTeam],
+    };
+
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    mocks.getHubOrgIcon.mockResolvedValue(SAMPLE_PNG_DATA_URL);
+
+    try {
+      accountActions.apply(status);
+      await waitFor(() => {
+        expect(getAccountSnapshot().orgIcons[`team-eent:${SAMPLE_SHA}`]).toBe(SAMPLE_PNG_DATA_URL);
+      });
+      expect(mocks.getHubOrgIcon).toHaveBeenCalledTimes(1);
+      expect(mocks.getHubOrgIcon).toHaveBeenCalledWith('team-eent', true);
+
+      // Immediate repeated status apply within throttle window must not spam the server
+      accountActions.apply(status);
+      expect(mocks.getHubOrgIcon).toHaveBeenCalledTimes(1);
+
+      // After throttle interval, refresh triggers conditional revalidation again;
+      // a transient network failure keeps the cached data URL intact
+      nowSpy.mockReturnValue(1_000_000 + ORG_ICON_REVALIDATE_MIN_INTERVAL_MS + 1);
+      mocks.getHubOrgIcon.mockRejectedValueOnce(new Error('offline'));
+      accountActions.apply(status);
+      await waitFor(() => {
+        expect(mocks.getHubOrgIcon).toHaveBeenCalledTimes(2);
+      });
+      expect(mocks.getHubOrgIcon).toHaveBeenLastCalledWith('team-eent', true);
+      expect(getAccountSnapshot().orgIcons[`team-eent:${SAMPLE_SHA}`]).toBe(SAMPLE_PNG_DATA_URL);
+
+      // When revalidation explicitly returns null (e.g. 403/404 or rejected bytes),
+      // the stale cached data URL is evicted and subsequent status applies stay throttled
+      mocks.getHubOrgIcon.mockResolvedValueOnce(null);
+      accountActions.apply(status);
+      await waitFor(() => {
+        expect(mocks.getHubOrgIcon).toHaveBeenCalledTimes(3);
+        expect(getAccountSnapshot().orgIcons[`team-eent:${SAMPLE_SHA}`]).toBeUndefined();
+      });
+      accountActions.apply(status);
+      expect(mocks.getHubOrgIcon).toHaveBeenCalledTimes(3);
+    } finally {
+      nowSpy.mockRestore();
+      __resetAccountStoreForTest();
+    }
   });
 });
