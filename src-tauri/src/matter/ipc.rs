@@ -43,6 +43,7 @@ pub(crate) async fn dispatch(
     caller: Option<Caller>,
 ) -> Result<Value, String> {
     let _control = CONTROL.lock().await;
+    let notify = caller.is_some() && !matches!(action.as_str(), "list" | "get");
     let close = matches!(action.as_str(), "deliver" | "archive");
     let result = tauri::async_runtime::spawn_blocking(move || {
         let store = store()?;
@@ -67,6 +68,12 @@ pub(crate) async fn dispatch(
     if close {
         if let Err(e) = drain_retirements().await {
             crate::ulog_warn!("[matter] retirement remains in durable outbox: {}", e);
+        }
+    }
+    if notify {
+        use tauri::Emitter;
+        if let Some(app) = crate::logger::get_app_handle() {
+            let _ = app.emit("matter:changed", ());
         }
     }
     Ok(result)

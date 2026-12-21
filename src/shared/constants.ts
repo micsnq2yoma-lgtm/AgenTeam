@@ -95,6 +95,8 @@ export const CUSTOM_EVENTS = {
     /** Fired to open the Team Space singleton tab when the build/runtime gates allow it. */
     /** App-owned navigation intent from a validated content link. Payload: AppRoute. */
     OPEN_APP_ROUTE: 'open-app-route',
+    /** Focus and highlight a specific message inside a chat session (with paginated history load if needed). */
+    FOCUS_SESSION_MESSAGE: 'focus-session-message',
     /**
      * Fired to open a new product-owned Task discussion session.
      * Payload includes the user's text and selected workspace; a source Thought

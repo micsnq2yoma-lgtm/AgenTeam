@@ -4183,6 +4183,29 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         lastNativeAppRouteGenerationRef.current = nativeGeneration;
       }
       appRouteGenerationRef.current += 1;
+      if (route.name === 'session.message') {
+        const { sessionId, messageId } = route.params;
+        void getSessions()
+          .then((all) => {
+            const target = all.find((item) => item.id === sessionId);
+            if (!target) return;
+            void handleOpenTargetSession(
+              target.id,
+              target.agentDir,
+              getSessionDisplayText(target),
+              'global_sidebar',
+              { sessionMetadata: target },
+            ).then(() => {
+              window.dispatchEvent(
+                new CustomEvent(CUSTOM_EVENTS.FOCUS_SESSION_MESSAGE, {
+                  detail: { sessionId, messageId },
+                }),
+              );
+            });
+          })
+          .catch(() => {});
+        return true;
+      }
       const opened = handleOpenTaskCenter({
         clearSearchIntent: true,
         routeIntent: {
@@ -4193,7 +4216,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       if (!opened) return false;
       return true;
     },
-    [handleOpenTaskCenter, t],
+    [handleOpenTargetSession, handleOpenTaskCenter, t],
   );
 
   useEffect(() => {
@@ -4924,7 +4947,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   }, [tabWorkspaceController]);
 
   const handleOpenMeetingTargetSession = useCallback(
-    (sessionId: string) => {
+    (sessionId: string, messageId?: string) => {
       void getSessions()
         .then((all) => {
           const target = all.find((item) => item.id === sessionId);
@@ -4935,7 +4958,15 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             getSessionDisplayText(target),
             'global_sidebar',
             { sessionMetadata: target },
-          );
+          ).then(() => {
+            if (messageId) {
+              window.dispatchEvent(
+                new CustomEvent(CUSTOM_EVENTS.FOCUS_SESSION_MESSAGE, {
+                  detail: { sessionId, messageId },
+                }),
+              );
+            }
+          });
         })
         .catch(() => {});
     },

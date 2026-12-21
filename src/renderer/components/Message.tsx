@@ -10,6 +10,7 @@ import {
   UndoIcon,
   GitBranchIcon,
   DownloadIcon,
+  FlagIcon,
   QuoteIcon,
   TrashIcon,
 } from '@/components/icons';
@@ -63,6 +64,7 @@ interface MessageProps {
   onRetry?: (assistantMessageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
   onQuote?: (message: MessageType) => void;
+  onPromoteToMatter?: (message: MessageType) => void;
   onJumpToMessage?: (messageId: string) => void;
   onDeleteFailedMessage?: (messageId: string) => void;
   imDeliveryReceipts?: readonly ImDeliveryReceipt[];
@@ -125,6 +127,7 @@ function areMessagesEqual(prev: MessageProps, next: MessageProps): boolean {
   if (Boolean(prev.onFork) !== Boolean(next.onFork)) return false;
   if (Boolean(prev.onRetry) !== Boolean(next.onRetry)) return false;
   if (Boolean(prev.onQuote) !== Boolean(next.onQuote)) return false;
+  if (Boolean(prev.onPromoteToMatter) !== Boolean(next.onPromoteToMatter)) return false;
   if (Boolean(prev.onJumpToMessage) !== Boolean(next.onJumpToMessage)) return false;
   if (Boolean(prev.onDeleteFailedMessage) !== Boolean(next.onDeleteFailedMessage)) return false;
   if (prev.imDeliveryReceipts !== next.imDeliveryReceipts) return false;
@@ -181,6 +184,7 @@ function AssistantActions({
   onRetry,
   onFork,
   onQuote,
+  onPromoteToMatter,
   citationSources,
   imDeliveryReceipts,
   onRetryImDelivery,
@@ -191,6 +195,7 @@ function AssistantActions({
   onRetry?: (id: string) => void;
   onFork?: (id: string) => void;
   onQuote?: (message: MessageType) => void;
+  onPromoteToMatter?: (message: MessageType) => void;
   imDeliveryReceipts?: readonly ImDeliveryReceipt[];
   onRetryImDelivery?: (channelId: string) => void | Promise<void>;
   className?: string;
@@ -251,6 +256,17 @@ function AssistantActions({
             onClick={() => onQuote(message)}
             className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]">
             <QuoteIcon className="size-3.5" />
+          </button>
+        </Tip>
+      )}
+      {onPromoteToMatter && (
+        <Tip label={t('task:matter.promoteFromMessage', { defaultValue: '转为项目事项' })}>
+          <button type="button"
+            data-promote-matter-btn
+            aria-label={t('task:matter.promoteFromMessage', { defaultValue: '转为项目事项' })}
+            onClick={() => onPromoteToMatter(message)}
+            className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]">
+            <FlagIcon className="size-3.5" />
           </button>
         </Tip>
       )}
@@ -397,6 +413,7 @@ const Message = memo(function Message({
   onRetry,
   onFork,
   onQuote,
+  onPromoteToMatter,
   onJumpToMessage,
   onDeleteFailedMessage,
   imDeliveryReceipts,
@@ -676,6 +693,17 @@ const Message = memo(function Message({
                   </button>
                 </Tip>
               )}
+              {onPromoteToMatter && !message.deliveryStatus && (
+                <Tip label={t('task:matter.promoteFromMessage', { defaultValue: '转为项目事项' })}>
+                  <button type="button"
+                    data-promote-matter-btn
+                    aria-label={t('task:matter.promoteFromMessage', { defaultValue: '转为项目事项' })}
+                    onClick={() => onPromoteToMatter(message)}
+                    className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]">
+                    <FlagIcon className="size-3.5" />
+                  </button>
+                </Tip>
+              )}
               <Tip label={copied ? t('message.actions.copied') : t('message.actions.copy')}>
                 <button type="button"
                   aria-label={t('message.actions.copy')}
@@ -734,6 +762,7 @@ const Message = memo(function Message({
               onRetry={onRetry}
               onFork={onFork}
               onQuote={onQuote}
+              onPromoteToMatter={onPromoteToMatter}
               imDeliveryReceipts={imDeliveryReceipts}
               onRetryImDelivery={handleRetryImDelivery}
             />
@@ -895,6 +924,7 @@ const Message = memo(function Message({
             onRetry={onRetry}
             onFork={onFork}
             onQuote={onQuote}
+            onPromoteToMatter={onPromoteToMatter}
             imDeliveryReceipts={imDeliveryReceipts}
             onRetryImDelivery={handleRetryImDelivery}
           />
