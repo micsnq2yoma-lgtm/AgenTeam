@@ -176,7 +176,7 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
   );
   assert.match(
     releaseWorkflow,
-    /macos_arm64:\s*\r?\n\s*if:\s*github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && \(github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_macos_r2 == true\)\)\s*\r?\n\s*runs-on:\s*macos-26\s*\r?\n\s*environment:\s*agenteam-signing/,
+    /macos_arm64:\s*\r?\n\s*if:\s*vars\.ENABLE_MACOS_CI == 'true' && github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && \(github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_macos_r2 == true\)\)\s*\r?\n\s*runs-on:\s*macos-26\s*\r?\n\s*environment:\s*agenteam-signing/,
   );
   const signingGateStep = extractWorkflowStep(releaseWorkflow, 'Check Apple Developer ID and Notary secrets');
   assert.match(signingGateStep, /id:\s*signing_gate/);
@@ -216,7 +216,7 @@ test('ISS-017 macOS unsigned DMG workflow and isolated release.yml channel uphol
   assert.match(releaseWorkflow, /com\.apple\.security\.get-task-allow/);
   assert.match(
     releaseWorkflow,
-    /publish_macos_r2:\s*\r?\n\s*if:\s*needs\.macos_arm64\.outputs\.artifact_ready == 'true' && \(github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_macos_r2 == true\)\)\s*\r?\n\s*needs:\s*\[macos_arm64\]/,
+    /publish_macos_r2:\s*\r?\n\s*if:\s*vars\.ENABLE_MACOS_CI == 'true' && needs\.macos_arm64\.outputs\.artifact_ready == 'true' && \(github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_macos_r2 == true\)\)\s*\r?\n\s*needs:\s*\[macos_arm64\]/,
   );
   assert.match(releaseWorkflow, /node scripts\/agenteam-release\.mjs candidate-macos --platform darwin-aarch64/);
   assert.match(
