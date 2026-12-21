@@ -6,7 +6,7 @@ import {
   type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
 import { ChevronDownIcon, LoaderIcon, ZapIcon } from '@/components/icons';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import { useToast } from '@/components/Toast';
 import type { AppConfig } from '@/config/types';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
@@ -170,7 +170,7 @@ export function DefaultModelSetting({
         isProviderModelCompatibleWithRuntime(runtime, provider, model.model),
       );
       if (compatibleModels.length === 0) continue;
-      const vendorHint = `${provider.vendor ?? ''} ${provider.name} ${compatibleModels[0]?.model ?? ''}`;
+      const vendorHint = resolveProviderIconHint(provider);
       result.push({
         id: provider.id,
         name: provider.name,

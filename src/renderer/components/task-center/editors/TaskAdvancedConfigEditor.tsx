@@ -2,7 +2,7 @@ import {
   ChatModelPickerPopover,
   type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID, isBuiltinSubscriptionProviderId, isOrgLlmProviderId } from '@/config/types';
 // TaskAdvancedConfigEditor — collapsible "高级配置" block shared by the
 // task dispatch dialog and the task edit panel.
@@ -789,10 +789,7 @@ function ModelPicker(props: {
 
   const builtinGroups = useMemo<ModelPickerGroup[]>(() => {
     const groups: ModelPickerGroup[] = availableProviders.map((p) => {
-      const iconVendorHint =
-        p.id === CODEX_SUBSCRIPTION_PROVIDER_ID
-          ? 'openai'
-          : (p.models[0]?.model || p.vendor || p.id);
+      const iconVendorHint = resolveProviderIconHint(p);
       return {
         id: p.id,
         name: p.name,
@@ -820,7 +817,7 @@ function ModelPicker(props: {
       groups.unshift({
         id: providerId,
         name: providerLabel,
-        iconVendorHint: model || p?.vendor || providerId,
+        iconVendorHint: p ? resolveProviderIconHint(p) : providerId,
         iconVendorName: providerLabel,
         hasWarning: true,
         notice: (

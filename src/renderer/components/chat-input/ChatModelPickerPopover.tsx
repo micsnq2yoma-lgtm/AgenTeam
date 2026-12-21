@@ -775,8 +775,7 @@ function ChatModelPickerContent({
                   }`}
                 >
                   <ModelVendorIcon
-                    modelId={group.iconVendorHint}
-                    modelName={group.iconVendorName ?? group.name}
+                    modelId={group.iconVendorHint || group.iconVendorName || group.name}
                     className="h-[19px] w-[19px]"
                   />
                   {group.hasWarning && (
