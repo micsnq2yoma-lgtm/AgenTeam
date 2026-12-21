@@ -371,6 +371,9 @@ pub(super) async fn enqueue_to_sidecar(
         }
     }
 
+    if let Some(grant) = crate::management_api::matter::admit_inbound(msg, bot_id) {
+        body["matterGrant"] = json!(grant);
+    }
     let url = format!("http://127.0.0.1:{}/api/im/enqueue", port);
     let response = client
         .post(&url)

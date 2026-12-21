@@ -1104,6 +1104,7 @@ mod tests {
             background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::SessionInbox),
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1149,6 +1150,7 @@ mod tests {
         // Multi-hop (hop >= 2) -> refused.
         let two_hop = SessionProcessSource {
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 2,
@@ -1163,6 +1165,7 @@ mod tests {
         // Private IM-rooted delegation requires allowPrivateIm even when the legacy flag is set.
         let im_delegated = SessionProcessSource {
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::ImPrivate,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1324,6 +1327,7 @@ mod tests {
         assert_eq!(
             mint_delegation_provenance_for_caller(&req, Some(&desktop_caller), |_| false, same_team),
             Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1338,6 +1342,7 @@ mod tests {
         assert_eq!(
             mint_delegation_provenance_for_caller(&req, Some(&private_caller), |_| false, same_team),
             Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::ImPrivate,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1347,6 +1352,7 @@ mod tests {
         let hop1_caller = SessionProcessSource {
             active_turn_origin: Some(TurnOriginKind::SessionInbox),
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1430,6 +1436,7 @@ mod tests {
         assert_eq!(
             minted,
             DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1571,6 +1578,7 @@ mod tests {
         assert_eq!(
             mint_delegation_provenance_for_caller(&req, Some(&im_private_bg), |_| true, same_team),
             Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::ImPrivate,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,
@@ -1629,6 +1637,7 @@ mod tests {
             background_desktop_completion: false,
             active_turn_origin: Some(TurnOriginKind::SessionInbox),
             active_delegation: Some(DelegationProvenance {
+                matter_root: None,
                 root_origin: DelegationRootOrigin::Desktop,
                 origin_team_agent_id: "team-butler".into(),
                 hop: 1,

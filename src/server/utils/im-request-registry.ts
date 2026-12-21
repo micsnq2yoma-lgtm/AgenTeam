@@ -38,6 +38,8 @@ export interface ImRequestEntry {
   cancellationOwner: ImCancellationOwner;
   /** Exact caller identity for Bridge tools. Owned by this request, not the Session surface. */
   imBridgeTurnContext?: ImBridgeTurnContext;
+  /** Opaque host-only proof, never included in channel context or model tools. */
+  matterGrant?: string;
   groupPolicy?: import('../host-interaction').ImGroupPolicy;
   channelInbound?: import('../session-core/channel-context').ChannelInbound;
   channelDeliveryMode?: import('../../shared/channelContext').ChannelDeliveryMode;

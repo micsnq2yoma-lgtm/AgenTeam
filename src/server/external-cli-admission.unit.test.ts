@@ -8,6 +8,7 @@ import {
   admitAdminRequest,
   externalTaskWorkspaceFailure,
 } from './external-cli-admission';
+import { MATTER_COMMANDS } from '../shared/types/matter';
 import { KNOWLEDGE_COMMAND_FLAGS } from '../shared/knowledge/cli-contract';
 
 function request(headers: Record<string, string> = {}): Request {
@@ -26,6 +27,12 @@ describe('external CLI admission', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it.each(MATTER_COMMANDS)('denies external bearer access to matter/%s', async action => {
+    const response = await admitAdminRequest(request({ Authorization: 'Bearer external' }), 'matter/' + action);
+    expect(response).toMatchObject({ status: 403, response: { code: 'EXTERNAL_CLI_CAPABILITY_NOT_OPEN' } });
+    expect(managementApi).not.toHaveBeenCalled();
   });
 
   it('recognizes the App-injected internal capability before the public allowlist', async () => {

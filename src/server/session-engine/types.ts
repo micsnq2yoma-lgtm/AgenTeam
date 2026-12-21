@@ -419,6 +419,7 @@ export interface SessionEngine {
   getCurrentSessionContext(): SessionEngineCurrentContext;
   getSessionOrigin(sessionId: string): SessionOrigin | undefined;
   getCurrentTurnIdentity(): TurnIdentity | null;
+  getActiveMatterGrant?(): string | undefined;
   getCurrentTurnOrigin?(): ActiveTurnOriginKind | null;
   recordNotificationEvent(id: string, text: string): Promise<void>;
   getExecutionTurnId(): string | null;

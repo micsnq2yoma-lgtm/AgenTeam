@@ -37,7 +37,7 @@ import {
   mutateLiveUnifiedPlugin,
 } from './plugins/unified-registry';
 import { isSessionDeleted } from './employees/employee-store';
-import { flushPendingSessionActivityReports } from './session-engine/activity-reporter';
+import { currentSessionActivityToken, flushPendingSessionActivityReports } from './session-engine/activity-reporter';
 import { cp as fsCp } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import {
@@ -3233,6 +3233,14 @@ OUTPUT
   This Session's jobs ordered newest first.
 ERROR RECOVERY
   Retry with a limit from 1 through 100.`,
+  matter: `agenteam matter <list|get|create|update|ask-decision|add-deliverable|deliver|undo> [id] [--json]
+  Use --input '<JSON object>' or --input-file <workspace file> for writes.
+  Supply expectedRevision (0 on create). Create requires title, ownerEmployeeId, workspaceId,
+  teamId and sourceAnchor {quote}. The host binds the exact quote to the original message
+  in the current V2 turn. Legacy sessions also require messageId. New CLI cards are candidates.
+  Update accepts patch. Ask with decision {decisionId,kind,prompt,options,requestId}.
+  Attach deliverable {id,kind,label,pathOrUrl,required,version}. Undo accepts targetRevision.
+  Only the live host can authorize this command.`,
   mail: `agenteam mail — Read the user's connected mailboxes and save reply drafts
 
 Commands:
@@ -5483,6 +5491,27 @@ function resolveMailAdminCaller(command: MailCommand): { sidecarId: string } | A
 function wrapMailResponse(mgmt: Record<string, unknown>): AdminResponse {
   if (mgmt.ok === true) return { success: true, data: mgmt.data };
   return mgmtError(mgmt, 'Mail request failed.');
+}
+
+export async function handleMatter(command: string, input: Record<string, unknown>): Promise<AdminResponse> {
+  const engine = getSessionEngine();
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
+  const turnId = engine.getExecutionTurnId();
+  const origin = engine.getCurrentTurnOrigin?.();
+  if (origin === 'im_group') {
+    return { success: false, code: 'MATTER_FORBIDDEN', error: 'Matter access denied.' };
+  }
+  if (!sidecarId || !engine.getCurrentSessionContext().sessionId || !turnId || !origin) {
+    return { success: false, code: 'MATTER_SESSION_REQUIRED', error: 'An active session is required.' };
+  }
+  await flushPendingSessionActivityReports();
+  if (turnId !== engine.getExecutionTurnId() || origin !== engine.getCurrentTurnOrigin?.()) {
+    return { success: false, code: 'MATTER_TURN_CHANGED', error: 'The active turn changed.' };
+  }
+  const result = await managementApi('/api/matter/' + command, 'POST', { sidecarId, turnId, origin, input }, {
+    sessionActivityToken: currentSessionActivityToken(),
+  });
+  return result.ok === true ? { success: true, data: result.data } : mgmtError(result, 'Matter request failed.');
 }
 
 export async function handleMail(

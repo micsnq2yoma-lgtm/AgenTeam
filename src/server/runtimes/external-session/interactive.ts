@@ -55,6 +55,10 @@ export function publishExternalChannelDeliveryPolicy(
   imEventBus.emit(requestId, 'delivery-policy');
 }
 
+export function getExternalMatterGrant(): string | undefined {
+  return activeRequestId ? imRequestRegistry.get(activeRequestId)?.matterGrant : undefined;
+}
+
 export function getExternalImBridgeTurnContext(): import('../../session-core/im-bridge-types').ImBridgeTurnContext | null {
   return activeRequestId
     ? imRequestRegistry.get(activeRequestId)?.imBridgeTurnContext ?? null

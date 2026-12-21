@@ -228,3 +228,23 @@ it('replays a rejected turn before admission and deduplicates only the acknowled
   expect(management).toHaveBeenCalledTimes(2);
   expect(management.mock.calls[1][2]).toMatchObject({ turnOrigin: 'session_inbox', turnId: 'message' });
 });
+
+it('only includes a live private matter grant on a private IM turn', async () => {
+  let origin: 'im_private' | 'im_group' | 'desktop' = 'im_private';
+  const send = vi.fn(async () => undefined);
+  const reporter = createSessionActivityReporter(() => ({
+    getLiveSessionState: () => ({ isBusy: true, sessionState: 'running' }),
+    getSessionCompletionTerminal: () => null,
+    getExecutionTurnId: () => 'turn',
+    getActiveMatterGrant: () => 'private-proof',
+    getCurrentTurnOrigin: () => origin,
+  }), send);
+  await reporter.flush();
+  expect(send).toHaveBeenLastCalledWith('running', 'im_private', { turnId: 'turn', matterGrant: 'private-proof' });
+  origin = 'im_group';
+  await reporter.flush();
+  expect(send).toHaveBeenLastCalledWith('running', 'im_group', { turnId: 'turn' });
+  origin = 'desktop';
+  await reporter.flush();
+  expect(send).toHaveBeenLastCalledWith('running', 'desktop', { turnId: 'turn' });
+});

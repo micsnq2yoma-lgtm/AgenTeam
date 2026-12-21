@@ -50,6 +50,7 @@ pub(crate) enum DelegationRootOrigin {
 /// end, error, stop, idle, or non-inbox turn start so it can never leak.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DelegationProvenance {
+    pub(crate) matter_root: Option<(String, String)>,
     pub(crate) root_origin: DelegationRootOrigin,
     pub(crate) origin_team_agent_id: String,
     pub(crate) hop: u8,

@@ -26,6 +26,8 @@ describe('knowledge leaf help', () => {
   });
 });
 
+const matterOrigin = vi.hoisted(() => vi.fn(() => 'desktop'));
+
 const managementApiMocks = vi.hoisted(() => ({
   managementApi: vi.fn(async (_path?: string): Promise<Record<string, unknown>> => ({ ok: true, taskUpdated: 0, cronUpdated: 0 })),
 }));
@@ -157,6 +159,9 @@ vi.mock('./session-engine', () => ({
   inspectRuntime: vi.fn(async () => null),
   getSessionEngine: () => ({
     getCurrentSessionContext: sessionEngineMocks.getCurrentSessionContext,
+    getExecutionTurnId: () => 'turn-live',
+    getCurrentTurnOrigin: matterOrigin,
+    getActiveImBridgeTurnContext: () => null,
     getStreamReplaySnapshot: sessionEngineMocks.getStreamReplaySnapshot,
     getCurrentTurnIdentity: sessionEngineMocks.getCurrentTurnIdentity,
     getSessionOrigin: sessionEngineMocks.getSessionOrigin,
@@ -5034,4 +5039,30 @@ it('preserves the worktree release failure from management', async () => {
   expect(await handleTaskWorktree({op:'release',repoRoot:'/repo',leaseId:'id'})).toMatchObject({
     success:false,code:'task_worktree_error',error:'Dirty',
   });
+});
+
+it('matter binds the live sidecar and turn outside the CLI payload', async () => {
+  sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+  const reporter = await import('./session-engine/activity-reporter');
+  const token = vi.spyOn(reporter, 'currentSessionActivityToken').mockReturnValue('host-token');
+  managementApiMocks.managementApi.mockResolvedValue({ ok: true, data: { id: 'm' } });
+  const { handleMatter } = await import('./admin-api');
+  const data = { id: 'm', sidecarId: 'forged', turnId: 'forged', origin: 'im_private' };
+  expect(await handleMatter('get', data)).toEqual({ success: true, data: { id: 'm' } });
+  expect(managementApiMocks.managementApi).toHaveBeenCalledWith('/api/matter/get', 'POST', {
+    sidecarId: 'test-session-sidecar', turnId: 'turn-live', origin: 'desktop', input: data,
+  }, { sessionActivityToken: 'host-token' });
+  token.mockRestore();
+});
+
+it('denies group matter requests before forwarding any claimed private anchor', async () => {
+  sessionEngineMocks.state.context = { sessionId: 'group', workspacePath: '/workspace' };
+  const { handleMatter } = await import('./admin-api');
+  managementApiMocks.managementApi.mockClear();
+  for (const action of ['list', 'create']) {
+    matterOrigin.mockReturnValueOnce('im_group');
+    expect(await handleMatter(action, { sourceAnchor: { channelKind: 'im_private' } }))
+      .toMatchObject({ success: false, code: 'MATTER_FORBIDDEN' });
+  }
+  expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
 });

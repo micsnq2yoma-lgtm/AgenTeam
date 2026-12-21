@@ -30,6 +30,7 @@ import {
   getCurrentChannelSnapshot,
   recordNotificationEvent,
   getCurrentImBridgeTurnContext,
+  getBuiltinMatterGrant,
   getDispatchedTurnIdentity as getBuiltinDispatchedTurnIdentity,
   hasQueuedTurnByOwner as hasBuiltinQueuedTurnByOwner,
   getSessionId,
@@ -408,6 +409,8 @@ export function createBuiltinSessionEngine(): SessionEngine {
     getExecutionTurnId() { return getBuiltinDispatchedTurnIdentity()?.queueId ?? null; },
 
     getQueuedWorkSnapshot() { return getBuiltinQueuedWorkSnapshot(); },
+
+    getActiveMatterGrant() { return getBuiltinMatterGrant(); },
 
     getActiveImBridgeTurnContext() {
       return getCurrentImBridgeTurnContext();

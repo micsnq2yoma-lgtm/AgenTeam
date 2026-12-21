@@ -1,3 +1,4 @@
+import { MATTER_COMMANDS } from '../shared/types/matter';
 import { readFileSync } from 'node:fs';
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
 import { channelMessageSchema } from '../shared/channelMessage';
@@ -416,6 +417,7 @@ Usage: agenteam <command> [options]
 Commands:
   anydoc    Convert one local document to Markdown (including offline OCR)
   speech    Transcribe one Workspace audio attachment through AgenTeam Hub
+  matter    Track matters in the current trusted session
   mail      Search and read connected mailboxes; save reply drafts (never sends)
   kb        Search, read, import and organize Session knowledge
   mcp       Manage MCP tool servers
@@ -3673,6 +3675,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   ...Object.keys(KNOWLEDGE_COMMAND_FLAGS),
   'anydoc/convert', 'anydoc/status', 'anydoc/cancel', 'anydoc/list',
   'speech/transcribe', 'speech/status', 'speech/cancel', 'speech/list',
+  ...MATTER_COMMANDS.map(command => 'matter/' + command),
   'mail/accounts', 'mail/search', 'mail/read', 'mail/attachment', 'mail/draft-reply',
   'mcp/list', 'mcp/show', 'mcp/add', 'mcp/remove', 'mcp/enable', 'mcp/disable', 'mcp/env', 'mcp/test',
   'mcp/oauth/discover', 'mcp/oauth/start', 'mcp/oauth/status', 'mcp/oauth/revoke',
@@ -3704,7 +3707,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
 ]);
 
 const PUBLISHED_COMMAND_GROUPS = new Set([
-  'anydoc', 'speech', 'mail', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'hub', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
+  'matter', 'anydoc', 'speech', 'mail', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'hub', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
   'plugin', 'im-driver', 'cc-plugin', 'skill', 'config', 'task', 'thought', 'record', 'session',
   'status', 'reload', 'version',
 ]);
@@ -4886,6 +4889,26 @@ export function buildRequestBody(
   }
   if (group === 'speech') {
     return buildSpeechRequestBody(action, rest, flags);
+  }
+  if (group === 'matter') {
+    try {
+      if (flags.input && flags.inputFile) throw new Error('Choose --input or --input-file.');
+      const raw = typeof flags.inputFile === 'string' ? readWorkspaceTextFile(flags.inputFile) : flags.input;
+      const body: unknown = typeof raw === 'string' ? JSON.parse(raw) : {};
+      if (!body || typeof body !== 'object' || Array.isArray(body) || rest.length > 1) {
+        throw new Error('Expected one JSON object and at most one matter ID.');
+      }
+      const id = rest[0] ?? flags.id;
+      if (id && ((rest[0] && flags.id !== undefined) || ('id' in body && body.id !== id))) {
+        throw new Error('Conflicting matter IDs.');
+      }
+      return { ...body, ...(id ? { id } : {}) };
+    } catch (error) {
+      return exitAgentCliError(flags, {
+        code: 'MATTER_INVALID_INPUT', error: error instanceof Error ? error.message : 'Invalid matter input.',
+        suggestedCommand: 'agenteam matter --help',
+      });
+    }
   }
   if (group === 'mail') {
     return buildMailRequestBody(action, rest, flags);

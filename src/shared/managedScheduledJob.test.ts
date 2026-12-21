@@ -1,6 +1,8 @@
+import managedKinds from './fixtures/managed-task-kinds.json';
 import { describe, expect, it } from 'vitest';
 
 import {
+  MANAGED_SCHEDULED_JOB_KINDS,
   isManagedScheduledJob,
   isSystemMaintenanceSession,
   normalizeManagedScheduledJobKind,
@@ -29,4 +31,9 @@ describe('managedScheduledJob', () => {
     expect(isSystemMaintenanceSession({ systemMaintenanceKind: 'memory_auto_update_batch' })).toBe(false);
     expect(isSystemMaintenanceSession({ origin: { kind: 'automation', surface: 'cron' } })).toBe(false);
   });
+});
+
+it('matches the Rust managed task contract including knowledge_curator', () => {
+  expect([...MANAGED_SCHEDULED_JOB_KINDS]).toEqual(managedKinds);
+  for (const kind of managedKinds) expect(isManagedScheduledJob({ managedKind: kind })).toBe(true);
 });
