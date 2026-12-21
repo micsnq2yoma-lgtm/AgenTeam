@@ -2267,6 +2267,79 @@ async fn run_test_detector_claimed<R: tauri::Runtime>(
     result
 }
 
+// One occurrence, including all of its wake retries.
+#[derive(Default)]
+struct WakeRound {
+    last_park: Option<&'static str>,
+}
+
+impl WakeRound {
+    async fn reload(task: &Task, store: &crate::task::TaskStore, shutdown: &AtomicBool) -> Option<Task> {
+        if shutdown.load(Ordering::SeqCst) {
+            return None;
+        }
+        store.get(&task.id).await.filter(|current| {
+            !current.deleted && current.status == TaskStatus::Running
+                && !shutdown.load(Ordering::SeqCst)
+        })
+    }
+
+    fn check(&mut self, task: &Task, cooldown: Option<i64>, busy: bool, blocked: bool,
+        detector: bool, started: Instant) -> crate::wake_policy::Decision {
+        wake::timer(task, cooldown, None, busy && !detector, blocked && !detector,
+            started, &mut self.last_park)
+    }
+}
+
+async fn session_occupation(task: &Task, app_handle: &RwLock<Option<AppHandle>>) -> (bool, bool) {
+    let Some(id) = crate::task_execution::reused_session(task) else {
+        return (false, false);
+    };
+    let handle = app_handle.read().await;
+    let Some(activity) = handle.as_ref().and_then(|app| {
+        app.try_state::<Arc<crate::session_activity::SessionActivityRegistry>>()
+    }) else {
+        return (false, false);
+    };
+    (activity.is_live_busy(id), activity.interactive().iter().any(|block| block.session_id == id))
+}
+
+async fn release_denied_reservation(
+    handle: Option<&AppHandle>,
+    task: &Task,
+    executions: &ActiveExecutions,
+    queue_id: &str,
+    reserved: &mut Option<ReservedExecutionSession>,
+) {
+    let Some(reservation) = reserved.take() else { return };
+    let session_id = reservation.session_id;
+    drop(reservation.birth_lifecycle);
+    clear_pending_session_birth(executions, &task.id, queue_id, &session_id).await;
+    if let Some(handle) = handle {
+        release_task_owner_after_attempt(
+            handle, task, Some(&session_id), false, false, !reservation.initialize_session,
+        ).await;
+    }
+}
+
+// Both futures are lazy. Starting and relinquishing the reservation are exclusive.
+async fn admit_attempt(
+    task: &Task, queue_id: &str, trigger: TaskExecutionTrigger, started: Instant,
+    start: impl std::future::Future<Output=()>,
+    release: impl std::future::Future<Output=()>,
+) -> Result<wake::Permit, RunDisposition> {
+    match wake::Permit::reserve(task, queue_id, trigger, started) {
+        Ok(permit) => {
+            start.await;
+            Ok(permit)
+        }
+        Err(_) => {
+            release.await;
+            Err(RunDisposition::Continue)
+        }
+    }
+}
+
 async fn run_scheduler_loop(
     task_id: String,
     executions: ActiveExecutions,
@@ -2395,25 +2468,23 @@ async fn run_scheduler_loop(
         if !sleep_until_wallclock_or_wakeup(target, &wakeup).await {
             continue;
         }
+        let mut round = WakeRound::default();
         loop {
-            let command = task.continuity.external_follow_up.is_none() && task.effective_trigger().is_command();
-            let cooldown = if command {
-                store.read_trigger_state(&task.id).await.ok().and_then(|state| state.backoff_until)
-            } else { None };
-            let registry = app_handle.read().await.as_ref().and_then(|app| {
-                app.try_state::<Arc<crate::session_activity::SessionActivityRegistry>>()
-                    .map(|state| Arc::clone(state.inner()))
-            });
-            let session = crate::task_execution::reused_session(&task);
-            let (busy, blocked) = match (registry, session) {
-                (Some(activity), Some(id)) => (activity.is_live_busy(id),
-                    activity.interactive().iter().any(|block| block.session_id == id)),
-                _ => (false, false),
+            let Some(current) = WakeRound::reload(&task, store, &shutting_down).await else {
+                return;
             };
-            // No quiet-hours setting exists on legacy Task rows. Keep the same
-            // occurrence in the timer owner and reload on every wake or deadline.
-            let occupied = busy || executions.read().await.contains_key(&task_id);
-            match wake::timer(&task, cooldown, None, occupied, blocked, started) {
+            let command = current.continuity.external_follow_up.is_none()
+                && current.effective_trigger().is_command();
+            let cooldown = if command {
+                store.read_trigger_state(&current.id).await.ok().and_then(|state| state.backoff_until)
+            } else { None };
+            let (busy, blocked) = if command { (false, false) } else {
+                session_occupation(&current, &app_handle).await
+            };
+            // A detector never needs a free target session. The task's own
+            // execution claim still serializes overlapping checks.
+            let occupied = executions.read().await.contains_key(&task_id);
+            match round.check(&current, cooldown, busy || occupied, blocked, command && !occupied, started) {
                 crate::wake_policy::Decision::Defer { until_ms } => {
                     if let Some(until) = Utc.timestamp_millis_opt(until_ms as i64).single() {
                         if !sleep_until_wallclock_or_wakeup(until, &wakeup).await {
@@ -2421,6 +2492,7 @@ async fn run_scheduler_loop(
                         }
                         continue;
                     }
+                    ulog_error!("[task-wake] invalid defer deadline task={} untilMs={}", task_id, until_ms);
                     return;
                 }
                 crate::wake_policy::Decision::Park { .. } => {
@@ -2846,6 +2918,13 @@ async fn run_command_check_claimed(
                     let pending = committed.pending_activation.ok_or_else(|| {
                         "activate commit did not return pending Activation Event".to_string()
                     })?;
+                    if cause == DetectorInvocationCause::Scheduled
+                        && session_occupation(&task, app_handle).await != (false, false)
+                    {
+                        // Checkpoint and activation are already durable. Let the scheduler
+                        // wait on that exact event without holding task control or a queue.
+                        return Ok(CommandCheckResult::settled(RunDisposition::Continue));
+                    }
                     store
                         .bind_pending_activation_queue(task_id, &pending.event.id, queue_id)
                         .await?;
@@ -3015,10 +3094,35 @@ async fn dispatch_pending_activation(
     shutting_down: &AtomicBool,
     execution_trigger: TaskExecutionTrigger,
 ) -> Result<RunDisposition, String> {
-    let control = acquire_task_control(&task.id).await;
     let Some(store) = crate::task::get_task_store() else {
         return Err("task store not initialized".to_string());
     };
+    let mut round = WakeRound::default();
+    let started = Instant::now();
+    loop {
+        if execution_trigger != TaskExecutionTrigger::Scheduled || pending.queue_id.is_some() {
+            break;
+        }
+        let Some(current) = WakeRound::reload(task, store, shutting_down).await else {
+            return Ok(RunDisposition::Stop);
+        };
+        if current.continuity.revoked
+            || current.last_activation_event_id.as_deref() == Some(pending.event.id.as_str())
+        {
+            break;
+        }
+        let state = store.read_trigger_state(&task.id).await?;
+        if !state.pending_activation.is_some_and(|p| p.event.id == pending.event.id && p.queue_id.is_none()) {
+            break;
+        }
+        let (busy, blocked) = session_occupation(&current, app_handle).await;
+        if !matches!(round.check(&current, None, busy, blocked, false, started),
+            crate::wake_policy::Decision::Park { .. }) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    let control = acquire_task_control(&task.id).await;
     let Some(current_task) = store.get(&task.id).await else {
         return Ok(RunDisposition::Stop);
     };
@@ -3166,7 +3270,11 @@ async fn run_one_claimed(
         .await
         .clone()
         .ok_or_else(|| "task scheduler app handle is unavailable".to_string());
-    emit_cron_ui_event(
+    let mut reserved_session = reserved_session;
+    let session_was_continuation = reserved_session
+        .as_ref()
+        .is_some_and(|reservation| !reservation.initialize_session);
+    let start = emit_cron_ui_event(
         app_handle,
         "cron:execution-starting",
         serde_json::json!({
@@ -3174,14 +3282,14 @@ async fn run_one_claimed(
             "executionNumber": task.execution_count.saturating_add(1),
             "trigger": if trigger == TaskExecutionTrigger::Manual { "manual" } else { "scheduled" },
         }),
-    )
-    .await;
-    // This reservation already resolved creation vs continuation under the
-    // Session lifecycle. A later rejected request cannot undo that identity.
-    let session_was_continuation = reserved_session
-        .as_ref()
-        .is_some_and(|reservation| !reservation.initialize_session);
-    let permit = wake::Permit::reserve(&task, queue_id, trigger, started)?;
+    );
+    let release = release_denied_reservation(
+        handle.as_ref().ok(), &task, executions, queue_id, &mut reserved_session,
+    );
+    let permit = match admit_attempt(&task, queue_id, trigger, started, start, release).await {
+        Ok(permit) => permit,
+        Err(disposition) => return Ok(disposition),
+    };
     let execution = match handle.as_ref() {
         Ok(handle) => {
             execute_task_with_reservation(
@@ -5653,6 +5761,71 @@ mod tests {
         assert!((next - expected).num_seconds().abs() <= 1);
     }
 
+    #[test]
+    fn ses7_detector_ignores_session_occupation_until_activation() {
+        use crate::wake_policy::Decision;
+        let mut task = matrix_task(TaskExecutionMode::Recurring);
+        task.id = "ses7-detector".into();
+        let mut round = WakeRound::default();
+        assert!(matches!(round.check(&task, None, true, true, true, Instant::now()), Decision::Deliver));
+        assert!(matches!(round.check(&task, None, true, true, false, Instant::now()), Decision::Park { reason: "blocked" }));
+    }
+
+    #[test]
+    fn ses7_park_is_counted_once_per_episode() {
+        let mut task = matrix_task(TaskExecutionMode::Recurring);
+        task.id = "ses7-repeated".into();
+        let mut round = WakeRound::default();
+        for busy in [true,true,true,false,true] {
+            round.check(&task, None, busy, false, false, Instant::now());
+        }
+        let view = serde_json::to_value(wake::snapshot(&task.id)).unwrap();
+        assert_eq!(view["counts"]["park.busy"], 2);
+    }
+
+    #[tokio::test]
+    async fn ses7_wakeup_reloads_and_honors_shutdown() {
+        let stale = matrix_task(TaskExecutionMode::Recurring);
+        let mut current = stale.clone();
+        current.name = "changed during defer".into();
+        let (_dir, store) = store_with_task(&current);
+        let shutdown = AtomicBool::new(false);
+        assert_eq!(WakeRound::reload(&stale,&store,&shutdown).await.unwrap().name, current.name);
+        shutdown.store(true, Ordering::SeqCst);
+        assert!(WakeRound::reload(&stale,&store,&shutdown).await.is_none());
+        current.status = TaskStatus::Stopped;
+        let (_dir, stopped) = store_with_task(&current);
+        assert!(WakeRound::reload(&stale,&stopped,&AtomicBool::new(false)).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn ses7_denial_releases_owner_without_start_or_error() {
+        let mut task = matrix_task(TaskExecutionMode::Recurring);
+        task.id = "ses7-exhausted".into();
+        task.end_conditions = Some(crate::task::TaskEndConditions {max_executions:Some(1),..Default::default()});
+        task.execution_count = 1;
+        let (_dir, store) = store_with_task(&task);
+        let executions: ActiveExecutions = Arc::new(RwLock::new(HashMap::new()));
+        let queue = claim_execution(&executions, &task.id).await.unwrap();
+        let mut reserved = reserve_claimed_execution_session(&executions, &store, &task, &queue, None)
+            .await.unwrap();
+        let session_id = reserved.as_ref().unwrap().session_id.clone();
+        assert!(executions.read().await[&task.id].pending_session_birth.is_some());
+        let mut started = false;
+        let result = admit_attempt(
+            &task, &queue, TaskExecutionTrigger::Scheduled, Instant::now(),
+            async { started = true; },
+            release_denied_reservation(None, &task, &executions, &queue, &mut reserved),
+        ).await;
+        assert!(matches!(result, Err(RunDisposition::Continue)));
+        assert!(!started && reserved.is_none());
+        assert!(executions.read().await[&task.id].pending_session_birth.is_none());
+        let _guard = tokio::time::timeout(Duration::from_secs(2),
+            crate::sidecar::acquire_session_lifecycle(&[&session_id])).await.unwrap();
+        assert_eq!(store.get(&task.id).await.unwrap().status, TaskStatus::Running);
+        assert!(!wake::reserved(&task.id));
+    }
+
     fn matrix_task(mode: TaskExecutionMode) -> Task {
         let mut task: Task = serde_json::from_value(serde_json::json!({
             "id": "task-detector-matrix",
@@ -5850,7 +6023,7 @@ mod tests {
         let before = serde_json::to_value(&task).unwrap();
         let quiet = Utc::now() + chrono::Duration::minutes(2);
         let decision = wake::timer(&task, Some(quiet.timestamp_millis() - 500),
-            Some(quiet), true, true, Instant::now());
+            Some(quiet), true, true, Instant::now(), &mut None);
         assert!(matches!(decision, crate::wake_policy::Decision::Defer { until_ms }
             if until_ms == quiet.timestamp_millis() as u64));
         let view = serde_json::to_value(wake::snapshot(&task.id)).unwrap();

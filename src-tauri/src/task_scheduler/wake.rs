@@ -13,11 +13,18 @@ pub struct Activity {
 
 static ACTIVITY: LazyLock<Mutex<HashMap<String, Activity>>> = LazyLock::new(Default::default);
 pub(crate) fn snapshot(id: &str) -> Option<Activity> {
-    ACTIVITY.lock().unwrap().get(id).cloned()
+    ACTIVITY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(id)
+        .cloned()
 }
 
 fn decide(id: &str, input: &WakeInput) -> Decision {
-    let decision = evaluate(input);
+    record(id, input, evaluate(input))
+}
+
+fn record(id: &str, input: &WakeInput, decision: Decision) -> Decision {
     let (action, reason, until) = match decision {
         Decision::Fold { .. } => ("fold", "equivalentPoll", None),
         Decision::Defer { until_ms } => (
@@ -37,7 +44,9 @@ fn decide(id: &str, input: &WakeInput) -> Decision {
         _ => return decision,
     };
     let count = {
-        let mut map = ACTIVITY.lock().unwrap();
+        let mut map = ACTIVITY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if map.len() >= 2048 && !map.contains_key(id) {
             if let Some(old) = map
                 .iter()
@@ -87,6 +96,7 @@ pub(super) fn timer(
     busy: bool,
     blocked: bool,
     started: Instant,
+    last_park: &mut Option<&'static str>,
 ) -> Decision {
     let mut i = WakeInput::new(Signal::Trigger, now());
     i.window_age_ms = Some(started.elapsed().as_millis() as u64);
@@ -94,7 +104,15 @@ pub(super) fn timer(
     i.quiet_until_ms = quiet.map(|t| t.timestamp_millis().max(0) as u64);
     i.busy = Some(busy);
     i.blocked = Some(blocked);
-    decide(&task.id, &i)
+    let decision = evaluate(&i);
+    if let Decision::Park { reason } = decision {
+        if last_park.replace(reason) == Some(reason) {
+            return decision;
+        }
+    } else {
+        *last_park = None;
+    }
+    record(&task.id, &i, decision)
 }
 
 // One execution window per task. The durable owner advances execution_count;
@@ -185,7 +203,10 @@ impl Permit {
         } else {
             None
         };
-        let d = GATE.lock().unwrap().reserve(&key, queue, &mut i, limit);
+        let d = GATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reserve(&key, queue, &mut i, limit);
         if matches!(d, Decision::Deliver) {
             Ok(Self(key))
         } else {
@@ -193,17 +214,25 @@ impl Permit {
         }
     }
     pub(super) fn settle(&self, queue: &str, admitted: bool) {
-        GATE.lock().unwrap().settle(&self.0, queue, admitted);
+        GATE.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .settle(&self.0, queue, admitted);
     }
 }
 
 #[cfg(test)]
 pub(super) fn reserved(id: &str) -> bool {
-    GATE.lock().unwrap().windows.keys().any(|k| k.rule == id)
+    GATE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .windows
+        .keys()
+        .any(|k| k.rule == id)
 }
 
 pub(super) fn confirm(id: &str, queue: &str) {
-    let mut gate = GATE.lock().unwrap();
+    let mut gate = GATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (_, w) in gate.windows.iter_mut().filter(|(k, _)| k.rule == id) {
         if let Some(value) = w.get_mut(queue) {
             *value = true;
@@ -212,12 +241,15 @@ pub(super) fn confirm(id: &str, queue: &str) {
 }
 // Only after exact owner settlement; ambiguous executions retain their permit.
 pub(super) fn release(id: &str, queue: &str) {
-    GATE.lock().unwrap().windows.retain(|k, w| {
-        if k.rule == id {
-            w.remove(queue);
-        }
-        !w.is_empty()
-    });
+    GATE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .windows
+        .retain(|k, w| {
+            if k.rule == id {
+                w.remove(queue);
+            }
+            !w.is_empty()
+        });
 }
 
 // S3 source contract only. Existing Task rows have neither an equivalence
