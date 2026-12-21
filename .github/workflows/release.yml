@@ -255,8 +255,9 @@ jobs:
   #     staple-verified .app.tar.gz, and notarized & stapled .dmg, then hands
   #     off to `publish_macos_r2` to flip `releases/latest-macos.json` only.
   # ---------------------------------------------------------------------------
+  # 2026-12-21 暂停 macOS，仅聚焦 Windows；恢复时将仓库变量 ENABLE_MACOS_CI 设为 true 或调整此处。
   macos_arm64:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_macos_r2 == true))
+    if: vars.ENABLE_MACOS_CI == 'true' && github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_macos_r2 == true))
     runs-on: macos-26
     environment: agenteam-signing
     outputs:
@@ -467,7 +468,7 @@ jobs:
           retention-days: 14
 
   publish_macos_r2:
-    if: needs.macos_arm64.outputs.artifact_ready == 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_macos_r2 == true))
+    if: vars.ENABLE_MACOS_CI == 'true' && needs.macos_arm64.outputs.artifact_ready == 'true' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_macos_r2 == true))
     needs: [macos_arm64]
     runs-on: ubuntu-latest
     environment: agenteam-signing
