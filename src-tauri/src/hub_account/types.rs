@@ -61,6 +61,14 @@ pub struct HubTeamView {
     pub name: String,
     pub role: String,
     pub joined_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_content_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +213,14 @@ pub struct WireTeam {
     pub role: String,
     #[serde(default)]
     pub joined_at: String,
+    #[serde(default)]
+    pub icon_mode: Option<String>,
+    #[serde(default)]
+    pub icon_preset: Option<String>,
+    #[serde(default)]
+    pub icon_sha256: Option<String>,
+    #[serde(default)]
+    pub icon_content_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

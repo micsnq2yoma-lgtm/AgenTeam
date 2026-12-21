@@ -56,6 +56,10 @@ struct FakeHub {
     avatar: Mutex<Option<Vec<u8>>>,
     avatar_gets: AtomicU32,
     avatar_reject_413: AtomicBool,
+    // Org icons (ISS-029 7A)
+    team_icons: Mutex<std::collections::HashMap<String, Vec<u8>>>,
+    team_icon_gets: AtomicU32,
+    team_icon_304s: AtomicU32,
 }
 
 type Shared = Arc<FakeHub>;
@@ -281,6 +285,38 @@ async fn get_avatar(State(hub): State<Shared>, h: HeaderMap) -> Response {
     }
 }
 
+async fn get_team_icon(
+    State(hub): State<Shared>,
+    h: HeaderMap,
+    axum::extract::Path(team_id): axum::extract::Path<String>,
+) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    hub.team_icon_gets.fetch_add(1, Ordering::SeqCst);
+    let Some(bytes) = hub.team_icons.lock().unwrap().get(&team_id).cloned() else {
+        return error(StatusCode::NOT_FOUND, "not_found");
+    };
+    let etag = format!("\"{}\"", super::org_icon::sha256_hex(&bytes));
+    if h.get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        == Some(etag.as_str())
+    {
+        hub.team_icon_304s.fetch_add(1, Ordering::SeqCst);
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+    (
+        StatusCode::OK,
+        [
+            (axum::http::header::CACHE_CONTROL, "private, max-age=86400"),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (axum::http::header::ETAG, etag.as_str()),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 async fn put_avatar(State(hub): State<Shared>, h: HeaderMap, body: axum::body::Bytes) -> Response {
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
@@ -440,6 +476,7 @@ async fn start_hub() -> (String, Shared) {
         .route("/v1/skills", get(catalog))
         .route("/v1/skills/{name}/versions/{version}/bundle", get(bundle))
         .route("/v1/devices/current/skills", axum::routing::put(report))
+        .route("/v1/teams/{team_id}/icon", get(get_team_icon))
         .with_state(hub.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1655,4 +1692,174 @@ async fn production_issuer_migrates_legacy_vault_without_trusting_other_origins(
     assert!(f.vault.load(legacy).unwrap().is_none());
     let other = f.manager_for("https://api.agenteamhub.com.invalid");
     assert_eq!(other.status().await.state, AccountState::SignedOut);
+}
+
+fn tiny_png(seed: u8) -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([seed, 90, 140, 255]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+#[tokio::test]
+async fn org_icon_fetches_with_bearer_validates_sha_and_reuses_304_etag() {
+    let f = Fixture::new().await;
+    let png = tiny_png(42);
+    let sha = super::org_icon::sha256_hex(&png);
+    *f.hub.teams.lock().unwrap() = vec![json!({
+        "id": "team-eent",
+        "slug": "eentmzk",
+        "name": "EENT 麻醉科",
+        "role": "member",
+        "joined_at": "2026-12-06T00:00:00Z",
+        "icon_mode": "uploaded",
+        "icon_preset": null,
+        "icon_sha256": sha,
+        "icon_content_type": "image/png"
+    })];
+    f.hub
+        .team_icons
+        .lock()
+        .unwrap()
+        .insert("team-eent".into(), png.clone());
+
+    let m = f.signed_in().await;
+    let first = m.org_icon_data_url("team-eent").await.unwrap().unwrap();
+    assert!(first.starts_with("data:image/png;base64,"));
+    assert_eq!(f.hub.team_icon_gets.load(Ordering::SeqCst), 1);
+
+    // Second call hits verified local cache without network
+    let second = m.org_icon_data_url("team-eent").await.unwrap().unwrap();
+    assert_eq!(second, first);
+    assert_eq!(f.hub.team_icon_gets.load(Ordering::SeqCst), 1);
+
+    // Conditional revalidation sends If-None-Match and reuses cached bytes on 304
+    let revalidated = m
+        .org_icon_data_url_revalidated("team-eent")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(revalidated, first);
+    assert_eq!(f.hub.team_icon_gets.load(Ordering::SeqCst), 2);
+    assert_eq!(f.hub.team_icon_304s.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn org_icon_rejects_svg_and_sha_mismatch_without_caching() {
+    let f = Fixture::new().await;
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#.to_vec();
+    let svg_sha = super::org_icon::sha256_hex(&svg);
+    let png = tiny_png(99);
+    let wrong_sha = "b".repeat(64);
+    *f.hub.teams.lock().unwrap() = vec![
+        json!({
+            "id": "team-svg",
+            "slug": "svgorg",
+            "name": "SVG Org",
+            "role": "member",
+            "joined_at": "2026-12-06T00:00:00Z",
+            "icon_mode": "uploaded",
+            "icon_sha256": svg_sha,
+            "icon_content_type": "image/svg+xml"
+        }),
+        json!({
+            "id": "team-badsha",
+            "slug": "badsha",
+            "name": "Bad SHA",
+            "role": "member",
+            "joined_at": "2026-12-06T00:00:00Z",
+            "icon_mode": "uploaded",
+            "icon_sha256": wrong_sha,
+            "icon_content_type": "image/png"
+        }),
+    ];
+    f.hub
+        .team_icons
+        .lock()
+        .unwrap()
+        .insert("team-svg".into(), svg);
+    f.hub
+        .team_icons
+        .lock()
+        .unwrap()
+        .insert("team-badsha".into(), png);
+
+    let m = f.signed_in().await;
+    assert_eq!(m.org_icon_data_url("team-svg").await.unwrap(), None);
+    assert_eq!(m.org_icon_data_url("team-badsha").await.unwrap(), None);
+    assert_eq!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, "u_1", "team-svg", &svg_sha),
+        None
+    );
+    assert_eq!(
+        super::org_icon::load_cached(
+            m.org_icon_cache_dir(),
+            &f.base,
+            "u_1",
+            "team-badsha",
+            &wrong_sha
+        ),
+        None
+    );
+}
+
+#[tokio::test]
+async fn org_icon_cache_clears_on_team_leave_and_logout() {
+    let f = Fixture::new().await;
+    let png_a = tiny_png(11);
+    let png_b = tiny_png(22);
+    let sha_a = super::org_icon::sha256_hex(&png_a);
+    let sha_b = super::org_icon::sha256_hex(&png_b);
+    *f.hub.teams.lock().unwrap() = vec![
+        json!({
+            "id": "team-a",
+            "slug": "teama",
+            "name": "Team A",
+            "role": "member",
+            "joined_at": "2026-12-06T00:00:00Z",
+            "icon_mode": "uploaded",
+            "icon_sha256": sha_a,
+            "icon_content_type": "image/png"
+        }),
+        json!({
+            "id": "team-b",
+            "slug": "teamb",
+            "name": "Team B",
+            "role": "member",
+            "joined_at": "2026-12-06T00:00:00Z",
+            "icon_mode": "uploaded",
+            "icon_sha256": sha_b,
+            "icon_content_type": "image/png"
+        }),
+    ];
+    {
+        let mut icons = f.hub.team_icons.lock().unwrap();
+        icons.insert("team-a".into(), png_a);
+        icons.insert("team-b".into(), png_b);
+    }
+
+    let m = f.signed_in().await;
+    let user_id = m.status().await.user_id.unwrap();
+    assert!(m.org_icon_data_url("team-a").await.unwrap().is_some());
+    assert!(m.org_icon_data_url("team-b").await.unwrap().is_some());
+
+    // Leave team-a: its cached icon is removed immediately while team-b stays
+    m.leave_team("team-a").await.unwrap();
+    assert_eq!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-a", &sha_a),
+        None
+    );
+    assert!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-b", &sha_b)
+            .is_some()
+    );
+
+    // Logout: remaining cached icons under the issuer are wiped
+    m.logout().await.unwrap();
+    assert_eq!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-b", &sha_b),
+        None
+    );
 }

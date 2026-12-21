@@ -577,6 +577,10 @@ export function ProfileDialog({
                         name={team.name}
                         slug={team.slug}
                         seed={team.slug || team.id}
+                        teamId={team.id}
+                        iconMode={team.iconMode}
+                        iconPreset={team.iconPreset}
+                        iconSha256={team.iconSha256}
                         size="md"
                         verified
                       />

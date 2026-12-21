@@ -26,6 +26,7 @@ use tokio::sync::Mutex;
 use super::avatar;
 use super::challenge::{self, SolvedChallenge, WireChallengeResponse};
 use super::device_key::{self, DeviceKeyStore, OsKeychainDeviceKeyStore};
+use super::org_icon;
 use super::store::{self, AccountFile, TokenSet, TokenVault};
 use super::types::{
     codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, HubIdentityView,
@@ -114,6 +115,8 @@ pub struct DeviceInfo {
 /// Outcome of one HTTP call to Hub.
 enum Call<T> {
     Ok(T),
+    /// HTTP 304 — conditional request matched server ETag.
+    NotModified,
     /// HTTP 401 — the presented credential is no longer valid.
     Unauthorized(HubAccountError),
     /// Anything else that failed; credential state must not change.
@@ -152,6 +155,7 @@ pub struct HubAccountManager {
     vault: Arc<dyn TokenVault>,
     device_keys: Arc<dyn DeviceKeyStore>,
     file_path: PathBuf,
+    org_icon_cache_dir: PathBuf,
     http: Option<reqwest::Client>,
     rotation: Mutex<()>,
     clock: Clock,
@@ -186,6 +190,10 @@ impl HubAccountManager {
         on_change: Option<Arc<dyn Fn(HubAccountStatus) + Send + Sync>>,
     ) -> Self {
         let mut file = store::load_file(&file_path);
+        let org_icon_cache_dir = file_path
+            .parent()
+            .map(|d| d.join("hub-icon-cache"))
+            .unwrap_or_else(|| PathBuf::from("hub-icon-cache"));
         if file.base_url.as_deref().map(issuer) == Some(issuer(&base_url)) {
             if file.base_url.as_ref() != Some(&base_url) {
                 file.base_url = Some(base_url.clone());
@@ -201,6 +209,7 @@ impl HubAccountManager {
                 ..AccountFile::default()
             };
             if let Some(previous) = previous {
+                org_icon::clear_issuer_cache(&org_icon_cache_dir, issuer(&previous));
                 if vault.delete(issuer(&previous)).is_err() {
                     crate::ulog_warn!("[hub-account] keychain delete failed for a former Hub");
                 }
@@ -240,12 +249,23 @@ impl HubAccountManager {
             vault,
             device_keys: Arc::new(OsKeychainDeviceKeyStore),
             file_path,
+            org_icon_cache_dir,
             http: http.into(),
             rotation: Mutex::new(()),
             clock,
             device,
             on_change,
         }
+    }
+
+    pub fn with_org_icon_cache_dir(mut self, dir: PathBuf) -> Self {
+        self.org_icon_cache_dir = dir;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn org_icon_cache_dir(&self) -> &std::path::Path {
+        &self.org_icon_cache_dir
     }
 
     #[cfg(test)]
@@ -279,6 +299,40 @@ impl HubAccountManager {
             .parent()
             .map(|d| d.join("avatar"))
             .unwrap_or_else(|| PathBuf::from("avatar"))
+    }
+
+    fn reconcile_org_icon_cache(&self, file: &AccountFile) {
+        let Some(base) = file.base_url.as_deref() else {
+            return;
+        };
+        let issuer_id = issuer(base);
+        if file.state != AccountState::SignedIn {
+            org_icon::clear_issuer_cache(&self.org_icon_cache_dir, issuer_id);
+            return;
+        }
+        let Some(user_id) = file.user_id.as_deref() else {
+            org_icon::clear_issuer_cache(&self.org_icon_cache_dir, issuer_id);
+            return;
+        };
+        let active: Vec<(String, Option<String>)> = file
+            .teams
+            .iter()
+            .map(|team| {
+                let sha = if team.icon_mode.as_deref() == Some("uploaded") {
+                    team.icon_sha256.clone()
+                } else {
+                    None
+                };
+                (team.id.clone(), sha)
+            })
+            .collect();
+        org_icon::reconcile_active_teams(&self.org_icon_cache_dir, issuer_id, user_id, &active);
+    }
+
+    fn clear_org_icon_cache(&self, base_url: Option<&str>) {
+        if let Some(base) = base_url {
+            org_icon::clear_issuer_cache(&self.org_icon_cache_dir, issuer(base));
+        }
     }
 
     fn persist(&self, inner: &Inner) -> Result<(), HubAccountError> {
@@ -324,6 +378,21 @@ impl HubAccountManager {
         bearer: Option<&str>,
         max_bytes: usize,
     ) -> Call<Vec<u8>> {
+        self.call_raw_with_etag(base, method, path, body, bearer, None, max_bytes)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn call_raw_with_etag(
+        &self,
+        base: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Payload>,
+        bearer: Option<&str>,
+        if_none_match: Option<&str>,
+        max_bytes: usize,
+    ) -> Call<Vec<u8>> {
         let mut retry = true;
         let mut resp = loop {
             let client = match self.client() {
@@ -333,6 +402,9 @@ impl HubAccountManager {
             let mut req = client.request(method.clone(), format!("{base}{path}"));
             if let Some(token) = bearer {
                 req = req.bearer_auth(token);
+            }
+            if let Some(etag) = if_none_match {
+                req = req.header(reqwest::header::IF_NONE_MATCH, etag);
             }
             match &body {
                 Some(Payload::Refresh(value, key)) => {
@@ -371,6 +443,9 @@ impl HubAccountManager {
             }
         };
         let status = resp.status();
+        if status == StatusCode::NOT_MODIFIED {
+            return Call::NotModified;
+        }
         if status.is_success() {
             let invalid = || HubAccountError::new(codes::INVALID_RESPONSE, "Hub 返回了无效数据");
             if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
@@ -450,6 +525,10 @@ impl HubAccountManager {
                     "Hub 返回了无效数据",
                 )),
             },
+            Call::NotModified => Call::Failed(HubAccountError::new(
+                codes::INVALID_RESPONSE,
+                "Hub 返回了无效数据",
+            )),
             Call::Unauthorized(e) => Call::Unauthorized(e),
             Call::Failed(e) => Call::Failed(e),
         }
@@ -608,6 +687,10 @@ impl HubAccountManager {
                 cooldown_seconds: sent.cooldown_seconds,
                 expires_in_seconds: sent.expires_in_seconds,
             }),
+            Call::NotModified => Err(HubAccountError::new(
+                codes::INVALID_RESPONSE,
+                "Hub 返回了无效数据",
+            )),
             Call::Unauthorized(e) | Call::Failed(e) => Err(e),
         }
     }
@@ -648,6 +731,12 @@ impl HubAccountManager {
             .await
         {
             Call::Ok(g) => g,
+            Call::NotModified => {
+                return Err(HubAccountError::new(
+                    codes::INVALID_RESPONSE,
+                    "Hub 返回了无效数据",
+                ))
+            }
             Call::Unauthorized(e) | Call::Failed(e) => return Err(e),
         };
         let now = (self.clock)();
@@ -701,6 +790,7 @@ impl HubAccountManager {
         inner.file.teams = teams;
         inner.file.speech_quota = speech_quota;
         apply_profile(&mut inner.file, &user);
+        self.reconcile_org_icon_cache(&inner.file);
         self.persist(&inner)?;
         crate::ulog_info!("[hub-account] signed in");
         Ok(Self::view(&inner))
@@ -734,6 +824,7 @@ impl HubAccountManager {
         let mut inner = self.inner.lock().await;
         self.drop_tokens(&mut inner).await;
         let base_url = inner.file.base_url.clone();
+        self.clear_org_icon_cache(base_url.as_deref());
         inner.file = AccountFile {
             base_url,
             ..AccountFile::default()
@@ -849,6 +940,12 @@ impl HubAccountManager {
                     && file.base_url.as_deref().map(issuer) == Some(issuer(&base))
                     && t.refresh_token != current.refresh_token && t.pending.is_none())
                     .ok_or(e)?
+            }
+            Call::NotModified => {
+                return Err(HubAccountError::new(
+                    codes::INVALID_RESPONSE,
+                    "Hub 返回了无效数据",
+                ))
             }
             Call::Failed(e) => return Err(e),
         };
@@ -966,6 +1063,12 @@ impl HubAccountManager {
             .await
         {
             Call::Ok(v) => return Ok(v),
+            Call::NotModified => {
+                return Err(HubAccountError::new(
+                    codes::INVALID_RESPONSE,
+                    "Hub 返回了无效数据",
+                ))
+            }
             Call::Failed(e) => return Err(e),
             Call::Unauthorized(_) => {}
         }
@@ -975,6 +1078,10 @@ impl HubAccountManager {
             .await
         {
             Call::Ok(v) => Ok(v),
+            Call::NotModified => Err(HubAccountError::new(
+                codes::INVALID_RESPONSE,
+                "Hub 返回了无效数据",
+            )),
             Call::Failed(e) => Err(e),
             Call::Unauthorized(_) => {
                 let mut inner = self.inner.lock().await;
@@ -1030,6 +1137,7 @@ impl HubAccountManager {
         inner.file.teams = team_views(me.teams);
         inner.file.speech_quota = speech_quota_view(me.speech_quota);
         apply_profile(&mut inner.file, &me.user);
+        self.reconcile_org_icon_cache(&inner.file);
         self.persist(&inner)?;
         Ok(Self::view(&inner))
     }
@@ -1136,6 +1244,158 @@ impl HubAccountManager {
         Ok(avatar::data_url(&bytes))
     }
 
+    /// Return an organization's uploaded icon as a safe `data:image/png|webp;base64,...`
+    /// URL from the private local cache, fetching via `GET /v1/teams/{team_id}/icon`
+    /// with Bearer auth when absent.
+    pub async fn org_icon_data_url(
+        &self,
+        raw_team_id: &str,
+    ) -> Result<Option<String>, HubAccountError> {
+        self.org_icon_data_url_inner(raw_team_id, false).await
+    }
+
+    /// Revalidate a cached organization icon against Hub using `If-None-Match`.
+    /// On `304 Not Modified`, reuses the locally verified cached bytes.
+    #[cfg(test)]
+    pub async fn org_icon_data_url_revalidated(
+        &self,
+        raw_team_id: &str,
+    ) -> Result<Option<String>, HubAccountError> {
+        self.org_icon_data_url_inner(raw_team_id, true).await
+    }
+
+    async fn org_icon_data_url_inner(
+        &self,
+        raw_team_id: &str,
+        revalidate: bool,
+    ) -> Result<Option<String>, HubAccountError> {
+        let team_id = raw_team_id.trim();
+        if !org_icon::valid_team_id(team_id) {
+            return Ok(None);
+        }
+        let (issuer_id, user_id, expected_sha, generation) = {
+            let inner = self.inner.lock().await;
+            if inner.file.state != AccountState::SignedIn {
+                return Ok(None);
+            }
+            let Some(base) = inner.file.base_url.as_deref() else {
+                return Ok(None);
+            };
+            let Some(user_id) = inner.file.user_id.clone() else {
+                return Ok(None);
+            };
+            let Some(team) = inner.file.teams.iter().find(|t| t.id == team_id) else {
+                return Ok(None);
+            };
+            if team.icon_mode.as_deref() != Some("uploaded") {
+                return Ok(None);
+            }
+            let Some(sha) = team.icon_sha256.clone() else {
+                return Ok(None);
+            };
+            if !org_icon::valid_sha256(&sha) {
+                return Ok(None);
+            }
+            (issuer(base).to_string(), user_id, sha, inner.generation)
+        };
+
+        let cached = org_icon::load_cached(
+            &self.org_icon_cache_dir,
+            &issuer_id,
+            &user_id,
+            team_id,
+            &expected_sha,
+        );
+        if !revalidate {
+            if let Some(bytes) = cached {
+                return Ok(org_icon::data_url(&bytes));
+            }
+        }
+
+        let etag = cached
+            .as_ref()
+            .map(|_| format!("\"{expected_sha}\""));
+        let path = format!("/v1/teams/{team_id}/icon");
+        let (base, token) = self.access_token().await?;
+        let outcome = match self
+            .call_raw_with_etag(
+                &base,
+                reqwest::Method::GET,
+                &path,
+                None,
+                Some(&token),
+                etag.as_deref(),
+                org_icon::MAX_ORG_ICON_BYTES,
+            )
+            .await
+        {
+            Call::Unauthorized(_) => {
+                let (base, refreshed) = self.access_token_after_rejection(&token).await?;
+                match self
+                    .call_raw_with_etag(
+                        &base,
+                        reqwest::Method::GET,
+                        &path,
+                        None,
+                        Some(&refreshed),
+                        etag.as_deref(),
+                        org_icon::MAX_ORG_ICON_BYTES,
+                    )
+                    .await
+                {
+                    Call::Unauthorized(_) => {
+                        let mut inner = self.inner.lock().await;
+                        if inner
+                            .tokens
+                            .as_ref()
+                            .is_some_and(|t| t.access_token == refreshed)
+                        {
+                            self.invalidate(&mut inner).await;
+                        }
+                        return Err(Self::needs_relogin_error());
+                    }
+                    other => other,
+                }
+            }
+            other => other,
+        };
+
+        // Ensure account / membership has not changed while the network call was in flight.
+        {
+            let inner = self.inner.lock().await;
+            let still_member = inner.generation == generation
+                && inner.file.state == AccountState::SignedIn
+                && inner.file.user_id.as_deref() == Some(user_id.as_str())
+                && inner.file.teams.iter().any(|t| t.id == team_id);
+            if !still_member {
+                return Ok(None);
+            }
+        }
+
+        match outcome {
+            Call::NotModified => Ok(cached.and_then(|bytes| org_icon::data_url(&bytes))),
+            Call::Ok(bytes) => {
+                if org_icon::validate_bytes(&bytes, &expected_sha).is_none() {
+                    crate::ulog_warn!(
+                        "[hub-account] rejected org icon for team={} (magic/size/sha mismatch)",
+                        team_id
+                    );
+                    return Ok(None);
+                }
+                let _ = org_icon::store_cached(
+                    &self.org_icon_cache_dir,
+                    &issuer_id,
+                    &user_id,
+                    team_id,
+                    &expected_sha,
+                    &bytes,
+                );
+                Ok(org_icon::data_url(&bytes))
+            }
+            Call::Failed(_) | Call::Unauthorized(_) => Ok(None),
+        }
+    }
+
     // -------------------------------------------------------- teams & delete
 
     /// Join a team via a rotatable join code and refresh local `teams` / `speech_quota`.
@@ -1181,6 +1441,7 @@ impl HubAccountManager {
             let mut inner = self.inner.lock().await;
             if inner.generation == generation && inner.file.state == AccountState::SignedIn {
                 inner.file.teams.retain(|team| team.id != team_id);
+                self.reconcile_org_icon_cache(&inner.file);
                 self.persist(&inner)?;
             }
         }
@@ -1262,6 +1523,7 @@ impl HubAccountManager {
         let mut inner = self.inner.lock().await;
         self.drop_tokens(&mut inner).await;
         let base_url = inner.file.base_url.clone();
+        self.clear_org_icon_cache(base_url.as_deref());
         inner.file = AccountFile {
             base_url,
             ..AccountFile::default()
@@ -1292,6 +1554,12 @@ fn team_views(teams: Vec<WireTeam>) -> Vec<HubTeamView> {
             name: t.name,
             role: t.role,
             joined_at: t.joined_at,
+            icon_mode: org_icon::normalize_icon_mode(t.icon_mode.as_deref()),
+            icon_preset: org_icon::normalize_icon_preset(t.icon_preset.as_deref()),
+            icon_sha256: org_icon::normalize_icon_sha256(t.icon_sha256.as_deref()),
+            icon_content_type: org_icon::normalize_icon_content_type(
+                t.icon_content_type.as_deref(),
+            ),
         })
         .collect()
 }

@@ -10,6 +10,7 @@ pub mod challenge;
 pub mod device_key;
 pub mod llm;
 mod manager;
+pub mod org_icon;
 pub mod skills;
 mod store;
 pub mod team_bundles;
@@ -114,7 +115,7 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
             tauri::async_runtime::spawn(reconcile_skills());
         }
     });
-    Ok(HubAccountManager::new(
+    let manager = HubAccountManager::new(
         path,
         Arc::new(store::OsKeychainVault),
         None::<reqwest::Client>,
@@ -128,7 +129,11 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
             client_id: crate::device_identity::get_or_create_device_id().ok(),
         },
         Some(on_change),
-    ))
+    );
+    Ok(match org_icon::default_cache_dir() {
+        Some(cache_dir) => manager.with_org_icon_cache_dir(cache_dir),
+        None => manager,
+    })
 }
 
 /// Non-secret persisted Hub identity used by the updater at startup to decide
@@ -307,6 +312,13 @@ pub async fn cmd_hub_clear_avatar() -> Result<HubAccountStatus, HubAccountError>
 #[tauri::command]
 pub async fn cmd_hub_avatar() -> Result<Option<String>, HubAccountError> {
     ready().await?.avatar_data_url().await
+}
+
+/// An organization's uploaded icon as a verified `data:image/png|webp;base64,...`
+/// URL from the private local cache, or `null` when unavailable.
+#[tauri::command]
+pub async fn cmd_hub_org_icon(team_id: String) -> Result<Option<String>, HubAccountError> {
+    ready().await?.org_icon_data_url(&team_id).await
 }
 
 /// Join a team with a rotatable join code and trigger a Hub skills refresh.

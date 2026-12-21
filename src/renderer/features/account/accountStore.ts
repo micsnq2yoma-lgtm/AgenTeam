@@ -1,6 +1,7 @@
 import {
   getHubAccountStatus,
   getHubAvatar,
+  getHubOrgIcon,
   HUB_ACCOUNT_CHANGED_EVENT,
   type HubAccountStatus,
 } from '@/config/services/hubAccountService';
@@ -18,9 +19,16 @@ export interface AccountSnapshot {
   status: HubAccountStatus | null;
   /** `data:` URL of the current avatar, when loaded. */
   avatarUrl: string | null;
+  /** Verified `data:image/png|webp;base64,...` URLs keyed by `${teamId}:${iconSha256}`. */
+  orgIcons: Record<string, string>;
 }
 
-const initial = (): AccountSnapshot => ({ loadState: 'idle', status: null, avatarUrl: null });
+const initial = (): AccountSnapshot => ({
+  loadState: 'idle',
+  status: null,
+  avatarUrl: null,
+  orgIcons: {},
+});
 
 let snapshot = initial();
 const listeners = new Set<() => void>();
@@ -30,6 +38,8 @@ let projection: AbortController | null = null;
 let revision = 0;
 let avatarRequest = 0;
 let avatarFor: string | null = null;
+let orgIconsGeneration: number | null = null;
+const orgIconInFlight = new Set<string>();
 
 function publish(patch: Partial<AccountSnapshot>) {
   snapshot = { ...snapshot, ...patch };
@@ -70,10 +80,95 @@ function syncAvatar(status: HubAccountStatus) {
     });
 }
 
+function orgIconCacheKey(teamId: string, sha256: string): string {
+  return `${teamId}:${sha256}`;
+}
+
+function syncOrgIcons(status: HubAccountStatus) {
+  if (status.state !== 'signedIn') {
+    orgIconsGeneration = status.generation;
+    orgIconInFlight.clear();
+    if (Object.keys(snapshot.orgIcons).length > 0) {
+      publish({ orgIcons: {} });
+    }
+    return;
+  }
+
+  const generationChanged = orgIconsGeneration !== status.generation;
+  orgIconsGeneration = status.generation;
+
+  const activeKeys = new Set<string>();
+  const toFetch: Array<{ teamId: string; key: string }> = [];
+  for (const team of status.teams ?? []) {
+    if (team.iconMode === 'uploaded' && team.iconSha256) {
+      const key = orgIconCacheKey(team.id, team.iconSha256);
+      activeKeys.add(key);
+    }
+  }
+
+  const nextIcons: Record<string, string> = {};
+  if (!generationChanged) {
+    for (const [key, url] of Object.entries(snapshot.orgIcons)) {
+      if (activeKeys.has(key)) {
+        nextIcons[key] = url;
+      }
+    }
+  } else {
+    orgIconInFlight.clear();
+  }
+
+  for (const team of status.teams ?? []) {
+    if (team.iconMode === 'uploaded' && team.iconSha256) {
+      const key = orgIconCacheKey(team.id, team.iconSha256);
+      if (!nextIcons[key] && !orgIconInFlight.has(key)) {
+        toFetch.push({ teamId: team.id, key });
+      }
+    }
+  }
+
+  const prevKeys = Object.keys(snapshot.orgIcons);
+  const nextKeys = Object.keys(nextIcons);
+  if (
+    prevKeys.length !== nextKeys.length ||
+    prevKeys.some((key) => snapshot.orgIcons[key] !== nextIcons[key])
+  ) {
+    publish({ orgIcons: nextIcons });
+  }
+
+  const targetGeneration = status.generation;
+  for (const { teamId, key } of toFetch) {
+    orgIconInFlight.add(key);
+    void getHubOrgIcon(teamId)
+      .then((url) => {
+        orgIconInFlight.delete(key);
+        if (!url) return;
+        const current = snapshot.status;
+        if (
+          current?.state !== 'signedIn' ||
+          current.generation !== targetGeneration ||
+          !(current.teams ?? []).some(
+            (team) =>
+              team.id === teamId &&
+              team.iconMode === 'uploaded' &&
+              team.iconSha256 &&
+              orgIconCacheKey(team.id, team.iconSha256) === key,
+          )
+        ) {
+          return;
+        }
+        publish({ orgIcons: { ...snapshot.orgIcons, [key]: url } });
+      })
+      .catch(() => {
+        orgIconInFlight.delete(key);
+      });
+  }
+}
+
 function applyStatus(status: HubAccountStatus) {
   revision += 1;
   publish({ status, loadState: 'ready' });
   syncAvatar(status);
+  syncOrgIcons(status);
 }
 
 async function read() {
@@ -130,6 +225,8 @@ export function __resetAccountStoreForTest() {
   revision = 0;
   avatarRequest = 0;
   avatarFor = null;
+  orgIconsGeneration = null;
+  orgIconInFlight.clear();
   snapshot = initial();
   listeners.clear();
 }

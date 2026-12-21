@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next';
 
-import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import type { Provider } from '@/config/types';
+import { OrgEmblem } from '@/features/account/OrgEmblem';
+import { useAccount } from '@/features/account/useAccount';
 import { ProviderCardShell } from './ProviderCardShell';
 
 /**
@@ -13,6 +14,13 @@ import { ProviderCardShell } from './ProviderCardShell';
  */
 export function OrgLlmProviderCard({ provider }: { provider: Provider }) {
   const { t } = useTranslation('settings');
+  const { status } = useAccount();
+  const orgSlug = provider.orgSlug ?? (provider.id.startsWith('org:') ? provider.id.slice(4) : undefined);
+  const matchedTeam = status?.teams?.find(
+    (team) =>
+      (provider.teamId && team.id === provider.teamId) ||
+      (orgSlug !== undefined && team.slug === orgSlug),
+  );
   const quota = provider.orgQuota;
   const exhausted = quota?.exhausted === true;
   const rawUsedPct = quota?.memberDailyUsedPct;
@@ -37,9 +45,15 @@ export function OrgLlmProviderCard({ provider }: { provider: Provider }) {
     <ProviderCardShell
       dataOrgLlmProvider={provider.id}
       icon={
-        <ModelVendorIcon
-          modelId={resolveProviderIconHint(provider)}
-          className="h-6 w-6"
+        <OrgEmblem
+          name={provider.name}
+          slug={orgSlug}
+          seed={orgSlug || provider.id}
+          teamId={provider.teamId ?? matchedTeam?.id}
+          iconMode={provider.iconMode ?? matchedTeam?.iconMode}
+          iconPreset={provider.iconPreset ?? matchedTeam?.iconPreset}
+          iconSha256={provider.iconSha256 ?? matchedTeam?.iconSha256}
+          size={24}
         />
       }
       statusTone={exhausted ? 'warning' : 'success'}

@@ -14,12 +14,30 @@ export interface HubIdentity {
   value: string;
 }
 
+export type HubOrgIconMode = 'none' | 'preset' | 'uploaded';
+export type HubOrgIconContentType = 'image/png' | 'image/webp';
+export type HubOrgIconPreset =
+  | 'building'
+  | 'hospital'
+  | 'flask'
+  | 'graduation'
+  | 'briefcase'
+  | 'shield'
+  | 'globe'
+  | 'cpu'
+  | 'stethoscope'
+  | 'sparkles';
+
 export interface HubTeamView {
   id: string;
   slug: string;
   name: string;
   role: 'owner' | 'admin' | 'member';
   joinedAt: string;
+  iconMode?: HubOrgIconMode | null;
+  iconPreset?: string | null;
+  iconSha256?: string | null;
+  iconContentType?: HubOrgIconContentType | null;
 }
 
 export interface HubSpeechQuotaSummary {
@@ -95,6 +113,10 @@ export const clearHubAvatar = () => invoke<HubAccountStatus>('cmd_hub_clear_avat
 
 /** The avatar as a `data:` URL, or `null`. */
 export const getHubAvatar = () => invoke<string | null>('cmd_hub_avatar');
+
+/** Verified organization icon from private Rust cache as a `data:image/png|webp;base64,...` URL, or `null`. */
+export const getHubOrgIcon = (teamId: string) =>
+  invoke<string | null>('cmd_hub_org_icon', { teamId });
 
 export const joinHubTeam = (code: string) =>
   invoke<HubAccountStatus>('cmd_hub_join_team', { code });

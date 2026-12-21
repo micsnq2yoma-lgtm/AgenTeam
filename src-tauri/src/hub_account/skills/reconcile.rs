@@ -149,6 +149,7 @@ mod tests {
         let b = HubTeamView {
             id: "id-b".into(), slug: "b".into(), name: "B".into(),
             role: "member".into(), joined_at: String::new(),
+            icon_mode: None, icon_preset: None, icon_sha256: None, icon_content_type: None,
         };
         prune(root, &mut record, std::slice::from_ref(&b), None, true);
         assert!(!root.join("skills/a").exists());

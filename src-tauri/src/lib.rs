@@ -766,6 +766,7 @@ pub fn run() {
             hub_account::cmd_hub_set_avatar_bytes,
             hub_account::cmd_hub_clear_avatar,
             hub_account::cmd_hub_avatar,
+            hub_account::cmd_hub_org_icon,
             hub_account::cmd_hub_join_team,
             hub_account::cmd_hub_leave_team,
             hub_account::cmd_hub_send_delete_code,

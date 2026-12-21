@@ -19,6 +19,7 @@ import {
 } from '@/config/services/hubAccountService';
 import { accountActions } from '@/features/account/accountStore';
 import { LoginDialog } from '@/features/account/LoginDialog';
+import { OrgEmblem } from '@/features/account/OrgEmblem';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import type { PluginStatus, UnifiedPluginView } from '../../../shared/unifiedPlugin';
@@ -545,13 +546,23 @@ export function OrgPluginsSection({
                 aria-selected={active}
                 data-org-filter={team.id}
                 onClick={() => setSelectedTeamId(team.id)}
-                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
                     ? 'border-[var(--line-strong)] bg-[var(--paper-elevated)] font-semibold text-[var(--ink)] shadow-xs'
                     : 'border-transparent bg-transparent text-[var(--ink-muted)] hover:border-[var(--line)] hover:bg-[var(--paper-elevated)]/60 hover:text-[var(--ink)]'
                 }`}
               >
-                {count > 0 ? `${team.name} · ${count}` : team.name}
+                <OrgEmblem
+                  name={team.name}
+                  slug={team.slug}
+                  seed={team.slug || team.id}
+                  teamId={team.id}
+                  iconMode={team.iconMode}
+                  iconPreset={team.iconPreset}
+                  iconSha256={team.iconSha256}
+                  size={16}
+                />
+                <span>{count > 0 ? `${team.name} · ${count}` : team.name}</span>
               </button>
             );
           })}

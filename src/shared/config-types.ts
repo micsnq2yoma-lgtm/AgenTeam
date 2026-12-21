@@ -636,6 +636,11 @@ export interface Provider {
   /** Marker for Rust-projected organization model providers (`org:<slug>`). */
   managedBy?: 'hub-org-llm';
   orgSlug?: string;
+  teamId?: string;
+  iconMode?: 'none' | 'preset' | 'uploaded' | null;
+  iconPreset?: string | null;
+  iconSha256?: string | null;
+  iconContentType?: 'image/png' | 'image/webp' | null;
   orgQuota?: OrgLlmQuotaProjection;
 }
 

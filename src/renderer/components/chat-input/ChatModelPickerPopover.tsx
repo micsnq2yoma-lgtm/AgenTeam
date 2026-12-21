@@ -1,4 +1,6 @@
 import { useOrganizationGroups } from '../../features/account/ExpiredOrganization';
+import { OrgEmblem } from '../../features/account/OrgEmblem';
+import { useAccount } from '../../features/account/useAccount';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../shared/executionTarget';
 import {
   useCallback,
@@ -194,6 +196,7 @@ function ChatModelPickerContent({
   onRuntimeMenuOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation('chat');
+  const { status: accountStatus } = useAccount();
   const isMac = useMemo(() => detectIsMac(), []);
 
   // Keep setup notices in Settings. An existing CLI-only session can still retry discovery.
@@ -776,10 +779,28 @@ function ChatModelPickerContent({
                       : 'opacity-75 hover:bg-[var(--hover-bg)] hover:opacity-100'
                   }`}
                 >
-                  <ModelVendorIcon
-                    modelId={group.iconVendorHint || group.iconVendorName || group.name}
-                    className="h-[19px] w-[19px]"
-                  />
+                  {group.id.startsWith('org:') ? (() => {
+                    const slug = group.id.slice(4);
+                    const team = accountStatus?.teams?.find(item => item.slug === slug);
+                    return (
+                      <OrgEmblem
+                        name={team?.name ?? group.name}
+                        slug={slug}
+                        seed={slug || group.id}
+                        teamId={team?.id}
+                        iconMode={team?.iconMode}
+                        iconPreset={team?.iconPreset}
+                        iconSha256={team?.iconSha256}
+                        size={20}
+                        muted={accountStatus?.state === 'needsRelogin'}
+                      />
+                    );
+                  })() : (
+                    <ModelVendorIcon
+                      modelId={group.iconVendorHint || group.iconVendorName || group.name}
+                      className="h-[19px] w-[19px]"
+                    />
+                  )}
                   {group.hasWarning && (
                     <span
                       aria-hidden="true"

@@ -1020,6 +1020,65 @@ export const GlobeIcon = createAppIcon('globe', (
     <path d="M3.25 10h13.5" />
   </>
 ));
+// Adapted from Lucide standard icons (ISC license, see THIRD_PARTY_NOTICES.md) onto the shared 20×20 grid.
+export const Building2Icon = createAppIcon('building-2', (
+  <>
+    <path d="M6 16.25V4.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v11.75" />
+    <path d="M6 10.25H4.25a1 1 0 0 0-1 1v5h13.5v-5a1 1 0 0 0-1-1H14" />
+    <path d="M8.5 6.75h.01M11.5 6.75h.01M8.5 9.75h.01M11.5 9.75h.01M8.75 16.25v-2.75a1.25 1.25 0 0 1 2.5 0v2.75" />
+  </>
+));
+export const HospitalIcon = createAppIcon('hospital', (
+  <>
+    <path d="M10 6v3.5M8.25 7.75h3.5" />
+    <path d="M14.25 16.25V4.5a1 1 0 0 0-1-1h-6.5a1 1 0 0 0-1 1v11.75" />
+    <path d="M5.75 9.75h-1.5a1 1 0 0 0-1 1v5.5h13.5v-5.5a1 1 0 0 0-1-1h-1.5" />
+    <path d="M8.5 16.25v-2.75a1.5 1.5 0 0 1 3 0v2.75" />
+  </>
+));
+export const FlaskConicalIcon = createAppIcon('flask-conical', (
+  <>
+    <path d="M8 3.5h4" />
+    <path d="M8.75 3.5v4.1L4.6 14.35a1.5 1.5 0 0 0 1.28 2.28h8.24a1.5 1.5 0 0 0 1.28-2.28L11.25 7.6V3.5" />
+    <path d="M6.4 12.25h7.2" />
+  </>
+));
+export const GraduationCapIcon = createAppIcon('graduation-cap', (
+  <>
+    <path d="M10 4.5 3.25 8 10 11.5 16.75 8 10 4.5z" />
+    <path d="M15.75 8.5v4" />
+    <path d="M5.75 9.4v3.4c0 1.15 1.9 2.2 4.25 2.2s4.25-1.05 4.25-2.2V9.4" />
+  </>
+));
+export const BriefcaseIcon = createAppIcon('briefcase', (
+  <>
+    <rect x="3.5" y="6.75" width="13" height="9.25" rx="2" />
+    <path d="M7.5 6.75V5.25a1.5 1.5 0 0 1 1.5-1.5h2a1.5 1.5 0 0 1 1.5 1.5v1.5" />
+    <path d="M3.5 10.75h13" />
+  </>
+));
+export const CpuIcon = createAppIcon('cpu', (
+  <>
+    <rect x="5.75" y="5.75" width="8.5" height="8.5" rx="1.75" />
+    <rect x="8.25" y="8.25" width="3.5" height="3.5" rx="0.75" />
+    <path d="M8.25 3.5v2.25M11.75 3.5v2.25M8.25 14.25v2.25M11.75 14.25v2.25M3.5 8.25h2.25M3.5 11.75h2.25M14.25 8.25h2.25M14.25 11.75h2.25" />
+  </>
+));
+export const StethoscopeIcon = createAppIcon('stethoscope', (
+  <>
+    <path d="M5.75 3.75v3.5a3.25 3.25 0 0 0 6.5 0v-3.5" />
+    <path d="M4.75 3.75h2M11.25 3.75h2" />
+    <path d="M9 10.5v2.25a3.25 3.25 0 0 0 6.5 0V11" />
+    <circle cx="15.5" cy="9.5" r="1.5" />
+  </>
+));
+export const SparklesIcon = createAppIcon('sparkles', (
+  <>
+    <path d="M9.5 3.75 10.8 7.45 14.5 8.75 10.8 10.05 9.5 13.75 8.2 10.05 4.5 8.75 8.2 7.45 9.5 3.75z" />
+    <path d="M14.75 12.25v3M13.25 13.75h3" />
+    <path d="M5.25 4.25v2M4.25 5.25h2" />
+  </>
+));
 export const LocateIcon = createAppIcon('locate', (
   <>
     <circle cx="10" cy="10" r="5.25" />
