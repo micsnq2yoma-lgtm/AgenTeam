@@ -5,6 +5,14 @@ import { KNOWLEDGE_COMMAND_FLAGS } from '../shared/knowledge/cli-contract';
  * Keep each entry with its request-body handler; arbitrary options are not forwarded. */
 export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   ...KNOWLEDGE_COMMAND_FLAGS,
+  "matter/list": ["input","inputFile"],
+  "matter/get": ["id"],
+  "matter/create": ["input","inputFile"],
+  "matter/update": ["id","input","inputFile"],
+  "matter/ask-decision": ["id","input","inputFile"],
+  "matter/add-deliverable": ["id","input","inputFile"],
+  "matter/deliver": ["id","input","inputFile"],
+  "matter/undo": ["id","input","inputFile"],
   "anydoc/convert": ["file","fileValueMissing","output","password","waitInvalidValue","wait"],
   "anydoc/list": ["limit"],
   "speech/transcribe": ["file","fileValueMissing","output","waitInvalidValue","wait"],

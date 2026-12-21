@@ -2908,3 +2908,26 @@ it('prints structured mail denials in text and JSON including retryable=false', 
     log.mockRestore();
   }
 });
+
+describe('internal matter CLI', () => {
+  it.each(['list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'deliver', 'undo'])(
+    'routes %s only inside a session', action => {
+      const argv = ['matter', action];
+      expect(validateCliCommand(argv)).toBeUndefined();
+      expect(buildRoute('matter', action, [])).toBe('matter/' + action);
+      expect(isExternalCliPublicRoute('matter/' + action)).toBe(false);
+      expect(validateExternalCliInvocation(argv, { json: true })).toBeDefined();
+    },
+  );
+
+  it('passes structured writes and positional IDs', () => {
+    const input = { expectedRevision: 3, patch: { title: '交付' } };
+    const { flags } = parseArgs(['matter', 'update', 'm', '--input', JSON.stringify(input), '--json']);
+    expect(validateInternalCliInvocation(['matter', 'update', 'm'], flags)).toBeUndefined();
+    const file = parseArgs(['matter', 'create', '--input-file', 'm.json', '--json']);
+    expect(file.flags.inputFile).toBe('m.json');
+    expect(validateInternalCliInvocation(file.positional, file.flags)).toBeUndefined();
+    expect(buildRequestBody('matter', 'update', ['m'], flags)).toEqual({ ...input, id: 'm' });
+    expect(buildRequestBody('matter', 'get', ['m'], {})).toEqual({ id: 'm' });
+  });
+});

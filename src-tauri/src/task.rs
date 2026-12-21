@@ -13,6 +13,10 @@
 //! - §10.2.1 — `update-status` handler: transition validity, actor/source guard,
 //!   atomic history append, side-effect dispatch, progress.md, notification, SSE.
 
+pub mod audience;
+pub use audience::{classify_task_audience, LeaseKind, TaskAudience, TaskLeasePolicy};
+#[cfg(test)]
+mod audience_tests;
 mod continuity;
 pub(crate) use continuity::*;
 pub mod notification;
@@ -518,6 +522,14 @@ pub struct TaskExternalSource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<TaskAudience>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_matter_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_policy: Option<TaskLeasePolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_isolation: Option<crate::task_worktree::Isolation>,
     #[serde(flatten)]
@@ -1106,6 +1118,7 @@ pub fn build_task_docs(task_id: &str) -> Result<TaskDocs, String> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskWithDocs {
+    pub effective_audience: TaskAudience,
     pub notification_destination: serde_json::Value,
     #[serde(flatten)]
     pub task: Task,
@@ -1123,6 +1136,7 @@ pub struct TaskWithDocs {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskProjection {
+    pub effective_audience: TaskAudience,
     pub notification_destination: serde_json::Value,
     #[serde(flatten)]
     pub task: Task,
@@ -1141,6 +1155,7 @@ impl TaskProjection {
             .flatten()
             .map(|value| value.timestamp_millis());
         Self {
+            effective_audience: classify_task_audience(&task),
             notification_destination: crate::im::task_notification::describe_policy(task.notification.as_ref()),
             task,
             execution_state: execution.as_ref().map(|value| value.state),
@@ -1657,6 +1672,13 @@ pub struct TaskStore {
     fail_next_acceptance_comment_persist: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     fail_next_delete_persist: std::sync::atomic::AtomicBool,
+}
+
+// App-owned creation modes are mutually exclusive and never decoded from Task JSON.
+enum TaskBinding<'a> {
+    Ordinary,
+    KnowledgeCurator(&'a str),
+    MatterWatcher(TaskLeasePolicy),
 }
 
 impl TaskStore {
@@ -2826,13 +2848,13 @@ impl TaskStore {
     where
         F: FnOnce(&str) -> bool,
     {
-        self.create_direct_internal_with_curator(
+        self.create_direct_with_binding(
             input,
             created_actor,
             created_source,
             created_message,
             session_exists,
-            None,
+            TaskBinding::Ordinary,
         )
         .await
     }
@@ -2842,29 +2864,34 @@ impl TaskStore {
         kb_id: &str,
         input: TaskCreateDirectInput,
     ) -> Result<Task, String> {
-        self.create_direct_internal_with_curator(
+        self.create_direct_with_binding(
             input,
             TransitionActor::System,
             Some(TransitionSource::Scheduler),
             "created (knowledge curator)",
             session_metadata_exists,
-            Some(kb_id),
+            TaskBinding::KnowledgeCurator(kb_id),
         )
         .await
     }
 
-    async fn create_direct_internal_with_curator<F>(
+    async fn create_direct_with_binding<F>(
         &self,
         mut input: TaskCreateDirectInput,
         created_actor: TransitionActor,
         created_source: Option<TransitionSource>,
         created_message: &'static str,
         session_exists: F,
-        curator_kb_id: Option<&str>,
+        binding: TaskBinding<'_>,
     ) -> Result<Task, String>
     where
         F: FnOnce(&str) -> bool,
     {
+        let (curator_kb_id, watcher) = match binding {
+            TaskBinding::Ordinary => (None, None),
+            TaskBinding::KnowledgeCurator(kb_id) => (Some(kb_id), None),
+            TaskBinding::MatterWatcher(lease) => (None, Some(lease)),
+        };
         if (input.managed_kind.as_deref() == Some(MANAGED_KIND_KNOWLEDGE_CURATOR))
             != curator_kb_id.is_some()
             || curator_kb_id.is_some_and(|id| !crate::knowledge::types::is_knowledge_base_id(id))
@@ -2946,6 +2973,10 @@ impl TaskStore {
         }
 
         let t = Task {
+            audience: watcher.as_ref().map(|_| TaskAudience::InternalWatcher),
+            human_summary: None,
+            parent_matter_id: watcher.as_ref().and_then(|lease| lease.parent_ids.first().cloned()),
+            lease_policy: watcher,
             continuity: Continuity::default(),
             worktree_isolation: input.worktree_isolation,
             id: id.clone(),
@@ -3131,6 +3162,10 @@ impl TaskStore {
         let task_dir = task_docs_dir(&id)?;
 
         let t = Task {
+            audience: None,
+            human_summary: None,
+            parent_matter_id: None,
+            lease_policy: None,
             continuity: Continuity::default(),
             worktree_isolation: None,
             id: id.clone(),
@@ -3312,6 +3347,10 @@ impl TaskStore {
         };
 
         let t = Task {
+            audience: None,
+            human_summary: None,
+            parent_matter_id: None,
+            lease_policy: None,
             continuity: Continuity::default(),
             worktree_isolation: None,
             id: id.clone(),
@@ -5456,6 +5495,7 @@ pub async fn cmd_task_get(
         .flatten()
         .map(|value| value.timestamp_millis());
     Ok(Some(TaskWithDocs {
+        effective_audience: classify_task_audience(&task),
         notification_destination: crate::im::task_notification::describe_policy(task.notification.as_ref()),
         task,
         docs,

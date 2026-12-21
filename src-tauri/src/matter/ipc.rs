@@ -1,0 +1,168 @@
+use super::*;
+use std::sync::OnceLock;
+
+static STORE: OnceLock<Result<MatterStore, String>> = OnceLock::new();
+// Serializes cross-store link/close. Task control is always taken afterwards,
+// with no std::sync guard held across an await.
+static CONTROL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn store() -> Result<&'static MatterStore, String> {
+    STORE
+        .get_or_init(|| {
+            let root = crate::app_dirs::agenteam_data_dir().ok_or("Missing app data directory")?;
+            MatterStore::open(&root)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+async fn drain_retirements() -> Result<(), String> {
+    let matters = store()?;
+    let pending = matters.lock()?.snapshot.retirements.clone();
+    for (id, watchers) in pending {
+        let tasks = crate::task::get_task_store().ok_or("Task store unavailable")?;
+        let generations = watchers.into_iter().collect();
+        tasks
+            .retire_internal_watchers_for_matter(&id, &generations)
+            .await?;
+        matters.lock()?.commit(vec![Change::Retired(id)])?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn recover() {
+    let _control = CONTROL.lock().await;
+    if let Err(e) = drain_retirements().await {
+        crate::ulog_warn!("[matter] pending retirement recovery: {}", e);
+    }
+}
+
+pub(crate) async fn dispatch(
+    action: String,
+    input: Value,
+    caller: Option<Caller>,
+) -> Result<Value, String> {
+    let _control = CONTROL.lock().await;
+    let close = matches!(action.as_str(), "deliver" | "archive");
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let store = store()?;
+        match action.as_str() {
+            "claim" if caller.is_none() => store.claim_decision(
+                required(&input, "id")?,
+                required(&input, "decisionId")?,
+                expected(&input)?,
+                required(&input, "actionId")?,
+                required(&input, "answer")?,
+            ),
+            "receipt" if caller.is_none() => store.confirm_decision_delivery(
+                required(&input, "id")?,
+                required(&input, "decisionId")?,
+                required(&input, "actionId")?,
+            ),
+            _ => store.execute(&action, input, caller.as_ref()),
+        }
+    })
+    .await
+    .map_err(err)??;
+    if close {
+        if let Err(e) = drain_retirements().await {
+            crate::ulog_warn!("[matter] retirement remains in durable outbox: {}", e);
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub(crate) async fn cmd_matter_list(include_archived: Option<bool>) -> Result<Value, String> {
+    dispatch(
+        "list".into(),
+        json!({"includeArchived":include_archived}),
+        None,
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn cmd_matter_get(id: String) -> Result<Value, String> {
+    dispatch("get".into(), json!({"id":id}), None).await
+}
+
+macro_rules! desktop_commands {
+    ($($name:ident => $action:literal),+ $(,)?) => {
+        $(
+            #[tauri::command]
+            pub(crate) async fn $name(input: Value) -> Result<Value,String> {
+                dispatch($action.into(),input,None).await
+            }
+        )+
+    }
+}
+
+desktop_commands! {
+    cmd_matter_create => "create",
+    cmd_matter_update => "update",
+    cmd_matter_confirm_candidate => "confirm",
+    cmd_matter_accept => "accept",
+    cmd_matter_ask_decision => "ask-decision",
+    cmd_matter_claim_decision => "claim",
+    cmd_matter_dismiss_decision => "dismiss",
+    cmd_matter_confirm_decision => "receipt",
+    cmd_matter_add_deliverable => "add-deliverable",
+    cmd_matter_mark_unavailable => "unavailable",
+    cmd_matter_deliver => "deliver",
+    cmd_matter_undo => "undo",
+    cmd_matter_archive => "archive",
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Parent {
+    id: String,
+    expected_revision: u64,
+}
+
+/// Only the desktop host can mint a lease for a fresh Task. Never adopt a
+/// pre-existing Task by ID. The new Task remains unscheduled until linked.
+#[tauri::command]
+pub(crate) async fn cmd_matter_create_watcher(
+    parents: Vec<Parent>,
+    input: crate::task::TaskCreateDirectInput,
+) -> Result<crate::task::Task, String> {
+    let _control = CONTROL.lock().await;
+    let matters = store()?;
+    let mut rows = BTreeMap::new();
+    {
+        let state = matters.lock()?;
+        for parent in parents {
+            let row = state.get(&parent.id)?;
+            row.check_revision(parent.expected_revision)?;
+            if !matches!(row.status, Status::InProgress | Status::NeedsMe)
+                || row.confidence_tier != Confidence::Confirmed
+                || row.workspace_id != input.workspace_id
+                || rows.insert(parent.id, row).is_some()
+            {
+                return Err("Expected distinct active parents in this workspace".into());
+            }
+        }
+    }
+    let tasks = crate::task::get_task_store().ok_or("Task store unavailable")?;
+    let task = tasks
+        .create_matter_watcher(input, rows.keys().cloned().collect())
+        .await?;
+    let generation = task
+        .lease_policy
+        .as_ref()
+        .ok_or("Missing watcher lease")?
+        .generation;
+    let changes = rows
+        .into_values()
+        .map(|mut row| {
+            row.linked_watcher_task_ids.push(task.id.clone());
+            row.watcher_generations.insert(task.id.clone(), generation);
+            row.bump();
+            Change::Save(Box::new(row))
+        })
+        .collect();
+    matters.lock()?.commit(changes)?;
+    Ok(task)
+}

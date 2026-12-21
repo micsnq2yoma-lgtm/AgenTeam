@@ -98,3 +98,12 @@ it('preserves mail denials and requires HTTP 200 for activity acknowledgements',
   await expect(managementApi('/api/mail/read', 'POST')).resolves.toEqual(denial);
   await expect(managementApi('/api/session/activity', 'POST')).resolves.toEqual({ ok: false });
 });
+
+it('preserves the internal matter 403 without forwarding arbitrary error details', async () => {
+  vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '31415');
+  const { managementApi } = await import('./management-api-client');
+  mocks.cancellableFetch.mockResolvedValueOnce(Response.json({ detail: 'private' }, { status: 403 }));
+  await expect(managementApi('/api/matter/list', 'POST')).resolves.toEqual({
+    ok: false, code: 'MATTER_FORBIDDEN', error: 'Matter access denied.',
+  });
+});

@@ -1,0 +1,539 @@
+//! One local writer for host IPC and internal, live-turn management calls.
+mod evidence;
+pub(crate) mod ipc;
+mod storage;
+#[cfg(test)]
+mod tests;
+mod types;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use storage::{Change, State};
+pub(crate) use types::Caller;
+use types::*;
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    value[key]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| format!("Missing {key}"))
+}
+fn expected(value: &Value) -> Result<u64, String> {
+    value["expectedRevision"]
+        .as_u64()
+        .ok_or_else(|| "Missing expectedRevision".into())
+}
+
+const EDITABLE: &[&str] = &[
+    "title",
+    "progressSummary",
+    "ownerEmployeeId",
+    "participantEmployeeIds",
+    "initiativeId",
+    "requireHumanAcceptance",
+];
+
+impl MatterRecord {
+    fn visible(&self, caller: Option<&Caller>) -> bool {
+        self.expires_at_ms.is_none_or(|at| at > now())
+            && caller.is_none_or(|c| {
+                self.team_id == c.team_id
+                    && self.source_anchor.session_id == c.session_id
+                    && self.source_anchor.channel_kind == c.channel_kind
+            })
+    }
+
+    fn check_revision(&self, revision: u64) -> Result<(), String> {
+        if self.revision == revision {
+            return Ok(());
+        }
+        let fields: Vec<_> = self
+            .undo_history
+            .iter()
+            .filter(|s| s.revision > revision)
+            .flat_map(|s| s.after.keys())
+            .collect();
+        Err(format!(
+            "Revision conflict: current {}, changed {fields:?}",
+            self.revision
+        ))
+    }
+
+    fn blocked(&self) -> bool {
+        self.decisions.iter().any(|d| {
+            matches!(
+                d.status,
+                DecisionStatus::Pending | DecisionStatus::Confirming
+            )
+        })
+    }
+
+    fn update_status(&mut self) {
+        if !matches!(self.status, Status::Archived | Status::Delivered) {
+            self.status = if self.confidence_tier == Confidence::Confirmed && self.blocked() {
+                Status::NeedsMe
+            } else {
+                Status::InProgress
+            };
+        }
+    }
+
+    fn bump(&mut self) {
+        self.revision += 1;
+        self.updated_at_ms = now();
+        self.update_status();
+    }
+
+    fn projection(&self, root: &Path) -> Result<Value, String> {
+        let mut out = serde_json::to_value(self).map_err(err)?;
+        out.as_object_mut().unwrap().remove("watcherGenerations");
+        out["undoHistory"] = Value::Array(self.undo_history.iter().map(|step|
+            json!({"revision":step.revision,"fields":step.before.keys().collect::<Vec<_>>()})
+        ).collect());
+        if matches!(self.status, Status::Delivered | Status::Archived) {
+            for (i, item) in self.deliverables.iter().enumerate() {
+                if item.verification_status == Verification::Verified
+                    && item
+                        .clone()
+                        .verify(root, &self.source_anchor.session_id)
+                        .is_err()
+                {
+                    out["deliverables"][i]["verificationStatus"] = json!("unavailable");
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn patch(&mut self, patch: BTreeMap<String, Value>, manual: bool) -> Result<(), String> {
+        if patch.is_empty() {
+            return Err("Empty patch".into());
+        }
+        let mut value = serde_json::to_value(&*self).map_err(err)?;
+        for (field, v) in &patch {
+            if !EDITABLE.contains(&field.as_str())
+                || (!manual
+                    && (self.locked_fields.contains(field) || field == "requireHumanAcceptance"))
+            {
+                return Err(format!("Locked or protected field: {field}"));
+            }
+            value[field.as_str()] = v.clone();
+        }
+        required(&value, "title")?;
+        required(&value, "ownerEmployeeId")?;
+        *self = serde_json::from_value(value).map_err(err)?;
+        self.accepted_at_ms = None;
+        if manual {
+            for field in patch.into_keys() {
+                if !self.locked_fields.contains(&field) {
+                    self.locked_fields.push(field);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn remember(&mut self, prior: &Self, manual: bool) -> Result<(), String> {
+        let before = serde_json::to_value(prior).map_err(err)?;
+        let after = serde_json::to_value(&*self).map_err(err)?;
+        let mut step = UndoStep {
+            revision: self.revision,
+            manual,
+            before: BTreeMap::new(),
+            after: BTreeMap::new(),
+        };
+        for field in EDITABLE
+            .iter()
+            .copied()
+            .chain(["deliverables", "decisions"])
+        {
+            if before[field] != after[field] {
+                step.before.insert(field.into(), before[field].clone());
+                step.after.insert(field.into(), after[field].clone());
+            }
+        }
+        if !step.before.is_empty() {
+            self.undo_history.push(step);
+            if self.undo_history.len() > 5 {
+                self.undo_history.remove(0);
+            }
+        }
+        Ok(())
+    }
+
+    fn compensate(&mut self, target: u64, manual: bool) -> Result<(), String> {
+        let pos = self
+            .undo_history
+            .iter()
+            .position(|s| s.revision == target)
+            .ok_or("Undo version unavailable")?;
+        let step = &self.undo_history[pos];
+        if !manual && step.manual {
+            return Err("Cannot undo a manual change".into());
+        }
+        let mut value = serde_json::to_value(&*self).map_err(err)?;
+        for (field, v) in &step.after {
+            if value[field.as_str()] != *v
+                || (!manual && self.locked_fields.contains(field))
+                || self.undo_history[pos + 1..]
+                    .iter()
+                    .any(|later| later.after.contains_key(field))
+            {
+                return Err(format!(
+                    "Undo conflict: {field} currently {}",
+                    value[field.as_str()]
+                ));
+            }
+            value[field.as_str()] = step.before[field].clone();
+        }
+        *self = serde_json::from_value(value).map_err(err)?;
+        self.undo_history.remove(pos);
+        self.accepted_at_ms = None;
+        Ok(())
+    }
+}
+
+pub(crate) struct MatterStore {
+    root: PathBuf,
+    state: Mutex<State>,
+}
+
+impl MatterStore {
+    fn open(root: &Path) -> Result<Self, String> {
+        Ok(Self {
+            root: root.into(),
+            state: Mutex::new(State::open(root)?),
+        })
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, State>, String> {
+        self.state
+            .lock()
+            .map_err(|_| "Matter store unavailable".into())
+    }
+
+    fn create(
+        &self,
+        state: &mut State,
+        input: Create,
+        caller: Option<&Caller>,
+    ) -> Result<Value, String> {
+        let a = &input.source_anchor;
+        if input.expected_revision != 0
+            || [
+                &input.title,
+                &input.team_id,
+                &input.workspace_id,
+                &input.owner_employee_id,
+            ]
+            .iter()
+            .any(|s| s.trim().is_empty())
+        {
+            return Err("Invalid new matter".into());
+        }
+        if let Some(c) = caller {
+            if c.session_id != a.session_id
+                || c.turn_id != a.turn_id
+                || c.team_id != input.team_id
+                || c.channel_kind != a.channel_kind
+            {
+                return Err("Source is outside this turn".into());
+            }
+            if state
+                .snapshot
+                .suppressed_sources
+                .contains(&(a.session_id.clone(), a.turn_id.clone()))
+            {
+                return Err("Source suppressed by undo".into());
+            }
+        }
+        evidence::check_anchor(&self.root, a, caller.is_some())?;
+        let ts = now();
+        let row = MatterRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            revision: 1,
+            created_at_ms: ts,
+            updated_at_ms: ts,
+            title: input.title,
+            progress_summary: input.progress_summary,
+            status: Status::InProgress,
+            team_id: input.team_id,
+            workspace_id: input.workspace_id,
+            owner_employee_id: input.owner_employee_id,
+            participant_employee_ids: input.participant_employee_ids,
+            initiative_id: input.initiative_id,
+            source_anchor: input.source_anchor,
+            require_human_acceptance: input.require_human_acceptance,
+            accepted_at_ms: None,
+            locked_fields: vec![],
+            decisions: vec![],
+            deliverables: vec![],
+            linked_watcher_task_ids: vec![],
+            watcher_generations: BTreeMap::new(),
+            confidence_tier: if caller.is_some() {
+                Confidence::Candidate
+            } else {
+                Confidence::Confirmed
+            },
+            expires_at_ms: caller.map(|_| ts + 7 * 86_400_000),
+            undo_history: vec![UndoStep {
+                revision: 1,
+                manual: caller.is_none(),
+                before: BTreeMap::new(),
+                after: BTreeMap::new(),
+            }],
+        };
+        state.save(&row)?;
+        row.projection(&self.root)
+    }
+
+    fn execute(
+        &self,
+        action: &str,
+        mut input: Value,
+        caller: Option<&Caller>,
+    ) -> Result<Value, String> {
+        if let Some(actor) = caller {
+            evidence::bind_input(&self.root, action, &mut input, actor)?;
+        }
+        let mut state = self.lock()?;
+        let manual = caller.is_none();
+        if action == "list" {
+            let mut rows = Vec::new();
+            for row in state
+                .snapshot
+                .records
+                .values()
+                .filter(|r| r.visible(caller))
+            {
+                rows.push(row.projection(&self.root)?);
+            }
+            if input["includeArchived"] == true {
+                for id in &state.snapshot.archived {
+                    let row = state.get(id)?;
+                    if row.visible(caller) {
+                        rows.push(row.projection(&self.root)?);
+                    }
+                }
+            }
+            return Ok(Value::Array(rows));
+        }
+        if action == "create" {
+            return self.create(
+                &mut state,
+                serde_json::from_value(input).map_err(err)?,
+                caller,
+            );
+        }
+        let mut row = state.get(required(&input, "id")?)?;
+        if !row.visible(caller) {
+            return Err("Matter not found".into());
+        }
+        if action == "get" {
+            return row.projection(&self.root);
+        }
+        let req: Mutation = serde_json::from_value(input).map_err(err)?;
+        row.check_revision(req.expected_revision)?;
+        if req.id != row.id || row.status == Status::Archived {
+            return Err("Read-only matter".into());
+        }
+        if !manual {
+            evidence::check_anchor(&self.root, &row.source_anchor, true)?;
+        }
+        if row.status == Status::Delivered && !matches!(action, "archive" | "unavailable") {
+            return Err("Delivered matter is sealed".into());
+        }
+        let prior = row.clone();
+        match action {
+            "update" => row.patch(req.patch.ok_or("Missing patch")?, manual)?,
+            "confirm" if manual => {
+                row.confidence_tier = Confidence::Confirmed;
+                row.expires_at_ms = None;
+            }
+            "accept" if manual => {
+                if row.blocked() {
+                    return Err("Outstanding decision".into());
+                }
+                row.accepted_at_ms = Some(now());
+            }
+            "dismiss" if manual => {
+                let id = req.decision_id.ok_or("Missing decisionId")?;
+                let decision = row
+                    .decisions
+                    .iter_mut()
+                    .find(|d| d.input.decision_id == id && d.status == DecisionStatus::Pending)
+                    .ok_or("Expected an unclaimed decision")?;
+                decision.status = DecisionStatus::Dismissed;
+                decision.resolved_at_ms = Some(now());
+            }
+            "ask-decision" => {
+                let d = req.decision.ok_or("Missing decision")?;
+                if [
+                    &d.decision_id,
+                    &d.request_id,
+                    &d.prompt,
+                    &d.source_turn_id,
+                    &d.source_session_id,
+                ]
+                .iter()
+                .any(|s| s.trim().is_empty())
+                    || d.source_generation == 0
+                    || row.decisions.iter().any(|q| {
+                        q.input.decision_id == d.decision_id || q.input.request_id == d.request_id
+                    })
+                    || d.expires_at_ms.is_some_and(|t| t <= now())
+                {
+                    return Err("Invalid or duplicate decision identity".into());
+                }
+                row.decisions.push(MatterDecision {
+                    input: d,
+                    status: DecisionStatus::Pending,
+                    claimed_action_id: None,
+                    claimed_revision: None,
+                    answer: None,
+                    resolved_at_ms: None,
+                });
+                row.accepted_at_ms = None;
+            }
+            "add-deliverable" => {
+                let item = req.deliverable.ok_or("Missing deliverable")?;
+                let field = format!("deliverables.{}", item.id);
+                if !manual && row.locked_fields.contains(&field) {
+                    return Err(format!("Locked field: {field}"));
+                }
+                row.attach(&self.root, item)?;
+                if manual && !row.locked_fields.contains(&field) {
+                    row.locked_fields.push(field);
+                }
+            }
+            "deliver" => row.verify_delivery(&self.root)?,
+            "unavailable" if manual && row.status == Status::Delivered => {
+                let id = req.deliverable_id.ok_or("Missing deliverableId")?;
+                let d = row
+                    .deliverables
+                    .iter_mut()
+                    .find(|d| d.input.id == id)
+                    .ok_or("Unknown deliverable")?;
+                d.verification_status = Verification::Unavailable;
+            }
+            "archive" if manual && !row.blocked() => {
+                row.status = Status::Archived;
+                row.expires_at_ms = None;
+            }
+            "undo" => {
+                let target = req.target_revision.ok_or("Missing targetRevision")?;
+                if target == 1 {
+                    if row.revision != 1 || (!manual && row.undo_history[0].manual) {
+                        return Err("Undo conflict: matter has changed or is manually owned".into());
+                    }
+                    state.commit(vec![Change::Suppress(
+                        row.id.clone(),
+                        row.source_anchor.session_id,
+                        row.source_anchor.turn_id,
+                    )])?;
+                    return Ok(json!({"removed":row.id}));
+                }
+                row.compensate(target, manual)?;
+            }
+            _ => return Err("Unsupported matter operation".into()),
+        }
+        row.bump();
+        if matches!(action, "update" | "add-deliverable" | "ask-decision") {
+            row.remember(&prior, manual)?;
+        }
+        state.save(&row)?;
+        row.projection(&self.root)
+    }
+
+    fn claim_decision(
+        &self,
+        id: &str,
+        decision_id: &str,
+        revision: u64,
+        action_id: &str,
+        answer: &str,
+    ) -> Result<Value, String> {
+        let mut state = self.lock()?;
+        let mut row = state.get(id)?;
+        let d = row
+            .decisions
+            .iter()
+            .find(|d| d.input.decision_id == decision_id)
+            .ok_or("Unknown decision")?;
+        // Return the original claim receipt even if confirmation arrived
+        // between attempts. Consumers refetch the card for its live state.
+        let receipt = |claimed_revision: u64| {
+            json!({
+                "id": id, "decisionId": decision_id, "actionId": action_id,
+                "answer": answer, "revision": claimed_revision,
+            })
+        };
+        if d.claimed_action_id.as_deref() == Some(action_id) && d.answer.as_deref() == Some(answer)
+        {
+            return Ok(receipt(d.claimed_revision.ok_or("Missing claim receipt")?));
+        }
+        row.check_revision(revision)?;
+        if d.status != DecisionStatus::Pending
+            || d.input.expires_at_ms.is_some_and(|at| at <= now())
+            || action_id.trim().is_empty()
+            || answer.trim().is_empty()
+            || row.status != Status::NeedsMe
+            || row
+                .decisions
+                .iter()
+                .any(|other| other.claimed_action_id.as_deref() == Some(action_id))
+        {
+            return Err("Decision unavailable or already claimed".into());
+        }
+        let decision = row
+            .decisions
+            .iter_mut()
+            .find(|d| d.input.decision_id == decision_id)
+            .unwrap();
+        decision.status = DecisionStatus::Confirming;
+        decision.claimed_action_id = Some(action_id.into());
+        decision.answer = Some(answer.into());
+        decision.claimed_revision = Some(revision + 1);
+        row.bump();
+        state.save(&row)?;
+        Ok(receipt(row.revision))
+    }
+
+    fn confirm_decision_delivery(
+        &self,
+        id: &str,
+        decision_id: &str,
+        action_id: &str,
+    ) -> Result<Value, String> {
+        let mut state = self.lock()?;
+        let mut row = state.get(id)?;
+        let d = row
+            .decisions
+            .iter_mut()
+            .find(|d| {
+                d.input.decision_id == decision_id
+                    && d.claimed_action_id.as_deref() == Some(action_id)
+            })
+            .ok_or("Claim mismatch")?;
+        if d.status == DecisionStatus::Resolved {
+            return row.projection(&self.root);
+        }
+        if d.status != DecisionStatus::Confirming {
+            return Err("No pending receipt".into());
+        }
+        d.status = DecisionStatus::Resolved;
+        d.resolved_at_ms = Some(now());
+        row.bump();
+        state.save(&row)?;
+        row.projection(&self.root)
+    }
+}

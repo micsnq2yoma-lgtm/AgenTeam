@@ -26,6 +26,7 @@ pub mod device_identity;
 pub mod document_processing;
 mod durable_fs;
 mod durable_journal;
+mod matter;
 pub mod employee_store;
 pub mod external_cli;
 mod filesystem_capacity;
@@ -1108,8 +1109,25 @@ pub fn run() {
             thought::cmd_thought_open_dir,
             thought::cmd_thought_set_archived,
             // Task Center — Task commands (v0.1.69)
+            matter::ipc::cmd_matter_list,
+            matter::ipc::cmd_matter_get,
+            matter::ipc::cmd_matter_create,
+            matter::ipc::cmd_matter_update,
+            matter::ipc::cmd_matter_confirm_candidate,
+            matter::ipc::cmd_matter_accept,
+            matter::ipc::cmd_matter_ask_decision,
+            matter::ipc::cmd_matter_claim_decision,
+            matter::ipc::cmd_matter_dismiss_decision,
+            matter::ipc::cmd_matter_confirm_decision,
+            matter::ipc::cmd_matter_add_deliverable,
+            matter::ipc::cmd_matter_mark_unavailable,
+            matter::ipc::cmd_matter_deliver,
+            matter::ipc::cmd_matter_undo,
+            matter::ipc::cmd_matter_archive,
+            matter::ipc::cmd_matter_create_watcher,
             task::cmd_task_create_direct,
             task::cmd_task_list,
+            task::audience::cmd_task_set_audience,
             task::cmd_task_get,
             task::cmd_task_notification_operate,
             task::cmd_task_trigger_validate,
@@ -2041,6 +2059,7 @@ pub fn run() {
                 // Startup convergence is intentionally serial: legacy data must
                 // become Task authority before timers rebuild, and Goal recovery
                 // starts only after the shared control plane/timers are ready.
+                matter::ipc::recover().await;
                 cron_task::initialize_cron_manager(automation_app_handle.clone()).await;
                 session_goal::initialize_session_goal_manager(automation_app_handle.clone()).await;
                 // After Task and Goal startup recovery: continue what a

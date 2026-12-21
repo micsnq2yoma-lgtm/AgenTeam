@@ -155,7 +155,15 @@ export type TaskExecutor = 'user' | 'agent';
 export type ManagedTaskKind =
   | 'memory_gardener'
   | 'memory_molt'
-  | 'memory_auto_update_batch';
+  | 'memory_auto_update_batch'
+  | 'knowledge_curator';
+
+export type TaskAudience = 'user_automation' | 'internal_watcher' | 'system' | 'unclassified';
+export interface TaskLeasePolicy {
+  kind: 'exclusive_single_matter' | 'shared_watchers';
+  generation: number;
+  parentIds: string[];
+}
 
 /**
  * How the task was created. This is provenance only: every ordinary Task is
@@ -275,6 +283,12 @@ export interface TaskWorktreeIsolation {
 
 /** A Task — workspace-scoped execution unit. */
 export interface Task {
+  audience?: TaskAudience;
+  /** Read-only, includes legacy classification. Never grants ownership. */
+  effectiveAudience?: TaskAudience;
+  humanSummary?: string;
+  parentMatterId?: string;
+  leasePolicy?: TaskLeasePolicy;
   worktreeIsolation?: TaskWorktreeIsolation;
   externalThreads?: Array<{
     platform: string;

@@ -1477,6 +1477,13 @@ async function routeAdminApi(
     return await api.handleSpeechList(
       payload as Parameters<typeof api.handleSpeechList>[0],
     );
+  if (route.startsWith('matter/')) {
+    const command = route.slice('matter/'.length);
+    const { MATTER_COMMANDS } = await import('../shared/types/matter');
+    if (MATTER_COMMANDS.some(allowed => allowed === command)) {
+      return await api.handleMatter(command, payload as Record<string, unknown>);
+    }
+  }
   if (route.startsWith('mail/')) {
     const command = route.slice('mail/'.length);
     if ((api.MAIL_COMMANDS as readonly string[]).includes(command))
@@ -6322,6 +6329,7 @@ async function main() {
               unconfirmed: result.unconfirmed === true,
             });
           }
+          if (route.startsWith('matter/') && result.code === 'MATTER_FORBIDDEN') return jsonResponse(result, 403);
           return jsonResponse(result, result.success ? 200 : 400);
         } catch (error) {
           console.error(`[admin] ${pathname} error:`, error);
@@ -10415,6 +10423,7 @@ async function main() {
             bridgeEnabledToolGroups?: string[];
             senderId?: string;
             senderIsOwner?: boolean;
+            matterGrant?: string;
             accountId?: string;
             hostInteraction?: unknown;
           };
@@ -10463,6 +10472,7 @@ async function main() {
             payload.source,
           );
           requestEntry.groupPolicy = groupPolicy;
+          if (imSourceType === 'private') requestEntry.matterGrant = payload.matterGrant;
           const sidForConfigAuthority = productSessionId;
           const snapshotMetaForConfig = sidForConfigAuthority
             ? getSessionMetadata(sidForConfigAuthority)

@@ -3726,6 +3726,7 @@ mod completion_claim_tests {
         let management_id = manager.sidecars["mail-helper"].management_id.clone();
         let token = manager.sidecars["mail-helper"].activity_binding.token;
         let delegation = DelegationProvenance {
+            matter_root: None,
             root_origin: DelegationRootOrigin::Desktop,
             origin_team_agent_id: "team-butler".into(),
             hop: 1,

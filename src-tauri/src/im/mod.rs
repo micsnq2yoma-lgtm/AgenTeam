@@ -27,7 +27,7 @@ mod inbound_metadata;
 mod thread_task;
 mod model_commands;
 mod peer_names;
-mod platform_capabilities;
+pub(crate) mod platform_capabilities;
 mod project_commands;
 mod team_commands;
 pub mod reply_router;

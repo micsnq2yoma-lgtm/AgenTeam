@@ -34,6 +34,7 @@ use crate::{ulog_debug, ulog_error, ulog_info, ulog_warn};
 mod channel_messaging;
 mod knowledge;
 mod mail;
+pub(crate) mod matter;
 mod task_notifications;
 use channel_messaging::{channel_context_handler, send_channel_message_handler};
 
@@ -161,6 +162,8 @@ fn queued_reports_to_snapshots(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionActivityRequest {
+    #[serde(default, rename = "matterGrant")]
+    matter_grant: Option<String>,
     activity: crate::session_activity::ActivityReport,
     #[serde(default, rename = "turnOrigin")]
     turn_origin: Option<crate::session_activity::TurnOriginKind>,
@@ -297,6 +300,11 @@ async fn session_activity_handler(
             return None;
         }
         let session_id = manager.session_for_activity_token(&token)?;
+        if request.turn_origin == Some(crate::session_activity::TurnOriginKind::ImPrivate) {
+            if let Some(turn) = request.turn_id.as_deref() {
+                matter::bind_private(&session_id, turn, request.matter_grant.as_deref());
+            }
+        }
         let workspace = manager
             .session_owners_and_workspace(&session_id)
             .map(|(_, ws)| ws.to_string_lossy().into_owned())
@@ -584,6 +592,7 @@ fn build_management_router() -> Router {
             post(knowledge::validate_bindings),
         )
         .route("/api/knowledge/{action}", post(knowledge::handle))
+        .route("/api/matter/{action}", post(matter::handle).layer(DefaultBodyLimit::max(256 * 1024)))
         .route(
             "/api/agent-network/discovery",
             post(agent_network_discovery_handler),
@@ -5008,6 +5017,7 @@ async fn task_get_handler(Query(q): Query<TaskGetQuery>) -> Json<serde_json::Val
             Json(serde_json::json!({
                 "ok": true,
                 "task": task::TaskWithDocs {
+                    effective_audience: task::classify_task_audience(&t),
                     notification_destination: im::task_notification::describe_policy(t.notification.as_ref()),
                     task: t,
                     docs,
@@ -5297,6 +5307,7 @@ async fn apply_task_update(headers: HeaderMap, request: TaskUpdateApiRequest) ->
             Json(serde_json::json!({
                 "ok": true,
                 "task": task::TaskWithDocs {
+                    effective_audience: task::classify_task_audience(&task),
                     notification_destination: im::task_notification::describe_policy(task.notification.as_ref()),
                     task,
                     docs,
@@ -6860,6 +6871,7 @@ fn mint_checked(
     let origin_team_agent_id = resolve_team_agent_id(&caller.workspace_path)
         .ok_or("workspace_identity_unresolved")?;
     Ok(DelegationProvenance {
+        matter_root: None,
         root_origin,
         origin_team_agent_id,
         hop: 1,
@@ -6908,7 +6920,7 @@ async fn inbox_deliver_handler(
                 .ok()?
                 .resolve_session_process_source(sidecar_id, generation)
         });
-    let delegation = mint_delegation_provenance_for_caller(
+    let mut delegation = mint_delegation_provenance_for_caller(
         &req.message,
         caller_source.as_ref(),
         crate::session_visibility::session_born_on_desktop,
@@ -6918,6 +6930,12 @@ async fn inbox_deliver_handler(
                 .flatten()
         },
     );
+
+    // No matter grant for the legacy desktop-origin fallback. The root must
+    // have an actual active turn and a matching private admission if applicable.
+    if let (Some(grant), Some(source)) = (&mut delegation, &caller_source) {
+        grant.matter_root = matter::root_for_delegation(source);
+    }
 
     let resume_path = req
         .resume_workspace_path
@@ -7466,6 +7484,7 @@ mod session_activity_tests {
         let (status, _) = session_activity_handler(
             headers,
             Json(SessionActivityRequest {
+                matter_grant: None,
                 activity: crate::session_activity::ActivityReport::Running,
                 turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
                 turn_id: None,
@@ -7532,6 +7551,7 @@ mod session_activity_tests {
         let message_id = "u-prod-msg-1";
         let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
         let running = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::Running,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: Some(turn_id.to_string()),
@@ -7601,6 +7621,7 @@ mod session_activity_tests {
         let dir = tempfile::tempdir().unwrap();
         let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
         let waiting = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::WaitingForUser,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: Some("turn-wait".to_string()),
@@ -7618,6 +7639,7 @@ mod session_activity_tests {
         );
 
         let error = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::Error,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: Some("turn-err".to_string()),
@@ -7627,6 +7649,7 @@ mod session_activity_tests {
         assert!(ledger.get("session:sess-err").is_none());
 
         let running = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::Running,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: Some("turn-idle".to_string()),
@@ -7635,6 +7658,7 @@ mod session_activity_tests {
         apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", &running, 3_000);
         assert!(ledger.get("session:sess-idle").is_some());
         let idle = SessionActivityRequest {
+            matter_grant: None,
             activity: crate::session_activity::ActivityReport::Idle,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
             turn_id: None,
@@ -7935,6 +7959,7 @@ mod tests {
 
         let response = task_lifecycle_success_response(
             crate::task::TaskProjection {
+                effective_audience: crate::task::classify_task_audience(&task),
                 notification_destination: serde_json::Value::Null,
                 task,
                 execution_state: None,

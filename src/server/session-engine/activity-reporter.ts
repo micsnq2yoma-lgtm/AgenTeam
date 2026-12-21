@@ -12,11 +12,13 @@ export interface SessionActivityPayload {
   activity: ActivityReport;
   turnOrigin?: ActiveTurnOriginKind;
   turnId?: string;
+  matterGrant?: string;
   queuedMessages?: QueuedWorkSnapshot[];
 }
 
 export interface SessionActivityDetails {
   turnId?: string;
+  matterGrant?: string;
   queuedMessages?: QueuedWorkSnapshot[];
 }
 
@@ -91,7 +93,7 @@ const TRANSITION_EVENTS = /^(?:chat:(?:status|message-complete|message-stopped|m
 
 export function createSessionActivityReporter(
   getEngine: () => Pick<SessionEngine, 'getLiveSessionState' | 'getSessionCompletionTerminal'>
-    & Partial<Pick<SessionEngine, 'getCurrentTurnOrigin' | 'getExecutionTurnId' | 'getCurrentTurnIdentity' | 'getQueuedWorkSnapshot'>>,
+    & Partial<Pick<SessionEngine, 'getCurrentTurnOrigin' | 'getActiveMatterGrant' | 'getExecutionTurnId' | 'getCurrentTurnIdentity' | 'getQueuedWorkSnapshot'>>,
   send: (activity: ActivityReport, turnOrigin?: ActiveTurnOriginKind, details?: SessionActivityDetails) => Promise<void>,
   options?: { canSample: () => boolean; previousTerminalId?: string },
 ): (() => void) & { flush: () => Promise<void> } {
@@ -128,7 +130,8 @@ export function createSessionActivityReporter(
         ? (engine.getExecutionTurnId?.() ?? engine.getCurrentTurnIdentity?.()?.queueId ?? undefined)
         : terminalTurnId;
       const queuedMessages = engine.getQueuedWorkSnapshot?.();
-      const key = JSON.stringify([report, turnOrigin, turnId, queuedMessages]);
+      const matterGrant = turnOrigin === 'im_private' ? engine.getActiveMatterGrant?.() : undefined;
+      const key = JSON.stringify([report, turnOrigin, turnId, queuedMessages, matterGrant]);
       sampleValid = true;
       if (!force && sequence === 0 && report === 'idle' && queuedMessages === undefined) return;
       if (key === pendingReport || key === ackedReport) return;
@@ -137,6 +140,7 @@ export function createSessionActivityReporter(
       pendingReport = key;
       const details: SessionActivityDetails = {};
       if (turnId !== undefined) details.turnId = turnId;
+      if (matterGrant) details.matterGrant = matterGrant;
       if (queuedMessages !== undefined) details.queuedMessages = queuedMessages;
       const hasDetails = turnId !== undefined || queuedMessages !== undefined;
       // Serialize reports so an older request cannot arrive after a newer
@@ -213,6 +217,7 @@ function installActivityReporter(
     const body: Record<string, unknown> = { activity };
     if (turnOrigin) body.turnOrigin = turnOrigin;
     if (details?.turnId) body.turnId = details.turnId;
+    if (details?.matterGrant) body.matterGrant = details.matterGrant;
     if (details?.queuedMessages !== undefined) body.queuedMessages = details.queuedMessages;
     if (!details?.turnId && (activity === 'complete' || activity === 'stopped' || activity === 'error')) {
       const terminalTurnId = getEngine().getSessionCompletionTerminal()?.turnId;

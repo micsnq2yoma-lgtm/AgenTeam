@@ -11,7 +11,7 @@ static FACTS: LazyLock<Value> = LazyLock::new(|| {
 });
 
 /// QR-bound WeChat uses platform authentication, not a second multi-user ACL.
-pub(super) fn supports_access_control(platform: &ImPlatform) -> bool {
+pub(crate) fn supports_access_control(platform: &ImPlatform) -> bool {
     FACTS[platform.to_string()]["accessControl"]
         .as_bool()
         .unwrap_or(true)

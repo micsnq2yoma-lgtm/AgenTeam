@@ -4169,6 +4169,11 @@ export function _evaluateCurrentMailTaskToolDenialForTest(
   return currentMailTaskToolDenial(tool, input, server);
 }
 
+export function getBuiltinMatterGrant(): string | undefined {
+  const requestId = peekPendingOutputOwner()?.requestId;
+  return requestId ? imRequestRegistry.get(requestId)?.matterGrant : undefined;
+}
+
 /** Resolve Bridge caller identity from the request currently owning SDK output. */
 export function getCurrentImBridgeTurnContext(): import('./session-core/im-bridge-types').ImBridgeTurnContext | null {
   const requestId = peekPendingOutputOwner()?.requestId;
