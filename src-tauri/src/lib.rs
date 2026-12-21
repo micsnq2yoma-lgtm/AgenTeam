@@ -112,6 +112,7 @@ pub use updater::run_updater_selfcheck;
 mod updater_commands;
 pub mod utils;
 pub mod wake_lock;
+pub mod wake_policy;
 mod webview_policy;
 mod main_renderer;
 pub mod workspace_files;

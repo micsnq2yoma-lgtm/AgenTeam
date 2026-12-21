@@ -1,0 +1,9 @@
+{
+  "priority": { "human": 4, "reply": 3, "continue": 2, "trigger": 1 },
+  "inbox": {
+    "idle": { "quietMs": 250, "maxWaitMs": 1500 },
+    "busy": { "quietMs": 1000, "maxWaitMs": 5000 },
+    "hardLimitMs": 15000,
+    "maxBatch": 20
+  }
+}
