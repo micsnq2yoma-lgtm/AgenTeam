@@ -4,6 +4,12 @@ import {
   isSilentAssistantReplyText,
 } from './silentReply';
 
+it('accepts repeated whitespace-separated tokens and a live suffix only', () => {
+  expect(isSilentAssistantReplyText('<NO_REPLY>\n NO_REPLY')).toBe(true);
+  expect(isSilentAssistantReplyPrefix('<NO_REPLY>\n<NO_')).toBe(true);
+  expect(isSilentAssistantReplyText('<NO_REPLY>\nreport')).toBe(false);
+});
+
 describe('shared silentReply sentinel predicates', () => {
   it('matches exact NO_REPLY and <NO_REPLY> ignoring surrounding whitespace', () => {
     expect(isSilentAssistantReplyText('NO_REPLY')).toBe(true);

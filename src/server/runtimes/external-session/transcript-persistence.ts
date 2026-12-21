@@ -1,3 +1,4 @@
+import { joinAssistantTextBlocks } from '../../../shared/silentReply';
 import { randomUUID } from 'node:crypto';
 import type { MessageUsage, RuntimeTurnAnchor, SessionMessage } from '../../types/session';
 import {
@@ -157,10 +158,9 @@ export function getLastExternalAssistantTextFromTranscript(): string {
     const turnId = product.currentTurn?.id ?? timeline.at(-1)?.turnId;
     if (!turnId && timeline.at(-1)?.role === 'user') return '';
     const messages = timeline.filter(message => message.role === 'assistant' && message.messageKind !== 'diagnostic');
-    return messages.filter(message => turnId ? message.turnId === turnId : message.id === messages.at(-1)?.id)
-      .map(message => typeof message.content === 'string' ? message.content : message.content
-        .filter(block => block.type === 'text').map(block => typeof block.text === 'string' ? block.text : '').join(''))
-      .join('');
+    return joinAssistantTextBlocks(messages.filter(message => turnId ? message.turnId === turnId : message.id === messages.at(-1)?.id)
+      .flatMap(message => typeof message.content === 'string' ? [message.content] : message.content
+        .filter(block => block.type === 'text').map(block => typeof block.text === 'string' ? block.text : '')));
   }
   for (let i = allSessionMessages.length - 1; i >= 0; i--) {
     const msg = allSessionMessages[i];
@@ -170,10 +170,9 @@ export function getLastExternalAssistantTextFromTranscript(): string {
     if (isContentBlockJson(content)) {
       try {
         const blocks = JSON.parse(content) as PersistContentBlock[];
-        return blocks
+        return joinAssistantTextBlocks(blocks
           .filter((b) => b.type === 'text' && b.text)
-          .map((b) => b.text)
-          .join('');
+          .map((b) => b.text ?? ''));
       } catch {
         // Fall through to plain text.
       }

@@ -441,7 +441,10 @@ pub(crate) async fn push_assistant_text(
 }
 
 pub(crate) fn is_silent_assistant_reply_text(text: &str) -> bool {
-    matches!(text.trim(), "<NO_REPLY>" | "NO_REPLY")
+    !text.trim().is_empty()
+        && text
+            .split_whitespace()
+            .all(|part| matches!(part, "<NO_REPLY>" | "NO_REPLY"))
 }
 
 fn should_suppress_silent_reply(_source_type: &ImSourceType, text: &str) -> bool {
@@ -457,6 +460,10 @@ mod tests {
         for source_type in [&ImSourceType::Group, &ImSourceType::Private] {
             assert!(should_suppress_silent_reply(source_type, " <NO_REPLY> "));
             assert!(should_suppress_silent_reply(source_type, "NO_REPLY"));
+            assert!(should_suppress_silent_reply(
+                source_type,
+                "<NO_REPLY>\nNO_REPLY"
+            ));
             assert!(!should_suppress_silent_reply(
                 source_type,
                 "Progress update"

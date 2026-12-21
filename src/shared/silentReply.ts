@@ -8,18 +8,26 @@
  */
 export const SILENT_REPLY_TOKENS = ['NO_REPLY', '<NO_REPLY>'] as const;
 
-export function isSilentAssistantReplyText(text: string): boolean {
+function matchesTokens(text: string, streaming: boolean): boolean {
   const trimmed = text.trim();
-  return trimmed === 'NO_REPLY' || trimmed === '<NO_REPLY>';
+  if (!trimmed || (trimmed[0] !== '<' && trimmed[0] !== 'N')) return false;
+  const parts = trimmed.split(/\s+/);
+  return parts.every((part, index) => SILENT_REPLY_TOKENS.some(token =>
+    streaming && index === parts.length - 1 ? token.startsWith(part) : token === part));
 }
 
-/**
- * True while streaming assistant text is strictly a non-empty prefix of
- * `NO_REPLY` or `<NO_REPLY>` (e.g. `<`, `<NO_`, `NO_REP`), preventing sentinel
- * flashes before the turn settles.
- */
+export function isSilentAssistantReplyText(text: string): boolean {
+  return matchesTokens(text, false);
+}
+
 export function isSilentAssistantReplyPrefix(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  return SILENT_REPLY_TOKENS.some((token) => token.startsWith(trimmed));
+  return matchesTokens(text, true);
+}
+
+/** Only complete blocks have semantic boundaries. Never apply to token deltas. */
+export function joinAssistantTextBlocks(blocks: readonly string[], separator = ''): string {
+  const visible = blocks.filter(text => !isSilentAssistantReplyText(text));
+  const result = visible.join(separator);
+  // Keep explicit silence distinguishable from missing output at terminal routing.
+  return visible.length < blocks.length && !result.trim() ? 'NO_REPLY' : result;
 }

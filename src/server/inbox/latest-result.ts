@@ -1,3 +1,4 @@
+import { joinAssistantTextBlocks } from '../../shared/silentReply';
 import type { SessionMessage } from '../types/session';
 
 export const NO_TEXT_RESPONSE = '(no text response)';
@@ -15,10 +16,9 @@ export function extractAssistantTextFromStoredContent(content: string): string {
     try {
       const parsed = JSON.parse(trimmed) as PersistedTextBlock[];
       if (Array.isArray(parsed)) {
-        const text = parsed
+        const text = joinAssistantTextBlocks(parsed
           .filter((block) => block?.type === 'text' && typeof block.text === 'string')
-          .map((block) => block.text as string)
-          .join('');
+          .map((block) => block.text as string));
         if (text.trim()) return text;
       }
     } catch {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  getExternalTurnContentSnapshotText,
   appendExternalPendingText,
   flushExternalPendingTextBlock,
   applyExternalSubagentToolResult,
@@ -20,6 +21,13 @@ import {
 } from './content-blocks';
 
 afterEach(() => resetExternalContentState());
+
+it('excludes silent phases from the external IM terminal snapshot', () => {
+  expect(getExternalTurnContentSnapshotText({
+    assistantText: '<NO_REPLY>report',
+    blocks: [{ type: 'text', text: '<NO_REPLY>' }, { type: 'text', text: 'report' }],
+  })).toBe('report');
+});
 
 describe('external live assistant content', () => {
   it('persists Provider images with their original server tool and rejects a different route', () => {

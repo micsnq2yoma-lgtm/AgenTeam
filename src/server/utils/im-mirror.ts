@@ -120,10 +120,11 @@ export async function mirrorIfChannelBound(payload: MirrorPayload): Promise<void
     const port = process.env.AGENTEAM_MANAGEMENT_PORT;
     if (!port) return;
 
-    const hasText = !!(payload.text && payload.text.trim().length > 0);
+    const text = payload.role === 'assistant' && payload.text && isSilentAssistantChannelText(payload.text)
+        ? '' : payload.text;
+    const hasText = Boolean(text?.trim());
     const hasImages = !!(payload.images && payload.images.length > 0);
     if (!hasText && !hasImages) return;
-    if (payload.role === 'assistant' && payload.text && isSilentAssistantChannelText(payload.text)) return;
 
     const url = `http://127.0.0.1:${port}/api/im/mirror`;
     try {
@@ -132,7 +133,7 @@ export async function mirrorIfChannelBound(payload: MirrorPayload): Promise<void
             {
                 method: 'POST',
                 headers: managementRequestHeaders(),
-                body: JSON.stringify({ ...payload, channelDeliveryMode: payload.channelDeliveryMode ?? 'auto' }),
+                body: JSON.stringify({ ...payload, text, channelDeliveryMode: payload.channelDeliveryMode ?? 'auto' }),
             },
             { timeoutMs: 10_000 },
         );

@@ -1,3 +1,4 @@
+import { joinAssistantTextBlocks } from '../../../shared/silentReply';
 import type { AsyncQuestionSet } from '../../../shared/asyncUserQuestions';
 import { buildFilePatchDisplayDescriptor } from '../../../shared/toolDisplay/filePatch';
 import type { ToolAttachment } from '../../../shared/types/tool-attachment';
@@ -71,10 +72,9 @@ export function getExternalContentBlockCount(): number {
 }
 
 export function getExternalContentBlockText(): string {
-  return currentContentBlocks
+  return joinAssistantTextBlocks(currentContentBlocks
     .filter((block) => block.type === 'text' && typeof block.text === 'string')
-    .map((block) => block.text ?? '')
-    .join('\n\n')
+    .map((block) => block.text ?? ''), '\n\n')
     .trim();
 }
 
@@ -966,10 +966,9 @@ export function getExternalTurnContentSnapshotToolCount(snapshot: ExternalTurnCo
 
 export function getExternalTurnContentSnapshotText(snapshot: ExternalTurnContentSnapshot): string {
   if (snapshot.blocks.length > 0) {
-    const blockText = snapshot.blocks
+    const blockText = joinAssistantTextBlocks(snapshot.blocks
       .filter((block) => block.type === 'text' && typeof block.text === 'string')
-      .map((block) => block.text ?? '')
-      .join('\n\n')
+      .map((block) => block.text ?? ''), '\n\n')
       .trim();
     if (blockText) return blockText;
   }

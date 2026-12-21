@@ -6308,11 +6308,6 @@ fn maybe_notify_mirror_failure(notice: MirrorFailureNotice<'_>) {
     crate::notification::show_with_navigation_target(app_handle, title, &body, navigation);
 }
 
-fn is_silent_mirror_reply(text: &str) -> bool {
-    let trimmed = text.trim();
-    trimmed.is_empty() || matches!(trimmed, "<NO_REPLY>" | "NO_REPLY")
-}
-
 /// Decide whether a desktop mirror attempt for a session whose bound IM channel
 /// is currently disabled/offline should persist a `Failed` delivery receipt.
 ///
@@ -6328,7 +6323,9 @@ fn should_record_offline_channel_failure(
     if should_skip_desktop_user_mirror(is_weixin, role) {
         return false;
     }
-    if is_silent_mirror_reply(body) && !has_images {
+    if (!has_images && body.trim().is_empty())
+        || should_skip_silent_assistant_mirror(role, body, has_images)
+    {
         return false;
     }
     true
@@ -6482,6 +6479,11 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
             "platform": platform_label,
         }));
     }
+    let body = if should_skip_silent_assistant_mirror(&req.role, &body, false) {
+        String::new()
+    } else {
+        body
+    };
     let receipt_message_id = req
         .message_id
         .as_deref()

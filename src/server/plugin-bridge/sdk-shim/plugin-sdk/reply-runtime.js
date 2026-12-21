@@ -127,6 +127,9 @@ const SILENT_REPLY_TOKEN = 'NO_REPLY';
 function isSilentReplyText(text, token) {
   if (!text) return false;
   const t = token ?? SILENT_REPLY_TOKEN;
+  if (t === SILENT_REPLY_TOKEN) {
+    return text.trim().split(/\s+/).every(part => part === t || part === '<NO_REPLY>');
+  }
   return new RegExp(`^\\s*${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`).test(text);
 }
 
