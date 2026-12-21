@@ -82,13 +82,11 @@ import type {
   SessionEngineReplayMessage,
 } from './types';
 import {
+  clearAllExternalPreAdmissionRecovery,
+  clearExternalPreAdmissionRecovery,
   clearExternalPreAdmissionRecoveryForUserStop,
   getExternalQueuedWorkSnapshot,
 } from '../runtimes/external-session';
-import {
-  clearAllExternalPreAdmissionRecovery,
-  clearExternalPreAdmissionRecovery,
-} from '../runtimes/external-session/operation-queue';
 import { currentSessionActivityToken } from './activity-reporter';
 import { persistQueuedAdmissionOrRollback, persistQueuedWorkSnapshot } from './queued-work-report';
 import { decideExternalInjectedTurnResult } from '../session-core/turn-result-policy';

@@ -5,6 +5,8 @@ import { retryDesktopRequest } from './retry';
 import { randomUUID } from 'node:crypto';
 import {
   publishBuiltinTranscriptSaveStatus,
+  clearAllBuiltinPreAdmissionRecovery,
+  clearBuiltinPreAdmissionRecovery,
   cancelQueueItem,
   cancelQueuedTurnsByOwner,
   cancelImRequest as cancelBuiltinImRequest,
@@ -105,10 +107,6 @@ import type {
   ScheduledTurnPreparationResult,
 } from './types';
 import { getBuiltinQueuedWorkSnapshot } from '../agent-session';
-import {
-  clearAllBuiltinPreAdmissionRecovery,
-  clearBuiltinPreAdmissionRecovery,
-} from '../builtin-session/queue';
 import { currentSessionActivityToken } from './activity-reporter';
 import { persistQueuedAdmissionOrRollback, persistQueuedWorkSnapshot } from './queued-work-report';
 import { decideBuiltinInjectedTurnResult } from '../session-core/turn-result-policy';
