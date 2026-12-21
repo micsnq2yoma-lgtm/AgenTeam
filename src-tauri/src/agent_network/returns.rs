@@ -25,6 +25,38 @@ pub(crate) enum Correlation {
     Reply(String),
     Watch(String),
 }
+pub(super) fn return_rejected(outcome: &Outcome) -> bool {
+        let rejected = match outcome {
+            Outcome::Start { result } => result["accepted"] == false,
+            Outcome::Send { result } => {
+                result["delivered"] == false && result["unconfirmed"] != true
+            }
+            Outcome::Watch { result } => {
+                result["watched"] == false
+                    || result["delivery"] != "registered"
+                    || result["coalesced"] == true
+            }
+            Outcome::Error { .. } => true,
+            _ => false,
+        };
+        let unconfirmed_watch = matches!(
+            outcome,
+            Outcome::Watch { result }
+                if result["delivery"] == "unconfirmed"
+                    || result["error"]["code"] == "WATCH_REGISTRATION_UNCONFIRMED"
+        );
+    rejected && !unconfirmed_watch
+}
+
+impl Correlation {
+    pub(super) fn goal_key(&self) -> String {
+        match self {
+            Self::Reply(id) => format!("remote-reply:{id}"),
+            Self::Watch(id) => format!("remote-watch:{id}"),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ReturnIntent {
     pub source_session: String,
@@ -308,26 +340,8 @@ impl SourceReturns {
         if let Outcome::Watch { result } = outcome {
             context.turn_id = result["turnId"].as_str().map(str::to_owned);
         }
-        let rejected = match outcome {
-            Outcome::Start { result } => result["accepted"] == false,
-            Outcome::Send { result } => {
-                result["delivered"] == false && result["unconfirmed"] != true
-            }
-            Outcome::Watch { result } => {
-                result["watched"] == false
-                    || result["delivery"] != "registered"
-                    || result["coalesced"] == true
-            }
-            Outcome::Error { .. } => true,
-            _ => false,
-        };
-        let unconfirmed_watch = matches!(
-            outcome,
-            Outcome::Watch { result }
-                if result["delivery"] == "unconfirmed"
-                    || result["error"]["code"] == "WATCH_REGISTRATION_UNCONFIRMED"
-        );
-        if rejected && context.pending.is_none() && !unconfirmed_watch {
+        let rejected = return_rejected(outcome);
+        if rejected && context.pending.is_none() {
             self.contexts.remove(op);
         }
         Ok(())

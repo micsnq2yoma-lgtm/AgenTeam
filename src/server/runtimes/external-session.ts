@@ -7947,6 +7947,7 @@ async function recoverExternalTurnFromMediaBudgetOverflow(input: {
   // Strict single-retry circuit breaker: mark retried synchronously before any await.
   snapshot.mediaBudgetRetried = true;
   externalMediaBudgetRecoveryInFlight = true;
+  notifySessionActivityTransition();
   const recoveryExecutionTurnId = getExternalExecutionTurnId() ?? undefined;
 
   console.warn(
@@ -8140,6 +8141,7 @@ async function recoverExternalTurnFromMediaBudgetOverflow(input: {
     void partialPersistence.then(scheduleExternalQueueDrainAfterTurnBoundary);
   } finally {
     externalMediaBudgetRecoveryInFlight = false;
+    notifySessionActivityTransition();
   }
 }
 
@@ -8683,9 +8685,11 @@ export function tryAcquireExternalSessionMutationLease(): {
 } | null {
   if (externalSessionMutationInFlight) return null;
   externalSessionMutationInFlight = true;
+  notifySessionActivityTransition();
   return {
     release: () => {
       externalSessionMutationInFlight = false;
+      notifySessionActivityTransition();
     },
   };
 }
@@ -10714,6 +10718,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       break;
 
     case 'background_work_settled':
+      notifySessionActivityTransition();
       if (isExternalTurnCompleted()) setExternalSessionState('idle');
       scheduleExternalQueueDrainAfterTurnBoundary();
       break;

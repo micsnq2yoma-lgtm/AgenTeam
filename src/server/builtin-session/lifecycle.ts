@@ -1,3 +1,4 @@
+import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Query, SDKBackgroundTasksChangedMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { SystemInitInfo } from '../../shared/types/system';
@@ -107,6 +108,7 @@ function replaceQuerySession(session: Query | null): void {
     });
   }
   querySession = session;
+  notifySessionActivityTransition();
   queryHasBackgroundWork = false;
   queryGeneration += 1;
   console.log(`[builtin-input] phase=query-replaced generation=${queryGeneration} previousQuery=${previousQuery !== null} query=${session !== null}`);
@@ -355,6 +357,7 @@ export function replaceQueryBackgroundActivity(
 ): void {
   if (querySession !== query) return;
   queryHasBackgroundWork = tasks.some(task => task.ambient !== true);
+  notifySessionActivityTransition();
 }
 
 export function hasQueryBackgroundWork(query: Query | null = querySession): boolean {
@@ -837,6 +840,7 @@ export function resetLifecycleForTest(): void {
     error: 'Lifecycle reset during MCP transport mutation',
   });
   querySession = null;
+  notifySessionActivityTransition();
   queryAuthorityRecord?.revoke();
   queryAuthorityRecord = null;
   queryGeneration = 0;

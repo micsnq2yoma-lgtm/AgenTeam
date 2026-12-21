@@ -17,6 +17,13 @@ pub async fn initialize_session_goal_manager(app_handle: AppHandle) {
                 loop {
                     match sidecar_stops.recv().await {
                         Ok((session_id, generation)) => {
+                            super::signal_change(Some(&session_id));
+                            reconcile_dependencies(
+                                &sidecars_for_reconcile,
+                                Some(&session_id),
+                                false,
+                            )
+                            .await;
                             revoke_stopped_sidecar_authority_until_durable(&session_id, generation)
                                 .await;
                         }
@@ -25,7 +32,9 @@ pub async fn initialize_session_goal_manager(app_handle: AppHandle) {
                                 "[Goal] Sidecar lifecycle listener lagged by {} event(s); reconciling authorities",
                                 count
                             );
+                            reconcile_dependencies(&sidecars_for_reconcile, None, false).await;
                             reconcile_authorities_until_durable(&sidecars_for_reconcile).await;
+                            super::signal_change(None);
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
@@ -35,6 +44,11 @@ pub async fn initialize_session_goal_manager(app_handle: AppHandle) {
         Err(error) => ulog_error!("[Goal] Failed to subscribe to Sidecar lifecycle: {}", error),
     }
 
+    // Matter and Task owners have completed recovery in lib.rs. Subscribe
+    // before taking any snapshot, then reconcile stale writers and outboxes.
+    reconcile_dependencies(&sidecars, None, true).await;
+    // SessionGoalStore::load already revoked previous-process turns.
+    // The live listener handles retirements during this scan.
     match manager.startup_snapshot().await {
         Ok(goals) => {
             for goal in goals {
@@ -98,5 +112,51 @@ async fn reconcile_authorities_until_durable(sidecars: &ManagedSidecarManager) {
             ),
         }
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
+}
+
+// Local watches belong to a single target process. Its retirement ends
+// observation, never the business request. Independent replies stay bound.
+async fn reconcile_dependencies(
+    sidecars: &ManagedSidecarManager,
+    stopped: Option<&str>,
+    restart: bool,
+) {
+    let manager = get_session_goal_manager();
+    let Ok(goals) = manager.startup_snapshot().await else {
+        return;
+    };
+    let Ok(live) = sidecars.lock().map(|s| s.live_sidecar_set()) else {
+        return;
+    };
+    for goal in goals.into_iter().filter(|g| !g.is_terminal()) {
+        for (key, target) in &goal.pending_work {
+            if stopped.is_some_and(|id| id != target) {
+                continue;
+            }
+            if key.starts_with("remote-") {
+                if restart {
+                    manager.return_unavailable(&goal.session_id, key).await;
+                }
+                continue;
+            }
+            let closed = if key.starts_with("watch:") {
+                !live.iter().any(|(id, _)| id == target)
+            } else if let Some(id) = key.strip_prefix("reply:") {
+                super::dependencies::request_closed(
+                    &manager.storage_path,
+                    id,
+                    &goal.session_id,
+                    target,
+                )
+            } else {
+                false
+            };
+            if closed {
+                if let Err(error) = manager.release_work(&goal.session_id, key, target).await {
+                    ulog_warn!("[Goal] Recovery could not reconcile dependency: {}", error);
+                }
+            }
+        }
     }
 }

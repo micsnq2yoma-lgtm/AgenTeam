@@ -5,10 +5,12 @@
 //! durable concurrency protocol used by desktop, IM, and Agent Channel turns.
 
 pub mod commands;
+pub(crate) mod dependencies;
 mod execution;
 mod init;
 mod manager;
 mod scheduler;
+pub(crate) use scheduler::signal_change;
 mod store;
 mod types;
 

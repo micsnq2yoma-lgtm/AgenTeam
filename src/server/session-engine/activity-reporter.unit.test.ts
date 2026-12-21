@@ -145,6 +145,8 @@ describe('SessionEngine activity reporting', () => {
     expect(management.mock.calls[0]?.[0]).toBe('/api/session/activity');
     expect(management.mock.calls[0]?.[2]).toEqual({
       activity: 'running',
+      monotonicVersion: 1,
+      busyReasons: ['runtime', 'queue'],
       turnId: 'turn-wired',
       queuedMessages,
     });
@@ -247,4 +249,44 @@ it('only includes a live private matter grant on a private IM turn', async () =>
   origin = 'desktop';
   await reporter.flush();
   expect(send).toHaveBeenLastCalledWith('running', 'desktop', { turnId: 'turn' });
+});
+
+it('replays the last idle snapshot without another runtime event', async () => {
+  const send = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+  const report = createSessionActivityReporter(() => ({
+    getLiveSessionState: () => ({ isBusy: false, sessionState: 'idle' }),
+    getSessionCompletionTerminal: () => null,
+    getQueuedWorkSnapshot: () => [],
+  }), send);
+  report();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[1][0]).toBe('idle');
+});
+
+it('observes the last non-ambient Query task and external drain independently of UI status', async () => {
+  vi.stubEnv('AGENTEAM_SESSION_ACTIVITY_TOKEN', '44444444-4444-4444-8444-444444444444');
+  vi.resetModules();
+  const reporter = await import('./activity-reporter');
+  const sdk = await import('../builtin-session/lifecycle');
+  const queue = await import('../runtimes/external-session/operation-queue');
+  const query = {} as Parameters<typeof sdk.replaceQueryBackgroundActivity>[0];
+  management.mockResolvedValue({ ok: true });
+  sdk.setQuerySession(query);
+  reporter.startSessionActivityReporting(() => ({
+    getLiveSessionState: () => ({
+      isBusy: queue.isExternalOperationDrainInFlight(),
+      hasBackgroundWork: sdk.hasQueryBackgroundWork(),
+      sessionState: 'idle',
+    }),
+    getSessionCompletionTerminal: () => null,
+  } as SessionEngine));
+  await Promise.resolve();
+  sdk.replaceQueryBackgroundActivity(query, [{ ambient: false }] as Parameters<typeof sdk.replaceQueryBackgroundActivity>[1]);
+  await vi.waitFor(() => expect(management.mock.calls.at(-1)?.[2].busyReasons).toEqual(['background']));
+  queue.setExternalOperationDrainInFlight(true);
+  sdk.replaceQueryBackgroundActivity(query, [{ ambient: true }] as Parameters<typeof sdk.replaceQueryBackgroundActivity>[1]);
+  await vi.waitFor(() => expect(management.mock.calls.at(-1)?.[2].busyReasons).toEqual(['runtime']));
+  queue.setExternalOperationDrainInFlight(false);
+  await vi.waitFor(() => expect(management.mock.calls.at(-1)?.[2].activity).toBe('idle'));
+  sdk.setQuerySession(null);
 });

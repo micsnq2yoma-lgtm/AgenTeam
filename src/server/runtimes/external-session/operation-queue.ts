@@ -1,3 +1,4 @@
+import { notifySessionActivityTransition } from '../../session-engine/activity-reporter';
 import { desktopContextOf } from '../../../shared/agentMentions';
 import { summarizeQueuedMessagePreview } from "../../../shared/systemReminder";
 import type { ImagePayload } from '../types';
@@ -71,6 +72,7 @@ export function hasExternalSendInFlight(): boolean {
 }
 
 export function setExternalOperationDrainInFlight(value: boolean): void {
+  notifySessionActivityTransition();
   externalOperationDrainInFlight = value;
 }
 
@@ -84,6 +86,7 @@ export function discardQueuedExternalPermissionConfig(): void {
     const operation = externalOperationQueue[index];
     if (operation.kind !== 'config') continue;
     delete operation.patch.permissionMode;
+    notifySessionActivityTransition();
     if (Object.keys(operation.patch).length === 0) externalOperationQueue.splice(index, 1);
   }
 }
@@ -258,6 +261,7 @@ export function enqueueExistingExternalMessageOperation(
       item.kind === 'message' && item.forcePriority
     ) && item.admissionOrder > queuedOperation.admissionOrder,
   );
+  notifySessionActivityTransition();
   if (insertionIndex === -1) {
     externalOperationQueue.push(queuedOperation);
   } else {
@@ -276,6 +280,7 @@ export function enqueueExternalConfigOperation(
     tail.source = source;
     return externalOperationQueue.length;
   }
+  notifySessionActivityTransition();
   externalOperationQueue.push({
     kind: 'config',
     admissionOrder: externalAdmissionSeq++,
@@ -304,6 +309,7 @@ export function clearExternalQueueOperationsWithCancellation(): ExternalQueuedMe
   }
   externalOperationQueue.length = 0;
   externalReservedDrainOperation = null;
+  notifySessionActivityTransition();
   externalOperationDrainInFlight = false;
   externalSendTail = null;
   externalPreAdmissionRecovery.clear();
@@ -323,6 +329,7 @@ export function cancelExternalQueuedMessageOperationsByOwner(owner: TurnOwner): 
   for (let index = externalOperationQueue.length - 1; index >= 0; index -= 1) {
     const item = externalOperationQueue[index];
     if (item.kind !== 'message' || !matches(item)) continue;
+    notifySessionActivityTransition();
     externalOperationQueue.splice(index, 1);
     markExternalUserMessageRetracted(item);
     item.context.beforeDispatch?.cancel?.();
@@ -352,6 +359,7 @@ export function consumeLeadingExternalConfigOps(): { patch: ExternalRuntimeConfi
   let patch: ExternalRuntimeConfigPatch | null = null;
   let source: ExternalConfigSource = 'runtime-config';
   while (externalOperationQueue[0]?.kind === 'config') {
+    notifySessionActivityTransition();
     const op = externalOperationQueue.shift() as ExternalQueuedConfigOperation;
     patch = mergeRuntimeConfigPatches(patch ?? {}, op.patch);
     source = op.source;
@@ -360,6 +368,7 @@ export function consumeLeadingExternalConfigOps(): { patch: ExternalRuntimeConfi
 }
 
 export function shiftExternalOperation(): ExternalTurnOperation | undefined {
+  notifySessionActivityTransition();
   return externalOperationQueue.shift();
 }
 
@@ -367,6 +376,7 @@ export function reserveExternalOperationForDrain(realtimeOnly = false): External
   const index = realtimeOnly
     ? externalOperationQueue.findIndex(item => item.kind === 'message' && item.deliveryMode === 'realtime' && !item.forcePriority)
     : 0;
+  notifySessionActivityTransition();
   externalReservedDrainOperation = index < 0 ? null : externalOperationQueue.splice(index, 1)[0] ?? null;
   return externalReservedDrainOperation ?? undefined;
 }
@@ -388,6 +398,7 @@ export function moveExternalQueuedMessageToFront(queueId: string): boolean {
   const item = externalOperationQueue[idx] as ExternalQueuedMessageOperation;
   item.forcePriority = true;
   if (idx > 0) {
+    notifySessionActivityTransition();
     externalOperationQueue.splice(idx, 1);
     externalOperationQueue.unshift(item);
   }
@@ -397,6 +408,7 @@ export function moveExternalQueuedMessageToFront(queueId: string): boolean {
 export function cancelExternalQueuedMessageOperation(queueId: string): ExternalQueuedMessageOperation | null {
   const idx = externalOperationQueue.findIndex(q => q.kind === 'message' && q.queueId === queueId);
   if (idx < 0) return null;
+  notifySessionActivityTransition();
   const [item] = externalOperationQueue.splice(idx, 1) as ExternalQueuedMessageOperation[];
   markExternalUserMessageRetracted(item);
   item.context.beforeDispatch?.cancel?.();
@@ -633,8 +645,10 @@ export function chainExternalSend<T>(
     () => undefined,
     () => undefined,
   ).finally(() => {
+    notifySessionActivityTransition();
     if (externalSendTail === tracked) externalSendTail = null;
   });
+  notifySessionActivityTransition();
   externalSendTail = tracked;
   return task;
 }

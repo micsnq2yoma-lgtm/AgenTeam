@@ -7,6 +7,10 @@ static STORE: OnceLock<Result<MatterStore, String>> = OnceLock::new();
 // with no std::sync guard held across an await.
 pub(super) static CONTROL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+pub(crate) fn goal_waiting(session: &str, turn: &str) -> Result<bool, String> {
+    store()?.goal_waiting(session, turn)
+}
+
 fn store() -> Result<&'static MatterStore, String> {
     STORE
         .get_or_init(|| {
@@ -105,6 +109,7 @@ pub(super) fn notify_commit(before: u64, after: u64, emit: impl FnOnce()) {
 }
 pub(super) fn broadcast() {
     waits::reset();
+    crate::session_goal::signal_change(None);
     {
         use tauri::Emitter;
         if let Some(app) = crate::logger::get_app_handle() {

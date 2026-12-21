@@ -119,8 +119,23 @@ pub(crate) struct InteractiveBlock {
     pub kind: String,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BusyReason {
+    Runtime,
+    Background,
+    Queue,
+}
+
+struct RuntimeSnapshot {
+    generation: u64,
+    version: u64,
+    reasons: Vec<BusyReason>,
+}
+
 #[derive(Default)]
 struct RegistryState {
+    snapshots: HashMap<String, RuntimeSnapshot>,
     entries: HashMap<String, ActivityEntry>,
     blocks: Vec<InteractiveBlock>,
     persist_version: u64,
@@ -349,6 +364,33 @@ pub(crate) struct SessionActivityRegistry {
 }
 
 impl SessionActivityRegistry {
+    pub(crate) fn accept_snapshot(
+        &self,
+        session_id: &str,
+        generation: u64,
+        version: u64,
+        reasons: Vec<BusyReason>,
+    ) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.snapshots.get(session_id).is_some_and(|old| {
+            (old.generation, old.version) >= (generation, version)
+        }) {
+            return false;
+        }
+        let idle = reasons.is_empty();
+        state.snapshots.insert(session_id.to_owned(), RuntimeSnapshot {
+            generation, version, reasons,
+        });
+        if idle { crate::session_goal::signal_change(Some(session_id)); }
+        true
+    }
+
+    pub(crate) fn continuation_busy(&self, session_id: &str, generation: u64) -> bool {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+            .snapshots.get(session_id)
+            .is_some_and(|s| s.generation == generation && !s.reasons.is_empty())
+    }
+
     pub(crate) fn set_app_handle(&self, app: AppHandle) {
         let _ = self.app.set(app);
     }
@@ -451,6 +493,10 @@ impl SessionActivityRegistry {
 
     pub(crate) fn retire(&self, session_id: &str, generation: u64) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.snapshots.get(session_id).is_some_and(|s| s.generation == generation) {
+            state.snapshots.remove(session_id);
+            crate::session_goal::signal_change(Some(session_id));
+        }
         if state
             .entries
             .get(session_id)
@@ -465,6 +511,10 @@ impl SessionActivityRegistry {
     pub(crate) fn rekey(&self, from: &str, to: &str, generation: u64) {
         let pending_persist = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.snapshots.get(from).is_some_and(|s| s.generation == generation) {
+                state.snapshots.remove(from);
+                crate::session_goal::signal_change(Some(from));
+            }
             let Some(entry) = state.entries.get(from).copied() else {
                 return;
             };
@@ -611,6 +661,18 @@ pub(crate) fn cmd_acknowledge_session_result(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn snapshot_rejects_late_idle_and_retired_generation() {
+        let registry = SessionActivityRegistry::default();
+        assert!(registry.accept_snapshot("s", 7, 3, vec![BusyReason::Background]));
+        assert!(!registry.accept_snapshot("s", 7, 2, vec![]));
+        assert!(registry.continuation_busy("s", 7));
+        assert!(registry.accept_snapshot("s", 8, 1, vec![]));
+        registry.retire("s", 7);
+        assert!(!registry.accept_snapshot("s", 7, 4, vec![BusyReason::Queue]));
+        assert!(!registry.continuation_busy("s", 8));
+    }
 
     #[test]
     fn interactive_requests_are_ephemeral_and_generation_scoped() {

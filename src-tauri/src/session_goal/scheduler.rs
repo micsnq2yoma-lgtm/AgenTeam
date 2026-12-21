@@ -1,4 +1,49 @@
+use std::collections::HashMap;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, LazyLock, Mutex, Weak,
+};
 use std::time::Duration;
+
+#[derive(Default)]
+struct Pulse {
+    wake_epoch: AtomicU64,
+    changed: tokio::sync::Notify,
+}
+
+static LISTENERS: LazyLock<Mutex<HashMap<String, Weak<Pulse>>>> = LazyLock::new(Default::default);
+
+fn listen(session: &str) -> Arc<Pulse> {
+    let mut listeners = LISTENERS.lock().unwrap_or_else(|e| e.into_inner());
+    listeners.retain(|_, p| p.strong_count() > 0);
+    let pulse = Arc::new(Pulse::default());
+    listeners.insert(session.to_owned(), Arc::downgrade(&pulse));
+    pulse
+}
+
+pub(crate) fn signal_change(session: Option<&str>) {
+    let listeners = LISTENERS.lock().unwrap_or_else(|e| e.into_inner());
+    for (key, weak) in listeners.iter() {
+        if session.is_some_and(|id| id != key) {
+            continue;
+        }
+        if let Some(pulse) = weak.upgrade() {
+            pulse.wake_epoch.fetch_add(1, Ordering::Release);
+            pulse.changed.notify_one();
+        }
+    }
+}
+
+async fn park(pulse: &Pulse, epoch: u64, control: &tokio::sync::Notify) {
+    let changed = pulse.changed.notified();
+    if pulse.wake_epoch.load(Ordering::Acquire) != epoch {
+        return;
+    }
+    tokio::select! {
+        _ = changed => {}
+        _ = control.notified() => {}
+    }
+}
 
 use tauri::Manager;
 
@@ -17,37 +62,91 @@ pub(super) fn request_continuation(goal_id: String, delay_secs: u64) {
     });
 }
 
+// A slot stays in the manager throughout prepare, dispatch and settlement.
+// The timer is local to select!, so cancellation never aborts a claim.
+#[derive(Default)]
+pub(super) struct Continuation {
+    wake_epoch: u64,
+    changed: std::sync::Arc<tokio::sync::Notify>,
+    due: Option<tokio::time::Instant>,
+}
+
+impl Continuation {
+    pub(super) fn schedule(&mut self, due: Option<tokio::time::Instant>) {
+        self.wake_epoch += 1;
+        self.due = due;
+        self.changed.notify_one();
+    }
+}
+
 impl SessionGoalManager {
     pub(super) async fn ensure_continuation(&self, goal_id: &str, delay_secs: u64) {
-        let mut handles = self.continuation_handles.write().await;
-        if handles
-            .get(goal_id)
-            .is_some_and(|handle| !handle.inner().is_finished())
-        {
+        let mut slots = self.continuation_handles.write().await;
+        let due = tokio::time::Instant::now() + Duration::from_secs(delay_secs);
+        if let Some(slot) = slots.get_mut(goal_id) {
+            slot.schedule(Some(slot.due.map_or(due, |old| old.min(due))));
             return;
         }
-        if let Some(previous) = handles.remove(goal_id) {
-            if !previous.inner().is_finished() {
-                previous.abort();
+        let id = goal_id.to_owned();
+        slots.insert(
+            id.clone(),
+            Continuation {
+                due: Some(due),
+                ..Default::default()
+            },
+        );
+        let manager = self.clone();
+        tauri::async_runtime::spawn(async move {
+            manager.drive_continuation(&id).await;
+        });
+    }
+
+    async fn drive_continuation(&self, id: &str) {
+        loop {
+            let (epoch, due, changed) = {
+                let mut slots = self.continuation_handles.write().await;
+                let Some(slot) = slots.get_mut(id) else {
+                    return;
+                };
+                let Some(due) = slot.due else {
+                    slots.remove(id);
+                    return;
+                };
+                (slot.wake_epoch, due, slot.changed.clone())
+            };
+            if due > tokio::time::Instant::now() {
+                tokio::select! {
+                    _ = changed.notified() => continue,
+                    _ = tokio::time::sleep_until(due) => {}
+                }
+            }
+            {
+                let mut slots = self.continuation_handles.write().await;
+                let Some(slot) = slots.get_mut(id) else {
+                    return;
+                };
+                if slot.wake_epoch != epoch {
+                    continue;
+                }
+                slot.due = None;
+            }
+            let Ok(Some(goal)) = self.get(id).await else {
+                self.continuation_handles.write().await.remove(id);
+                return;
+            };
+            let pulse = listen(&goal.session_id);
+            let epoch_before_probe = pulse.wake_epoch.load(Ordering::Acquire);
+            let next = run_once(self, id, &pulse, epoch_before_probe, &changed).await;
+            let mut slots = self.continuation_handles.write().await;
+            let Some(slot) = slots.get_mut(id) else {
+                return;
+            };
+            // A claim cancels only the old timer. A subsequent rollback or
+            // finalization has already installed its own due time.
+            if slot.wake_epoch == epoch {
+                slot.due = next.map(|secs| tokio::time::Instant::now() + Duration::from_secs(secs));
             }
         }
-
-        let goal_id_owned = goal_id.to_string();
-        let handle = tauri::async_runtime::spawn(async move {
-            if delay_secs > 0 {
-                tokio::time::sleep(Duration::from_secs(delay_secs)).await;
-            }
-            let manager = get_session_goal_manager();
-            manager
-                .continuation_handles
-                .write()
-                .await
-                .remove(&goal_id_owned);
-            if let Some(delay) = run_once(&goal_id_owned).await {
-                request_continuation(goal_id_owned, delay);
-            }
-        });
-        handles.insert(goal_id.to_string(), handle);
     }
 
     pub(super) async fn ensure_deadline(&self, goal_id: &str) {
@@ -126,8 +225,13 @@ async fn sleep_until_wallclock(deadline: chrono::DateTime<chrono::Utc>) {
     }
 }
 
-async fn run_once(goal_id: &str) -> Option<u64> {
-    let manager = get_session_goal_manager();
+async fn run_once(
+    manager: &SessionGoalManager,
+    goal_id: &str,
+    pulse: &Pulse,
+    epoch: u64,
+    control: &tokio::sync::Notify,
+) -> Option<u64> {
     let goal = match manager.get(goal_id).await {
         Ok(Some(goal)) => goal,
         Ok(None) => return None,
@@ -162,6 +266,35 @@ async fn run_once(goal_id: &str) -> Option<u64> {
         return None;
     }
 
+    if goal.current_turn.is_some() {
+        return None;
+    }
+    let blocked = !goal.pending_work.is_empty()
+        || goal.waiting_turn.as_deref().is_some_and(|turn| {
+            crate::matter::ipc::goal_waiting(&goal.session_id, turn).unwrap_or(true)
+        });
+    let busy = manager
+        .app_handle
+        .read()
+        .await
+        .as_ref()
+        .and_then(|app| app.try_state::<crate::sidecar::ManagedSidecarManager>())
+        .is_some_and(|sidecars| {
+            let Ok(owner) = sidecars.lock() else {
+                return true;
+            };
+            owner
+                .generation_for(&goal.session_id)
+                .is_some_and(|generation| {
+                    owner
+                        .session_activity
+                        .continuation_busy(&goal.session_id, generation)
+                })
+        });
+    if crate::wake_policy::park_continuation(busy, blocked) {
+        park(pulse, epoch, control).await;
+        return Some(0);
+    }
     let request = match manager.prepare_continuation(goal_id).await {
         Ok(request) => request,
         Err(error)
@@ -201,7 +334,8 @@ async fn run_once(goal_id: &str) -> Option<u64> {
     // No runtime turn was admitted. Waiting is neither an execution failure
     // nor model progress; keep end conditions in this scheduler's next probe.
     if response.as_ref().is_ok_and(continuation_work_pending) {
-        return Some(5);
+        park(pulse, epoch, control).await;
+        return Some(0);
     }
     if response
         .as_ref()
@@ -322,6 +456,35 @@ fn continuation_work_pending(response: &crate::sidecar::GoalExecuteResponse) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn change_during_probe_is_not_lost_or_shared_with_unrelated_sessions() {
+        let pulse = listen("parked");
+        signal_change(Some("other"));
+        assert_eq!(pulse.wake_epoch.load(Ordering::Acquire), 0);
+        signal_change(Some("parked"));
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            park(&pulse, 0, &tokio::sync::Notify::new()),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn parked_continuation_requires_a_change_or_control_event() {
+        let pulse = Pulse::default();
+        let control = tokio::sync::Notify::new();
+        let wait = park(&pulse, 0, &control);
+        tokio::pin!(wait);
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut wait)
+            .await
+            .is_err());
+        control.notify_one();
+        tokio::time::timeout(Duration::from_secs(1), wait)
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn only_confirmed_undispatched_work_waits_bypass_failure_accounting() {

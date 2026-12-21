@@ -95,6 +95,7 @@ pub(crate) async fn invoke(
             ),
         }
     };
+    let turn = live_source.as_ref().and_then(|s| s.active_turn_id.clone());
     let caller = if let Some(source) = live_source {
         let catalog = read_local_catalog(manager).await?;
         let path = crate::cron_task::normalize_path(&source.workspace_path.to_string_lossy());
@@ -156,9 +157,24 @@ pub(crate) async fn invoke(
     {
         return Err(NetworkError::new("SOURCE_GENERATION_CHANGED"));
     }
-    owner
-        .invoke(request, caller, queued_at, network_generation, allocation)
-        .await
+    let goals = crate::session_goal::get_session_goal_manager();
+    let binding = super::returns::ReturnIntent::from_request(&request, &caller)?;
+    if let (Some(intent), Some(queue)) = (&binding, &turn) {
+        goals.bind_work(&intent.source_session, generation, queue, &intent.correlation.goal_key(), "remote")
+            .await.map_err(|_| NetworkError::new("SOURCE_OWNER_UNAVAILABLE"))?;
+    }
+    let result = owner.invoke(request, caller, queued_at, network_generation, allocation).await;
+    if let (Some(intent), Some(_)) = (binding, turn) {
+        let key = intent.correlation.goal_key();
+        match &result {
+            Ok(call) if super::returns::return_rejected(&call.outcome) => {
+                let _ = goals.release_work(&intent.source_session, &key, "remote").await;
+            }
+            Err(_) => goals.return_unavailable(&intent.source_session, &key).await,
+            _ => {}
+        }
+    }
+    result
 }
 
 pub(crate) async fn return_event(

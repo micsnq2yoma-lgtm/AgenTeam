@@ -184,7 +184,10 @@ export async function handleAdminSessionWatch(
       `http://127.0.0.1:${managementPort}/api/session/watch`,
       {
         method: 'POST',
-        headers: managementRequestHeaders(),
+        headers: {
+          ...managementRequestHeaders(),
+          ...(process.env.AGENTEAM_SIDECAR_ID ? { 'X-AgenTeam-Watch-Sidecar': process.env.AGENTEAM_SIDECAR_ID } : {}),
+        },
         body: JSON.stringify({
           watchId,
           watcherSessionId,

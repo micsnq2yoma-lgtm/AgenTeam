@@ -380,6 +380,9 @@ pub(crate) async fn deliver_return(
     } else {
         event["sourceLabel"].as_str().unwrap_or("Agent").into()
     };
+    let goal_key = intent.correlation.goal_key();
+    let source = intent.source_session.clone();
+    let unavailable = event["type"] == "network.return_unavailable";
     let message = PendingInboxMessage {
         message_id: event_id.into(),
         from_session_id: from.map(Into::into),
@@ -412,6 +415,12 @@ pub(crate) async fn deliver_return(
         Ok(prepared) => prepared.admit_network(app, None, || Ok(())).await,
         Err(outcome) => outcome,
     };
+    let goals = crate::session_goal::get_session_goal_manager();
+    if unavailable {
+        goals.return_unavailable(&source, &goal_key).await;
+    } else if matches!(outcome, DeliverOutcome::Delivered { .. }) {
+        let _ = goals.release_work(&source, &goal_key, "remote").await;
+    }
     match outcome {
         DeliverOutcome::Delivered { .. } => ReturnSettlement::Delivered,
         DeliverOutcome::Unconfirmed { .. } => ReturnSettlement::Unconfirmed,

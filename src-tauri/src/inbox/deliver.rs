@@ -691,6 +691,7 @@ pub(crate) async fn deliver_with_resume_and_delegation(
     resume_workspace_path: Option<std::path::PathBuf>,
     delegation: Option<crate::session_activity::InboxAuthority>,
 ) -> DeliverOutcome {
+    let receipt = crate::session_goal::dependencies::Receipt::capture(&message);
     let tracked = record_inbox_work_before_dispatch(&message, resume_workspace_path.as_ref());
     let outcome = deliver_with_resume_policy(
         app_handle,
@@ -703,6 +704,7 @@ pub(crate) async fn deliver_with_resume_and_delegation(
     )
     .await;
     reconcile_inbox_work_after_dispatch(tracked, &outcome);
+    if let Some(receipt) = receipt { receipt.settle(&outcome).await; }
     outcome
 }
 

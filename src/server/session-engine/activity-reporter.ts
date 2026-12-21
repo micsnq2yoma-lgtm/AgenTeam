@@ -18,6 +18,8 @@ export interface SessionActivityPayload {
 }
 
 export interface SessionActivityDetails {
+  monotonicVersion?: number;
+  busyReasons?: string[];
   turnId?: string;
   matterGrant?: string;
   queuedMessages?: QueuedWorkSnapshot[];
@@ -96,7 +98,7 @@ export function createSessionActivityReporter(
   getEngine: () => Pick<SessionEngine, 'getLiveSessionState' | 'getSessionCompletionTerminal'>
     & Partial<Pick<SessionEngine, 'getCurrentTurnOrigin' | 'getActiveMatterGrant' | 'getExecutionTurnId' | 'getCurrentTurnIdentity' | 'getQueuedWorkSnapshot'>>,
   send: (activity: ActivityReport, turnOrigin?: ActiveTurnOriginKind, details?: SessionActivityDetails) => Promise<void>,
-  options?: { canSample: () => boolean; previousTerminalId?: string },
+  options?: { canSample: () => boolean; previousTerminalId?: string; refreshEpoch?: () => number },
 ): (() => void) & { flush: () => Promise<void> } {
   let lastTerminalTurnId = options?.previousTerminalId;
   let sequence = 0;
@@ -105,6 +107,8 @@ export function createSessionActivityReporter(
   let sampleValid = false;
   let scheduled = false;
   let inFlight = Promise.resolve();
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 250;
 
   const sampleNow = (force = false): void => {
     sampleValid = false;
@@ -132,18 +136,24 @@ export function createSessionActivityReporter(
         : terminalTurnId;
       const queuedMessages = engine.getQueuedWorkSnapshot?.();
       const matterGrant = turnOrigin === 'im_private' ? engine.getActiveMatterGrant?.() : undefined;
-      const key = JSON.stringify([report, turnOrigin, turnId, queuedMessages, matterGrant]);
+      const busyReasons = [];
+      if (liveState.isBusy || liveState.sessionState === 'starting' || liveState.sessionState === 'running') busyReasons.push('runtime');
+      if (liveState.hasBackgroundWork) busyReasons.push('background');
+      if (queuedMessages?.length) busyReasons.push('queue');
+      const key = JSON.stringify([report, turnOrigin, turnId, queuedMessages, matterGrant, busyReasons, options?.refreshEpoch?.()]);
       sampleValid = true;
-      if (!force && sequence === 0 && report === 'idle' && queuedMessages === undefined) return;
+      if (!options?.refreshEpoch?.() && !force && sequence === 0 && report === 'idle' && queuedMessages === undefined) return;
       if (key === pendingReport || key === ackedReport) return;
+      if (retry) clearTimeout(retry);
+      retry = undefined;
       const seq = ++sequence;
       ackedReport = undefined;
       pendingReport = key;
-      const details: SessionActivityDetails = {};
+      const details: SessionActivityDetails = options ? { monotonicVersion: seq, busyReasons } : {};
       if (turnId !== undefined) details.turnId = turnId;
       if (matterGrant) details.matterGrant = matterGrant;
       if (queuedMessages !== undefined) details.queuedMessages = queuedMessages;
-      const hasDetails = turnId !== undefined || queuedMessages !== undefined;
+      const hasDetails = options !== undefined || turnId !== undefined || queuedMessages !== undefined;
       // Serialize reports so an older request cannot arrive after a newer
       // state for this same generation. Failure never gates a turn.
       inFlight = inFlight.then(async () => {
@@ -151,11 +161,21 @@ export function createSessionActivityReporter(
         else if (turnOrigin !== undefined) await send(report, turnOrigin);
         else await send(report);
         if (seq === sequence) {
+          retryDelay = 250;
           ackedReport = key;
           if (terminalTurnId) lastTerminalTurnId = terminalTurnId;
         }
       }).catch(() => {
+        if (seq !== sequence) return;
         console.warn('[session-activity] Activity acknowledgement unavailable');
+        // Re-read live state under the original credential. A newer sample
+        // supersedes this retry, including a terminal followed by a new turn.
+        retry = setTimeout(() => {
+          retry = undefined;
+          if (seq === sequence) sampleNow(true);
+        }, retryDelay);
+        retry.unref?.();
+        retryDelay = Math.min(10_000, retryDelay * 2);
       }).finally(() => {
         if (seq === sequence) pendingReport = undefined;
       });
@@ -192,6 +212,14 @@ export function createSessionActivityReporter(
 let sampleActivity: ((() => void) & { flush: () => Promise<void> }) | undefined;
 let getReportingEngine: (() => SessionEngine) | undefined;
 let transitionInProgress = false;
+let refreshEpoch = 0;
+
+// A transient busy state can disappear between samples. The pending Goal
+// needs a fresh acknowledgement even if the live state matches the last one.
+export function refreshGoalActivity(): void {
+  refreshEpoch++;
+  sampleActivity?.();
+}
 let reportingRequired = false;
 
 /**
@@ -215,7 +243,9 @@ function installActivityReporter(
 ): void {
   sampleActivity = createSessionActivityReporter(getEngine, async (activity, turnOrigin, details) => {
     // Queued reports retain the credential active when they were sampled.
-    const body: Record<string, unknown> = { activity };
+    const body: Record<string, unknown> = {
+      activity, monotonicVersion: details?.monotonicVersion, busyReasons: details?.busyReasons,
+    };
     if (turnOrigin) body.turnOrigin = turnOrigin;
     if (details?.turnId) body.turnId = details.turnId;
     if (details?.matterGrant) body.matterGrant = details.matterGrant;
@@ -232,6 +262,7 @@ function installActivityReporter(
     });
     if (result.ok !== true) throw new Error('Activity not acknowledged');
   }, {
+    refreshEpoch: () => refreshEpoch,
     canSample: () => !transitionInProgress && activityToken === token,
     previousTerminalId,
   });
