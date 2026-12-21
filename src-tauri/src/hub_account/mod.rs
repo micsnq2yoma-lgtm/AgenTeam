@@ -68,16 +68,15 @@ fn resolve_hub_url() -> String {
     OFFICIAL_HUB_URL.to_string()
 }
 
-fn build_manager() -> Result<HubAccountManager, HubAccountError> {
-    let path = store::default_file_path()
-        .ok_or_else(|| HubAccountError::new(codes::INTERNAL, "无法确定 AgenTeam 数据目录"))?;
+fn account_client() -> Result<reqwest::Client, HubAccountError> {
     // Hub is an ordinary outgoing HTTPS service: it follows the user's general
     // proxy choice like other non-model traffic.
     // External host, not the local Sidecar: the localhost builder rule does not apply.
     #[allow(clippy::disallowed_methods)]
     let builder = reqwest::Client::builder();
-    let http = crate::proxy_config::build_client_with_proxy(
+    crate::proxy_config::build_client_with_proxy(
         builder
+            .retry(reqwest::retry::never())
             .user_agent(format!(
                 "AgenTeam/{} ({})",
                 env!("CARGO_PKG_VERSION"),
@@ -87,7 +86,12 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30)),
     )
-    .map_err(|_| HubAccountError::new(codes::INTERNAL, "无法创建网络客户端"))?;
+    .map_err(|_| HubAccountError::new(codes::INTERNAL, "无法创建网络客户端"))
+}
+
+fn build_manager() -> Result<HubAccountManager, HubAccountError> {
+    let path = store::default_file_path()
+        .ok_or_else(|| HubAccountError::new(codes::INTERNAL, "无法确定 AgenTeam 数据目录"))?;
     let on_change: Arc<dyn Fn(HubAccountStatus) + Send + Sync> = Arc::new(|status| {
         let signed_in = status.state == AccountState::SignedIn;
         // Synchronous, lock-order-safe coordinator hook: bumps account_epoch
@@ -113,7 +117,7 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
     Ok(HubAccountManager::new(
         path,
         Arc::new(store::OsKeychainVault),
-        http,
+        None::<reqwest::Client>,
         manager::system_clock(),
         resolve_hub_url(),
         manager::DeviceInfo {

@@ -7846,7 +7846,8 @@ export default function Chat({
                     ? runtimeModel
                     : selectedModel
               }
-              activeProviderGroupId={inPlaceActiveTarget?.providerId}
+              activeProviderGroupId={inPlaceActiveTarget?.providerId ??
+                (effectiveSelectedProviderId?.startsWith('org:') ? effectiveSelectedProviderId : undefined)}
               onBuiltinModelSelect={handleBuiltinModelSelect}
               onModelChange={
                 inputUsesExternalRuntimeControls && !inPlaceActiveTarget

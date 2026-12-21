@@ -403,7 +403,7 @@ export function resolveProvider(
     if (providerId) {
         const exact = providers.find(p => p.id === providerId);
         if (exact && isProviderAvailable(exact, apiKeys, verifyStatus)) return exact;
-        if (isRuntimeBackedProviderId(providerId) || isRuntimeBackedProvider(exact)) return undefined;
+        if (providerId.startsWith('org:') || isRuntimeBackedProviderId(providerId) || isRuntimeBackedProvider(exact)) return undefined;
     }
     return getFirstAvailableProvider(providers, apiKeys, verifyStatus);
 }
@@ -478,6 +478,7 @@ export function resolveBuiltinSelection(
             provider = p;
             break;
         }
+        if (id.startsWith('org:')) return undefined;
     }
     provider ??= getFirstAvailableProvider(providers, apiKeys, verifyStatus);
     if (!provider) return undefined;

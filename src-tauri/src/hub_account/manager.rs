@@ -8,7 +8,7 @@
 //!   in this process; the Renderer only sees [`HubAccountStatus`].
 //! * Only a Hub `401` invalidates the login. Network failures, `403`, `429` and
 //!   `5xx` return an error and leave the credential state unchanged.
-//! * Refresh is single-flight: the state lock is held across the refresh call, so
+//! * Refresh is single-flight via a dedicated rotation lock and generation check;
 //!   concurrent callers wait and then reuse the rotated pair, and a logout or URL
 //!   change can never be overwritten by a refresh that finishes late.
 
@@ -78,6 +78,7 @@ pub fn normalize_base_url(raw: &str) -> Result<String, HubAccountError> {
 /// Request body for one Hub call.
 enum Payload {
     Json(Value),
+    Refresh(Value, String),
     Bytes {
         content_type: &'static str,
         bytes: Vec<u8>,
@@ -87,6 +88,7 @@ enum Payload {
 impl Payload {
     fn duplicate(&self) -> Payload {
         match self {
+            Payload::Refresh(v, key) => Payload::Refresh(v.clone(), key.clone()),
             Payload::Json(v) => Payload::Json(v.clone()),
             Payload::Bytes {
                 content_type,
@@ -150,24 +152,46 @@ pub struct HubAccountManager {
     vault: Arc<dyn TokenVault>,
     device_keys: Arc<dyn DeviceKeyStore>,
     file_path: PathBuf,
-    http: reqwest::Client,
+    http: Option<reqwest::Client>,
+    rotation: Mutex<()>,
     clock: Clock,
     device: DeviceInfo,
     on_change: Option<Arc<dyn Fn(HubAccountStatus) + Send + Sync>>,
 }
 
+// Only exact, release-approved origins may share this issuer. The immutable
+// v1 key scope preserves the original device key (including updater PoP).
+const ISSUER_ORIGINS: &[&str] = &["https://api.agenteamhub.com"];
+fn issuer(base: &str) -> &str {
+    if ISSUER_ORIGINS.contains(&base) { "agenteam-production-v1" } else { base }
+}
+fn device_scope(base: &str) -> String {
+    (if ISSUER_ORIGINS.contains(&base) { ISSUER_ORIGINS[0] } else { base }).to_owned()
+}
+
 impl HubAccountManager {
+    // Tests inject their loopback client. Production resolves proxy/TUN on
+    // each account operation, including every fresh connection attempt.
+    fn client(&self) -> Result<reqwest::Client, HubAccountError> {
+        self.http.clone().map_or_else(super::account_client, Ok)
+    }
+
     pub fn new(
         file_path: PathBuf,
         vault: Arc<dyn TokenVault>,
-        http: reqwest::Client,
+        http: impl Into<Option<reqwest::Client>>,
         clock: Clock,
         base_url: String,
         device: DeviceInfo,
         on_change: Option<Arc<dyn Fn(HubAccountStatus) + Send + Sync>>,
     ) -> Self {
         let mut file = store::load_file(&file_path);
-        if file.base_url.as_deref() != Some(base_url.as_str()) {
+        if file.base_url.as_deref().map(issuer) == Some(issuer(&base_url)) {
+            if file.base_url.as_ref() != Some(&base_url) {
+                file.base_url = Some(base_url.clone());
+                let _ = store::save_file(&file_path, &file);
+            }
+        } else {
             // Tokens are bound to the Hub that issued them. A login from another
             // Hub (the former user-entered URL, or a different build override)
             // cannot be used here: forget it and start signed out.
@@ -177,7 +201,7 @@ impl HubAccountManager {
                 ..AccountFile::default()
             };
             if let Some(previous) = previous {
-                if vault.delete(&previous).is_err() {
+                if vault.delete(issuer(&previous)).is_err() {
                     crate::ulog_warn!("[hub-account] keychain delete failed for a former Hub");
                 }
                 if let Err(error) = store::save_file(&file_path, &file) {
@@ -189,7 +213,19 @@ impl HubAccountManager {
         // A signed-in file without its tokens (keychain cleared, new machine
         // restored from backup) can only be fixed by logging in again.
         let tokens = match &file.base_url {
-            Some(base) => vault.load(base).unwrap_or(None),
+            _ if file.state != AccountState::SignedIn => None,
+            Some(base) => match vault.load(issuer(base)) {
+                Ok(None) if ISSUER_ORIGINS.contains(&base.as_str()) => {
+                    ISSUER_ORIGINS.iter().find_map(|old| {
+                        let tokens = vault.load(old).ok()??;
+                        if vault.save(issuer(base), &tokens).is_ok() {
+                            let _ = vault.delete(old);
+                        }
+                        Some(tokens)
+                    })
+                }
+                result => result.unwrap_or(None),
+            },
             None => None,
         };
         if file.state == AccountState::SignedIn && tokens.is_none() {
@@ -204,7 +240,8 @@ impl HubAccountManager {
             vault,
             device_keys: Arc::new(OsKeychainDeviceKeyStore),
             file_path,
-            http,
+            http: http.into(),
+            rotation: Mutex::new(()),
             clock,
             device,
             on_change,
@@ -257,7 +294,7 @@ impl HubAccountManager {
 
     /// Keychain access may block or prompt, so it runs off the async executor.
     async fn vault_save(&self, key: &str, tokens: &TokenSet) -> bool {
-        let (vault, key, tokens) = (Arc::clone(&self.vault), key.to_string(), tokens.clone());
+        let (vault, key, tokens) = (Arc::clone(&self.vault), issuer(key).to_string(), tokens.clone());
         matches!(
             tauri::async_runtime::spawn_blocking(move || vault.save(&key, &tokens)).await,
             Ok(Ok(()))
@@ -268,7 +305,7 @@ impl HubAccountManager {
         inner.tokens = None;
         if let Some(base) = inner.file.base_url.clone() {
             let vault = Arc::clone(&self.vault);
-            let deleted = tauri::async_runtime::spawn_blocking(move || vault.delete(&base)).await;
+            let deleted = tauri::async_runtime::spawn_blocking(move || vault.delete(issuer(&base))).await;
             if !matches!(deleted, Ok(Ok(()))) {
                 crate::ulog_warn!("[hub-account] keychain delete failed; tokens may remain");
             }
@@ -287,34 +324,50 @@ impl HubAccountManager {
         bearer: Option<&str>,
         max_bytes: usize,
     ) -> Call<Vec<u8>> {
-        let mut req = self.http.request(method, format!("{base}{path}"));
-        if let Some(token) = bearer {
-            req = req.bearer_auth(token);
-        }
-        match body {
-            Some(Payload::Json(body)) => req = req.json(&body),
-            Some(Payload::Bytes {
-                content_type,
-                bytes,
-            }) => {
-                req = req
-                    .header(reqwest::header::CONTENT_TYPE, content_type)
-                    .body(bytes)
+        let mut retry = true;
+        let mut resp = loop {
+            let client = match self.client() {
+                Ok(client) => client,
+                Err(e) => return Call::Failed(e),
+            };
+            let mut req = client.request(method.clone(), format!("{base}{path}"));
+            if let Some(token) = bearer {
+                req = req.bearer_auth(token);
             }
-            None => {}
-        }
-        let mut resp = match req.send().await {
-            Ok(r) => r,
-            Err(error) => {
-                crate::ulog_info!(
-                    "[hub-account] request failed path={} kind={}",
-                    path,
-                    request_error_kind(&error)
-                );
-                return Call::Failed(HubAccountError::new(
-                    codes::NETWORK,
-                    "无法连接 Hub，请检查网络",
-                ));
+            match &body {
+                Some(Payload::Refresh(value, key)) => {
+                    let bytes = value.to_string().into_bytes();
+                    let timestamp = (self.clock)();
+                    let nonce = uuid::Uuid::new_v4().simple().to_string();
+                    let hash = avatar::sha256_hex(&bytes);
+                    let canonical = format!("POST\n{path}\n{timestamp}\n{nonce}\n{hash}\n{key}");
+                    let sig = match self.sign_device_pop(&canonical).await {
+                        Ok(sig) => sig,
+                        Err(e) => return Call::Failed(e),
+                    };
+                    req = req.header("content-type", "application/json")
+                        .header("idempotency-key", key.as_str())
+                        .header("x-hub-timestamp", timestamp.to_string())
+                        .header("x-hub-nonce", nonce)
+                        .header("x-hub-body-sha256", hash)
+                        .header("x-hub-device-sig", sig).body(bytes);
+                }
+                Some(Payload::Json(value)) => req = req.json(value),
+                Some(Payload::Bytes { content_type, bytes }) => {
+                    req = req.header(reqwest::header::CONTENT_TYPE, *content_type).body(bytes.clone());
+                }
+                None => {}
+            }
+            match req.send().await {
+                Ok(response) => break response,
+                Err(e) if retry && (e.is_connect() || matches!(&body, Some(Payload::Refresh(..)))) => {
+                    retry = false;
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                Err(error) => {
+                    crate::ulog_info!("[hub-account] request failed path={} kind={}", path, request_error_kind(&error));
+                    return Call::Failed(HubAccountError::new(codes::NETWORK, "无法连接 Hub，请检查网络"));
+                }
             }
         };
         let status = resp.status();
@@ -417,7 +470,7 @@ impl HubAccountManager {
     /// for Hub anti-abuse fast-lane registration during `/verify`.
     async fn load_persisted_device_pubkey(&self, base: &str) -> Option<String> {
         let store = Arc::clone(&self.device_keys);
-        let key_scope = base.to_string();
+        let key_scope = device_scope(base);
         match tokio::task::spawn_blocking(move || store.load_or_create(&key_scope)).await {
             Ok(Ok(key)) => Some(device_key::public_key_b64(&key)),
             _ => {
@@ -442,7 +495,7 @@ impl HubAccountManager {
     ) -> Result<Option<SolvedChallenge>, HubAccountError> {
         let normalized = challenge::normalize_challenge_identifier(kind, identifier);
         let store = Arc::clone(&self.device_keys);
-        let key_scope = base.to_string();
+        let key_scope = device_scope(base);
         let signing_key = match tokio::task::spawn_blocking(move || store.load_or_create(&key_scope))
             .await
         {
@@ -462,23 +515,20 @@ impl HubAccountManager {
             "device_pubkey": pubkey_b64,
         });
 
-        let resp = match self
-            .http
-            .post(format!("{base}/v1/auth/challenge"))
-            .json(&req_body)
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(error) => {
-                crate::ulog_info!(
-                    "[hub-account] challenge request failed kind={}",
-                    request_error_kind(&error)
-                );
-                return Err(HubAccountError::new(
-                    codes::NETWORK,
-                    "无法连接 Hub，请检查网络",
-                ));
+        let mut retry = true;
+        let resp = loop {
+            match self.client()?.post(format!("{base}/v1/auth/challenge"))
+                .json(&req_body).send().await
+            {
+                Ok(r) => break r,
+                Err(e) if retry && e.is_connect() => {
+                    retry = false;
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                Err(error) => {
+                    crate::ulog_info!("[hub-account] challenge request failed kind={}", request_error_kind(&error));
+                    return Err(HubAccountError::new(codes::NETWORK, "无法连接 Hub，请检查网络"));
+                }
             }
         };
 
@@ -710,17 +760,45 @@ impl HubAccountManager {
         HubAccountError::new(codes::NEEDS_RELOGIN, "Hub 登录已失效，请重新登录")
     }
 
-    /// Refresh under the held lock. `Ok(())` leaves fresh tokens in `inner`.
-    async fn refresh_locked(&self, inner: &mut Inner) -> Result<(), HubAccountError> {
-        let base = Self::base(inner)?;
-        let Some(current) = inner.tokens.clone() else {
-            return Err(Self::needs_relogin_error());
-        };
+    // Serialize rotations separately. No inner guard across network or PoP.
+    async fn token_for(&self, rejected: Option<&str>, background: bool)
+        -> Result<(String, String), HubAccountError>
+    {
+        let _rotation = self.rotation.lock().await;
+        let mut inner = self.inner.lock().await;
+        match inner.file.state {
+            AccountState::SignedIn => {}
+            AccountState::SignedOut => return Err(HubAccountError::new(codes::SIGNED_OUT, "尚未登录 Hub")),
+            AccountState::NeedsRelogin => return Err(Self::needs_relogin_error()),
+        }
+        let base = Self::base(&inner)?;
+        let mut current = inner.tokens.clone().ok_or_else(Self::needs_relogin_error)?;
         let now = (self.clock)();
+        let remaining = current.access_expires_at.saturating_sub(now);
+        let ttl = if current.issued_at > 0 {
+            current.access_expires_at.saturating_sub(current.issued_at)
+        } else { 3600 };
+        let fresh = match rejected {
+            Some(old) => old != current.access_token,
+            None if background => remaining.saturating_mul(5) >= ttl,
+            None => remaining > EXPIRY_SKEW_SECONDS,
+        };
+        if fresh {
+            return Ok((base, current.access_token));
+        }
         if current.refresh_expires_at <= now {
-            self.invalidate(inner).await;
+            self.invalidate(&mut inner).await;
             return Err(Self::needs_relogin_error());
         }
+        let generation = inner.generation;
+        let key = current.pending
+            .get_or_insert_with(|| (uuid::Uuid::new_v4().to_string(), now))
+            .0.clone();
+        if !self.vault_save(&base, &current).await {
+            return Err(HubAccountError::new(codes::KEYCHAIN_UNAVAILABLE, "系统钥匙串不可用"));
+        }
+        inner.tokens = Some(current.clone());
+        drop(inner);
         // ISS-023: token refresh is part of the updater full-chain egress gate.
         // The guard stays alive for the duration of the refresh request and
         // fails closed (never falls back to a direct connection).
@@ -736,85 +814,59 @@ impl HubAccountManager {
                 "网络出口受限，请稍后重试",
             ));
         }
-        match self
-            .call::<WireTokenPair>(
-                &base,
-                reqwest::Method::POST,
-                "/v1/auth/refresh",
-                Some(json!({ "refresh_token": current.refresh_token })),
-                None,
-            )
-            .await
-        {
-            Call::Ok(pair) => {
-                let tokens = token_set(&pair, (self.clock)());
-                if !self.vault_save(&base, &tokens).await {
-                    // The old refresh token is now spent; without storage the
-                    // rotated pair would be lost on restart. Keep it in memory
-                    // for this run and report the keychain problem.
-                    crate::ulog_warn!("[hub-account] keychain save failed after refresh");
-                }
-                inner.tokens = Some(tokens);
-                Ok(())
-            }
-            Call::Unauthorized(_) => {
-                self.invalidate(inner).await;
-                Err(Self::needs_relogin_error())
-            }
-            Call::Failed(e) => Err(e),
-        }
-    }
-
-    /// A usable access token, refreshing first if it is about to expire.
-    pub async fn access_token(&self) -> Result<(String, String), HubAccountError> {
+        let response = self.call_raw(
+            &base, reqwest::Method::POST, "/v1/auth/refresh",
+            Some(Payload::Refresh(json!({ "refresh_token": current.refresh_token }), key)),
+            None, MAX_JSON_BYTES,
+        ).await;
         let mut inner = self.inner.lock().await;
-        match inner.file.state {
-            AccountState::SignedIn => {}
-            AccountState::SignedOut => {
-                return Err(HubAccountError::new(codes::SIGNED_OUT, "尚未登录 Hub"))
-            }
-            AccountState::NeedsRelogin => return Err(Self::needs_relogin_error()),
-        }
-        let base = Self::base(&inner)?;
-        let fresh = inner
-            .tokens
-            .as_ref()
-            .is_some_and(|t| t.access_expires_at - EXPIRY_SKEW_SECONDS > (self.clock)());
-        if !fresh {
-            self.refresh_locked(&mut inner).await?;
-        }
-        let token = inner
-            .tokens
-            .as_ref()
-            .map(|t| t.access_token.clone())
-            .ok_or_else(Self::needs_relogin_error)?;
-        Ok((base, token))
-    }
-
-    /// After Hub rejected `rejected` with 401: refresh once unless another caller
-    /// already rotated the pair, then return the current token.
-    async fn access_token_after_rejection(
-        &self,
-        rejected: &str,
-    ) -> Result<(String, String), HubAccountError> {
-        let mut inner = self.inner.lock().await;
-        if inner.file.state != AccountState::SignedIn {
+        if inner.generation != generation || inner.tokens.as_ref() != Some(&current) {
             return Err(Self::needs_relogin_error());
         }
-        let base = Self::base(&inner)?;
-        let already_rotated = inner
-            .tokens
-            .as_ref()
-            .is_some_and(|t| t.access_token != rejected);
-        if !already_rotated {
-            self.refresh_locked(&mut inner).await?;
-        }
-        let token = inner
-            .tokens
-            .as_ref()
-            .map(|t| t.access_token.clone())
-            .ok_or_else(Self::needs_relogin_error)?;
-        Ok((base, token))
+        let tokens = match response {
+            Call::Ok(bytes) => {
+                let pair: WireTokenPair = decode_json(&bytes)
+                    .ok_or_else(|| HubAccountError::new(codes::INVALID_RESPONSE, "Hub 返回了无效数据"))?;
+                let tokens = token_set(&pair, (self.clock)());
+                if !self.vault_save(&base, &tokens).await {
+                    crate::ulog_warn!("[hub-account] keychain save failed after refresh");
+                }
+                tokens
+            }
+            Call::Unauthorized(_) => {
+                self.invalidate(&mut inner).await;
+                return Err(Self::needs_relogin_error());
+            }
+            Call::Failed(e) if e.code == "refresh_version_conflict" => {
+                let vault = self.vault.clone();
+                let scope = issuer(&base).to_owned();
+                let path = self.file_path.clone();
+                let (file, stored) = tauri::async_runtime::spawn_blocking(move || {
+                    (store::load_file(&path), vault.load(&scope).ok().flatten())
+                }).await.map_err(|_| Self::needs_relogin_error())?;
+                stored.filter(|t| file.state == AccountState::SignedIn
+                    && file.user_id == inner.file.user_id && file.device_id == inner.file.device_id
+                    && file.base_url.as_deref().map(issuer) == Some(issuer(&base))
+                    && t.refresh_token != current.refresh_token && t.pending.is_none())
+                    .ok_or(e)?
+            }
+            Call::Failed(e) => return Err(e),
+        };
+        let access = tokens.access_token.clone();
+        inner.tokens = Some(tokens);
+        Ok((base, access))
+    }
+
+    pub async fn pre_refresh(&self) {
+        let _ = self.token_for(None, true).await;
+    }
+
+    pub async fn access_token(&self) -> Result<(String, String), HubAccountError> {
+        self.token_for(None, false).await
+    }
+
+    async fn access_token_after_rejection(&self, rejected: &str) -> Result<(String, String), HubAccountError> {
+        self.token_for(Some(rejected), false).await
     }
 
     /// Single-flight token rotation for a caller whose request Hub rejected
@@ -834,7 +886,9 @@ impl HubAccountManager {
         if inner.file.state != AccountState::SignedIn {
             return Err(HubAccountError::new(codes::SIGNED_OUT, "尚未登录 Hub"));
         }
-        if inner.file.base_url.as_deref() != Some(base_url.as_str()) {
+        if inner.file.base_url.as_deref() != Some(base_url.as_str())
+            || inner.tokens.as_ref().is_none_or(|t| t.access_token != access_token)
+        {
             return Err(HubAccountError::new(codes::SIGNED_OUT, "Hub 账号已切换"));
         }
         let user_id = inner
@@ -871,7 +925,7 @@ impl HubAccountManager {
         };
         let keys = Arc::clone(&self.device_keys);
         let signing_key = tauri::async_runtime::spawn_blocking(move || {
-            keys.load_or_create(&base)
+            keys.load_or_create(&device_scope(&base))
         })
         .await
         .map_err(|_| HubAccountError::new(codes::INTERNAL, "设备签名暂不可用"))?
@@ -1289,6 +1343,8 @@ fn decode_json<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
 
 fn token_set(pair: &WireTokenPair, now: i64) -> TokenSet {
     TokenSet {
+        pending: None,
+        issued_at: now,
         access_token: pair.access_token.clone(),
         access_expires_at: now.saturating_add(pair.access_expires_in as i64),
         refresh_token: pair.refresh_token.clone(),

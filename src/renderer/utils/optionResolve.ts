@@ -148,7 +148,7 @@ export function resolveCurrentProviderForSession<T>(args: {
   selectedProviderAvailable: boolean;
   fallbackProvider: T | undefined;
 }): T | undefined {
-  if (!args.sessionSnapshotOwnsConfig) return args.fallbackProvider;
+  if (!args.sessionSnapshotOwnsConfig && !args.selectedProviderId?.startsWith('org:')) return args.fallbackProvider;
   if (!args.selectedProviderId) return undefined;
   return args.selectedProviderAvailable ? args.selectedProvider : undefined;
 }

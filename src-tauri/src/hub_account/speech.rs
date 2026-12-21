@@ -122,7 +122,7 @@ impl HubAccountManager {
                     )
                     .map_err(|_| HubAccountError::new("invalid_request", "音频文件不可读"))?;
                     let len = file.metadata().map_err(|_| invalid())?.len();
-                    self.http
+                    self.client()?
                         .post(format!("{base}/v1/speech/jobs?diarization={diarization}"))
                         .header("idempotency-key", key.to_string())
                         .header("content-type", mime)
@@ -130,8 +130,8 @@ impl HubAccountManager {
                         .timeout(Duration::from_secs(900))
                         .body(tokio::fs::File::from_std(file))
                 }
-                Operation::Poll(id) => self.http.get(format!("{base}/v1/speech/jobs/{id}")),
-                Operation::Delete(id) => self.http.delete(format!("{base}/v1/speech/jobs/{id}")),
+                Operation::Poll(id) => self.client()?.get(format!("{base}/v1/speech/jobs/{id}")),
+                Operation::Delete(id) => self.client()?.delete(format!("{base}/v1/speech/jobs/{id}")),
             };
             let network = || HubAccountError::new(codes::NETWORK, "无法连接 AgenTeam Hub");
             let mut resp = request

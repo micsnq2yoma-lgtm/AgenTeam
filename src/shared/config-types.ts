@@ -128,6 +128,7 @@ export interface ModelEntity extends Pick<RuntimeModelInfo, 'supportedReasoningE
   // === 元数据字段（可选，API 发现时填充）===
   contextLength?: number; // 上下文窗口（token 数）
   maxOutputTokens?: number; // 最大输出 token 数
+  supportsThinking?: boolean;
   inputModalities?: string[]; // 输入模态 ["text", "image", "video"]
   outputModalities?: string[]; // 输出模态 ["text"]
   /** Catalog-owned transport capabilities for managed aggregate providers. */

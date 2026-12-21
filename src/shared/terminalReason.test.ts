@@ -259,3 +259,11 @@ describe('formatApiErrorDetail — provider error presentation', () => {
     })).toBe('组织今日额度已用完');
   });
 });
+
+it('prioritizes Hub session expiry over HTTP authentication', () => {
+  expect(formatApiErrorDetail({ status: 401, rawMessage: 'needs_relogin' })).toContain('重新登录');
+});
+
+it.each([['org', '组织'], ['group', '分组'], ['model', '模型'], ['member', '个人']])('explains %s quota', (scope, label) => {
+  expect(formatApiErrorDetail({ status: 429, rawMessage: JSON.stringify({ error: { code: 'org_quota_exceeded', scope } }) })).toContain(label);
+});

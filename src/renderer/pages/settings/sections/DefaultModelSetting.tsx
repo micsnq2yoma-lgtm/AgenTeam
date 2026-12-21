@@ -405,7 +405,7 @@ export function DefaultModelSetting({
     return {
       isAuto: false,
       available: false,
-      groupId: undefined,
+      groupId: selection.providerId.startsWith('org:') ? selection.providerId : undefined,
       modelId: undefined,
       displayLabel: t('general.defaultModelUnavailable'),
       fullTitle: t('general.defaultModelUnavailable'),

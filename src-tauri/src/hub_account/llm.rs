@@ -92,6 +92,8 @@ struct WireModel {
     #[serde(default)]
     supports_vision: bool,
     #[serde(default)]
+    supports_thinking: Option<bool>,
+    #[serde(default)]
     is_default: bool,
     #[serde(default)]
     sort_order: i32,
@@ -111,6 +113,8 @@ struct ProviderModel {
     max_output_tokens: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_modalities: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    supports_thinking: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_modalities: Option<Vec<String>>,
 }
@@ -221,6 +225,7 @@ fn provider_file_for(org: &WireOrg, mgmt_port: u16) -> Option<(String, ProviderF
                 context_length: model.context_window.filter(|value| *value > 0),
                 max_output_tokens: model.max_output_tokens.filter(|value| *value > 0),
                 input_modalities: Some(input_modalities),
+                supports_thinking: model.supports_thinking,
                 output_modalities: Some(vec!["text".to_string()]),
             }
         })
@@ -470,6 +475,9 @@ pub fn start_background_sync() {
     tauri::async_runtime::spawn(async {
         tokio::time::sleep(Duration::from_secs(5)).await;
         loop {
+            if let Ok(manager) = super::ready().await {
+                manager.pre_refresh().await;
+            }
             if let Err(error) = sync(false).await {
                 crate::ulog_info!("[hub-llm] periodic sync failed code={}", error.code);
             }
@@ -508,6 +516,7 @@ mod tests {
             context_window: Some(131_072),
             max_output_tokens: Some(8_192),
             supports_vision: false,
+            supports_thinking: Some(false),
             is_default,
             sort_order: sort,
         }
@@ -532,6 +541,7 @@ mod tests {
         assert_eq!(file.auth_type, "api_key");
         assert_eq!(file.api_protocol, "anthropic");
         assert_eq!(file.models[0].model_series, "deepseek");
+        assert_eq!(file.models[0].supports_thinking, Some(false));
         assert_eq!(file.org_quota.member_daily_used_pct, 12.5);
     }
 

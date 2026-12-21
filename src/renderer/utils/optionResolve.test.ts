@@ -99,6 +99,13 @@ describe('resolveCurrentProviderForSession (#401)', () => {
     ).toBe(fallback);
   });
 
+  it('keeps an unavailable organization binding out of first-provider fallback', () => {
+    expect(resolveCurrentProviderForSession({
+      sessionSnapshotOwnsConfig: false, selectedProviderId: 'org:lab',
+      selectedProvider: undefined, selectedProviderAvailable: false, fallbackProvider: fallback,
+    })).toBeUndefined();
+  });
+
   it('does not let owned sessions treat fallback as current provider', () => {
     expect(
       resolveCurrentProviderForSession({
