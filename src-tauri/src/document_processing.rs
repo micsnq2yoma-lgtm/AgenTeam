@@ -2181,6 +2181,26 @@ fn open_snapshot_reader(source: &File) -> Result<File, &'static str> {
     Ok(unsafe { File::from_raw_handle(handle) })
 }
 
+/// Validate the same held object as copy_source, but keep unfiltered input off disk.
+pub(crate) fn read_knowledge_snapshot(mut source: File, expected_size: u64) -> Result<Vec<u8>, &'static str> {
+    #[cfg(windows)]
+    {
+        source = open_snapshot_reader(&source)?;
+    }
+    let version = source_version(&source.metadata().map_err(|_| "DOCUMENT_INPUT_READ_FAILED")?);
+    if version.len != expected_size || expected_size > MAX_SOURCE_BYTES {
+        return Err("DOCUMENT_SOURCE_CHANGED");
+    }
+    source.seek(SeekFrom::Start(0)).map_err(source_read_error)?;
+    let mut bytes = Vec::new();
+    (&mut source).take(expected_size + 1).read_to_end(&mut bytes).map_err(source_read_error)?;
+    if bytes.len() as u64 != expected_size
+        || source_version(&source.metadata().map_err(|_| "DOCUMENT_INPUT_READ_FAILED")?) != version {
+        return Err("DOCUMENT_SOURCE_CHANGED");
+    }
+    Ok(bytes)
+}
+
 /// Snapshot a held source into a fresh file in the Knowledge Store's private
 /// staging directory, with the same byte, version and digest checks as AnyDoc.
 pub(crate) fn copy_knowledge_original(

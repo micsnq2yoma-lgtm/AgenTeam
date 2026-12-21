@@ -577,7 +577,7 @@ impl KnowledgeStore {
             ConversionError::Failed(code, _) => code,
             _ => KbStoreUnavailable,
         })?;
-        let (mut file, metadata) = checked_input(path, limit, workspace)?;
+        let (file, metadata) = checked_input(path, limit, workspace)?;
         let modified = metadata.modified().map_err(|_| KbInvalidInput)?;
         let fingerprint = SourceFingerprint {
             size: metadata.len(),
@@ -592,11 +592,12 @@ impl KnowledgeStore {
             Self::require_user_kb(files, kb)?;
             files.prepare_import(kb, fingerprint.size)
         })?;
-        use std::io::Read;
         use sha2::Digest;
-        let mut bytes = Vec::new();
-        (&mut file).take(limit+1).read_to_end(&mut bytes).map_err(|_| KbInvalidInput)?;
-        if bytes.len() as u64 != metadata.len() { return Err(KbInvalidInput); }
+        let mut bytes = crate::document_processing::read_knowledge_snapshot(file, metadata.len())
+            .map_err(|code| match code {
+                "DOCUMENT_SOURCE_IN_USE" => KbSourceInUse,
+                _ => KbInvalidInput,
+            })?;
         let mut raw = url_raw.map(str::to_owned);
         if matches!(extension.as_str(), "txt" | "md" | "markdown") {
             if let Ok(text) = crate::knowledge::ingest::conversion::decode_text(bytes.clone()) {
@@ -611,13 +612,6 @@ impl KnowledgeStore {
         crate::workspace_files::path_safety::create_workspace_file_no_follow(
             stage.path(), &format!("original.{extension}"), &bytes
         ).map_err(|_| KbStoreUnavailable)?;
-        let copied = file.metadata().map_err(|_| KbInvalidInput)?;
-        if copied.len() != metadata.len()
-            || copied.modified().map_err(|_| KbInvalidInput)? != modified
-        {
-            return Err(KbInvalidInput);
-        }
-        drop(file);
         self.locked_kb(kb, None, |files, registry| {
             let _permit = authorize(&files.read_kb(kb)?)?;
             let parent = files.source_parent(kb)?.ok_or(KbStoreUnavailable)?;
