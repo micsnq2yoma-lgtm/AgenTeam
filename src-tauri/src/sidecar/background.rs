@@ -145,6 +145,8 @@ struct SidecarSessionSnapshot {
     /// The root turn is blocked on a human response. Older Sidecars omit it.
     #[serde(default)]
     waiting_for_user: bool,
+    #[serde(default)]
+    desktop_request_ids: Vec<String>,
     /// Outbound session inbox / watch deliveries (e.g. `send.result`) are still
     /// in flight and need the Sidecar alive until they finish. Older Sidecars
     /// omit it.
@@ -477,6 +479,11 @@ fn poll_background_completion<R: Runtime>(
                     snapshot.waiting_for_user,
                 );
                 waiting_for_user = snapshot.waiting_for_user;
+                if waiting_for_user {
+                    for id in &snapshot.desktop_request_ids {
+                        crate::notification::notify_background_request(app_handle, id);
+                    }
+                }
                 if waiting_for_user || active_spent <= max_duration {
                     next_wait = fallback_interval;
                     ulog_debug!(

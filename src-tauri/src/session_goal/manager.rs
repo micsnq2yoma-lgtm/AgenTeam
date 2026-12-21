@@ -1293,12 +1293,15 @@ impl SessionGoalManager {
         let Some(app_handle) = self.app_handle.read().await.clone() else {
             return;
         };
-        let title = match goal.status {
-            GoalStatus::Complete => "目标已完成",
-            GoalStatus::Blocked => "目标受阻",
-            GoalStatus::Canceled => "目标已停止",
+        use crate::notification::{claim_desktop_event, DesktopEvent};
+        let (event, title) = match goal.status {
+            GoalStatus::Complete => (DesktopEvent::GoalComplete, "目标已完成"),
+            GoalStatus::Blocked => (DesktopEvent::FinalFailure, "目标受阻"),
             _ => return,
         };
+        if !event.allowed() || !claim_desktop_event(format!("goal:{}", goal.id)) {
+            return;
+        }
         let reason = goal
             .terminal_reason
             .as_deref()

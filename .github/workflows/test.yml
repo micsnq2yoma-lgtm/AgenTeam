@@ -457,10 +457,12 @@ jobs:
           INBOX_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node scripts/ci/run-inbox-platform.mjs
 
+  # 2026-12-21 暂停 macOS，仅聚焦 Windows；恢复时将仓库变量 ENABLE_MACOS_CI 设为 true 或调整此处。
   # Fail-closed path classifier with Verified Green Anchor on main pushes and
   # strict positive allowlist + include_str!/build.rs negative locklist (ISS-024 D-04A).
   macos-path-filter:
     name: macOS path filter
+    if: ${{ vars.ENABLE_MACOS_CI == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -500,7 +502,7 @@ jobs:
   macos-cliproxy:
     name: macOS check · clippy & native tests
     needs: [macos-path-filter]
-    if: ${{ needs.macos-path-filter.outputs.run_macos == 'true' }}
+    if: ${{ vars.ENABLE_MACOS_CI == 'true' && needs.macos-path-filter.outputs.run_macos == 'true' }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -560,6 +562,7 @@ jobs:
       - name: Verify all required lanes and macOS skip evidence
         shell: bash
         env:
+          ENABLE_MACOS_CI: ${{ vars.ENABLE_MACOS_CI }}
           RES_JS_STATIC: ${{ needs.js-static-build.result }}
           RES_JS_UNIT: ${{ needs.js-unit-integration.result }}
           RES_JS_DOM: ${{ needs.js-dom.result }}
@@ -588,22 +591,37 @@ jobs:
           check_success "js-dom" "$RES_JS_DOM"
           check_success "rust" "$RES_RUST"
           check_success "windows-rust" "$RES_WIN_RUST"
-          check_success "macos-path-filter" "$RES_FILTER"
 
-          if [[ "$RUN_MACOS" == "true" ]]; then
-            check_success "macos-cliproxy" "$RES_MACOS"
-          elif [[ "$RUN_MACOS" == "false" ]]; then
-            if [[ "$RES_MACOS" != "skipped" ]]; then
-              echo "::error::macos-cliproxy ended with '$RES_MACOS' when run_macos=false (expected 'skipped')"
+          if [[ "$ENABLE_MACOS_CI" == "true" ]]; then
+            check_success "macos-path-filter" "$RES_FILTER"
+            if [[ "$RUN_MACOS" == "true" ]]; then
+              check_success "macos-cliproxy" "$RES_MACOS"
+            elif [[ "$RUN_MACOS" == "false" ]]; then
+              if [[ "$RES_MACOS" != "skipped" ]]; then
+                echo "::error::macos-cliproxy ended with '$RES_MACOS' when run_macos=false (expected 'skipped')"
+                failed=1
+              fi
+              if [[ -z "$SKIP_REASON" || -z "$ANCHOR_SHA" || -z "$TESTED_SHA" || -z "$POLICY_DIGEST" ]]; then
+                echo "::error::Incomplete macOS skip evidence (skip_reason/anchor_sha/tested_sha/policy_digest must all be non-empty)"
+                failed=1
+              fi
+            else
+              echo "::error::Invalid run_macos output: '$RUN_MACOS'"
               failed=1
             fi
-            if [[ -z "$SKIP_REASON" || -z "$ANCHOR_SHA" || -z "$TESTED_SHA" || -z "$POLICY_DIGEST" ]]; then
-              echo "::error::Incomplete macOS skip evidence (skip_reason/anchor_sha/tested_sha/policy_digest must all be non-empty)"
-              failed=1
-            fi
+            MACOS_FILTER_NOTE="\`$RES_FILTER\`"
+            MACOS_JOB_NOTE="\`$RES_MACOS\` (run_macos=\`$RUN_MACOS\`)"
           else
-            echo "::error::Invalid run_macos output: '$RUN_MACOS'"
-            failed=1
+            if [[ "$RES_FILTER" != "skipped" ]]; then
+              echo "::error::macos-path-filter ended with '$RES_FILTER' while ENABLE_MACOS_CI is paused (expected 'skipped')"
+              failed=1
+            fi
+            if [[ "$RES_MACOS" != "skipped" ]]; then
+              echo "::error::macos-cliproxy ended with '$RES_MACOS' while ENABLE_MACOS_CI is paused (expected 'skipped')"
+              failed=1
+            fi
+            MACOS_FILTER_NOTE="\`$RES_FILTER\` — paused (Windows-only)"
+            MACOS_JOB_NOTE="\`$RES_MACOS\` — paused (Windows-only)"
           fi
 
           {
@@ -616,13 +634,18 @@ jobs:
             echo "| js-dom | \`$RES_JS_DOM\` |"
             echo "| rust | \`$RES_RUST\` |"
             echo "| windows-rust | \`$RES_WIN_RUST\` |"
-            echo "| macos-path-filter | \`$RES_FILTER\` |"
-            echo "| macos-cliproxy | \`$RES_MACOS\` (run_macos=\`$RUN_MACOS\`) |"
+            echo "| macos-path-filter | $MACOS_FILTER_NOTE |"
+            echo "| macos-cliproxy | $MACOS_JOB_NOTE |"
             echo ""
-            echo "- **anchor_sha**: \`${ANCHOR_SHA:-none}\`"
-            echo "- **tested_sha**: \`${TESTED_SHA:-none}\`"
-            echo "- **policy_digest**: \`${POLICY_DIGEST:-none}\`"
-            echo "- **skip_reason**: \`${SKIP_REASON:-none}\`"
+            if [[ "$ENABLE_MACOS_CI" == "true" ]]; then
+              echo "- **macos_ci**: \`enabled\`"
+              echo "- **anchor_sha**: \`${ANCHOR_SHA:-none}\`"
+              echo "- **tested_sha**: \`${TESTED_SHA:-none}\`"
+              echo "- **policy_digest**: \`${POLICY_DIGEST:-none}\`"
+              echo "- **skip_reason**: \`${SKIP_REASON:-none}\`"
+            else
+              echo "- **macos_ci**: \`paused (Windows-only)\` (set repo variable \`ENABLE_MACOS_CI=true\` to re-enable)"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
           exit "$failed"

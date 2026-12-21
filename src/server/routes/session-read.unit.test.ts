@@ -354,12 +354,20 @@ describe('handleSessionReadRoute', () => {
 
   it('reports a human wait so background completion pauses its safety budget', async () => {
     mocks.engine.getLiveSessionState.mockReturnValue({ sessionState: 'running', isBusy: true, waitingForUser: true });
+    mocks.engine.getLiveSessionOverlay.mockReturnValue({ pendingInteractiveRequests: [
+      { type: 'permission:request', data: { requestId: 'a', input: 'private' } },
+      { type: 'ask-user-question:request', data: { requestId: 'b' } },
+    ] });
     const response = await handleSessionReadRoute(
       '/api/session-state',
       new Request('http://local/api/session-state'),
       new URL('http://local/api/session-state'),
     );
-    expect(await readJson(response as Response)).toMatchObject({ isBusy: true, waitingForUser: true, pendingDeliveries: false });
+    const body = await readJson(response as Response);
+    expect(body).toMatchObject({ isBusy: true, waitingForUser: true, pendingDeliveries: false,
+      desktopRequestIds: ['["permission","sid",null,null,"a"]', '["question","sid",null,null,"b"]'],
+    });
+    expect(JSON.stringify(body)).not.toContain('private');
   });
 
   it('reports pendingDeliveries while outbound send.result pushback is in flight', async () => {

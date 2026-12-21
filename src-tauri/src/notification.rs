@@ -390,28 +390,69 @@ pub struct SessionCompletionTerminal {
     pub status: SessionCompletionStatus,
 }
 
+/// Decide only the desktop surface. Delivery, settlement and recovery are independent.
+pub(crate) enum DesktopEvent {
+    DirectReply,
+    Subscription,
+    GoalComplete,
+    FinalFailure,
+    UserRequest,
+    Background,
+    Stopped,
+}
+
+impl DesktopEvent {
+    pub(crate) fn allowed(self) -> bool {
+        !matches!(self, Self::Background | Self::Stopped)
+    }
+}
+
 fn is_generic_session_completion_eligible(terminal: &SessionCompletionTerminal) -> bool {
-    if matches!(
-        terminal
-            .turn_owner
-            .as_ref()
-            .map(|owner| owner.kind.as_str()),
-        Some("task" | "goal")
-    ) {
+    use DesktopEvent::*;
+    // Goal and Task report their own final outcome. A turn error may still retry.
+    if matches!(terminal.turn_owner.as_ref().map(|owner| owner.kind.as_str()), Some("task" | "goal"))
+        || matches!(terminal.origin.kind.as_str(), "agent-channel" | "automation")
+        || matches!(terminal.origin.surface.as_str(),
+            "channel_message" | "channel_heartbeat" | "memory_update" | "cron" | "task_run" | "task_notification")
+    {
         return false;
     }
-    !matches!(
-        (
-            terminal.origin.kind.as_str(),
-            terminal.origin.surface.as_str()
-        ),
-        ("agent-channel", _)
-            | ("automation", _)
-            | (
-                _,
-                "channel_message" | "channel_heartbeat" | "memory_update" | "cron" | "task_run"
-            )
-    )
+    match terminal.status {
+        SessionCompletionStatus::Stopped => Stopped,
+        SessionCompletionStatus::Error => FinalFailure,
+        SessionCompletionStatus::Complete if terminal.origin.kind == "session-inbox"
+            || matches!(terminal.origin.surface.as_str(), "session_send" | "session_reply") => Background,
+        SessionCompletionStatus::Complete => DirectReply,
+    }.allowed()
+}
+
+/// Multiple webviews may receive the same request. Keep a bounded process-wide
+/// replay cache, independent of the completion claim owned by the Sidecar.
+pub(crate) fn claim_desktop_event(key: String) -> bool {
+    use std::{collections::VecDeque, sync::Mutex};
+    static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    if recent.contains(&key) {
+        return false;
+    }
+    if recent.len() >= 512 {
+        recent.pop_front();
+    }
+    recent.push_back(key);
+    true
+}
+
+pub(crate) fn notify_background_request<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    if !DesktopEvent::UserRequest.allowed() || !should_show_session_completion(app)
+        || !claim_desktop_event(format!("interactive:{id}"))
+    {
+        return;
+    }
+    let body = match crate::i18n::current_locale() {
+        crate::i18n::SupportedLocale::ZhCn => "会话正在等待你的回复",
+        crate::i18n::SupportedLocale::EnUs => "A session needs your response",
+    };
+    show_with_navigation_target(app, "AgenTeam", body, None);
 }
 
 fn should_show_session_completion<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -888,7 +929,13 @@ pub fn cmd_show_notification<R: Runtime>(
     tab_id: Option<String>,
     session_id: Option<String>,
     workspace_path: Option<String>,
+    event_id: Option<String>,
 ) {
+    if let Some(id) = event_id {
+        if !DesktopEvent::UserRequest.allowed() || !claim_desktop_event(format!("interactive:{id}")) {
+            return;
+        }
+    }
     let body = body.unwrap_or_default();
     ulog_info!(
         "[Notification] cmd_show_notification title='{}' tab_id={:?} session_id={:?} workspace_path={:?}",
@@ -946,6 +993,16 @@ mod session_completion_tests {
     }
 
     #[test]
+    fn ses4_terminal_and_request_replays_are_independent() {
+        assert!(DesktopEvent::GoalComplete.allowed());
+        assert!(!DesktopEvent::Stopped.allowed());
+        for key in ["goal:test", "interactive:a", "interactive:b"] {
+            assert!(claim_desktop_event(key.into()));
+            assert!(!claim_desktop_event(key.into()));
+        }
+    }
+
+    #[test]
     fn generic_completion_policy_uses_owner_and_origin() {
         assert!(is_generic_session_completion_eligible(&terminal(
             "desktop",
@@ -961,7 +1018,13 @@ mod session_completion_tests {
             "registered-agent",
             "space_issue_delivery",
         )));
-        assert!(is_generic_session_completion_eligible(&terminal(
+        let mut stopped = terminal("desktop", "turn", None, "desktop", "launcher_input");
+        stopped.status = SessionCompletionStatus::Stopped;
+        assert!(!is_generic_session_completion_eligible(&stopped));
+        let mut failed = terminal("inbox", "turn", None, "session-inbox", "session_send");
+        failed.status = SessionCompletionStatus::Error;
+        assert!(is_generic_session_completion_eligible(&failed));
+        assert!(!is_generic_session_completion_eligible(&terminal(
             "inbox",
             "turn-1",
             None,

@@ -97,6 +97,7 @@ impl TaskStore {
             row.parent_matter_id = None;
         }
         row.audience = Some(audience);
+        notification::freeze_desktop_default(row);
         if let Some(text) = summary {
             let text = text.trim();
             if text.contains(['\r', '\n']) || text.chars().count() > 180 {
