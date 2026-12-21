@@ -496,7 +496,9 @@ where
     let settled_at = chrono::Utc::now().timestamp_millis();
     match outcome {
         crate::inbox::deliver::DeliverOutcome::Delivered { .. } => {
-            let _ = ledger.mark_delivered(&item.id, settled_at);
+            // Settle straight from the held claim: a separate `Delivered`
+            // transition would drop the claim before the item is removed, and a
+            // concurrent recovery pass could then claim and send it again.
             let _ = ledger.mark_settled(&item.id, settled_at);
             true
         }
@@ -642,7 +644,9 @@ where
     let settled_at = chrono::Utc::now().timestamp_millis();
     match outcome {
         crate::inbox::deliver::DeliverOutcome::Delivered { .. } => {
-            let _ = ledger.mark_delivered(&item.id, settled_at);
+            // Settle straight from the held claim: a separate `Delivered`
+            // transition would drop the claim before the item is removed, and a
+            // concurrent recovery pass could then claim and send it again.
             let _ = ledger.mark_settled(&item.id, settled_at);
             true
         }
