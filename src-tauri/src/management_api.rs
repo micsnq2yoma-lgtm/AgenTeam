@@ -162,6 +162,10 @@ fn queued_reports_to_snapshots(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionActivityRequest {
+    #[serde(default, rename = "monotonicVersion")]
+    monotonic_version: Option<u64>,
+    #[serde(default, rename = "busyReasons")]
+    busy_reasons: Vec<crate::session_activity::BusyReason>,
     #[serde(default, rename = "matterGrant")]
     matter_grant: Option<String>,
     activity: crate::session_activity::ActivityReport,
@@ -291,6 +295,15 @@ async fn session_activity_handler(
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
     let resolved = manager.lock().ok().and_then(|mut manager| {
+        let session_id = manager.session_for_activity_token(&token)?;
+        if let Some(version) = request.monotonic_version {
+            let generation = manager.generation_for(&session_id)?;
+            if !manager.session_activity.accept_snapshot(
+                &session_id, generation, version, request.busy_reasons.clone(),
+            ) {
+                return None;
+            }
+        }
         if !manager.report_session_activity_with_context(
             &token,
             request.activity,
@@ -299,7 +312,6 @@ async fn session_activity_handler(
         ) {
             return None;
         }
-        let session_id = manager.session_for_activity_token(&token)?;
         if request.turn_origin == Some(crate::session_activity::TurnOriginKind::ImPrivate) {
             if let Some(turn) = request.turn_id.as_deref() {
                 matter::bind_private(&session_id, turn, request.matter_grant.as_deref());
@@ -6926,6 +6938,20 @@ async fn inbox_deliver_handler(
                 .ok()?
                 .resolve_session_process_source(sidecar_id, generation)
         });
+    if req.message.reply_back && req.message.kind == crate::inbox::types::InboxMessageKind::Request {
+        if let Some(source) = caller_source.as_ref().filter(|source| {
+            Some(source.product_session_id.as_str()) == req.message.from_session_id.as_deref()
+        }) {
+            if let (Some(turn), Ok(generation)) = (source.active_turn_id.as_deref(), request_sidecar_generation(&headers)) {
+                if crate::session_goal::get_session_goal_manager().bind_work(
+                    &source.product_session_id, generation, turn,
+                    &format!("reply:{}", req.message.message_id), &req.message.to_session_id,
+                ).await.is_err() {
+                    return Json(serde_json::json!({"ok":false,"error":"Goal dependency unavailable"}));
+                }
+            }
+        }
+    }
     let mut delegation = mint_delegation_provenance_for_caller(
         &req.message,
         caller_source.as_ref(),
@@ -7101,6 +7127,7 @@ async fn session_sync_config_handler(
 /// against logical owners and persisted metadata, and observes live state through
 /// SidecarManager; an unpublished live V2 Session is still a valid watch target.
 async fn session_watch_handler(
+    headers: HeaderMap,
     Json(req): Json<crate::inbox::watch::SessionWatchRequest>,
 ) -> Json<serde_json::Value> {
     let Some(manager) = get_sidecar_state() else {
@@ -7116,8 +7143,26 @@ async fn session_watch_handler(
         }));
     };
 
+    let watcher = req.watcher_session_id.clone();
+    let target = req.target_session_id.clone();
+    let key = format!("watch:{}", req.watch_id);
+    let goals = crate::session_goal::get_session_goal_manager();
+    let caller = headers.get("x-agenteam-watch-sidecar").and_then(|v| v.to_str().ok())
+        .and_then(|id| {
+            let generation = request_sidecar_generation(&headers).ok()?;
+            let source = manager.lock().ok()?.resolve_session_process_source(id, generation)?;
+            (source.product_session_id == watcher).then_some((generation, source.active_turn_id?))
+        });
+    if let Some((generation, turn)) = &caller {
+        if goals.bind_work(&watcher, *generation, turn, &key, &target).await.is_err() {
+            return Json(serde_json::json!({"ok":false,"error":"Goal dependency unavailable"}));
+        }
+    }
     let result =
         crate::inbox::watch::register_session_watch(app_handle.clone(), manager.clone(), req).await;
+    if caller.is_some() && (result.delivery != "registered" || result.coalesced) {
+        let _ = goals.release_work(&watcher, &key, &target).await;
+    }
 
     Json(serde_json::json!({
         "ok": true,
@@ -7493,6 +7538,8 @@ mod session_activity_tests {
         let (status, _) = session_activity_handler(
             headers,
             Json(SessionActivityRequest {
+                monotonic_version: None,
+                busy_reasons: Vec::new(),
                 matter_grant: None,
                 activity: crate::session_activity::ActivityReport::Running,
                 turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
@@ -7560,6 +7607,8 @@ mod session_activity_tests {
         let message_id = "u-prod-msg-1";
         let ledger = crate::work_ledger::WorkLedger::open(ledger_dir.clone()).unwrap();
         let running = SessionActivityRequest {
+            monotonic_version: None,
+            busy_reasons: Vec::new(),
             matter_grant: None,
             activity: crate::session_activity::ActivityReport::Running,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
@@ -7630,6 +7679,8 @@ mod session_activity_tests {
         let dir = tempfile::tempdir().unwrap();
         let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
         let waiting = SessionActivityRequest {
+            monotonic_version: None,
+            busy_reasons: Vec::new(),
             matter_grant: None,
             activity: crate::session_activity::ActivityReport::WaitingForUser,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
@@ -7648,6 +7699,8 @@ mod session_activity_tests {
         );
 
         let error = SessionActivityRequest {
+            monotonic_version: None,
+            busy_reasons: Vec::new(),
             matter_grant: None,
             activity: crate::session_activity::ActivityReport::Error,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
@@ -7658,6 +7711,8 @@ mod session_activity_tests {
         assert!(ledger.get("session:sess-err").is_none());
 
         let running = SessionActivityRequest {
+            monotonic_version: None,
+            busy_reasons: Vec::new(),
             matter_grant: None,
             activity: crate::session_activity::ActivityReport::Running,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
@@ -7667,6 +7722,8 @@ mod session_activity_tests {
         apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", &running, 3_000);
         assert!(ledger.get("session:sess-idle").is_some());
         let idle = SessionActivityRequest {
+            monotonic_version: None,
+            busy_reasons: Vec::new(),
             matter_grant: None,
             activity: crate::session_activity::ActivityReport::Idle,
             turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),

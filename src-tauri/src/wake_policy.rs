@@ -239,6 +239,34 @@ fn match_event(a: &EventIdentity, b: &EventIdentity) -> Option<Decision> {
     None
 }
 
+pub(crate) fn park_continuation(busy: bool, blocked: bool) -> bool {
+    let signal = WakeInput {
+        kind: Signal::Continue,
+        now_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+        busy: Some(busy),
+        blocked: Some(blocked),
+        has_inbox_meta: None,
+        reply_type: None,
+        pending_count: None,
+        window_age_ms: None,
+        max_wait_ms: None,
+        quiet_ms: None,
+        remaining_ms: None,
+        reserve_ms: None,
+        remaining_waits: None,
+        not_before_ms: None,
+        expires_at_ms: None,
+        cooldown_until_ms: None,
+        quiet_until_ms: None,
+        budget: None,
+        queue_full: None,
+        discardable: None,
+        current: None,
+        previous: None,
+    };
+    matches!(evaluate(&signal), Decision::Park { .. })
+}
+
 pub fn evaluate(i: &WakeInput) -> Decision {
     use Decision::*;
     match i.kind {

@@ -191,6 +191,15 @@ impl MatterRecord {
     }
 }
 impl MatterStore {
+    pub(super) fn goal_waiting(&self, session: &str, turn: &str) -> Result<bool, String> {
+        Ok(self.lock()?.snapshot.records.values().any(|row| {
+            !matches!(row.status, Status::Archived | Status::Delivered)
+                && row.external_waits.iter().any(|w| {
+                    w.declared_by_session_id == session && w.declared_in_turn_id == turn
+                })
+        }))
+    }
+
     pub(super) fn next_deadline(&self) -> Result<Option<Deadline>, String> {
         Ok(self
             .lock()?

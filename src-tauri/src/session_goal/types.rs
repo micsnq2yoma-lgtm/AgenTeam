@@ -207,6 +207,12 @@ pub struct SessionGoal {
     pub revision: u64,
     pub control_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) egress_resume_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) pending_work: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) waiting_turn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_turn: Option<GoalTurnAuthority>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delivery_outbox: Vec<GoalDeliveryOutboxItem>,
@@ -254,6 +260,7 @@ impl SessionGoal {
     }
 
     pub fn bump_control_revision(&mut self) {
+        self.egress_resume_revision = None;
         self.control_revision = self.control_revision.saturating_add(1);
     }
 

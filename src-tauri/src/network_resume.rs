@@ -535,7 +535,9 @@ where
             return false;
         }
     }
+    let receipt = crate::session_goal::dependencies::Receipt::capture(&msg);
     let outcome = sender(msg, workspace).await;
+    if let Some(receipt) = receipt { receipt.settle(&outcome).await; }
     let settled_at = chrono::Utc::now().timestamp_millis();
     match outcome {
         crate::inbox::deliver::DeliverOutcome::Delivered { .. } => {
@@ -1271,9 +1273,9 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                 .await;
             }
             crate::work_ledger::ResumeAction::ResumeGoal => {
-                if let crate::work_ledger::WorkItemKind::GoalRun { goal_id, .. } = &item.item {
-                    match ledger.claim_resume(&item.id, continuation_id, now_ms) {
-                        Ok(Some(_)) => {}
+                {
+                    let claimed = match ledger.claim_resume(&item.id, continuation_id, now_ms) {
+                        Ok(Some(claimed)) => claimed,
                         Ok(None) => continue,
                         Err(error) => {
                             ulog_warn!(
@@ -1283,12 +1285,18 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                             );
                             continue;
                         }
-                    }
-                    match goals.resume_goal(goal_id).await {
+                    };
+                    let crate::work_ledger::WorkItemKind::GoalRun {
+                        goal_id, control_revision, pause_cause,
+                    } = &claimed.item else { continue };
+                    match goals.resume_checked(goal_id, Some((pause_cause, *control_revision))).await {
                         Ok(_) => {
                             ulog_info!("[network-resume] goal {} resumed", goal_id);
                             let _ = ledger
                                 .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
+                        }
+                        Err(error) if error.code() == "stale_revision" => {
+                            let _ = ledger.mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
                         }
                         Err(error) => {
                             let _ = ledger.release_resume_claim(

@@ -1,3 +1,4 @@
+import { refreshGoalActivity } from '../session-engine/activity-reporter';
 import type { SessionEngine } from '../session-engine';
 import type { SessionGoal } from '../session-engine/goal-orchestrator';
 import { goalOrchestrator } from '../session-engine/goal-orchestrator';
@@ -162,6 +163,7 @@ export async function handleGoalExecuteSyncRoute(
       ...(activeSessionId ? { sessionId: activeSessionId } : {}),
     }, 500);
   }
+  if (result.code === 'goal_work_pending') refreshGoalActivity();
   const activeSessionId = result.sessionId ?? engine.getCurrentSessionContext().sessionId ?? undefined;
   if (!result.success) {
     if (result.terminationUnconfirmed) {

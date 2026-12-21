@@ -405,7 +405,17 @@ pub(crate) async fn manage_local_watches(manager:&ManagedSidecarManager, watcher
         Ok::<_,crate::agent_network::NetworkError>(value["watches"].as_array().cloned().unwrap_or_default())
     })).await;
     let mut result=Vec::new();
-    for response in responses { result.extend(response?); }
+    for response in responses {
+        for row in response? {
+            if row["cancelled"] == true {
+                if let (Some(id), Some(target)) = (row["watchId"].as_str(), row["targetSessionId"].as_str()) {
+                    let _ = crate::session_goal::get_session_goal_manager()
+                        .release_work(watcher, &format!("watch:{id}"), target).await;
+                }
+            }
+            result.push(row);
+        }
+    }
     Ok(result)
 }
 

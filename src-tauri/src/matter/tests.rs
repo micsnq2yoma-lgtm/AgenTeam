@@ -404,6 +404,9 @@ fn wait_replay_and_aba() {
     };
     let first = set(1);
     assert_eq!(set(2)["revision"], 2);
+    assert!(store.goal_waiting("s", "t").unwrap());
+    assert!(!store.goal_waiting("s", "other").unwrap());
+    assert!(!store.goal_waiting("other", "t").unwrap());
     let callback = |added, outcome: &str| {
         store.execute("wait-clear",json!({"id":id,"expectedRevision":2,"waitKey":"ci","waitId":first["externalWaits"][0]["waitId"],"callback":{"teamId":"team","workspaceId":"ws","matterId":id,"addedRevision":added,"sourceRevision":2,"outcome":outcome}}),None)
     };
@@ -417,6 +420,7 @@ fn wait_replay_and_aba() {
         store.execute("wait-clear",json!({"id":id,"expectedRevision":rev,"waitKey":"ci","waitId":first["externalWaits"][0]["waitId"]}),None).unwrap()
     };
     clear(2);
+    assert!(!store.goal_waiting("s", "t").unwrap());
     assert_eq!(clear(3)["revision"], 3);
     let next = set(3);
     assert_eq!(clear(4)["externalWaits"], next["externalWaits"]);

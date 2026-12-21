@@ -42,7 +42,7 @@ pub struct SessionGoalManager {
     pub(super) state: Arc<RwLock<SessionGoalStoreState>>,
     pub(super) storage_path: PathBuf,
     pub(super) continuation_handles:
-        Arc<RwLock<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
+        Arc<RwLock<HashMap<String, super::scheduler::Continuation>>>,
     pub(super) deadline_handles: Arc<RwLock<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
     pub(super) delivery_replayers: Arc<RwLock<HashSet<String>>>,
     pub(super) app_handle: Arc<RwLock<Option<AppHandle>>>,
@@ -174,6 +174,9 @@ impl SessionGoalManager {
             terminal_reason: None,
             revision: 1,
             control_revision: 1,
+            egress_resume_revision: None,
+            pending_work: Default::default(),
+            waiting_turn: None,
             current_turn: None,
             delivery_outbox: Vec::new(),
             consecutive_failures: 0,
@@ -265,6 +268,53 @@ impl SessionGoalManager {
         Ok((running_count, protected))
     }
 
+    pub(crate) async fn bind_work(
+        &self, session: &str, generation: u64, queue: &str, key: &str, target: &str,
+    ) -> Result<(), GoalMutationError> {
+        let Some(goal) = self.get_for_session(session, None, false).await? else { return Ok(()) };
+        self.commit(&goal.id, |g| {
+            if g.status == GoalStatus::Active && g.current_turn.as_ref().is_some_and(|turn|
+                turn.queue_id == queue && turn.sidecar_generation == generation)
+            {
+                g.pending_work.insert(key.to_owned(), target.to_owned());
+            }
+            Ok(())
+        }).await?;
+        Ok(())
+    }
+
+    // A lost remote route does not establish business failure or permit a retry.
+    pub(crate) async fn return_unavailable(&self, session: &str, key: &str) {
+        let Ok(Some(goal)) = self.get_for_session(session, None, false).await else { return };
+        if !goal.pending_work.contains_key(key) { return; }
+        if let Ok((updated, _, true)) = self.commit(&goal.id, |g| {
+            if !g.is_terminal() && g.pending_work.remove(key).is_some() {
+                g.status = GoalStatus::Paused;
+                g.bump_control_revision();
+                g.bump_revision();
+                g.updated_at = Utc::now();
+            }
+            Ok(())
+        }).await {
+            self.cancel_continuation(&updated.id).await;
+            self.emit_changed(&updated).await;
+        }
+    }
+
+    pub(crate) async fn release_work(
+        &self, session: &str, key: &str, target: &str,
+    ) -> Result<(), GoalMutationError> {
+        let Some(goal) = self.get_for_session(session, None, false).await? else { return Ok(()) };
+        let (_, _, changed) = self.commit(&goal.id, |g| {
+            if g.pending_work.get(key).is_some_and(|bound| bound == target) {
+                g.pending_work.remove(key);
+            }
+            Ok(())
+        }).await?;
+        if changed { super::signal_change(Some(session)); }
+        Ok(())
+    }
+
     async fn commit<R, F>(
         &self,
         goal_id: &str,
@@ -303,7 +353,7 @@ impl SessionGoalManager {
                 if goal.is_terminal() {
                     return Err(GoalMutationError::terminal("Goal is already terminal"));
                 }
-                if goal.status == GoalStatus::Paused {
+                if goal.status == GoalStatus::Paused && goal.egress_resume_revision.is_none() {
                     return Ok(());
                 }
                 goal.status = GoalStatus::Paused;
@@ -339,6 +389,7 @@ impl SessionGoalManager {
             goal.updated_at = now;
             goal.bump_control_revision();
             goal.bump_revision();
+            goal.egress_resume_revision = Some(goal.control_revision);
             paused.push(goal.id.clone());
             paused_revisions.push((goal.id.clone(), goal.control_revision));
         }
@@ -459,10 +510,27 @@ impl SessionGoalManager {
     }
 
     pub async fn resume_goal(&self, goal_id: &str) -> Result<SessionGoal, GoalMutationError> {
+        self.resume_checked(goal_id, None).await
+    }
+
+    pub(crate) async fn resume_checked(
+        &self,
+        goal_id: &str,
+        recovery: Option<(&str, u64)>,
+    ) -> Result<SessionGoal, GoalMutationError> {
         let current = self
             .get(goal_id)
             .await?
             .ok_or_else(|| GoalMutationError::goal_changed("Goal identity changed"))?;
+        if let Some((cause, revision)) = recovery {
+            if cause != "egress_restriction"
+                || current.status != GoalStatus::Paused
+                || current.egress_resume_revision != Some(revision)
+                || current.control_revision != revision
+            {
+                return Err(GoalMutationError::stale_revision("Network resume authority expired"));
+            }
+        }
         if current.is_terminal() {
             return Err(GoalMutationError::terminal("Goal is already terminal"));
         }
@@ -659,6 +727,7 @@ impl SessionGoalManager {
                     sidecar_generation,
                     created_at: now,
                 };
+                goal.waiting_turn = Some(queue_id.clone());
                 goal.current_turn = Some(authority.clone());
                 goal.updated_at = now;
                 goal.bump_revision();
@@ -1510,8 +1579,8 @@ impl SessionGoalManager {
     }
 
     pub(super) async fn cancel_continuation(&self, goal_id: &str) {
-        if let Some(handle) = self.continuation_handles.write().await.remove(goal_id) {
-            handle.abort();
+        if let Some(slot) = self.continuation_handles.write().await.get_mut(goal_id) {
+            slot.schedule(None);
         }
     }
 
@@ -2348,6 +2417,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bound_work_survives_restart_and_releases_by_exact_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("goals.json");
+        let manager = SessionGoalManager::with_storage_path(path.clone());
+        let goal = manager.create_goal(config("parent", "work")).await.unwrap();
+        let (sidecars, generation) = live_test_sidecar("parent", &goal.id);
+        manager.claim_turn_from_sidecar(&goal.id, "q", GoalTurnKind::Continuation,
+            goal.control_revision, "parent", generation, &sidecars).await.unwrap();
+        manager.bind_work("parent", generation, "wrong", "reply:other", "child").await.unwrap();
+        for id in ["watch:w", "reply:a", "reply:b"] {
+            manager.bind_work("parent", generation, "q", id, "child").await.unwrap();
+        }
+        let restored = SessionGoalManager::with_storage_path(path);
+        for (id, count) in [("reply:b", 2), ("reply:b", 2), ("watch:w", 1), ("reply:a", 0)] {
+            restored.release_work("parent", id, "child").await.unwrap();
+            assert_eq!(restored.get(&goal.id).await.unwrap().unwrap().pending_work.len(), count);
+        }
+        manager.bind_work("parent", generation, "q", "remote-reply:r", "remote").await.unwrap();
+        manager.return_unavailable("parent", "remote-reply:r").await;
+        let suspended = manager.get(&goal.id).await.unwrap().unwrap();
+        assert_eq!(suspended.status, GoalStatus::Paused);
+        assert_eq!(suspended.egress_resume_revision, None);
+    }
+
+    #[tokio::test]
+    async fn continuation_check_stays_owned_during_claim_and_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = SessionGoalManager::with_storage_path(dir.path().join("goals.json"));
+        let goal = manager.create_goal(config("busy", "work")).await.unwrap();
+        let state = manager.state.write().await;
+        manager.ensure_continuation(&goal.id, 0).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(manager.continuation_handles.read().await.contains_key(&goal.id));
+        manager.cancel_continuation(&goal.id).await;
+        assert!(manager.continuation_handles.read().await.contains_key(&goal.id));
+        for _ in 0..20 {
+            manager.ensure_continuation(&goal.id, 0).await;
+        }
+        assert_eq!(manager.continuation_handles.read().await.len(), 1);
+        drop(state);
+        manager.cancel_continuation(&goal.id).await;
+    }
+
+    #[tokio::test]
     async fn egress_shutdown_prevents_active_goal_continuation_after_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("goals.json");
@@ -2366,6 +2479,15 @@ mod tests {
         assert_eq!(paused.status, GoalStatus::Paused);
         assert!(paused.control_revision > active.control_revision);
         assert_eq!(restored.get(&waiting.id).await.unwrap().unwrap(), waiting);
+        let rev = paused.control_revision;
+        assert_eq!(paused.egress_resume_revision, Some(rev));
+        for proof in [("", rev), ("egress_restriction", rev - 1)] {
+            assert!(restored.resume_checked(&active.id, Some(proof)).await.is_err());
+        }
+        let manual = restored.pause_goal(&active.id).await.unwrap();
+        assert!(manual.control_revision > paused.control_revision);
+        assert_eq!(manual.egress_resume_revision, None);
+        assert!(restored.resume_checked(&active.id, Some(("egress_restriction", rev))).await.is_err());
     }
 
     #[tokio::test]
