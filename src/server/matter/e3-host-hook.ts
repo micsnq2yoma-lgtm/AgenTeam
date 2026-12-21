@@ -1,4 +1,4 @@
-import { managementApi } from '../utils/management-api-client';
+import type { handleMatter } from '../admin-api';
 import type { MatterDecisionInput } from '../../shared/types/matter';
 
 export type E3TurnBlockReason =
@@ -20,6 +20,7 @@ export interface E3HostHookEvent {
   requestId: string;
   prompt: string;
   options?: string[];
+  requiresChat?: boolean;
   expiresAtMs?: number | null;
 }
 
@@ -81,7 +82,7 @@ export function evaluateE3MatterHook(event: E3HostHookEvent): E3HookEvaluation {
   }
 
   const kind: MatterDecisionInput['kind'] =
-    event.blockReason === 'external_action_required' ? 'external_action' : 'runtime_question';
+    event.requiresChat ? 'approval' : event.blockReason === 'external_action_required' ? 'external_action' : 'runtime_question';
 
   return {
     allow: true,
@@ -112,7 +113,7 @@ export interface E3HookResult {
  */
 export async function runE3MatterDecisionHook(
   event: E3HostHookEvent,
-  apiFn: typeof managementApi = managementApi,
+  apiFn: typeof handleMatter,
 ): Promise<E3HookResult> {
   const evaluation = evaluateE3MatterHook(event);
   if (!evaluation.allow) {
@@ -120,15 +121,13 @@ export async function runE3MatterDecisionHook(
   }
 
   try {
-    const res = await apiFn('/api/matter/ask-decision', 'POST', {
+    const res = await apiFn('ask-decision', {
       id: evaluation.matterId,
       expectedRevision: evaluation.expectedRevision,
       decision: evaluation.decision,
     });
-    if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
-      const code = typeof (res as { code?: unknown }).code === 'string'
-        ? (res as { code: string }).code
-        : 'MATTER_REJECTED';
+    if (res.success !== true) {
+      const code = typeof res.code === 'string' ? res.code : 'MATTER_REJECTED';
       return { dispatched: false, reason: code };
     }
     return { dispatched: true, reason: 'dispatched' };

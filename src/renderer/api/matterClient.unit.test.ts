@@ -1,3 +1,5 @@
+import { classifySidecarRequest } from '../../server/sidecar-composition';
+import { routeSessionSend } from '../../server/inbox/admin-handler';
 import { describe, expect, it, vi } from 'vitest';
 import {
   countPendingNeedsMeMatters,
@@ -6,6 +8,15 @@ import {
   submitMatterDecision,
 } from './matterClient';
 import type { MatterDecision, MatterRecord } from '../../shared/types/matter';
+
+const deliver = vi.hoisted(() => vi.fn());
+vi.mock('../../server/utils/cancellation', () => ({ cancellableFetch: deliver }));
+vi.mock('../../server/SessionStore', () => ({
+  getSessionMetadata: () => ({ agentDir: '/workspace' }), getSessionData: () => null,
+}));
+vi.mock('../../server/employees/employee-store', () => ({
+  readEmployees: () => [], isSessionDeleted: () => false,
+}));
 
 function makeDecision(overrides: Partial<MatterDecision> = {}): MatterDecision {
   return {
@@ -125,10 +136,17 @@ describe('matterClient helpers & 3A decision submission', () => {
       decisions: [makeDecision({ status: 'resolved', answer: '方案 A' })],
     });
     const confirmFn = vi.fn().mockResolvedValue(resolvedMatter);
-    const fetchFn = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ success: true, delivered: true, queued: false }),
+    vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '43123');
+    vi.stubEnv('AGENTEAM_SIDECAR_ROLE', 'global');
+    deliver.mockImplementationOnce(async (url, options) => {
+      expect(url).toBe('http://127.0.0.1:43123/api/inbox/deliver');
+      const { message } = JSON.parse(options.body);
+      expect(message).toMatchObject({ toSessionId: decision.sourceSessionId, replyBack: false });
+      return Response.json({ ok: true, outcome: { status: 'delivered', message_id: message.messageId } });
+    });
+    const fetchFn = vi.fn(async (path: string, options: RequestInit) => {
+      expect(classifySidecarRequest(new Request('http://localhost' + path, options))).toBe('common');
+      return Response.json(await routeSessionSend(JSON.parse(String(options.body)), 'internal-session', () => ''));
     });
 
     const result = await submitMatterDecision(
@@ -136,6 +154,12 @@ describe('matterClient helpers & 3A decision submission', () => {
       { claimFn, confirmFn, fetchFn: fetchFn as unknown as typeof import('@/api/apiFetch').apiFetch },
     );
 
+    vi.unstubAllEnvs();
+    expect(deliver, JSON.stringify(result)).toHaveBeenCalledOnce();
+    expect(fetchFn.mock.calls[0][0]).toBe('/api/admin/session/send');
+    expect(JSON.parse(String(fetchFn.mock.calls[0][1].body))).toMatchObject({
+      toSessionId: decision.sourceSessionId, messageId: 'act-fixed', replyBack: false,
+    });
     expect(confirmFn).toHaveBeenCalledWith({
       id: matter.id,
       decisionId: decision.decisionId,
@@ -177,6 +201,18 @@ describe('matterClient helpers & 3A decision submission', () => {
       { claimFn: claimFn2, fetchFn: fetch404 as unknown as typeof import('@/api/apiFetch').apiFetch },
     );
     expect(res404).toMatchObject({ status: 'confirming', reason: 'session_unavailable' });
+  });
+
+  it('rejects an unrelated delivery receipt', async () => {
+    const matter = makeMatter();
+    const confirmFn = vi.fn();
+    const result = await submitMatterDecision(
+      { matter, decision: matter.decisions[0]!, answer: 'yes', actionId: 'act' },
+      { claimFn: vi.fn().mockResolvedValue({ revision: 3 }), confirmFn,
+        fetchFn: async () => Response.json({ success: true, delivered: true, messageId: 'other' }) },
+    );
+    expect(result.status).toBe('confirming');
+    expect(confirmFn).not.toHaveBeenCalled();
   });
 
   it('blocks executable local extensions and restricts URLs to http/https', () => {

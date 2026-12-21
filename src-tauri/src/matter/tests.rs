@@ -357,3 +357,25 @@ fn only_desktop_can_dismiss_an_unclaimed_decision() {
     assert_eq!(dismissed["status"], "in_progress");
     assert_eq!(dismissed["decisions"][0]["status"], "dismissed");
 }
+
+#[test]
+fn runtime_event_persists_needs_me_across_restart() {
+    let (dir, store) = fixture();
+    let row = store.execute("create", create(), None).unwrap();
+    let mut input: Value =
+        serde_json::from_str(include_str!("../../../src/shared/fixtures/matter-e3.json")).unwrap();
+    input["id"] = row["id"].clone();
+    let caller = Caller {
+        actor_turn_id: "turn-live".into(),
+        turn_id: "turn-live".into(),
+        generation: 7,
+        ..agent()
+    };
+    store.execute("ask-decision", input, Some(&caller)).unwrap();
+    drop(store);
+    let reopened = MatterStore::open(dir.path()).unwrap();
+    let rows = reopened.execute("list", json!({}), None).unwrap();
+    assert_eq!(rows[0]["status"], "needs_me");
+    assert_eq!(rows[0]["decisions"][0]["requestId"], "q");
+    assert_eq!(rows[0]["decisions"][0]["status"], "pending");
+}

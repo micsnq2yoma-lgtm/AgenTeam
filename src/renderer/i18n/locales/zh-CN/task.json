@@ -1130,6 +1130,7 @@
     "sat": "六"
   },
   "matter": {
+    "retryDelivery": "重试发送",
     "pageTitle": "项目管理",
     "viewOverview": "总览",
     "viewDeliverables": "成果柜",

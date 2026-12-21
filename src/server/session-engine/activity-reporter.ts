@@ -1,3 +1,4 @@
+import { observeMatterBlock } from '../matter/runtime';
 import { timingSafeEqual } from 'node:crypto';
 import type { SessionCompletionStatus } from '../../shared/sessionCompletion';
 import { managementApi } from '../utils/management-api-client';
@@ -290,6 +291,10 @@ const TURN_END_EVENTS = /^chat:message-(?:complete|stopped|error)$/;
 
 /** The adapters feed their existing lifecycle edges into one reporter. */
 export function notifySessionActivityTransition(event?: string, data?: unknown): void {
+  if (getReportingEngine && !transitionInProgress
+    && (event === 'ask-user-question:request' || event === 'permission:request')) {
+    try { observeMatterBlock(getReportingEngine, event, data); } catch { /* Never gate the live turn. */ }
+  }
   if (event !== undefined && TURN_END_EVENTS.test(event)) memoryRefreshTracker.absorbTurnWrites();
   // A turn that ended in a network error may be continued once the network is
   // back; any other terminal resets that allowance.

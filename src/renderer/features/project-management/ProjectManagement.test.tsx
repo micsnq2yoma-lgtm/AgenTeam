@@ -58,6 +58,12 @@ vi.mock('@/hooks/useEmployees', () => ({
   ],
 }));
 
+vi.mock('@/api/sessionClient', () => ({
+  getSessionDetails: async (id: string) => ({
+    id, agentDir: 'C:/work/team1', messages: [{ id: 'u1', turnId: 't1', role: 'user', content: '真实原话' }],
+  }),
+}));
+
 vi.mock('@/hooks/useTaskCenterData', () => ({
   usePassiveWorkspaceSessions: () => ({
     sessions: [
@@ -249,7 +255,7 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     // Group chat session is excluded
     expect(within(dialog).queryByText('群聊闲聊')).toBeNull();
     // Desktop session is shown and UNCHECKED by default
-    const checkbox = within(dialog).getByRole('checkbox');
+    const checkbox = await within(dialog).findByRole('checkbox');
     expect(checkbox).not.toBeChecked();
 
     await user.click(checkbox);
@@ -257,6 +263,9 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
 
     await waitFor(() => {
       expect(mockMatterApi.matterCreate).toHaveBeenCalledTimes(1);
+      expect(mockMatterApi.matterCreate).toHaveBeenCalledWith(expect.objectContaining({
+        sourceAnchor: { sessionId: 'sess-recent-1', messageId: 'u1', turnId: 't1', quote: '真实原话', channelKind: 'desktop' },
+      }));
     });
   });
 

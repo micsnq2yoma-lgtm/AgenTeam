@@ -1130,6 +1130,7 @@
     "sat": "Sat"
   },
   "matter": {
+    "retryDelivery": "Retry delivery",
     "pageTitle": "Projects",
     "viewOverview": "Overview",
     "viewDeliverables": "Deliverables",

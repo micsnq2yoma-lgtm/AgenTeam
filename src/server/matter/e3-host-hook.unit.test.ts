@@ -53,12 +53,11 @@ describe('E3 deterministic host hook (zero extra LLM calls)', () => {
   });
 
   it('dispatches ask-decision for external action or stalled unresolved turns linked to an active matter', async () => {
-    const apiFn = vi.fn().mockResolvedValue({ id: 'matter-1', status: 'needs_me' });
+    const apiFn = vi.fn().mockResolvedValue({ success: true, data: { id: 'matter-1', status: 'needs_me' } });
     const result = await runE3MatterDecisionHook(BASE_EVENT, apiFn);
     expect(result).toEqual({ dispatched: true, reason: 'dispatched' });
     expect(apiFn).toHaveBeenCalledWith(
-      '/api/matter/ask-decision',
-      'POST',
+      'ask-decision',
       expect.objectContaining({
         id: 'matter-1',
         expectedRevision: 2,

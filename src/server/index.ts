@@ -2216,54 +2216,8 @@ async function routeAdminApi(
     return result.response;
   }
   if (route === 'session/send') {
-    const { handleAdminInbox } = await import('./inbox/admin-handler');
-    const { readEmployees } = await import('./employees/employee-store');
-    const toSessionId =
-      typeof payload.toSessionId === 'string' ? payload.toSessionId : '';
-    const trimmedTargetSessionId = toSessionId.trim();
-    const activeOwners = trimmedTargetSessionId
-      ? readEmployees({ readOnly: true }).filter(
-          (employee) => employee.activeSessionId.trim() === trimmedTargetSessionId,
-        )
-      : [];
-    const expectedOwnerEmployeeId =
-      activeOwners.length === 1 ? activeOwners[0]!.id : undefined;
-    const messageId =
-      typeof payload.messageId === 'string' && payload.messageId.trim()
-        ? payload.messageId.trim()
-        : undefined;
-    const sessionRequest = {
-      resultMode: payload.resultMode as import('../shared/inboxResultMode').InboxResultMode | undefined,
-      toSessionId,
-      prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
-      replyBack:
-        caller.kind === 'external-cli' ? false : payload.replyBack !== false,
-      ...(expectedOwnerEmployeeId ? { expectedOwnerEmployeeId } : {}),
-      ...(messageId ? { messageId } : {}),
-    };
-    const result = await handleAdminInbox(
-      getRuntimeSessionIdForRequest(),
-      sessionRequest,
-      sourceKind,
-    );
-    // PRD 0.2.18 cross-review CC HIGH #4 — the previous shape spread
-    // `result.response` AFTER `error: string`, so the nested `error: { code,
-    // message }` object overwrote the string. CLI printResult then rendered
-    // `Error: [object Object]`. Put the spread first and let explicit fields
-    // win; also surface `code` at top level so the granular exit-code branch
-    // in cli/agenteam.ts:1627-1633 can read it without destructuring the
-    // nested error object.
-    return result.status >= 200 && result.status < 300
-      ? {
-          success: true,
-          ...(result.response as unknown as Record<string, unknown>),
-        }
-      : {
-          ...(result.response as unknown as Record<string, unknown>),
-          success: false,
-          error: result.response.error?.message ?? 'delivery failed',
-          code: result.response.error?.code,
-        };
+    const { routeSessionSend } = await import('./inbox/admin-handler');
+    return routeSessionSend(payload, sourceKind, getRuntimeSessionIdForRequest);
   }
   if (route === 'session/state') {
     try {
@@ -6013,9 +5967,18 @@ async function main() {
         try {
           const payload = (await request.json()) as {
             requestId: string;
+            matterAnswer?: string;
+            sourceTurnId?: string;
+            sourceGeneration?: number;
+            sessionId?: string;
             answers: AskUserQuestionAnswers | null; // null means user cancelled
           };
 
+          if (payload.matterAnswer !== undefined) {
+            const { respondMatterQuestion } = await import('./matter/runtime');
+            const status = await respondMatterQuestion(getAskUserQuestionResponseEngine(payload.requestId), payload);
+            return jsonResponse({ success: status === 200 }, status);
+          }
           // Route by pending-request ownership, NOT live session state
           // (cross-review C4): if we track this requestId as external, the
           // answer belongs to CC even if the process just died. Deferring to

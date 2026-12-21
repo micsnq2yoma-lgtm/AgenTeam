@@ -5066,3 +5066,47 @@ it('denies group matter requests before forwarding any claimed private anchor', 
   }
   expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
 });
+
+it('forwards only persistent root interactions from the runtime event loop to authenticated MatterStore', async () => {
+  sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+  vi.stubEnv('AGENTEAM_SIDECAR_GENERATION', '7');
+  vi.stubEnv('AGENTEAM_SESSION_ACTIVITY_TOKEN', '11111111-1111-4111-8111-111111111111');
+  vi.resetModules();
+  const reporter = await import('./session-engine/activity-reporter');
+  await import('./admin-api');
+  const data = { requestId: 'q', questions: [{ id: 'native', question: 'Choose', options: [] }] };
+  const type = 'ask-user-question:request';
+  let pending = true;
+  const engine = {
+    getCurrentSessionContext: () => ({ sessionId: 's' }),
+    getCurrentTurnOrigin: () => 'desktop',
+    getExecutionTurnId: () => 'turn-live',
+    getSessionCompletionTerminal: () => null,
+    getLiveSessionState: () => ({ waitingForUser: pending, isBusy: true, sessionState: 'running' }),
+    getStreamReplaySnapshot: () => ({ pendingInteractiveRequests: pending ? [{ type, data }] : [] }),
+  };
+  const management = managementApiMocks.managementApi;
+  management.mockClear();
+  management.mockImplementation(async (path?: string) => path === '/api/matter/list'
+    ? { ok: true, data: [{ id: 'm', revision: 1, status: 'in_progress', confidenceTier: 'confirmed',
+        sourceAnchor: { sessionId: 's', channelKind: 'desktop' } }] }
+    : { ok: true });
+  vi.useFakeTimers();
+  try {
+    reporter.startSessionActivityReporting(() => engine as unknown as import('./session-engine/types').SessionEngine);
+    reporter.notifySessionActivityTransition(type, data);
+    pending = false;
+    await vi.advanceTimersByTimeAsync(61000);
+    expect(management.mock.calls.some(([path]) => path === '/api/matter/list')).toBe(false);
+    pending = true;
+    reporter.notifySessionActivityTransition(type, data);
+    await vi.advanceTimersByTimeAsync(61000);
+    expect(management).toHaveBeenCalledWith('/api/matter/ask-decision', 'POST', {
+      sidecarId: 'test-session-sidecar', turnId: 'turn-live', origin: 'desktop',
+      input: (await import('../shared/fixtures/matter-e3.json')).default,
+    }, { sessionActivityToken: '11111111-1111-4111-8111-111111111111' });
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
+});

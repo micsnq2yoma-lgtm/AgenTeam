@@ -1,0 +1,15 @@
+{
+  "id": "m",
+  "expectedRevision": 1,
+  "decision": {
+    "kind": "runtime_question",
+    "requestId": "q",
+    "decisionId": "e3-q",
+    "prompt": "Choose",
+    "options": [],
+    "sourceGeneration": 7,
+    "sourceSessionId": "s",
+    "sourceTurnId": "turn-live",
+    "expiresAtMs": null
+  }
+}

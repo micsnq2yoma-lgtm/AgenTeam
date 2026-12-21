@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -17,6 +17,8 @@ import {
   submitMatterDecision,
   subscribeMatterChanged,
 } from '@/api/matterClient';
+import { getSessionDetails } from '@/api/sessionClient';
+import { excludedHistory, recoveryAnchor } from './recovery';
 import { listProjectManagementItems } from '@/api/projectManagement';
 import { taskCenterAvailable, taskList } from '@/api/taskCenter';
 import CustomSelect from '@/components/CustomSelect';
@@ -246,8 +248,12 @@ export default function ProjectManagementPage({
   );
 
   // User-triggered 14-day desktop session candidates (excludes group chats & already-tracked sessions).
-  const recoverCandidates = useMemo<RecentSessionBackfillCandidate[]>(() => {
-    if (!recoverOpen) return [];
+  const [recoverCandidates, setRecoverCandidates] = useState<RecentSessionBackfillCandidate[]>([]);
+  const previewGeneration = useRef(0);
+  async function loadPreview() {
+    const generation = ++previewGeneration.current;
+    setRecoverCandidates([]);
+    setRecoverOpen(true);
     const trackedSessionIds = new Set(matters.map((m) => m.sourceAnchor.sessionId));
     const cutoffMs = Date.now() - FOURTEEN_DAYS_MS;
     const projectByPath = new Map(visibleProjects.map((p) => [p.path.toLowerCase(), p]));
@@ -255,10 +261,9 @@ export default function ProjectManagementPage({
 
     for (const session of sessions) {
       if (trackedSessionIds.has(session.id)) continue;
-      const source = (session as { source?: string }).source;
-      if (source && source.includes('group')) continue;
+      if (excludedHistory(session)) continue;
       const updatedMs = session.lastActiveAt ? Date.parse(session.lastActiveAt) : 0;
-      if (updatedMs > 0 && updatedMs < cutoffMs) continue;
+      if (!Number.isFinite(updatedMs) || updatedMs < cutoffMs) continue;
       const title = session.title?.trim();
       if (!title) continue;
       const matchedProject = session.agentDir
@@ -266,7 +271,13 @@ export default function ProjectManagementPage({
         : undefined;
       if (!matchedProject) continue;
       const teamId = matchedProject.agentId ?? matchedProject.id;
-      const ownerEmp = employees.find((e) => e.teamAgentId === teamId) ?? employees[0];
+      const details = await getSessionDetails(session.id);
+      if (previewGeneration.current !== generation) return;
+      if (!details || details.id !== session.id || details.agentDir !== session.agentDir) continue;
+      const anchor = recoveryAnchor(details);
+      if (!anchor) continue;
+      const ownerEmp = employees.find(e => e.teamAgentId === teamId && e.id === details.employeeId)
+        ?? employees.find(e => e.teamAgentId === teamId);
       results.push({
         session,
         teamId,
@@ -274,11 +285,12 @@ export default function ProjectManagementPage({
         teamName: matchedProject.displayName || matchedProject.name,
         ownerEmployeeId: ownerEmp?.id ?? 'owner',
         title,
-        quote: title,
+        ...anchor,
       });
+      if (results.length === 30) break;
     }
-    return results.slice(0, 30);
-  }, [employees, matters, recoverOpen, sessions, visibleProjects]);
+    setRecoverCandidates(results);
+  }
 
   const handleJumpToSource = useCallback(
     (sessionId: string, messageId?: string) => {
@@ -327,8 +339,8 @@ export default function ProjectManagementPage({
             requireHumanAcceptance: false,
             sourceAnchor: {
               sessionId: item.session.id,
-              messageId: `recover-${item.session.id}`,
-              turnId: `recover-${item.session.id}`,
+              messageId: item.messageId,
+              turnId: item.turnId,
               quote: item.quote,
               channelKind: 'desktop',
             },
@@ -612,7 +624,7 @@ export default function ProjectManagementPage({
 
             <button
               type="button"
-              onClick={() => setRecoverOpen(true)}
+              onClick={() => void loadPreview()}
               className="h-8 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--hover-bg)]"
             >
               {t('matter.recoverBtn')}
@@ -621,7 +633,7 @@ export default function ProjectManagementPage({
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="inline-flex h-8 items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-medium text-white hover:opacity-95"
+              className="inline-flex h-8 items-center gap-1 rounded-xl bg-[var(--button-primary-bg)] px-3 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95"
             >
               <PlusIcon className="h-3.5 w-3.5" />
               {t('matter.createBtn')}
@@ -675,14 +687,14 @@ export default function ProjectManagementPage({
                 <button
                   type="button"
                   onClick={() => setCreateOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-white hover:opacity-95"
+                  className="inline-flex items-center gap-1 rounded-xl bg-[var(--button-primary-bg)] px-4 py-2 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95"
                 >
                   <PlusIcon className="h-3.5 w-3.5" />
                   {t('matter.createBtn')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRecoverOpen(true)}
+                  onClick={() => void loadPreview()}
                   className="rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--hover-bg)]"
                 >
                   {t('matter.recoverBtn')}
@@ -842,10 +854,20 @@ export default function ProjectManagementPage({
                           {decision && (
                             <div className="mt-3 space-y-2.5 rounded-xl bg-[var(--paper)] p-3">
                               <p className="text-sm text-[var(--ink)]">{decision.prompt}</p>
-                              {isConfirming ? (
-                                <p className="text-xs text-[var(--warning)]">
+                              {decision.kind === 'approval' ? (
+                                <button type="button" onClick={() => handleJumpToSource(decision.sourceSessionId)}>
+                                  {t('matter.decisionOpenApproval')}
+                                </button>
+                              ) : isConfirming ? (
+                                <div className="flex gap-2 text-xs text-[var(--warning)]">
                                   {t('matter.confirmingHint', { answer: decision.answer ?? '' })}
-                                </p>
+                                  {decision.answer && (
+                                    <button type="button" disabled={busy}
+                                      onClick={() => void handleDecisionReply(matter, decision, decision.answer!)}>
+                                      {t('matter.retryDelivery')}
+                                    </button>
+                                  )}
+                                </div>
                               ) : (
                                 <>
                                   {decision.options.length > 0 && (
@@ -856,7 +878,7 @@ export default function ProjectManagementPage({
                                           type="button"
                                           disabled={busy}
                                           onClick={() => void handleDecisionReply(matter, decision, opt)}
-                                          className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50"
+                                          className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--button-primary-bg)] hover:text-[var(--button-primary-text)] disabled:opacity-50"
                                         >
                                           {opt}
                                         </button>
@@ -882,7 +904,7 @@ export default function ProjectManagementPage({
                                       onClick={() =>
                                         void handleDecisionReply(matter, decision, customAnswer)
                                       }
-                                      className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-95 disabled:opacity-50"
+                                      className="rounded-xl bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95 disabled:opacity-50"
                                     >
                                       {t('matter.decisionSubmit')}
                                     </button>
@@ -974,7 +996,7 @@ export default function ProjectManagementPage({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleConfirmCandidate(matter)}
-                            className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                            className="rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] disabled:opacity-50"
                           >
                             {t('matter.confirmCandidate')}
                           </button>
@@ -1169,7 +1191,7 @@ export default function ProjectManagementPage({
         open={recoverOpen}
         candidates={recoverCandidates}
         busy={busy}
-        onClose={() => setRecoverOpen(false)}
+        onClose={() => { previewGeneration.current++; setRecoverOpen(false); }}
         onImport={handleImportRecovered}
       />
     </div>

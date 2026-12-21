@@ -1,5 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 
+import { ensureSessionSidecar, getSessionGeneration, releaseSessionSidecar, sessionSidecarFetch } from './tauriClient';
+import { getSessionDetails } from './sessionClient';
+import { openExternal } from '@/utils/openExternal';
 import { apiFetch } from '@/api/apiFetch';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import type {
@@ -183,9 +186,7 @@ export async function openMatterDeliverable(
       return { ok: false, action: 'invalid_url' };
     }
     if (isTauriEnvironment()) {
-      await invoke('cmd_open_external_url', { url: target }).catch(() => {
-        window.open(target, '_blank', 'noopener,noreferrer');
-      });
+      await openExternal(target);
     } else if (typeof window !== 'undefined') {
       window.open(target, '_blank', 'noopener,noreferrer');
     }
@@ -195,8 +196,11 @@ export async function openMatterDeliverable(
   if (deliverable.kind === 'local_file' || deliverable.kind === 'image') {
     // Always reveal in file manager rather than executing local binaries/scripts.
     const isBlockedExec = isExecutableDeliverablePath(target);
-    if (isTauriEnvironment()) {
-      await invoke('cmd_reveal_in_finder', { path: target });
+    if (!isTauriEnvironment()) return { ok: false, action: 'unavailable' };
+    try {
+      await invoke('cmd_open_path_external', { fullPath: target, workspace: null });
+    } catch {
+      return { ok: false, action: 'unavailable' };
     }
     return {
       ok: !isBlockedExec,
@@ -205,6 +209,29 @@ export async function openMatterDeliverable(
   }
 
   return { ok: false, action: 'unavailable' };
+}
+
+async function respondInOriginalSession(decision: MatterDecision, answer: string) {
+  const id = decision.sourceSessionId;
+  const gone = () => new Response(null, { status: 410 });
+  if (await getSessionGeneration(id) !== decision.sourceGeneration) return gone();
+  const session = await getSessionDetails(id);
+  if (!session?.agentDir || session.id !== id) return gone();
+  const owner = { type: 'companion' as const, id: 'matter-' + crypto.randomUUID() };
+  await ensureSessionSidecar(id, session.agentDir, owner.type, owner.id);
+  try {
+    if (await getSessionGeneration(id) !== decision.sourceGeneration) return gone();
+    return await sessionSidecarFetch(id, owner, '/api/ask-user-question/respond', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: id, requestId: decision.requestId, matterAnswer: answer,
+        sourceTurnId: decision.sourceTurnId, sourceGeneration: decision.sourceGeneration,
+      }),
+    });
+  } finally {
+    await releaseSessionSidecar(id, owner.type, owner.id).catch(() => false);
+  }
 }
 
 export interface SubmitMatterDecisionInput {
@@ -272,6 +299,9 @@ export async function submitMatterDecision(
     };
   }
 
+  if (!/^[a-zA-Z0-9-]{1,99}$/.test(input.decision.sourceSessionId)) {
+    return { status: 'confirming', actionId, revision: input.matter.revision, reason: 'session_unavailable' };
+  }
   const receipt = await claimFn({
     id: input.matter.id,
     decisionId: input.decision.decisionId,
@@ -282,16 +312,7 @@ export async function submitMatterDecision(
 
   try {
     if (input.decision.kind === 'runtime_question') {
-      const response = await fetchFn('/api/ask-user-question/respond', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          requestId: input.decision.requestId,
-          sessionId: input.decision.sourceSessionId,
-          answers: { [input.decision.decisionId]: trimmedAnswer },
-          actionId,
-        }),
-      });
+      const response = await respondInOriginalSession(input.decision, trimmedAnswer);
       if (!response.ok) {
         return {
           status: 'confirming',
@@ -319,10 +340,11 @@ export async function submitMatterDecision(
     }
 
     // `business_choice` / `external_action`: bound strictly to original `sourceSessionId` with fixed idempotent `actionId`.
-    const response = await fetchFn('/api/admin/inbox', {
+    const response = await fetchFn('/api/admin/session/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        matterDecision: true,
         toSessionId: input.decision.sourceSessionId,
         prompt: `【拍板确认】${input.decision.prompt}\n答复：${trimmedAnswer}`,
         messageId: actionId,
@@ -341,6 +363,8 @@ export async function submitMatterDecision(
     const payload = (await response.json().catch(() => null)) as {
       success?: boolean;
       delivered?: boolean;
+      messageId?: string;
+      code?: string;
       queued?: boolean;
       status?: string;
       error?: string;
@@ -350,6 +374,7 @@ export async function submitMatterDecision(
     // Only explicit verified delivery/acceptance transitions to `resolved`.
     const isVerifiedDelivered =
       payload?.success === true
+      && payload.messageId === actionId
       && payload.delivered === true
       && payload.queued !== true;
 
@@ -366,7 +391,7 @@ export async function submitMatterDecision(
       status: 'confirming',
       actionId,
       revision: receipt.revision,
-      reason: 'awaiting_receipt',
+      reason: payload?.success === false ? 'session_unavailable' : 'awaiting_receipt',
       detail: payload?.error,
     };
   } catch (error) {

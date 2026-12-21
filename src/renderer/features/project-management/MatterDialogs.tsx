@@ -183,7 +183,7 @@ export function CreateMatterModal({
             type="button"
             disabled={busy || !title.trim()}
             onClick={() => void handleSubmit()}
-            className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-95 disabled:opacity-50"
+            className="rounded-xl bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95 disabled:opacity-50"
           >
             {t('matter.createSubmit')}
           </button>
@@ -201,6 +201,8 @@ export interface RecentSessionBackfillCandidate {
   ownerEmployeeId: string;
   title: string;
   quote: string;
+  messageId: string;
+  turnId: string;
 }
 
 export interface RecoverRecentMattersModalProps {
@@ -310,7 +312,7 @@ export function RecoverRecentMattersModal({
               type="button"
               disabled={busy || selectedIds.size === 0}
               onClick={() => void handleImport()}
-              className="rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-95 disabled:opacity-50"
+              className="rounded-xl bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95 disabled:opacity-50"
             >
               {t('matter.recoverImportBtn')}
             </button>

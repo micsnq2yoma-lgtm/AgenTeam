@@ -260,7 +260,7 @@ export function MatterDetailDrawer({
                   type="button"
                   disabled={busy || !delivLabel.trim() || !delivPath.trim()}
                   onClick={() => void handleSubmitDeliverable()}
-                  className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                  className="rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] disabled:opacity-50"
                 >
                   {t('matter.save')}
                 </button>
@@ -421,7 +421,7 @@ export function MatterDetailDrawer({
               type="button"
               disabled={busy}
               onClick={() => void onDeliver(matter)}
-              className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-95 disabled:opacity-50"
+              className="rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95 disabled:opacity-50"
             >
               {t('matter.deliverBtn')}
             </button>
