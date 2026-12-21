@@ -330,12 +330,19 @@ fn compose(
     row["waitingOn"] = Value::Array(waits);
 }
 pub(super) async fn project(result: &mut Value, root: &Path) {
+    project_with_owners(result, root).await;
+}
+
+pub(super) async fn project_with_owners(
+    result: &mut Value,
+    root: &Path,
+) -> BTreeMap<(String, String), String> {
     let rows = match result {
         Value::Array(rows) => rows.as_mut_slice(),
         row => std::slice::from_mut(row),
     };
     if !rows.iter().any(|row| row.get("sourceAnchor").is_some()) {
-        return;
+        return BTreeMap::new();
     }
     let root = root.to_owned();
     let pending = tauri::async_runtime::spawn_blocking(move || {
@@ -351,6 +358,7 @@ pub(super) async fn project(result: &mut Value, root: &Path) {
     for row in rows {
         compose(row, &pending, &watches, &owners);
     }
+    owners
 }
 
 #[cfg(test)]

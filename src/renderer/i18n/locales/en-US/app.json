@@ -22,6 +22,14 @@
     "bots": "Chat bots"
   },
   "globalSidebar": {
+    "capsule": {
+      "needs_you": "Needs you",
+      "error": "Error",
+      "working": "Working",
+      "waiting_agents": "Waiting on {{count}} subtasks",
+      "waiting_external": "Waiting externally",
+      "waiting_agents_one": "Waiting on 1 subtask"
+    },
     "activity": {
       "waiting_for_user": "Needs your input",
       "waitingLabel": "Needs input",

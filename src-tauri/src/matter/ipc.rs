@@ -1,3 +1,4 @@
+pub(crate) mod capsules;
 use super::*;
 use std::sync::OnceLock;
 

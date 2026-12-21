@@ -1,3 +1,4 @@
+import { subscribeMatterFocus } from './matterFocus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -161,6 +162,7 @@ export default function ProjectManagementPage({
   useEffect(() => {
     if (!isActive) return;
     void loadAll();
+    return subscribeMatterFocus(setSelectedMatterId);
   }, [isActive, loadAll]);
 
   useEffect(() => {

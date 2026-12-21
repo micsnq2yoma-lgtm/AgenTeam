@@ -22,6 +22,13 @@
     "bots": "聊天机器人"
   },
   "globalSidebar": {
+    "capsule": {
+      "needs_you": "等你",
+      "error": "出错",
+      "working": "工作中",
+      "waiting_agents": "等 {{count}} 个子任务",
+      "waiting_external": "等外部"
+    },
     "activity": {
       "waiting_for_user": "需要你处理",
       "waitingLabel": "待确认",
