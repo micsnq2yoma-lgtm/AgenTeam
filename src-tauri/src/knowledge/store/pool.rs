@@ -14,6 +14,8 @@
 //! not bring it back.
 
 use super::*;
+mod gateway;
+pub(crate) use gateway::MemoryIngestGateway;
 use crate::knowledge::chunker::{chunk_markdown, ChunkError};
 use sha2::{Digest, Sha256};
 
@@ -27,7 +29,7 @@ pub const IMPORTED_FEED: &str = "imported";
 pub const RECORD_FEED: &str = "record";
 
 /// A feed users can include in a knowledge base scope.
-pub const SCOPE_FEEDS: [&str; 1] = [RECORD_FEED];
+pub const SCOPE_FEEDS: [&str; 2] = [RECORD_FEED, "plaud"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,13 +71,14 @@ const FEEDS: &str = "feeds.json";
 pub struct KnowledgeFeed {
     pub id: String,
     pub enabled: bool,
+    #[serde(default)]
+    generation: u64,
 }
 
-fn default_feeds() -> Vec<KnowledgeFeed> {
-    vec![KnowledgeFeed {
-        id: RECORD_FEED.to_owned(),
-        enabled: true,
-    }]
+fn default_feeds() -> StoreResult<Vec<KnowledgeFeed>> {
+    Ok(gateway::registry()?.into_iter().map(|f| KnowledgeFeed {
+        id: f.id, enabled: true, generation: 0,
+    }).collect())
 }
 
 /// One bound knowledge base, resolved for retrieval: its own sources plus the
@@ -217,7 +220,7 @@ impl KnowledgeStore {
     pub fn list_feeds(&self) -> StoreResult<Vec<KnowledgeFeed>> {
         self.locked(|files, _| {
             let stored: Vec<KnowledgeFeed> = files.read_json(FEEDS)?.unwrap_or_default();
-            Ok(default_feeds()
+            Ok(default_feeds()?
                 .into_iter()
                 .map(|feed| {
                     stored
@@ -230,6 +233,7 @@ impl KnowledgeStore {
         })
     }
 
+    #[cfg(test)]
     pub fn feed_enabled(&self, feed: &str) -> bool {
         self.list_feeds().is_ok_and(|feeds| {
             feeds
@@ -239,16 +243,20 @@ impl KnowledgeStore {
     }
 
     pub fn set_feed_enabled(&self, feed: &str, enabled: bool) -> StoreResult<Vec<KnowledgeFeed>> {
-        if !default_feeds().iter().any(|candidate| candidate.id == feed) {
-            return Err(KbInvalidInput);
-        }
-        let mut feeds = self.list_feeds()?;
-        for candidate in &mut feeds {
-            if candidate.id == feed {
-                candidate.enabled = enabled;
+        let feeds = self.locked(|files, _| {
+            let saved: Vec<KnowledgeFeed> = files.read_json(FEEDS)?.unwrap_or_default();
+            let mut feeds = default_feeds()?;
+            if !feeds.iter().any(|f| f.id == feed) { return Err(KbInvalidInput); }
+            for f in &mut feeds {
+                if let Some(old) = saved.iter().find(|old| old.id == f.id) { *f = old.clone(); }
+                if f.id == feed && f.enabled != enabled {
+                    f.enabled = enabled;
+                    f.generation = f.generation.checked_add(1).ok_or(KbLimitExceeded)?;
+                }
             }
-        }
-        self.locked(|files, _| files.write_json(FEEDS, &feeds))?;
+            files.write_json(FEEDS, &feeds)?;
+            Ok(feeds)
+        })?;
         self.emit_ui("feeds", "", None);
         Ok(feeds)
     }
@@ -305,10 +313,18 @@ impl KnowledgeStore {
     /// Publish or update the snapshot of an owner-backed item in the pool.
     /// Returns `None` when the user removed this owner's projection before.
     #[allow(clippy::too_many_arguments)]
-    pub fn publish_projected_source(
+    #[cfg(test)]
+    pub fn publish_projected_source(&self, existing: Option<&str>, feed: &str, owner: SourceOwner,
+        title: &str, body: &str, occurred: i64) -> StoreResult<Option<KnowledgeSource>> {
+        if feed != RECORD_FEED { return Err(KbInvalidInput); }
+        MemoryIngestGateway::capture(self)?.submit(self, String::new(), existing, owner, title, body, occurred)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn persist_projection(
         &self,
+        checked: gateway::Checked<'_>,
         existing_source_id: Option<&str>,
-        feed: &str,
         owner: SourceOwner,
         title: &str,
         markdown: &str,
@@ -322,7 +338,6 @@ impl KnowledgeStore {
         if markdown.trim().is_empty()
             || markdown.len() > MAX_PROJECTED_CONTENT_BYTES
             || title.trim().is_empty()
-            || !valid_owner_part(feed)
             || !valid_owner_part(&owner.kind)
             || !valid_owner_part(&owner.id)
         {
@@ -350,20 +365,26 @@ impl KnowledgeStore {
                 files.recover_source_publications(&parent)?;
             }
             let parent = files.root.join(&pool).join("sources");
+            let aliases = files.aliases(&pool, RECORD_FEED, &owner)?;
+            let feed = if aliases.len() > 2 { "plaud" } else { RECORD_FEED };
+            let Some(policy) = checked.authorize(files, feed, &owner.id)? else { return Ok(None); };
+            if markdown.len() > policy.max_bytes { return Err(KbLimitExceeded); }
+            let admission = if policy.default_admission == "auto" { Admission::Admitted } else { Admission::Pending };
             let provenance = |captured_at_ms| SourceProvenance {
                 feed: feed.to_owned(),
                 owner: Some(owner.clone()),
                 occurred_at_ms,
                 captured_at_ms,
-                admission: Admission::Admitted,
+                admission,
             };
-
-            let aliases = files.aliases(&pool, feed, &owner)?;
             let mut catalog = files.snapshot()?;
             if aliases.iter().any(|a| catalog.denied.contains(a)) {
                 return Ok(None);
             }
-            let mut found = aliases.iter().find_map(|a| catalog.owners.get(a).cloned());
+            // Region-only aliases remain suppression keys. They must never merge two verified accounts.
+            let identities = aliases.iter().enumerate()
+                .filter(|(i, _)| aliases.len() != 4 || *i != 2).map(|(_, a)| a);
+            let mut found = identities.clone().find_map(|a| catalog.owners.get(a).cloned());
             if let Some(id) = &found {
                 if files.read_record(&pool, id)?.is_none() { found = None; }
             }
@@ -382,11 +403,19 @@ impl KnowledgeStore {
             if let (Some(a), Some(b)) = (existing_source_id, found.as_deref()) {
                 if a != b { return Err(KbInvalidInput); }
             }
+            let selected = existing_source_id.or(found.as_deref());
+            let policies: BTreeMap<String, Vec<String>> = files.read_json("memory/redaction.json")?.unwrap_or_default();
+            let watermark = format!("{feed}:{}:{:?}", checked.stamp(), policies.get(feed));
+            let previous = selected.and_then(|id| catalog.entries.get(id)).and_then(|e| e.watermark.clone());
+            if selected.is_none() && catalog.entries.len() >= policy.max_items { return Err(KbLimitExceeded); }
             let mut save = |record: SourceRecord| -> StoreResult<Option<KnowledgeSource>> {
                 let source = record.source.clone();
                 files.save_raw(&pool, &source.id, &content_hash, raw,feed)?;
-                for alias in &aliases { catalog.owners.insert(alias.clone(), source.id.clone()); }
+                for alias in identities.clone() { catalog.owners.insert(alias.clone(), source.id.clone()); }
                 catalog.upsert_projection(&source.id, &pool, &aliases);
+                let entry = catalog.entries.get_mut(&source.id).ok_or(KbStoreCorrupt)?;
+                entry.watermark = Some(watermark.clone());
+                entry.pending = admission == Admission::Pending;
                 files.commit_memory(&catalog, memory::Projection {
                     kb: pool.clone(), id: source.id.clone(), value: Some((record, markdown.into())),
                 })?;
@@ -409,6 +438,14 @@ impl KnowledgeStore {
                     .as_ref()
                     .map_or_else(now_ms, |provenance| provenance.captured_at_ms);
                 if current.is_some_and(|o| o.revision > owner.revision) {
+                    return Ok(Some(record.source));
+                }
+                if current.is_some_and(|o| o.revision == owner.revision)
+                    && previous.as_deref() == Some(watermark.as_str()) {
+                    if record.source.facts.content_hash.as_ref() != Some(&content_hash)
+                        || record.source.display_name.as_deref() != Some(title)
+                        || record.source.provenance.as_ref().is_none_or(|p| p.occurred_at_ms != occurred_at_ms)
+                    { return Err(KbInvalidInput); }
                     return Ok(Some(record.source));
                 }
                 record.source.facts.content_hash = Some(content_hash.clone());
@@ -733,7 +770,7 @@ impl KnowledgeStore {
             }
             Ok(items)
         })?;
-        let denied = self.memory_denials()?;
+        let denied = self.projection_denials(true)?;
         items.retain(|item| !denied.contains(&(item.home_kb_id.clone(), item.source_id.clone())));
         items.sort_by(|a, b| {
             b.occurred_at_ms
@@ -751,7 +788,7 @@ impl KnowledgeStore {
             Some(memory::seal(&items[limit - 1].source_id, &context)?)
         } else { None };
         items.truncate(limit);
-        if denied != self.memory_denials()? { return Err(KnowledgeErrorCode::KbAccessDenied); }
+        if denied != self.projection_denials(true)? { return Err(KnowledgeErrorCode::KbAccessDenied); }
         Ok(KnowledgeStreamPage { items, next_cursor })
     }
 }
@@ -769,4 +806,31 @@ fn concurrent_discovery_does_not_create_duplicate_projections() {
     assert_eq!(store.list_sources(&pool).unwrap().len(), 1);
     store.dismiss_pool_source(&first.id).unwrap();
     assert!(store.get_source(&pool, &first.id).is_err());
+}
+
+#[test]
+fn gateway_conflict_stale_and_pause() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = KnowledgeStore::new(tmp.path().into());
+    store.ensure_pool().unwrap();
+    let submit = |revision, body: &str| store.publish_projected_source(None, RECORD_FEED,
+        SourceOwner { kind: "record".into(), id: "abc".into(), revision },
+        "title", body, 42);
+    let first = submit(2, "current").unwrap().unwrap();
+    let generation = store.memory_generation().unwrap();
+    assert_eq!(first.id, submit(2, "current").unwrap().unwrap().id);
+    assert_eq!(generation, store.memory_generation().unwrap());
+    assert!(store.feed_enabled(RECORD_FEED));
+    assert!(submit(2, "different").is_err());
+    assert_eq!(submit(1, "old").unwrap().unwrap().facts.content_hash, first.facts.content_hash);
+    let stale = MemoryIngestGateway::capture(&store).unwrap();
+    store.set_feed_enabled(RECORD_FEED, false).unwrap();
+    assert!(submit(3, "new").unwrap().is_none());
+    store.set_feed_enabled(RECORD_FEED, true).unwrap();
+    assert!(stale.submit(&store, String::new(), None,
+        SourceOwner { kind: "record".into(), id: "abc".into(), revision: 3 },
+        "title", "new", 42).unwrap().is_none());
+    store.set_feed_enabled(RECORD_FEED, false).unwrap();
+    store.remove_projected_source(&first.id).unwrap();
+    assert!(store.projected_entries("record").unwrap().is_empty());
 }

@@ -1,0 +1,23 @@
+{
+  "id": "agenteam.plaud",
+  "version": "1.0.0",
+  "facets": [
+    "sensor"
+  ],
+  "permissions": [
+    "plaud.read"
+  ],
+  "sensor": {
+    "runtime": "builtin",
+    "feeds": [
+      {
+        "id": "plaud",
+        "kind": "meeting",
+        "defaultAdmission": "inbox",
+        "maxBytes": 1048576,
+        "maxItems": 10000
+      }
+    ],
+    "readsMemory": false
+  }
+}

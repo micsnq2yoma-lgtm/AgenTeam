@@ -63,6 +63,10 @@ pub(crate) struct Entry {
     scopes: BTreeSet<String>,
     sensitivity: Sensitivity,
     evidence: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) watermark: Option<String>,
     aliases: Vec<String>,
     effective_from: Option<i64>,
     effective_until: Option<i64>,
@@ -76,12 +80,16 @@ impl Entry {
         Self {
             home: home.into(), kind: Kind::Episode, state: State::Active,
             scopes: BTreeSet::new(), sensitivity: Sensitivity::Normal, evidence: BTreeSet::new(),
-            aliases, effective_from: None, effective_until: None,
+            pending: false, watermark: None, aliases, effective_from: None, effective_until: None,
             supersedes: None, superseded_by: None,
         }
     }
 
     fn live(&self) -> bool {
+        !self.pending && self.visible_in_inbox()
+    }
+
+    fn visible_in_inbox(&self) -> bool {
         let now = Utc::now().timestamp_millis();
         self.state == State::Active && self.superseded_by.is_none()
             && self.effective_from.is_none_or(|t| now >= t)
@@ -302,6 +310,18 @@ impl StoreFiles {
         self.write_json("memory/pending.json", &())
     }
 
+    pub(super) fn connector_state(&self) -> StoreResult<crate::plaud_connector::state::ConnectorState> {
+        match fs::symlink_metadata(self.app.join("plaud_connector.json")) {
+            Ok(_) => {
+                let (_, bytes) = read_workspace_file_no_follow(&self.app, "plaud_connector.json", MAX_JSON_BYTES)
+                    .map_err(|_| KbStoreUnavailable)?;
+                serde_json::from_slice(&bytes).map_err(|_| KbStoreCorrupt)
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Default::default()),
+            Err(_) => Err(KbStoreUnavailable),
+        }
+    }
+
     pub(super) fn aliases(&self, domain: &str, feed: &str, owner: &SourceOwner) -> StoreResult<Vec<String>> {
         let key = match self.read_json::<String>(KEY)? {
             Some(key) => key,
@@ -312,26 +332,21 @@ impl StoreFiles {
             }
             None => return Err(KbStoreCorrupt),
         };
-        let mut aliases = vec![mac(key.as_bytes(), &(domain, &owner.kind, "local", feed, &owner.id))?];
-        if feed == pool::RECORD_FEED {
-            let path = self.app.join("plaud_connector.json");
-            match fs::symlink_metadata(path) {
-                Ok(_) => {
-                    let (_, bytes) = read_workspace_file_no_follow(&self.app, "plaud_connector.json", MAX_JSON_BYTES)
-                        .map_err(|_| KbStoreUnavailable)?;
-                    let state: crate::plaud_connector::state::ConnectorState =
-                        serde_json::from_slice(&bytes).map_err(|_| KbStoreCorrupt)?;
-                    for (item, link) in state.items {
-                        if link.record_id.as_deref() == Some(owner.id.as_str()) {
-                            let (region, external) = item.split_once(':').ok_or(KbStoreCorrupt)?;
-                            aliases.push(mac(key.as_bytes(), &(domain, "plaud", region, "plaud", external))?);
-                        }
-                    }
-                }
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(_) => return Err(KbStoreUnavailable),
+        let mut aliases = vec![
+            mac(key.as_bytes(), &(domain, &owner.kind, "local", pool::RECORD_FEED, &owner.id))?,
+            mac(key.as_bytes(), &(domain, "agenteam.record", "local", pool::RECORD_FEED, &owner.id))?,
+        ];
+        for (item, link) in self.connector_state()?.items {
+            if link.record_id.as_deref() != Some(owner.id.as_str()) { continue; }
+            let (region, external) = item.split_once(':').ok_or(KbStoreCorrupt)?;
+            let region = region.split('@').next().ok_or(KbStoreCorrupt)?;
+            if external.is_empty() || external.len() > 1024 || aliases.len() > 2 { return Err(KbStoreCorrupt); }
+            aliases.push(mac(key.as_bytes(), &(domain, "plaud", region, "plaud", external))?);
+            if let Some(account) = link.account_id {
+                aliases.push(mac(key.as_bytes(), &(domain, "agenteam.plaud", account, "plaud", external))?);
             }
         }
+        if feed == "plaud" && aliases.len() == 2 { return Err(KbStoreCorrupt); }
         Ok(aliases)
     }
 }
@@ -464,11 +479,15 @@ impl KnowledgeStore {
     }
 
     pub(crate) fn memory_denials(&self) -> StoreResult<BTreeSet<(String, String)>> {
+        self.projection_denials(false)
+    }
+
+    pub(super) fn projection_denials(&self, inbox: bool) -> StoreResult<BTreeSet<(String, String)>> {
         let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
         let c = files.snapshot()?;
         let mut denied = c.forgotten;
         for (id, entry) in c.entries {
-            if !entry.live() || entry.sensitivity == Sensitivity::Sensitive || !entry.scopes.is_empty() {
+            if !entry.visible_in_inbox() || (!inbox && entry.pending) || entry.sensitivity == Sensitivity::Sensitive || !entry.scopes.is_empty() {
                 denied.insert((entry.home, id));
             }
         }

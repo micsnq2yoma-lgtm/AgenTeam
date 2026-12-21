@@ -81,11 +81,11 @@ pub struct StoreSink {
 }
 
 impl RecordSink for StoreSink {
-    fn import(&self, content: &str, created_at_ms: i64) -> Result<(String, u64), String> {
+    fn import(&self, id: uuid::Uuid, content: &str, created_at_ms: i64) -> Result<(String, u64), String> {
         let record = self
             .runtime
-            .block_on(self.store.import_text(ImportedTextRecordInput {
-                content: content.to_string(),
+            .block_on(self.store.import_text(id, ImportedTextRecordInput {
+                content: crate::privacy::hard(content),
                 created_at: created_at_ms,
             }))?;
         Ok((record.id, record.revision))
@@ -101,7 +101,7 @@ impl RecordSink for StoreSink {
         let record = self.runtime.block_on(self.store.update_text_if_revision(
             TextRecordUpdateInput {
                 id: id.to_string(),
-                content: Some(content.to_string()),
+                content: Some(crate::privacy::hard(content)),
                 images: None,
                 converted_task_ids: None,
             },
@@ -219,10 +219,12 @@ impl PlaudConnector {
         region.ensure_enabled()?;
         *self.cancel.lock().unwrap() = None;
         let vault = self.vault.clone();
+        let account = credential.account_id.clone();
         tokio::task::spawn_blocking(move || vault.save(&credential))
             .await
             .map_err(|_| err(PlaudErrorCode::Internal, "keychain worker failed"))??;
         self.update_state(|state| {
+            state.account_id = account;
             state.region = Some(region);
             state.connected_at_ms = Some(now_ms());
             state.reauthorization_required = false;
@@ -253,6 +255,7 @@ impl PlaudConnector {
             .await
             .map_err(|_| err(PlaudErrorCode::Internal, "keychain worker failed"))??;
         self.update_state(|state| {
+            state.account_id = None;
             state.region = None;
             state.connected_at_ms = None;
             state.reauthorization_required = false;
@@ -378,6 +381,13 @@ pub fn run_sync_blocking(
         region.ensure_enabled()?;
         let mut state = state_file.lock().unwrap().load()?;
         let credential = fresh_credential(http, vault, region, force_refresh)?;
+        if state.account_id != credential.account_id {
+            if state.account_id.is_some() {
+                return Err(err(PlaudErrorCode::AuthRequired, "Plaud account changed"));
+            }
+            state.account_id = credential.account_id.clone();
+            state_file.lock().unwrap().save(&state)?;
+        }
         let mut session = McpSession::new(http, region.mcp_url(), &credential.access_token);
         let mut persist = |state: &ConnectorState| -> PlaudResult<()> {
             // Merge only the item map: region / connection fields may have

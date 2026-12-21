@@ -72,7 +72,7 @@ fn real_dual_alias_tombstone_blocks_relinked_record_after_restart() {
     let store = KnowledgeStore::new(tmp.path().into());
     let pool = store.ensure_pool().unwrap();
     let mapping = |id: &str| {
-        let state = serde_json::json!({"items": {"global:voice": {"recordId": id}}});
+        let state = serde_json::json!({"connectedAtMs":1, "items": {"global:voice": {"recordId": id}}});
         fs::write(tmp.path().join("plaud_connector.json"), state.to_string()).unwrap();
     };
     let publish = |store: &KnowledgeStore, id: &str| store.publish_projected_source(
@@ -81,7 +81,9 @@ fn real_dual_alias_tombstone_blocks_relinked_record_after_restart() {
     mapping("first");
     let source = publish(&store, "first").unwrap();
     store.dismiss_pool_source(&source.id).unwrap();
-    mapping("second");
+    let upgraded = serde_json::json!({"connectedAtMs":2,"accountId":"A",
+        "items":{"global@A:voice":{"recordId":"second","accountId":"A"}}});
+    fs::write(tmp.path().join("plaud_connector.json"), upgraded.to_string()).unwrap();
     let again = KnowledgeStore::new(tmp.path().into());
     assert!(publish(&again, "second").is_none());
     assert!(again.list_sources(&pool).unwrap().is_empty());
@@ -166,4 +168,29 @@ fn private_record_is_removed_from_all_legacy_grants() {
     }).unwrap();
     assert!(!store.allows_record("test").unwrap());
     assert!(store.memory_denials().unwrap().contains(&(kb,src.id)));
+}
+
+#[test]
+fn stable_plaud_identity_survives_region_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = KnowledgeStore::new(tmp.path().into());
+    store.ensure_pool().unwrap();
+    let publish = |region: &str, id: &str| {
+        let key = format!("{region}@A:voice");
+        let state = serde_json::json!({"connectedAtMs":1,"accountId":"A",
+            "items":{(key): {"accountId":"A","recordId":id}}});
+        fs::write(tmp.path().join("plaud_connector.json"), state.to_string()).unwrap();
+        store.publish_projected_source(None, "record",
+            SourceOwner { kind: "record".into(), id: id.into(), revision: 1 },
+            "title", "sample", 10).unwrap()
+    };
+    let source = publish("ai", "first").unwrap();
+    assert_eq!(source.provenance.unwrap().admission, Admission::Pending);
+    assert!(!store.allows_record("first").unwrap());
+    let page = store.stream(pool::KnowledgeStreamQuery::default()).unwrap();
+    assert_eq!(page.items[0].admission, Admission::Pending);
+    store.set_feed_enabled("plaud", false).unwrap();
+    store.dismiss_pool_source(&source.id).unwrap();
+    store.set_feed_enabled("plaud", true).unwrap();
+    assert!(publish("cn", "next").is_none());
 }

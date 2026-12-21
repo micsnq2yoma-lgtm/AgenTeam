@@ -1,0 +1,23 @@
+{
+  "id": "agenteam.record",
+  "version": "1.0.0",
+  "facets": [
+    "sensor"
+  ],
+  "permissions": [
+    "record.read"
+  ],
+  "sensor": {
+    "runtime": "builtin",
+    "feeds": [
+      {
+        "id": "record",
+        "kind": "record",
+        "defaultAdmission": "auto",
+        "maxBytes": 1048576,
+        "maxItems": 10000
+      }
+    ],
+    "readsMemory": false
+  }
+}

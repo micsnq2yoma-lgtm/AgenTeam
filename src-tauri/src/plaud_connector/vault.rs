@@ -19,6 +19,8 @@ const ENTRY_KEY: &str = "plaud:credential";
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaudCredential {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     pub region: PlaudRegion,
     pub client_id: String,
     pub token_endpoint: String,

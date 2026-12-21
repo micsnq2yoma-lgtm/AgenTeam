@@ -33,7 +33,12 @@ const EMPTY_RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
 /// Where imported text goes. Production is the app's `RecordStore`.
 pub trait RecordSink {
     /// New text Record; returns its id and revision.
-    fn import(&self, content: &str, created_at_ms: i64) -> Result<(String, u64), String>;
+    fn import(
+        &self,
+        id: uuid::Uuid,
+        content: &str,
+        created_at_ms: i64,
+    ) -> Result<(String, u64), String>;
     /// Current revision, or `None` when the Record no longer exists.
     fn revision(&self, id: &str) -> Option<u64>;
     /// Replace the content of an untouched imported Record; returns the new revision.
@@ -418,8 +423,23 @@ pub fn sync_once(
     let listed = list_all(session)?;
     let mut report = SyncReport::default();
     for recording in listed {
-        let key = item_key(region, &recording.file_id);
+        let key = match &state.account_id {
+            Some(account) => format!("{}@{account}:{}", region.as_str(), recording.file_id),
+            None => item_key(region, &recording.file_id),
+        };
         let mut item: SyncedItem = state.items.get(&key).cloned().unwrap_or_default();
+        item.account_id = state.account_id.clone();
+        if item.record_revision == 0
+            && item
+                .record_id
+                .as_ref()
+                .is_some_and(|id| sink.revision(id).is_none())
+        {
+            item.record_id = None;
+        }
+        if item.record_revision == 0 && item.record_id.is_some() {
+            item.record_revision = 1;
+        }
         if item.dismissed {
             continue;
         }
@@ -483,18 +503,25 @@ pub fn sync_once(
                     Some(_) => {}
                 }
             }
-            None => match sink.import(&fetched.content, fetched.recorded_at_ms.unwrap_or(0)) {
-                Ok((record_id, revision)) => {
-                    item.record_id = Some(record_id);
-                    item.record_revision = revision;
-                    item.fingerprint = Some(print);
-                    report.imported += 1;
+            None => {
+                // Publish the link first so the Record event cannot race ahead of its aliases.
+                let id = uuid::Uuid::new_v4();
+                item.record_id = Some(id.to_string());
+                state.items.insert(key.clone(), item.clone());
+                persist(state)?;
+                match sink.import(id, &fetched.content, fetched.recorded_at_ms.unwrap_or(0)) {
+                    Ok((record_id, revision)) => {
+                        item.record_id = Some(record_id);
+                        item.record_revision = revision;
+                        item.fingerprint = Some(print);
+                        report.imported += 1;
+                    }
+                    Err(_) => {
+                        report.failed += 1;
+                        continue;
+                    }
                 }
-                Err(_) => {
-                    report.failed += 1;
-                    continue;
-                }
-            },
+            }
         }
         item.version_ms = recording.version_ms;
         item.empty_checked_at_ms = None;

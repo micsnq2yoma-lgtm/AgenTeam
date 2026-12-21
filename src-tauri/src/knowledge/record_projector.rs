@@ -3,7 +3,7 @@
 //! RecordStore stays the only owner of Records. This task reads them through
 //! the same read-only search projection the Record index uses and publishes a
 //! normalized Markdown snapshot into the pool through
-//! [`KnowledgeStore::publish_projected_source`]. It never writes a Record, so
+//! the memory gateway. It never writes a Record, so
 //! its own work cannot produce a Record change and loop.
 //!
 //! Lifecycle: subscribe first, then reconcile a baseline, then follow changes.
@@ -15,9 +15,8 @@ use std::sync::Arc;
 
 use tokio::sync::broadcast::error::RecvError;
 
-use super::store::pool::{
-    clamp_projected_markdown, ProjectedEntry, MAX_PROJECTED_CONTENT_BYTES, RECORD_FEED,
-};
+use super::store::pool::MemoryIngestGateway;
+use super::store::pool::{clamp_projected_markdown, ProjectedEntry, MAX_PROJECTED_CONTENT_BYTES};
 use super::store::{KnowledgeStore, SourceOwner};
 use super::types::KnowledgeErrorCode;
 use crate::i18n::SupportedLocale;
@@ -72,7 +71,9 @@ pub fn render_record(
     documents: &[RecordSearchDocument],
     locale: SupportedLocale,
 ) -> Option<(String, String)> {
-    let base = documents.iter().find(|document| document.media_ms.is_none())?;
+    let base = documents
+        .iter()
+        .find(|document| document.media_ms.is_none())?;
     let labels = labels(locale);
     let title = match base.title.trim() {
         "" => labels.untitled.to_owned(),
@@ -149,23 +150,32 @@ impl RecordProjector {
     async fn project(
         &self,
         id: &str,
-        known: Option<ProjectedEntry>,
+        mut known: Option<ProjectedEntry>,
     ) -> Result<(), KnowledgeErrorCode> {
-        let Some(record) = self.records.get(id).await else {
-            if let Some(entry) = known {
-                self.blocking(move |store| store.remove_projected_source(&entry.source_id))
-                    .await?;
-            }
-            return Ok(());
-        };
-        let documents = match self.records.search_documents(id).await {
-            Ok(documents) => documents,
-            Err(error) => {
-                ulog_warn!("[knowledge-projector] read record failed: {}", error);
-                return Ok(());
+        let gateway = self.blocking(MemoryIngestGateway::capture).await?;
+        let snapshot = self.records.memory_snapshot(id).await;
+        let (record, documents, stamp, lease) = match snapshot {
+            Ok(snapshot) => snapshot,
+            Err(_) => {
+                if let Some(entry) = known.take() {
+                    self.blocking(move |store| store.remove_projected_source(&entry.source_id))
+                        .await?;
+                }
+                if self.records.get(id).await.is_none() {
+                    return Ok(());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                self.records
+                    .memory_snapshot(id)
+                    .await
+                    .map_err(|_| KnowledgeErrorCode::KbStoreUnavailable)?
             }
         };
         let Some((title, markdown)) = render_record(&documents, self.locale) else {
+            if let Some(entry) = self.known(id).await? {
+                self.blocking(move |store| store.remove_projected_source(&entry.source_id))
+                    .await?;
+            }
             return Ok(());
         };
         debug_assert!(markdown.len() <= MAX_PROJECTED_CONTENT_BYTES);
@@ -176,10 +186,12 @@ impl RecordProjector {
         };
         let occurred_at_ms = record.created_at;
         self.blocking(move |store| {
-            store
-                .publish_projected_source(
+            let _lease = lease;
+            gateway
+                .submit(
+                    store,
+                    stamp,
                     known.as_ref().map(|entry| entry.source_id.as_str()),
-                    RECORD_FEED,
                     owner,
                     &title,
                     &markdown,
@@ -197,12 +209,8 @@ impl RecordProjector {
         Ok(entries.get(id).cloned())
     }
 
-    /// Bring the pool in line with every Record. Records whose revision is
-    /// already projected are skipped.
+    /// Always reconcile withdrawals, including during a pause.
     pub async fn reconcile(&self) -> Result<(), KnowledgeErrorCode> {
-        if !self.store.feed_enabled(RECORD_FEED) {
-            return Ok(());
-        }
         let entries: BTreeMap<String, ProjectedEntry> = self
             .blocking(|store| store.projected_entries(RECORD_OWNER_KIND))
             .await?;
@@ -220,12 +228,6 @@ impl RecordProjector {
         for summary in summaries {
             seen.insert(summary.id.clone());
             let known = entries.get(&summary.id).cloned();
-            if known
-                .as_ref()
-                .is_some_and(|entry| entry.revision == summary.revision)
-            {
-                continue;
-            }
             if let Err(code) = self.project(&summary.id, known).await {
                 ulog_warn!(
                     "[knowledge-projector] project record failed code={:?}",
@@ -254,9 +256,6 @@ impl RecordProjector {
                 Ok(())
             }
             RecordChangeKind::Upsert | RecordChangeKind::Transcript => {
-                if !self.store.feed_enabled(RECORD_FEED) {
-                    return Ok(());
-                }
                 self.project(id, known).await
             }
         }
@@ -278,10 +277,7 @@ impl RecordProjector {
             match changes.recv().await {
                 Ok(change) => {
                     if let Err(code) = self.on_change(&change.id, change.kind).await {
-                        ulog_warn!(
-                            "[knowledge-projector] change failed code={:?}",
-                            code
-                        );
+                        ulog_warn!("[knowledge-projector] change failed code={:?}", code);
                     }
                 }
                 Err(RecvError::Lagged(_)) => {
@@ -295,5 +291,7 @@ impl RecordProjector {
     }
 }
 
+#[cfg(test)]
+use super::store::pool::RECORD_FEED;
 #[cfg(test)]
 mod tests;
