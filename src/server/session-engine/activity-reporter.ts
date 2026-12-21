@@ -1,4 +1,4 @@
-import { observeMatterBlock } from '../matter/runtime';
+import type { observeMatterBlock } from '../matter/runtime';
 import { timingSafeEqual } from 'node:crypto';
 import type { SessionCompletionStatus } from '../../shared/sessionCompletion';
 import { managementApi } from '../utils/management-api-client';
@@ -240,10 +240,16 @@ function installActivityReporter(
 
 let observeNetworkTurn: ((errorText: string | null) => void) | undefined;
 
-export function startSessionActivityReporting(getEngine: () => SessionEngine): void {
+let matterObserver: typeof observeMatterBlock | undefined;
+
+export function startSessionActivityReporting(
+  getEngine: () => SessionEngine,
+  onMatterBlock?: typeof observeMatterBlock,
+): void {
   reportingRequired = Boolean(process.env.AGENTEAM_SIDECAR_GENERATION && process.env.AGENTEAM_SIDECAR_ID !== '__global__');
   if (!activityToken) return;
   getReportingEngine = getEngine;
+  matterObserver = onMatterBlock;
   observeNetworkTurn = createProductionNetworkResume(getEngine, currentSessionActivityToken);
   installActivityReporter(getEngine, activityToken);
 }
@@ -293,7 +299,7 @@ const TURN_END_EVENTS = /^chat:message-(?:complete|stopped|error)$/;
 export function notifySessionActivityTransition(event?: string, data?: unknown): void {
   if (getReportingEngine && !transitionInProgress
     && (event === 'ask-user-question:request' || event === 'permission:request')) {
-    try { observeMatterBlock(getReportingEngine, event, data); } catch { /* Never gate the live turn. */ }
+    try { matterObserver?.(getReportingEngine, event, data); } catch { /* Never gate the live turn. */ }
   }
   if (event !== undefined && TURN_END_EVENTS.test(event)) memoryRefreshTracker.absorbTurnWrites();
   // A turn that ended in a network error may be continued once the network is

@@ -5093,7 +5093,11 @@ it('forwards only persistent root interactions from the runtime event loop to au
     : { ok: true });
   vi.useFakeTimers();
   try {
-    reporter.startSessionActivityReporting(() => engine as unknown as import('./session-engine/types').SessionEngine);
+    const { observeMatterBlock } = await import('./matter/runtime');
+    reporter.startSessionActivityReporting(
+      () => engine as unknown as import('./session-engine/types').SessionEngine,
+      observeMatterBlock,
+    );
     reporter.notifySessionActivityTransition(type, data);
     pending = false;
     await vi.advanceTimersByTimeAsync(61000);

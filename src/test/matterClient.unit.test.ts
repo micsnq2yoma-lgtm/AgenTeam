@@ -1,20 +1,20 @@
-import { classifySidecarRequest } from '../../server/sidecar-composition';
-import { routeSessionSend } from '../../server/inbox/admin-handler';
+import { classifySidecarRequest } from '../server/sidecar-composition';
+import { routeSessionSend } from '../server/inbox/admin-handler';
 import { describe, expect, it, vi } from 'vitest';
 import {
   countPendingNeedsMeMatters,
   isExecutableDeliverablePath,
   isSafeHttpUrl,
   submitMatterDecision,
-} from './matterClient';
-import type { MatterDecision, MatterRecord } from '../../shared/types/matter';
+} from '../renderer/api/matterClient';
+import type { MatterDecision, MatterRecord } from '../shared/types/matter';
 
 const deliver = vi.hoisted(() => vi.fn());
-vi.mock('../../server/utils/cancellation', () => ({ cancellableFetch: deliver }));
-vi.mock('../../server/SessionStore', () => ({
+vi.mock('../server/utils/cancellation', () => ({ cancellableFetch: deliver }));
+vi.mock('../server/SessionStore', () => ({
   getSessionMetadata: () => ({ agentDir: '/workspace' }), getSessionData: () => null,
 }));
-vi.mock('../../server/employees/employee-store', () => ({
+vi.mock('../server/employees/employee-store', () => ({
   readEmployees: () => [], isSessionDeleted: () => false,
 }));
 

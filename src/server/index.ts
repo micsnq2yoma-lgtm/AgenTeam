@@ -254,6 +254,7 @@ type AdminApiModule = typeof import('./admin-api');
 let _adminApi: Promise<AdminApiModule> | null = null;
 const getAdminApi = (): Promise<AdminApiModule> =>
   (_adminApi ??= import('./admin-api'));
+import { observeMatterBlock } from './matter/runtime';
 import { setImMediaContext } from './tools/im-media-tool';
 import { ensureImBridgeToolSurface } from './tools/im-bridge-tools';
 import {
@@ -2494,7 +2495,7 @@ async function main() {
   // dead, and so a sync write-throw can flip the bit immediately.
   setStdioBrokenProbe(isStdioBroken, markStdioBroken);
   initLogger(getClients);
-  startSessionActivityReporting(getSessionEngine);
+  startSessionActivityReporting(getSessionEngine, observeMatterBlock);
   subscribeTranscriptSaveStatus(status => getSessionEngine().publishTranscriptSaveStatus(status));
   startupBeacon('initLogger done — switching to console.log');
 
