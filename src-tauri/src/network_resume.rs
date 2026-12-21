@@ -252,6 +252,32 @@ fn desktop_resume_can_inject(
     ) && reachable
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesktopResumeDecision {
+    StopLocked,
+    WaitForEgress,
+    BackoffUnreachable,
+    ResumeNow,
+}
+
+/// Single egress/connectivity gate for both delayed recovery and unpark recovery.
+/// A restriction lock stops automatic recovery; an unverified/non-allowed state
+/// waits; an allowed state still needs a successful connectivity probe.
+fn desktop_resume_decision(
+    status: &crate::egress_restriction::EgressRestrictionStatus,
+    reachable: bool,
+) -> DesktopResumeDecision {
+    if status.must_lock() {
+        DesktopResumeDecision::StopLocked
+    } else if !status.is_allowed() {
+        DesktopResumeDecision::WaitForEgress
+    } else if desktop_resume_can_inject(status.state, reachable) {
+        DesktopResumeDecision::ResumeNow
+    } else {
+        DesktopResumeDecision::BackoffUnreachable
+    }
+}
+
 async fn light_network_reachable_probe() -> bool {
     let client = match crate::proxy_config::build_egress_probe_client(
         Duration::from_secs(2),
@@ -286,7 +312,6 @@ async fn light_network_reachable_probe() -> bool {
 fn schedule_desktop_resume_after_network_interruption(app: AppHandle, session_id: String) {
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
-        let item_id = format!("session:{session_id}");
         for (attempt, delay_ms) in DESKTOP_RESUME_BACKOFF_MS.iter().enumerate() {
             tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
             if crate::egress_shell::is_business_parked() {
@@ -295,10 +320,14 @@ fn schedule_desktop_resume_after_network_interruption(app: AppHandle, session_id
             let Some(ledger) = crate::work_ledger::global_work_ledger() else {
                 return;
             };
-            let Some(item) = ledger.get(&item_id) else {
-                return;
-            };
-            if item.state.is_settled() {
+            // The Error activity may settle the desktop turn placeholder while
+            // the preserved raw queued request stays active; keep waiting for
+            // any recoverable item owned by this session, not only the turn.
+            if !session_has_recoverable_ledger_work(
+                ledger,
+                &session_id,
+                chrono::Utc::now().timestamp_millis(),
+            ) {
                 return;
             }
             let status = crate::egress_restriction::cmd_get_egress_restriction();
@@ -313,20 +342,32 @@ fn schedule_desktop_resume_after_network_interruption(app: AppHandle, session_id
                 continue;
             }
             let reachable = light_network_reachable_probe().await;
-            if desktop_resume_can_inject(status.state, reachable) {
-                ulog_info!(
-                    "[network-resume] connectivity restored (attempt {}), resuming {}",
-                    attempt + 1,
-                    session_id
-                );
-                resume_after_egress_recovery(app_clone).await;
-                return;
+            match desktop_resume_decision(&status, reachable) {
+                DesktopResumeDecision::ResumeNow => {
+                    ulog_info!(
+                        "[network-resume] connectivity restored (attempt {}), resuming {}",
+                        attempt + 1,
+                        session_id
+                    );
+                    resume_after_verified_egress_recovery(app_clone).await;
+                    return;
+                }
+                DesktopResumeDecision::StopLocked => {
+                    ulog_info!(
+                        "[network-resume] egress locked; leaving {} for unpark recovery",
+                        session_id
+                    );
+                    return;
+                }
+                DesktopResumeDecision::WaitForEgress => continue,
+                DesktopResumeDecision::BackoffUnreachable => {
+                    ulog_warn!(
+                        "[network-resume] network still unreachable for {} (attempt {}), backing off",
+                        session_id,
+                        attempt + 1
+                    );
+                }
             }
-            ulog_warn!(
-                "[network-resume] network still unreachable for {} (attempt {}), backing off",
-                session_id,
-                attempt + 1
-            );
         }
         ulog_warn!(
             "[network-resume] automatic resume gave up after backoff for {}; item remains durable in work-ledger",
@@ -596,6 +637,7 @@ pub(crate) fn recovery_message_for_item(
                 "createdAt": chrono::Utc::now().to_rfc3339(),
                 "targetSessionId": session_id,
                 "reason": "queued_after_restart",
+                "queueId": queue_id,
             }));
             Some((msg, (!workspace.is_empty()).then(|| PathBuf::from(workspace))))
         }
@@ -612,6 +654,57 @@ fn recovery_item_session_id(item: &crate::work_ledger::WorkLedgerItem) -> Option
         }
         _ => None,
     }
+}
+
+/// Whether any active recoverable ledger item belongs to this session.
+fn session_has_recoverable_ledger_work(
+    ledger: &crate::work_ledger::WorkLedger,
+    session_id: &str,
+    now_ms: i64,
+) -> bool {
+    ledger
+        .list_active(now_ms)
+        .iter()
+        .any(|item| recovery_item_session_id(item) == Some(session_id))
+}
+
+/// Desktop turn placeholders whose turnId names a still-recoverable raw
+/// QueuedMessage payload. Recovery must deliver that original request once
+/// instead of also injecting a generic `network.resume` continuation.
+fn desktop_turns_superseded_by_queued_messages(
+    items: &[crate::work_ledger::WorkLedgerItem],
+) -> BTreeSet<String> {
+    use crate::work_ledger::WorkItemKind;
+
+    let queued_turns: BTreeSet<(&str, &str)> = items
+        .iter()
+        .filter_map(|item| match &item.item {
+            WorkItemKind::QueuedMessage {
+                session_id,
+                queue_id,
+                ..
+            } if recovery_message_for_item(item).is_some() => {
+                Some((session_id.as_str(), queue_id.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    if queued_turns.is_empty() {
+        return BTreeSet::new();
+    }
+    items
+        .iter()
+        .filter_map(|item| match &item.item {
+            WorkItemKind::DesktopTurn {
+                session_id,
+                turn_id: Some(turn_id),
+                ..
+            } if queued_turns.contains(&(session_id.as_str(), turn_id.as_str())) => {
+                Some(item.id.clone())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Deliver a recovery message under a fresh ledger claim and settle only on
@@ -952,12 +1045,119 @@ async fn reconcile_stale_transcripts_after_restart(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnparkRecoveryOutcome {
+    Resumed,
+    AbortedLocked,
+    Parked,
+    GaveUp,
+}
+
+/// Bounded egress/connectivity-gated recovery used after an unpark transition.
+/// Each attempt re-reads the egress restriction; the probe and resume closure
+/// run only while the restriction is Disabled/Matched. A failed probe backs off
+/// and retries instead of permanently stranding durable work.
+async fn run_unpark_recovery_with_backoff<R, P, PF, S, SF, K, Res, ResF>(
+    delays_ms: &[u64],
+    mut read_status: R,
+    mut probe: P,
+    mut sleep: S,
+    mut is_parked: K,
+    mut resume: Res,
+) -> UnparkRecoveryOutcome
+where
+    R: FnMut() -> crate::egress_restriction::EgressRestrictionStatus,
+    P: FnMut() -> PF,
+    PF: std::future::Future<Output = bool>,
+    S: FnMut(u64) -> SF,
+    SF: std::future::Future<Output = ()>,
+    K: FnMut() -> bool,
+    Res: FnMut() -> ResF,
+    ResF: std::future::Future<Output = ()>,
+{
+    let last_attempt = delays_ms.len();
+    for attempt in 0..=last_attempt {
+        if attempt > 0 {
+            sleep(delays_ms[attempt - 1]).await;
+        }
+        if is_parked() {
+            return UnparkRecoveryOutcome::Parked;
+        }
+        let status = read_status();
+        if status.must_lock() {
+            return UnparkRecoveryOutcome::AbortedLocked;
+        }
+        if !status.is_allowed() {
+            if attempt == last_attempt {
+                return UnparkRecoveryOutcome::GaveUp;
+            }
+            continue;
+        }
+        let reachable = probe().await;
+        // Re-check after the probe so a concurrent lock transition wins.
+        let latest = read_status();
+        match desktop_resume_decision(&latest, reachable) {
+            DesktopResumeDecision::ResumeNow => {
+                resume().await;
+                return UnparkRecoveryOutcome::Resumed;
+            }
+            DesktopResumeDecision::StopLocked => return UnparkRecoveryOutcome::AbortedLocked,
+            DesktopResumeDecision::WaitForEgress
+            | DesktopResumeDecision::BackoffUnreachable => {
+                if attempt == last_attempt {
+                    return UnparkRecoveryOutcome::GaveUp;
+                }
+            }
+        }
+    }
+    UnparkRecoveryOutcome::GaveUp
+}
+
 /// Resume all active work items from the durable `work_ledger` after either a
 /// full app restart or an in-process reversible egress unpark (ISS-021 P0-4).
 ///
 /// Unlike legacy `take_at()`, items are marked `Resuming(attempt_no, continuation_id)`
 /// and stay durable across back-to-back restarts until terminal settlement.
 pub async fn resume_after_egress_recovery(app: AppHandle) {
+    let outcome = run_unpark_recovery_with_backoff(
+        DESKTOP_RESUME_BACKOFF_MS,
+        crate::egress_restriction::cmd_get_egress_restriction,
+        light_network_reachable_probe,
+        |delay_ms| tokio::time::sleep(Duration::from_millis(delay_ms)),
+        crate::egress_shell::is_business_parked,
+        move || {
+            let app = app.clone();
+            async move {
+                // Still goes through the process-wide single-flight lock in
+                // resume_from_ledger_or_legacy before claiming any work item.
+                resume_after_verified_egress_recovery(app).await;
+            }
+        },
+    )
+    .await;
+    match outcome {
+        UnparkRecoveryOutcome::Resumed => {}
+        UnparkRecoveryOutcome::AbortedLocked => {
+            ulog_info!(
+                "[network-resume] egress locked during unpark recovery; leaving work-ledger items durable"
+            );
+        }
+        UnparkRecoveryOutcome::Parked => {
+            ulog_info!(
+                "[network-resume] business parked during unpark recovery; leaving work-ledger items durable"
+            );
+        }
+        UnparkRecoveryOutcome::GaveUp => {
+            ulog_warn!(
+                "[network-resume] unpark recovery gave up after backoff; keeping work-ledger items durable"
+            );
+        }
+    }
+}
+
+/// Run only after the caller observed an allowed egress verdict and a
+/// successful connectivity probe (or equivalent startup recovery policy).
+async fn resume_after_verified_egress_recovery(app: AppHandle) {
     resume_from_ledger_or_legacy(app, false).await;
 }
 
@@ -1014,10 +1214,26 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
     let scheduler = crate::task_scheduler::get_task_scheduler();
     let data_dir = crate::app_dirs::agenteam_data_dir();
     let committed_turns = collect_committed_turns_for_items(data_dir.as_deref(), &active_items);
+    let superseded_desktop_turns =
+        desktop_turns_superseded_by_queued_messages(&active_items);
     let mut resumed_session_ids = Vec::new();
     let mut channel_notifications: Vec<(String, String)> = Vec::new();
 
     for item in active_items {
+        if superseded_desktop_turns.contains(&item.id) {
+            if let Err(error) = ledger.mark_settled(&item.id, now_ms) {
+                ulog_warn!(
+                    "[network-resume] failed to settle superseded desktop turn {}: {}",
+                    item.id,
+                    error
+                );
+            }
+            ulog_info!(
+                "[network-resume] desktop turn {} superseded by recoverable queued request",
+                item.id
+            );
+            continue;
+        }
         let action = crate::work_ledger::decide_resume_action(&item, &committed_turns);
         let continuation_id = crate::work_ledger::WorkLedger::recovery_continuation_id();
         match action {
@@ -1633,6 +1849,92 @@ mod tests {
         assert!(!desktop_resume_can_inject(CheckState::Unavailable, true));
     }
 
+    #[test]
+    fn egress_pause_resume_waits_until_egress_is_matched_and_connectivity_passes() {
+        use crate::egress_restriction::{CheckState, EgressRestrictionStatus};
+
+        let status = |state: CheckState| EgressRestrictionStatus {
+            enabled: true,
+            expected_ip: "203.0.113.10".to_string(),
+            observed_ip: Some("198.51.100.7".to_string()),
+            state,
+            admission_epoch: 1,
+            lock_epoch: 1,
+            policy_epoch: 1,
+        };
+
+        // A verification pause records durable desktop work for the host
+        // coordinator; it must never inject a resume turn while the egress is
+        // locked, unverified, or connectivity is down.
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
+        record_desktop_network_interrupted(
+            &ledger,
+            "sess-egress-pause",
+            "/ws/egress",
+            Some("turn-egress-1".to_string()),
+            9_000,
+        )
+        .unwrap();
+        let item = ledger.get("session:sess-egress-pause").unwrap();
+        assert_eq!(
+            crate::work_ledger::decide_resume_action(&item, &BTreeSet::new()),
+            crate::work_ledger::ResumeAction::ResumeModel
+        );
+
+        for state in [
+            CheckState::Mismatch,
+            CheckState::Unavailable,
+            CheckState::Checking,
+            CheckState::Suspect,
+        ] {
+            for reachable in [false, true] {
+                assert_ne!(
+                    desktop_resume_decision(&status(state), reachable),
+                    DesktopResumeDecision::ResumeNow,
+                    "must not resume in {:?} (reachable={})",
+                    state,
+                    reachable
+                );
+            }
+        }
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Mismatch), true),
+            DesktopResumeDecision::StopLocked
+        );
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Unavailable), true),
+            DesktopResumeDecision::StopLocked
+        );
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Checking), true),
+            DesktopResumeDecision::WaitForEgress
+        );
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Suspect), true),
+            DesktopResumeDecision::WaitForEgress
+        );
+
+        // Once the host reports Matched (or restriction is Disabled), the
+        // resume still requires a successful connectivity probe.
+        let matched = status(CheckState::Matched);
+        assert_eq!(
+            desktop_resume_decision(&matched, false),
+            DesktopResumeDecision::BackoffUnreachable
+        );
+        assert_eq!(
+            desktop_resume_decision(&matched, true),
+            DesktopResumeDecision::ResumeNow
+        );
+        assert_eq!(
+            desktop_resume_decision(&status(CheckState::Disabled), true),
+            DesktopResumeDecision::ResumeNow
+        );
+        // The durable item is still queued until the authorized recovery
+        // coordinator consumes it.
+        assert!(!ledger.get("session:sess-egress-pause").unwrap().state.is_settled());
+    }
+
     #[tokio::test]
     async fn hard_crash_before_inbox_ack_redelivers_original_inbox_payload() {
         let dir = tempfile::tempdir().unwrap();
@@ -1793,6 +2095,15 @@ mod tests {
         assert_eq!(recovered.text, "");
         assert_eq!(recovered.to_session_id, "sess-att");
         assert_eq!(ws, Some(PathBuf::from("/ws-att")));
+        assert_eq!(
+            recovered
+                .session_event
+                .as_ref()
+                .and_then(|v| v.get("queueId"))
+                .and_then(|v| v.as_str()),
+            Some("q-att"),
+            "queued recovery event must carry the original durable queue id"
+        );
         let attachments = recovered.attachments.expect("recovered attachments");
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].id, "att-1");
@@ -1808,6 +2119,208 @@ mod tests {
             recovered.session_event.as_ref().and_then(|v| v["type"].as_str()),
             Some("queued.message")
         );
+    }
+
+    #[test]
+    fn queued_payload_recovery_supersedes_matching_desktop_turn_placeholder() {
+        use crate::work_ledger::{
+            QueuedMessageSnapshot, WorkItemKind, WorkItemState, WorkLedger, WorkLedgerItem,
+            WorkOrigin,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = WorkLedger::open(dir.path().join("ledger")).unwrap();
+        record_desktop_network_interrupted(
+            &ledger,
+            "sess-q",
+            "/ws-q",
+            Some("q-42".to_string()),
+            1_000,
+        )
+        .unwrap();
+        ledger
+            .reconcile_queued_messages(
+                "sess-q",
+                "/ws-q",
+                &[QueuedMessageSnapshot {
+                    queue_id: "q-42".into(),
+                    runtime_queue: "external".into(),
+                    preview: "original request with attachment".into(),
+                    payload_json: Some(
+                        serde_json::json!({
+                            "text": "original request with attachment",
+                            "attachments": [{
+                                "id": "att-1",
+                                "name": "diagram.png",
+                                "mimeType": "image/png",
+                                "sizeBytes": 2048,
+                                "relativePath": "sess-q/att-diagram.png",
+                                "isImage": true
+                            }]
+                        })
+                        .to_string(),
+                    ),
+                }],
+                1_100,
+            )
+            .unwrap();
+        ledger
+            .record_item(WorkLedgerItem {
+                id: "session:sess-other".into(),
+                origin: WorkOrigin::Desktop,
+                item: WorkItemKind::DesktopTurn {
+                    session_id: "sess-other".into(),
+                    workspace: "/ws-other".into(),
+                    turn_id: Some("turn-other".into()),
+                },
+                state: WorkItemState::Queued,
+                created_at_ms: 1_000,
+                updated_at_ms: 1_000,
+            })
+            .unwrap();
+
+        let active = ledger.list_active(2_000);
+        let superseded = desktop_turns_superseded_by_queued_messages(&active);
+        assert!(superseded.contains("session:sess-q"));
+        assert!(!superseded.contains("session:sess-other"));
+
+        let queue_item = active
+            .iter()
+            .find(|item| item.id == "queue:sess-q:q-42")
+            .expect("queued payload item");
+        let (recovered, _ws) = recovery_message_for_item(queue_item).expect("queued payload");
+        assert_eq!(recovered.text, "original request with attachment");
+        assert_eq!(
+            recovered
+                .session_event
+                .as_ref()
+                .and_then(|v| v.get("queueId"))
+                .and_then(|v| v.as_str()),
+            Some("q-42")
+        );
+        let attachments = recovered.attachments.expect("recovered attachments");
+        assert_eq!(attachments.len(), 1);
+        assert_eq!(attachments[0].name, "diagram.png");
+        assert_eq!(
+            attachments[0].relative_path.as_deref(),
+            Some("sess-q/att-diagram.png")
+        );
+    }
+
+    #[test]
+    fn delayed_resume_keeps_waiting_while_only_queued_work_remains_for_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
+        assert!(!session_has_recoverable_ledger_work(&ledger, "sess-q", 2_000));
+
+        ledger
+            .reconcile_queued_messages(
+                "sess-q",
+                "/ws-q",
+                &[crate::work_ledger::QueuedMessageSnapshot {
+                    queue_id: "q-42".into(),
+                    runtime_queue: "external".into(),
+                    preview: "original".into(),
+                    payload_json: Some(serde_json::json!({"text": "original"}).to_string()),
+                }],
+                1_000,
+            )
+            .unwrap();
+        assert!(session_has_recoverable_ledger_work(&ledger, "sess-q", 2_000));
+        assert!(!session_has_recoverable_ledger_work(&ledger, "sess-other", 2_000));
+
+        ledger
+            .reconcile_queued_messages("sess-q", "/ws-q", &[], 2_500)
+            .unwrap();
+        assert!(!session_has_recoverable_ledger_work(&ledger, "sess-q", 3_000));
+    }
+
+    #[tokio::test]
+    async fn unpark_recovery_retries_probe_with_backoff_then_resumes() {
+        use crate::egress_restriction::{CheckState, EgressRestrictionStatus};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let status = || EgressRestrictionStatus {
+            enabled: true,
+            expected_ip: "203.0.113.10".to_string(),
+            observed_ip: Some("203.0.113.10".to_string()),
+            state: CheckState::Matched,
+            admission_epoch: 1,
+            lock_epoch: 1,
+            policy_epoch: 1,
+        };
+        let delays = [5_000u64, 10_000u64];
+        let probe_calls = AtomicUsize::new(0);
+        let resume_calls = AtomicUsize::new(0);
+        let sleeps = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
+        let sleeps_recorded = std::sync::Arc::clone(&sleeps);
+        let outcome = run_unpark_recovery_with_backoff(
+            &delays,
+            &status,
+            || async {
+                probe_calls.fetch_add(1, Ordering::SeqCst) > 0
+            },
+            move |delay_ms| {
+                let sleeps_recorded = std::sync::Arc::clone(&sleeps_recorded);
+                async move {
+                    sleeps_recorded.lock().unwrap().push(delay_ms);
+                }
+            },
+            || false,
+            || async {
+                resume_calls.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert_eq!(outcome, UnparkRecoveryOutcome::Resumed);
+        assert_eq!(probe_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(resume_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(*sleeps.lock().unwrap(), vec![5_000]);
+    }
+
+    #[tokio::test]
+    async fn unpark_recovery_aborts_when_egress_locks_during_backoff() {
+        use crate::egress_restriction::{CheckState, EgressRestrictionStatus};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let locked = AtomicBool::new(false);
+        let status = || EgressRestrictionStatus {
+            enabled: true,
+            expected_ip: "203.0.113.10".to_string(),
+            observed_ip: Some("198.51.100.7".to_string()),
+            state: if locked.load(Ordering::SeqCst) {
+                CheckState::Mismatch
+            } else {
+                CheckState::Matched
+            },
+            admission_epoch: 1,
+            lock_epoch: 1,
+            policy_epoch: 1,
+        };
+        let probe_calls = AtomicUsize::new(0);
+        let resume_calls = AtomicUsize::new(0);
+        let sleep_calls = AtomicUsize::new(0);
+        let outcome = run_unpark_recovery_with_backoff(
+            &[5_000u64, 10_000u64, 15_000u64],
+            &status,
+            || async {
+                probe_calls.fetch_add(1, Ordering::SeqCst);
+                false
+            },
+            |_delay_ms| async {
+                sleep_calls.fetch_add(1, Ordering::SeqCst);
+                locked.store(true, Ordering::SeqCst);
+            },
+            || false,
+            || async {
+                resume_calls.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert_eq!(outcome, UnparkRecoveryOutcome::AbortedLocked);
+        assert_eq!(probe_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(sleep_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(resume_calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]

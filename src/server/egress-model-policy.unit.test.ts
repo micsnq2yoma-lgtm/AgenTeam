@@ -36,6 +36,11 @@ describe('model egress admission', () => {
     expect(() => readModelEgressPolicy(path, ip)).toThrow();
   });
 
+  it('describes a changed restriction policy as refreshing session connections', () => {
+    writeFileSync(path, JSON.stringify({ egressRestriction: { enabled: true, expectedIp: ip } }));
+    expect(() => readModelEgressPolicy(path, '')).toThrow('限制模式配置已变更，正在刷新会话连接，请稍候重试。');
+  });
+
   it('matches equivalent IPv6 notation against the native address', () => {
     writeFileSync(path, JSON.stringify({ egressRestriction: { enabled: true, expectedIp: '2606:4700:0000:0000:0000:0000:0:1111' } }));
     expect(readModelEgressPolicy(path, '2606:4700::1111')).toBe('2606:4700::1111');

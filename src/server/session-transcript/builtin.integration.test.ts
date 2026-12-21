@@ -2,12 +2,21 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ModelEgressError } from '../openai-bridge/verified-egress';
 import { NO_CHANNEL_DELIVERY } from '../session-core/channel-delivery';
 import type { TurnTerminalOutcome } from '../session-core/turn-queue';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 
 const state = vi.hoisted(() => ({ home: '', failProductIo: false, publicationGate: null as Promise<void> | null, publicationBlocked: false, queryExitGate: null as Promise<void> | null, queryInputEnded: 0, backgroundTask: false, backgroundTaskGate: null as Promise<void> | null, independentInputPump: false, sdkInputs: [] as unknown[], resultMode: 'success' as 'success' | 'error', rejectedResumeAt: null as string | null, sdkCumulativeBase: null as { input: number; output: number } | null, compactAtTurn: null as number | null, resetAtTurn: null as number | null, sdkCommands: [] as unknown[], interruptCloses: false, throwAfterInputEnd: false, beforeTurn: vi.fn(), query: vi.fn(), sdkRead: vi.fn(), sdkFork: vi.fn(), sdkDelete: vi.fn(), rewindFiles: vi.fn(), beforeResult: vi.fn(), events: [] as [string, unknown][], replayInputs: false, queuedFollowup: false, exitWithoutResult: false, toolFrames: false, childFrames: false, protocolFrames: [] as Record<string, unknown>[], beforeFrame: vi.fn(), media: vi.fn() }));
+// The host app exports AGENTEAM_EGRESS_EXPECTED_IP to its real Sidecar.
+// Synthetic test homes have no matching restriction policy, so capture and
+// remove it before production modules load, then restore after this file.
+const savedEgressExpectedIp = vi.hoisted(() => {
+  const saved = process.env.AGENTEAM_EGRESS_EXPECTED_IP;
+  delete process.env.AGENTEAM_EGRESS_EXPECTED_IP;
+  return saved;
+});
 vi.mock('os', async original => ({ ...await original<typeof import('os')>(), homedir: () => state.home }));
 vi.mock('../utils/fs-utils', async original => {
   const actual = await original<typeof import('../utils/fs-utils')>();
@@ -1743,6 +1752,231 @@ describe('live Claude reasoning effort', () => {
     }
   });
 
+  it('publishes a terminal completion and chat:message-error when egress admission pauses the turn before SDK dispatch', async () => {
+    const workspace = join(state.home, 'egress-pause-before-dispatch');
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+    const admission = await agent.enqueueUserMessage('hello', [], undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined,
+      { channelDelivery: NO_CHANNEL_DELIVERY, queueResponseModeOverride: 'turn' });
+    expect(admission.queueId).toBeTypeOf('string');
+    await vi.waitFor(() => expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(true));
+    const messageErrors = state.events.filter(([name]) => name === 'chat:message-error');
+    expect(messageErrors).toHaveLength(1);
+    const payload = messageErrors[0][1] as {
+      message: string;
+      completionTerminal: {
+        sessionId: string;
+        workspacePath: string;
+        turnId: string;
+        status: string;
+        origin: { kind: string };
+      };
+    };
+    expect(payload.message).toBe(pauseMessage);
+    expect(payload.completionTerminal).toMatchObject({
+      sessionId: meta.id,
+      workspacePath: workspace,
+      turnId: admission.queueId,
+      status: 'error',
+      origin: expect.objectContaining({ kind: 'desktop' }),
+    });
+    expect(agent.getBuiltinSessionCompletionTerminal()).toEqual(payload.completionTerminal);
+    expect(state.sdkInputs).toHaveLength(0);
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+  });
+
+  it('preserves and replays a guarded original request and image after egress pauses before admission', async () => {
+    const workspace = join(state.home, 'egress-pause-preserve-guarded');
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+    const originalText = '请恢复受保护的原始请求';
+    const queueId = 'builtin-egress-preserve-turn';
+    const photoData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=';
+    const admission = await agent.enqueueUserMessage(
+      originalText,
+      [{ kind: 'inline_base64', name: 'diagram.png', mimeType: 'image/png', data: photoData }],
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      {
+        queueId,
+        channelDelivery: NO_CHANNEL_DELIVERY,
+        queueResponseModeOverride: 'turn',
+        beforeDispatch: async () => ({ accepted: true }),
+      },
+    );
+    expect(admission.queueId).toBe(queueId);
+    await vi.waitFor(() => expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(true));
+    expect(state.sdkInputs).toHaveLength(0);
+    expect(agent.getMessages().filter(message => message.role === 'user')).toEqual([]);
+
+    const { getBuiltinQueuedWorkSnapshot } = await import('../builtin-session/queue');
+    const preserved = getBuiltinQueuedWorkSnapshot().find(item => item.queueId === queueId);
+    expect(preserved).toEqual(expect.objectContaining({
+      queueId,
+      runtimeQueue: 'builtin',
+      payload: expect.objectContaining({
+        text: originalText,
+        attachments: [expect.objectContaining({
+          name: 'diagram.png',
+          mimeType: 'image/png',
+          isImage: true,
+          relativePath: expect.stringContaining(meta.id),
+        })],
+      }),
+    }));
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+
+    const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+    const { handleInboxDrain, queuedWorkAttachmentsToImages } = await import('../inbox/drain-handler');
+    const eventId = 'recovered-queued-event-builtin';
+    const recovered = await handleInboxDrain([{
+      messageId: eventId,
+      fromSessionId: meta.id,
+      fromLabel: '',
+      toSessionId: meta.id,
+      text: preserved!.payload.text,
+      replyBack: false,
+      kind: 'request',
+      attachments: preserved!.payload.attachments,
+      sessionEvent: {
+        version: 1,
+        type: 'queued.message',
+        eventId,
+        createdAt: new Date().toISOString(),
+        targetSessionId: meta.id,
+        reason: 'queued_after_restart',
+        queueId,
+      },
+    }], async (text, inboxMeta, options) => engine.enqueueInboxMessage({
+      text,
+      images: queuedWorkAttachmentsToImages(options?.attachments),
+      beforeDispatch: options?.beforeDispatch,
+      independentTurn: options?.independentTurn,
+      queueId: options?.queueId,
+      queuedMessageRecoveryQueueId: options?.queuedMessageRecoveryQueueId,
+      sessionId: meta.id,
+      workspacePath: workspace,
+      scenario: { type: 'desktop' },
+      inboxMeta,
+      analyticsOrigin: { kind: 'session-inbox', surface: 'session_send' },
+    }), { coalescer: null });
+    expect(recovered).toEqual({ accepted: true });
+    await vi.waitFor(() => expect(state.sdkInputs).toHaveLength(1));
+    const delivered = state.sdkInputs[0] as { message: { content: Array<{ type: string; text?: string; source?: { data?: string } }> } };
+    expect(delivered.message.content.some(block => block.type === 'text' && block.text === originalText)).toBe(true);
+    expect(delivered.message.content.some(block => block.type === 'image' && block.source?.data)).toBe(true);
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(false);
+  });
+
+  it('clears a preserved pre-admission request on exact cancel and stop', async () => {
+    const workspace = join(state.home, 'egress-pause-clear-recovery');
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const { getBuiltinQueuedWorkSnapshot } = await import('../builtin-session/queue');
+    const preservePaused = async (text: string, queueId: string) => {
+      state.events.length = 0;
+      state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+      const admission = await agent.enqueueUserMessage(
+        text, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        {
+          queueId,
+          channelDelivery: NO_CHANNEL_DELIVERY,
+          queueResponseModeOverride: 'turn',
+          beforeDispatch: async () => ({ accepted: true }),
+        },
+      );
+      expect(admission.queueId).toBe(queueId);
+      await vi.waitFor(() => expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(true));
+      await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+      expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(true);
+    };
+
+    await preservePaused('取消的旧请求', 'builtin-pause-cancel');
+    await expect(agent.cancelQueueItem('builtin-pause-cancel')).resolves.toMatchObject({
+      status: 'cancelled',
+      cancelledText: '取消的旧请求',
+    });
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === 'builtin-pause-cancel')).toBe(false);
+
+    await preservePaused('停止清理的旧请求', 'builtin-pause-stop');
+    await expect(agent.interruptCurrentResponse()).resolves.toBe(true);
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === 'builtin-pause-stop')).toBe(false);
+  });
+
+  it('clears a preserved pre-admission request when a new desktop message is sent', async () => {
+    const workspace = join(state.home, 'egress-pause-clear-on-send');
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: false });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const { getBuiltinQueuedWorkSnapshot } = await import('../builtin-session/queue');
+    state.events.length = 0;
+    state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+    const queueId = 'builtin-pause-superseded';
+    const admission = await agent.enqueueUserMessage(
+      '旧的暂停请求', [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      {
+        queueId,
+        channelDelivery: NO_CHANNEL_DELIVERY,
+        queueResponseModeOverride: 'turn',
+        beforeDispatch: async () => ({ accepted: true }),
+      },
+    );
+    expect(admission.queueId).toBe(queueId);
+    await vi.waitFor(() => expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(true));
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+    const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+    const fresh = await engine.sendDesktopMessage({
+      sessionId: meta.id,
+      workspacePath: workspace,
+      scenario: { type: 'desktop' },
+      text: '新的桌面消息',
+    });
+    expect(fresh.success).toBe(true);
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(false);
+    await vi.waitFor(() => expect(state.sdkInputs.some(input => JSON.stringify(input).includes('新的桌面消息'))).toBe(true));
+    expect(JSON.stringify(state.sdkInputs)).not.toContain('旧的暂停请求');
+  });
+
+  it.each([
+    { sourceType: 'private' as const, imGroup: false },
+    { sourceType: 'group' as const, imGroup: true },
+  ])('never preserves an egress-paused IM $sourceType request as desktop recovery work', async ({ sourceType, imGroup }) => {
+    const workspace = join(state.home, `egress-pause-im-${sourceType}`);
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const text = `IM ${sourceType} request must not replay automatically`;
+    state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+    const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+    const result = await engine.enqueueImMessage({
+      message: text,
+      requestId: `builtin-im-egress-${sourceType}`,
+      sessionId: meta.id,
+      workspacePath: workspace,
+      scenario: { type: 'agent-channel', platform: 'feishu', sourceType },
+      analyticsOrigin: { kind: 'agent-channel', surface: 'channel_message', imGroup },
+      metadata: { source: sourceType === 'group' ? 'feishu_group' : 'feishu_private' },
+      beforeDispatch: async () => ({ accepted: true }),
+    });
+    expect(result.success).toBe(true);
+    await vi.waitFor(() => expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(true));
+    expect(state.sdkInputs).toHaveLength(0);
+    const { getBuiltinQueuedWorkSnapshot } = await import('../builtin-session/queue');
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.payload.text === text)).toBe(false);
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+  });
+
   it('omits a fixed spawn effort for default and clears lower-precedence settings before the first turn', async () => {
     const workspace = join(state.home, 'default-effort');
     await mkdir(workspace);
@@ -3432,4 +3666,8 @@ it('captures changed Agent defaults on real lazy birth and gives the first SDK Q
     vi.stubEnv(homeVariable, previousHome);
     vi.stubEnv('AGENTEAM_SIDECAR_ID', undefined);
   }
+});
+
+afterAll(() => {
+  if (savedEgressExpectedIp !== undefined) process.env.AGENTEAM_EGRESS_EXPECTED_IP = savedEgressExpectedIp;
 });

@@ -19,6 +19,8 @@ type PendingMidTurnQueueItem = {
 const messageQueue: MessageQueueItem[] = [];
 const pendingMidTurnQueue: PendingMidTurnQueueItem[] = [];
 const turnBoundaryQueue: TurnBoundaryQueueItem[] = [];
+/** Requests that failed admission before the user message entered history. */
+const builtinPreAdmissionRecovery = new Map<string, QueuedWorkSnapshot>();
 let turnAdmissionTicket: TurnAdmissionTicket | null = null;
 let committingTurnAdmissionQueueId: string | null = null;
 let promotedItem: {
@@ -585,6 +587,53 @@ function queuedWorkAttachments(
   }));
 }
 
+/**
+ * Keep the exact user request (and saved attachment refs) durable when egress
+ * restricts a turn before admission ever persisted the user message.
+ */
+export function preserveBuiltinPreAdmissionRecovery(
+  queueId: string,
+  rawText: string,
+  attachments?: MessageWire['attachments'],
+): void {
+  if (!queueId) return;
+  const queuedAttachments = queuedWorkAttachments(attachments);
+  if (!rawText && (!queuedAttachments || queuedAttachments.length === 0)) return;
+  const preview = summarizeQueuedMessagePreview(rawText, {
+    hasImages: Boolean(queuedAttachments?.length),
+  })
+    || queuedAttachments?.map(att => att.name).join(', ').slice(0, 100)
+    || '';
+  builtinPreAdmissionRecovery.set(queueId, {
+    queueId,
+    runtimeQueue: 'builtin',
+    preview,
+    payload: {
+      text: rawText,
+      ...(queuedAttachments ? { attachments: queuedAttachments } : {}),
+    },
+  });
+}
+
+export function clearBuiltinPreAdmissionRecovery(queueId: string | undefined): boolean {
+  return queueId ? builtinPreAdmissionRecovery.delete(queueId) : false;
+}
+
+export function takeBuiltinPreAdmissionRecovery(
+  queueId: string | undefined,
+): QueuedWorkSnapshot | null {
+  if (!queueId) return null;
+  const preserved = builtinPreAdmissionRecovery.get(queueId) ?? null;
+  if (preserved) builtinPreAdmissionRecovery.delete(queueId);
+  return preserved;
+}
+
+export function clearAllBuiltinPreAdmissionRecovery(): boolean {
+  const hadPreserved = builtinPreAdmissionRecovery.size > 0;
+  builtinPreAdmissionRecovery.clear();
+  return hadPreserved;
+}
+
 export function getBuiltinQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
   const items: QueuedWorkSnapshot[] = [];
   const seen = new Set<string>();
@@ -631,6 +680,11 @@ export function getBuiltinQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
       item.attachments ?? item.sourceItem?.attachments,
     );
   }
+  for (const preserved of builtinPreAdmissionRecovery.values()) {
+    if (seen.has(preserved.queueId)) continue;
+    seen.add(preserved.queueId);
+    items.push(preserved);
+  }
   return items;
 }
 
@@ -664,4 +718,5 @@ export function resetQueueForTest(): void {
   interruptingInFlightQueueId = null;
   inFlightMetadata = null;
   forceTurnBoundaryQueueId = null;
+  builtinPreAdmissionRecovery.clear();
 }

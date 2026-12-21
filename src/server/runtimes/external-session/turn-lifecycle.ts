@@ -364,6 +364,26 @@ export function recordExternalSessionCompletionTerminal(params: {
   return lastSessionCompletionTerminal;
 }
 
+export function recordExternalPreAdmissionCompletionTerminal(params: {
+  sessionId: string;
+  workspacePath: string;
+  turnId: string;
+  owner?: TurnOwner;
+  origin?: SessionOrigin;
+  status: SessionCompletionStatus;
+}): SessionCompletionTerminal | null {
+  if (!params.turnId || !params.sessionId || !params.workspacePath) return null;
+  lastSessionCompletionTerminal = {
+    sessionId: params.sessionId,
+    workspacePath: params.workspacePath,
+    turnId: params.turnId,
+    ...(params.owner ? { turnOwner: params.owner } : {}),
+    origin: params.origin ?? currentTurnActivityFacts?.origin ?? UNKNOWN_SESSION_ORIGIN,
+    status: params.status,
+  };
+  return lastSessionCompletionTerminal;
+}
+
 export function getExternalSessionCompletionTerminal(): SessionCompletionTerminal | null {
   return lastSessionCompletionTerminal;
 }

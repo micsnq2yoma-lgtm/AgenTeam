@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { trackInboxDelivery } from '../inbox/delivery-tracker';
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
 import { refreshSubscriptionQuotaAfterTurn } from '../subscription-quota-refresh';
-import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
+import { currentSessionActivityToken, notifySessionActivityTransition } from '../session-engine/activity-reporter';
+import { persistQueuedWorkSnapshot } from '../session-engine/queued-work-report';
+import { isEgressPauseText } from '../session-engine/network-resume';
 import { antigravityToolTelemetryName } from '../../shared/antigravityToolTelemetry';
 import { projectMessagePage, type MessagePageRequest } from '../session-transcript/message-page';
 import { fingerprintSessionMcp } from '../session-core/mcp-sync-policy';
@@ -12,6 +14,7 @@ import { readChannelPromptOptions } from '../tools/channel-messaging';
 import { captureChannelTurn, effectiveChannelDelivery, channelContextForInput, decorateChannelQuery, channelInputSource } from '../session-core/channel-context';
 import { getExternalChannelSnapshot, setExternalChannelSnapshot } from './external-session/turn-lifecycle';
 import { desktopContextOf, desktopQueryOwnsEnvelope } from '../../shared/agentMentions';
+import { isDesktopDirectTurnSource } from '../session-core/turn-origin';
 import { runtimeProviderAnalytics } from '../session-core/turn-analytics';
 import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion';
 import {
@@ -338,6 +341,11 @@ import {
   getExternalPendingUserMessageProjections,
   externalOperationToQueueImages,
   getExternalQueueStatusSnapshot,
+  getExternalQueuedWorkSnapshot,
+  preserveExternalPreAdmissionRecovery,
+  clearAllExternalPreAdmissionRecovery,
+  clearExternalPreAdmissionRecovery,
+  takeExternalPreAdmissionRecovery,
   getExternalReservedMessageByRequestId,
   hasExternalSendInFlight,
   hasExternalQueuedMessageByOwner,
@@ -459,6 +467,7 @@ import {
   notifyExternalTurnOutcome,
   notifyExternalTurnStopped,
   recordExternalSessionCompletionTerminal,
+  recordExternalPreAdmissionCompletionTerminal,
   resetExternalTurnAccumulators,
   resetExternalTurnLifecycleState,
   setExternalCurrentTurnContextUsage,
@@ -5399,6 +5408,90 @@ async function _doStartExternalSession(options: {
     const message =
       formatMediaBudgetUserError(failure, runtimeType) ??
       (failure instanceof Error ? failure.message : String(failure));
+    if (
+      hasInitialInput &&
+      !turnAdmissionActivated &&
+      !terminalSettledByStop &&
+      !(failure instanceof ExternalTurnPromotionCanceledError) &&
+      isEgressPauseText(message)
+    ) {
+      const turnId =
+        options.turnBinding?.queueId ??
+        options.messageOperation?.queueId ??
+        options.dispatchPromotion?.queueId;
+      const origin =
+        options.activityFacts?.origin ??
+        options.analyticsOrigin ??
+        originFromTurnAttribution({
+          source: options.analyticsSource ?? options.scenario.type,
+          scenarioType: options.scenario.type,
+          desktopSurface:
+            options.scenario.type === 'desktop'
+              ? options.scenario.surface
+              : undefined,
+          inboxMeta: options.messageOperation?.context.inboxMeta,
+        });
+      const directScenario = options.messageOperation?.context.scenario ?? options.scenario;
+      const directSourceType =
+        'sourceType' in directScenario
+        && (directScenario.sourceType === 'private' || directScenario.sourceType === 'group')
+          ? directScenario.sourceType
+          : null;
+      const directOrigin =
+        options.activityFacts?.origin ??
+        options.analyticsOrigin ??
+        options.messageOperation?.context.analyticsOrigin ??
+        origin;
+      const desktopDirectTurn = Boolean(options.messageOperation) && isDesktopDirectTurnSource({
+        origin: directOrigin,
+        turnOwner: options.messageOperation?.context.turnOwner ?? options.turnBinding?.owner,
+        isInbox:
+          options.messageOperation?.inputSource === 'inbox'
+          || options.messageOperation?.context.inboxInput === true,
+        inboxMeta: options.messageOperation?.context.inboxMeta,
+        requestId: options.messageOperation?.context.requestId,
+        inputSource: options.messageOperation?.inputSource,
+        scenarioType: directScenario.type,
+        sourceType: directSourceType,
+        analyticsSource:
+          options.messageOperation?.context.analyticsSource
+          ?? options.analyticsSource
+          ?? directScenario.type,
+        metadataSource:
+          options.messageOperation?.userProjection.message.metadata?.source
+          ?? null,
+        channelDelivery:
+          options.messageOperation?.context.channelDelivery
+          ?? options.channelDelivery
+          ?? null,
+      });
+      if (options.messageOperation && desktopDirectTurn) {
+        // The request never entered conversation history. Preserve its exact
+        // text and saved attachments in the durable work ledger so recovery
+        // re-delivers the original input instead of a generic continuation.
+        // IM/channel, inbox, group and automation turns must never enter the
+        // desktop-only ledger.
+        preserveExternalPreAdmissionRecovery(options.messageOperation);
+        await persistQueuedWorkSnapshot(
+          getExternalQueuedWorkSnapshot(),
+          currentSessionActivityToken(),
+        );
+      }
+      const terminal = recordExternalPreAdmissionCompletionTerminal({
+        sessionId: options.sessionId,
+        workspacePath: options.workspacePath,
+        turnId: turnId ?? '',
+        owner: options.turnBinding?.owner ?? options.dispatchPromotion?.owner,
+        origin,
+        status: 'error',
+      });
+      if (terminal) {
+        broadcast(
+          'chat:message-error',
+          withSessionCompletionTerminal(message, terminal),
+        );
+      }
+    }
     if (managedCodexExtensionSnapshot) {
       markManagedCodexExtensionFailed(message);
       broadcastManagedCodexExtensionDiagnostics(true);
@@ -7331,7 +7424,7 @@ export async function forceExecuteExternalQueueItem(
   if (!moveExternalQueuedMessageToFront(queueId)) return false;
   const active = getExternalActivePair();
   if (active?.runtime.type === 'antigravity' && active.process.hasPendingBackgroundWork?.()) {
-    return stopExternalSession({ preserveQueue: true });
+    return stopExternalSession({ preserveQueue: true, clearPreAdmissionRecovery: false });
   }
   if (
     getExternalLifecycleState() === 'running' &&
@@ -7366,9 +7459,26 @@ export async function cancelExternalQueueItem(
     const promotion = cancelExternalTurnPromotionByQueueId(queueId, {
       preserveQueue: true,
     });
-    if (!promotion) return null;
+    const preserved = takeExternalPreAdmissionRecovery(queueId);
+    if (preserved) {
+      await persistQueuedWorkSnapshot(
+        getExternalQueuedWorkSnapshot(),
+        currentSessionActivityToken(),
+      );
+    }
+    if (!promotion) {
+      if (!preserved) return null;
+      broadcast('queue:cancelled', { queueId });
+      return { cancelledText: preserved.payload.text || preserved.preview };
+    }
     broadcast('queue:cancelled', { queueId });
-    return { cancelledText: '', promotion };
+    return { cancelledText: preserved?.payload.text || preserved?.preview || '', promotion };
+  }
+  if (clearExternalPreAdmissionRecovery(queueId)) {
+    await persistQueuedWorkSnapshot(
+      getExternalQueuedWorkSnapshot(),
+      currentSessionActivityToken(),
+    );
   }
   broadcast('queue:cancelled', { queueId });
   finalizeRejectedExternalOperation(
@@ -7656,7 +7766,7 @@ export async function cancelExternalImRequest(
     console.log(
       `[external-session] cancelExternalImRequest requestId=${requestId} mode=running`,
     );
-    const stopped = await stopExternalSession({ preserveQueue: true });
+    const stopped = await stopExternalSession({ preserveQueue: true, clearPreAdmissionRecovery: false });
     return { aborted: stopped, mode: stopped ? 'running' : 'unknown' };
   }
   const pendingInput = pendingRealtimeSteeredUserMessages.find(entry => entry.operation.context.requestId === requestId);
@@ -7670,7 +7780,7 @@ export async function cancelExternalImRequest(
       pendingRealtimeSteeredUserMessages.includes(pendingInput)
       && !getExternalActiveRuntime()?.cancelSteeredMessage
     )) {
-      const stopped = await stopExternalSession({ preserveQueue: true });
+      const stopped = await stopExternalSession({ preserveQueue: true, clearPreAdmissionRecovery: false });
       return { aborted: stopped, mode: stopped ? 'running' : 'unknown' };
     }
   }
@@ -8004,9 +8114,28 @@ type ExternalStopOptions = {
   preserveQueue?: boolean;
   /** Config restart may stop an idle process while the next admitted turn owns this token. */
   preservePromotion?: ExternalTurnPromotionToken | null;
+  /**
+   * Internal lifecycle restarts (prewarm/session switch/IM cancel) reuse the
+   * default user reason without being a desktop user Stop; they must keep any
+   * preserved pre-admission desktop request. Defaults to clearing on user and
+   * conversation-mutation stops.
+   */
+  clearPreAdmissionRecovery?: boolean;
 };
 
 let externalStopPromise: Promise<boolean> | null = null;
+
+/** User stop must retire any preserved pre-admission desktop request so it cannot replay later. */
+export async function clearExternalPreAdmissionRecoveryForUserStop(): Promise<boolean> {
+  const cleared = clearAllExternalPreAdmissionRecovery();
+  if (cleared) {
+    await persistQueuedWorkSnapshot(
+      getExternalQueuedWorkSnapshot(),
+      currentSessionActivityToken(),
+    );
+  }
+  return cleared;
+}
 
 export function stopExternalSession(options?: ExternalStopOptions): Promise<boolean> {
   if (!getExternalActivePair()) return performExternalSessionStop(options);
@@ -8033,6 +8162,13 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
     : cancelExternalTurnPromotion({ preserveQueue });
   const active = getExternalActivePair();
   const reason = options?.reason ?? 'user';
+  if (
+    options?.clearPreAdmissionRecovery === true
+    || (options?.clearPreAdmissionRecovery !== false
+      && (reason === 'user' || reason === 'conversation-mutation'))
+  ) {
+    await clearExternalPreAdmissionRecoveryForUserStop();
+  }
   const isFailure = reason === 'failure';
   const failureMessage = options?.error ?? 'External runtime failed. Work did not complete.';
   const isRecoveryRestart = reason === 'media-budget-recovery';
@@ -8779,6 +8915,7 @@ export async function rewindExternalConversation(
     try {
       const transcript = await loadSessionTranscript(sessionId);
       setExternalSessionMessages(sessionId, transcript.messages, transcript.cursor);
+      await clearExternalPreAdmissionRecoveryForUserStop();
       const stopped = !hasExternalRuntimeProcess()
         || await stopExternalSession({ reason: 'conversation-mutation', preserveQueue: true });
       if (!stopped) {
@@ -9177,7 +9314,7 @@ export async function prewarmExternalSession(options: {
       });
       return { prewarmed: false, reason: 'Session already warm' };
     }
-    await stopExternalSession();
+    await stopExternalSession({ clearPreAdmissionRecovery: false });
   }
 
   // Pick resume ID if restoreExternalSessionState populated one — but only if
@@ -12151,5 +12288,9 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 // Frozen current-turn projection exposed through the runtime facade.
 export { getExternalMatterGrant } from './external-session/interactive';
 export { getExternalChannelSnapshot } from './external-session/turn-lifecycle';
-export { getExternalQueuedWorkSnapshot } from './external-session/operation-queue';
+export {
+  clearAllExternalPreAdmissionRecovery,
+  clearExternalPreAdmissionRecovery,
+  getExternalQueuedWorkSnapshot,
+} from './external-session/operation-queue';
 export { persistTurnResult as __persistTurnResultForTest };

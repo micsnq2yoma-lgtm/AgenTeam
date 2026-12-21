@@ -5,6 +5,8 @@ import { retryDesktopRequest } from './retry';
 import { randomUUID } from 'node:crypto';
 import {
   publishBuiltinTranscriptSaveStatus,
+  clearAllBuiltinPreAdmissionRecovery,
+  clearBuiltinPreAdmissionRecovery,
   cancelQueueItem,
   cancelQueuedTurnsByOwner,
   cancelImRequest as cancelBuiltinImRequest,
@@ -107,7 +109,7 @@ import type {
 } from './types';
 import { getBuiltinQueuedWorkSnapshot } from '../agent-session';
 import { currentSessionActivityToken } from './activity-reporter';
-import { persistQueuedAdmissionOrRollback } from './queued-work-report';
+import { persistQueuedAdmissionOrRollback, persistQueuedWorkSnapshot } from './queued-work-report';
 import { decideBuiltinInjectedTurnResult } from '../session-core/turn-result-policy';
 import type { DispatchGuard, TurnTerminalOutcome } from '../session-core/turn-queue';
 import { resolveManualInputResponseMode } from '../session-core/turn-queue';
@@ -472,6 +474,15 @@ export function createBuiltinSessionEngine(): SessionEngine {
       if (result.error) {
         return { success: false, error: result.error, status: 429 };
       }
+      // A fresh desktop send supersedes any pre-admission request that was
+      // preserved earlier; clear it before writing the new work-ledger snapshot.
+      const clearedPreserved = clearAllBuiltinPreAdmissionRecovery();
+      if (clearedPreserved && !result.queued) {
+        await persistQueuedWorkSnapshot(
+          getBuiltinQueuedWorkSnapshot(),
+          currentSessionActivityToken(),
+        );
+      }
       if (!(await persistQueuedAdmissionOrRollback(
         result.queued,
         result.queueId,
@@ -591,6 +602,9 @@ export function createBuiltinSessionEngine(): SessionEngine {
           channelDelivery: SESSION_BOUND_CHANNEL_DELIVERY,
         },
       );
+      if (request.queuedMessageRecoveryQueueId && !result.error) {
+        clearBuiltinPreAdmissionRecovery(request.queuedMessageRecoveryQueueId);
+      }
       if (!(await persistQueuedAdmissionOrRollback(
         result.queued,
         result.queueId,

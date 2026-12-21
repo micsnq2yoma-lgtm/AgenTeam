@@ -6,7 +6,8 @@ vi.mock('../utils/management-api-client', () => ({ managementApi: management }))
 afterEach(() => management.mockReset());
 
 import { NETWORK_RESUME_VISIBLE_MESSAGE } from '../../shared/systemReminder';
-import { createNetworkResume, createProductionNetworkResume, isNetworkErrorText, messageErrorText } from './network-resume';
+import { withSessionCompletionTerminal } from '../../shared/sessionCompletion';
+import { createNetworkResume, createProductionNetworkResume, isEgressPauseText, isNetworkErrorText, messageErrorText } from './network-resume';
 
 describe('network error detection', () => {
   it.each([
@@ -22,8 +23,42 @@ describe('network error detection', () => {
     'API Error: 429 rate limit exceeded',
     'HTTP 503 service unavailable',
     'status: 401 invalid api key',
+    'HTTP 403 forbidden',
+    'HTTP 404 not found',
+    'status: 500 internal server error',
+    'HTTP 502 bad gateway',
+    'HTTP 529 overloaded',
     '响应超时',
+    '无法确认限制模式配置，已暂停模型请求。',
+    '限制模式配置已变更，正在刷新会话连接，请稍候重试。',
   ])('does not treat %s as a network failure', text => expect(isNetworkErrorText(text)).toBe(false));
+
+  it.each([
+    '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。',
+    '无法核验 api.anthropic.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。',
+    'chatgpt.com 看到的出口 IP 是 198.51.100.7，与允许的 203.0.113.10 不一致，已暂停本轮模型请求。',
+    '客户端尚未确认当前出口 IP，已暂停模型请求。',
+    '出口 IP 与限制模式的设置不一致或尚未核验，已暂停模型相关的网络访问。',
+    'Error: 无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。',
+  ])('recognizes egress admission pause as a recoverable interruption: %s', text => {
+    expect(isEgressPauseText(text)).toBe(true);
+    expect(isNetworkErrorText(text)).toBe(true);
+  });
+
+  it('recognizes an egress pause carried in a completion-terminal payload', () => {
+    const message = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const wrapped = withSessionCompletionTerminal(message, {
+      sessionId: 's-egress',
+      workspacePath: '/w',
+      turnId: 't-egress',
+      origin: { kind: 'desktop', surface: 'launcher_input' },
+      status: 'error',
+    });
+    expect(messageErrorText(wrapped)).toBe(message);
+    expect(isNetworkErrorText(messageErrorText(wrapped))).toBe(true);
+    expect(isEgressPauseText('Connection error.')).toBe(false);
+    expect(isEgressPauseText('')).toBe(false);
+  });
 
   it('reads the message from wrapped payloads', () => {
     expect(messageErrorText('x')).toBe('x');
@@ -139,5 +174,39 @@ describe('createNetworkResume', () => {
     observe('Connection error.');
     await settle();
     expect(management).toHaveBeenCalledTimes(2);
+  });
+
+  it('createProductionNetworkResume reports an egress-pause terminal turnId to the host coordinator', async () => {
+    management.mockResolvedValue({ ok: true });
+    const pauseText = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const observe = createProductionNetworkResume(
+      () => ({
+        getCurrentSessionContext: () => ({
+          runtime: 'builtin' as const,
+          sessionId: 's-egress-1',
+          workspacePath: '/w',
+          sessionMeta: null,
+        }),
+        getSessionCompletionTerminal: () => ({
+          sessionId: 's-egress-1',
+          workspacePath: '/w',
+          turnId: 't-egress-1',
+          origin: { kind: 'desktop' as const, surface: 'launcher_input' as const },
+          status: 'error' as const,
+        }),
+        isBusy: () => false,
+        enqueueInboxMessage: vi.fn(async () => ({ accepted: true, queued: true })),
+      }),
+      () => 'token-egress-1',
+    );
+    observe(pauseText);
+    await settle();
+    expect(management).toHaveBeenCalledTimes(1);
+    expect(management).toHaveBeenCalledWith(
+      '/api/session/network-interrupted',
+      'POST',
+      { turnId: 't-egress-1' },
+      { timeoutMs: 2_000, sessionActivityToken: 'token-egress-1' },
+    );
   });
 });

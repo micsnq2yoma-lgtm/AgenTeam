@@ -165,6 +165,39 @@ describe('handleInboxDrain queued message attachments', () => {
     expect(injector.mock.calls[0][2]?.attachments).toEqual(attachments);
   });
 
+  it('forwards the original durable queue id for pre-admission recovery cleanup', async () => {
+    const injector = vi.fn<InboxInjector>(async () => ({ queued: true }));
+    const result = await handleInboxDrain([{
+      messageId: 'recovered-event-2',
+      fromSessionId: 'sess-a',
+      fromLabel: '',
+      toSessionId: 'sess-b',
+      text: 'original request',
+      replyBack: false,
+      kind: 'request',
+      attachments,
+      sessionEvent: {
+        version: 1,
+        type: 'queued.message',
+        eventId: 'recovered-event-2',
+        createdAt: '2026-12-14T00:00:00.000Z',
+        targetSessionId: 'sess-b',
+        reason: 'queued_after_restart',
+        queueId: 'original-queue-7',
+      },
+    }], injector);
+
+    expect(result).toEqual({ accepted: true });
+    expect(injector).toHaveBeenCalledTimes(1);
+    expect(injector.mock.calls[0][0]).toBe('original request');
+    expect(injector.mock.calls[0][2]).toMatchObject({
+      queueId: 'recovered-event-2',
+      queuedMessageRecoveryQueueId: 'original-queue-7',
+      attachments,
+      independentTurn: true,
+    });
+  });
+
   it('restores image attachment refs and skips non-image or pathless attachments', () => {
     expect(queuedWorkAttachmentsToImages([
       ...attachments,

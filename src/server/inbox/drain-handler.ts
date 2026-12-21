@@ -161,6 +161,8 @@ export type InboxInjector = (
     allowLazySessionMaterialization?: boolean;
     independentTurn?: boolean;
     queueId?: string;
+    /** Original durable queue id of a recovered pre-admission request. */
+    queuedMessageRecoveryQueueId?: string;
     beforeDispatch?: DispatchGuard;
     taskNotification?: import('./session-event').TaskResultEvent;
     channelHandoff?: { eventId: string; targetSessionId: string; handoff: ChannelHandoff };
@@ -241,6 +243,11 @@ function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
   const queuedAttachments = msg.sessionEvent?.type === 'queued.message' && msg.attachments?.length
     ? msg.attachments
     : undefined;
+  const queuedMessageRecoveryQueueId = msg.sessionEvent?.type === 'queued.message'
+    && typeof msg.sessionEvent.queueId === 'string'
+    && msg.sessionEvent.queueId.length > 0
+    ? msg.sessionEvent.queueId
+    : undefined;
   return {
     prompt,
     meta,
@@ -250,6 +257,7 @@ function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
       taskNotification,
       ...(msg.kind === 'request' ? { independentTurn: true } : {}),
       queueId: msg.messageId,
+      ...(queuedMessageRecoveryQueueId ? { queuedMessageRecoveryQueueId } : {}),
       ...(queuedAttachments ? { attachments: queuedAttachments } : {}),
     },
   };

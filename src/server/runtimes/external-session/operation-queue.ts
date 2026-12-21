@@ -20,6 +20,8 @@ import type {
 
 const externalOperationQueue: ExternalTurnOperation[] = [];
 const externalInFlightMessageOperations: ExternalMessageOperation[] = [];
+/** Requests that failed admission before the user message entered history. */
+const externalPreAdmissionRecovery = new Map<string, QueuedWorkSnapshot>();
 let externalReservedDrainOperation: ExternalTurnOperation | null = null;
 let externalAdmissionSeq = 0;
 let externalQueueSeq = 0;
@@ -304,6 +306,7 @@ export function clearExternalQueueOperationsWithCancellation(): ExternalQueuedMe
   externalReservedDrainOperation = null;
   externalOperationDrainInFlight = false;
   externalSendTail = null;
+  externalPreAdmissionRecovery.clear();
   externalOperationGeneration += 1;
   return queuedMessages;
 }
@@ -491,7 +494,7 @@ export function getExternalQueueStatusSnapshot(): QueueStatusItem[] {
 }
 
 function externalQueuedWorkAttachments(
-  operation: ExternalQueuedMessageOperation,
+  operation: ExternalMessageOperation,
 ): QueuedWorkAttachment[] | undefined {
   const attachments = operation.userProjection.message.attachments;
   if (attachments && attachments.length > 0) {
@@ -524,10 +527,54 @@ function externalQueuedWorkAttachments(
   }));
 }
 
+/**
+ * Keep the exact user request (and saved attachment refs) durable when egress
+ * restricts a turn before admission ever persisted the user message.
+ */
+export function preserveExternalPreAdmissionRecovery(
+  operation: ExternalMessageOperation,
+): void {
+  const attachments = externalQueuedWorkAttachments(operation);
+  if (!operation.text && (!attachments || attachments.length === 0)) return;
+  const preview = summarizeQueuedMessagePreview(operation.text, {
+    hasImages: Boolean(attachments?.length),
+  })
+    || attachments?.map((att) => att.name).join(', ').slice(0, 100)
+    || '';
+  externalPreAdmissionRecovery.set(operation.queueId, {
+    queueId: operation.queueId,
+    runtimeQueue: 'external',
+    preview,
+    payload: {
+      text: operation.text,
+      ...(attachments && attachments.length > 0 ? { attachments } : {}),
+    },
+  });
+}
+
+export function clearExternalPreAdmissionRecovery(queueId: string | undefined): boolean {
+  return queueId ? externalPreAdmissionRecovery.delete(queueId) : false;
+}
+
+export function takeExternalPreAdmissionRecovery(
+  queueId: string | undefined,
+): QueuedWorkSnapshot | null {
+  if (!queueId) return null;
+  const preserved = externalPreAdmissionRecovery.get(queueId) ?? null;
+  if (preserved) externalPreAdmissionRecovery.delete(queueId);
+  return preserved;
+}
+
+export function clearAllExternalPreAdmissionRecovery(): boolean {
+  const hadPreserved = externalPreAdmissionRecovery.size > 0;
+  externalPreAdmissionRecovery.clear();
+  return hadPreserved;
+}
+
 export function getExternalQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
   const items: QueuedWorkSnapshot[] = [];
   const seen = new Set<string>();
-  const append = (q: ExternalQueuedMessageOperation): void => {
+  const append = (q: ExternalMessageOperation): void => {
     if (seen.has(q.queueId)) return;
     const attachments = externalQueuedWorkAttachments(q);
     if (!q.text && (!attachments || attachments.length === 0)) return;
@@ -554,6 +601,11 @@ export function getExternalQueuedWorkSnapshot(): QueuedWorkSnapshot[] {
   }
   for (const op of externalOperationQueue) {
     if (op.kind === 'message') append(op);
+  }
+  for (const preserved of externalPreAdmissionRecovery.values()) {
+    if (seen.has(preserved.queueId)) continue;
+    seen.add(preserved.queueId);
+    items.push(preserved);
   }
   return items;
 }

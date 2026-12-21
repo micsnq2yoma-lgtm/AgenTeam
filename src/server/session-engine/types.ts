@@ -140,6 +140,8 @@ export type InboxMessageRequest = {
   birthOrigin?: SessionOrigin;
   /** Stable request/turn identity used by guarded fresh-session admission. */
   queueId?: string;
+  /** Original durable queue id when this request replays a recovered queued item. */
+  queuedMessageRecoveryQueueId?: string;
   /** Final prepared-session claim at the Runtime dispatch boundary. */
   beforeDispatch?: DispatchGuard;
   /** The text already starts with a product envelope that Channel context must join. */

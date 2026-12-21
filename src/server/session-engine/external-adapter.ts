@@ -81,9 +81,14 @@ import type {
   SessionEngine,
   SessionEngineReplayMessage,
 } from './types';
-import { getExternalQueuedWorkSnapshot } from '../runtimes/external-session';
+import {
+  clearAllExternalPreAdmissionRecovery,
+  clearExternalPreAdmissionRecovery,
+  clearExternalPreAdmissionRecoveryForUserStop,
+  getExternalQueuedWorkSnapshot,
+} from '../runtimes/external-session';
 import { currentSessionActivityToken } from './activity-reporter';
-import { persistQueuedAdmissionOrRollback } from './queued-work-report';
+import { persistQueuedAdmissionOrRollback, persistQueuedWorkSnapshot } from './queued-work-report';
 import { decideExternalInjectedTurnResult } from '../session-core/turn-result-policy';
 import type { TurnTerminalOutcome } from '../session-core/turn-queue';
 import {
@@ -476,6 +481,15 @@ export function createExternalSessionEngine(): SessionEngine {
           channelDelivery: DESKTOP_CHANNEL_DELIVERY,
         },
       );
+      // A fresh desktop send supersedes any pre-admission request that was
+      // preserved earlier; clear it before writing the new work-ledger snapshot.
+      const clearedPreserved = clearAllExternalPreAdmissionRecovery();
+      if (clearedPreserved && !sent.queued) {
+        await persistQueuedWorkSnapshot(
+          getExternalQueuedWorkSnapshot(),
+          currentSessionActivityToken(),
+        );
+      }
       if (!(await persistQueuedAdmissionOrRollback(
         sent.queued,
         sent.queueId,
@@ -625,6 +639,9 @@ export function createExternalSessionEngine(): SessionEngine {
         },
         request.images,
       );
+      if (request.queuedMessageRecoveryQueueId && result.queued) {
+        clearExternalPreAdmissionRecovery(request.queuedMessageRecoveryQueueId);
+      }
       if (!(await persistQueuedAdmissionOrRollback(
         result.queued,
         result.queueId,
@@ -653,7 +670,7 @@ export function createExternalSessionEngine(): SessionEngine {
       }
       const currentSessionId = getCurrentBoundSessionId() || getExternalSessionId();
       if (currentSessionId !== request.sessionId) {
-        if (hasExternalRuntimeProcess() && !await stopExternalSession()) {
+        if (hasExternalRuntimeProcess() && !await stopExternalSession({ clearPreAdmissionRecovery: false })) {
           return {
             success: false,
             code: 'session_bind_failed',
@@ -867,8 +884,11 @@ export function createExternalSessionEngine(): SessionEngine {
     },
 
     async stopTurn(options) {
+      const clearedPreserved = await clearExternalPreAdmissionRecoveryForUserStop();
       if (!isExternalSessionActive()) {
-        return { success: true, alreadyStopped: true };
+        return clearedPreserved
+          ? { success: true, alreadyStopped: false }
+          : { success: true, alreadyStopped: true };
       }
       const stopped = options?.preserveQueue
         ? await stopExternalTarget()
@@ -1000,7 +1020,7 @@ export function createExternalSessionEngine(): SessionEngine {
       return commitPendingProductSession({
         preparedSessionId: request.preparedSessionId,
         async beforeBind() {
-          if (hasExternalRuntimeProcess()) await stopExternalSession();
+          if (hasExternalRuntimeProcess()) await stopExternalSession({ clearPreAdmissionRecovery: false });
         },
         async afterBind(_prepared, metadata) {
           if (nativeSessionId && metadata.runtimeSessionId !== nativeSessionId) {
@@ -1116,7 +1136,7 @@ export function createExternalSessionEngine(): SessionEngine {
           }
         }
         if (hasExternalRuntimeProcess()) {
-          const stopped = await stopExternalSession();
+          const stopped = await stopExternalSession({ clearPreAdmissionRecovery: false });
           if (!stopped && hasExternalRuntimeProcess()) {
             return { success: false, error: 'External runtime process did not stop' };
           }

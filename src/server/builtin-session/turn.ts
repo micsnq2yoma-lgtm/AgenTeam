@@ -686,6 +686,26 @@ export function recordCurrentTurnCompletionTerminal(params: {
   return lastSessionCompletionTerminal;
 }
 
+export function recordPreDispatchCompletionTerminal(params: {
+  item: MessageQueueItem;
+  sessionId: string;
+  workspacePath: string;
+  origin: SessionOrigin;
+  status: SessionCompletionStatus;
+}): SessionCompletionTerminal | null {
+  const { item, sessionId, workspacePath } = params;
+  if (!item || !sessionId || !workspacePath) return null;
+  lastSessionCompletionTerminal = {
+    sessionId,
+    workspacePath,
+    turnId: item.id,
+    ...(item.turnOwner ? { turnOwner: item.turnOwner } : {}),
+    origin: item.activityFacts?.origin ?? params.origin ?? UNKNOWN_SESSION_ORIGIN,
+    status: params.status,
+  };
+  return lastSessionCompletionTerminal;
+}
+
 export function getLastSessionCompletionTerminal(): SessionCompletionTerminal | null {
   return lastSessionCompletionTerminal;
 }
