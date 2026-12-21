@@ -1443,6 +1443,12 @@ function readCachedAntigravityModelIds(): string[] {
 interface AntigravityFamilyEffortFallback {
   supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
   defaultReasoningEffort?: string;
+  /**
+   * True only when an authoritative cold `agy models` fold confirmed this
+   * family has 0 reasoning tiers (e.g. Orchestrator). Unconfirmed empty entries
+   * from a persisted hot catalog must never block a subsequent recovery probe.
+   */
+  confirmedZeroTier?: boolean;
 }
 
 const COLD_FAMILY_CACHE_TTL_MS = 10 * 60_000;
@@ -1450,6 +1456,7 @@ const COLD_FAMILY_FAILURE_COOLDOWN_MS = 30_000;
 
 function extractFamilyEffortFallbacks(
   models: readonly RuntimeModelInfo[],
+  options?: { authoritativeCold?: boolean },
 ): Map<string, AntigravityFamilyEffortFallback> {
   const byFamily = new Map<string, AntigravityFamilyEffortFallback>();
   if (models.length === 0) return byFamily;
@@ -1457,6 +1464,7 @@ function extractFamilyEffortFallbacks(
   const hasColdSlugs = models.some(
     (model) => splitAntigravityModelSlug(model.value).effort !== undefined,
   );
+  const isAuthoritative = Boolean(options?.authoritativeCold || hasColdSlugs);
   const normalized: readonly RuntimeModelInfo[] = hasColdSlugs
     ? antigravityFamiliesToRuntimeModels(
         foldAntigravityModels(
@@ -1477,12 +1485,21 @@ function extractFamilyEffortFallbacks(
         reasoningEffort: opt.reasoningEffort,
         description: opt.description ?? opt.reasoningEffort,
       }));
+    // Non-authoritative empty entries (e.g. a persisted hot catalog where a
+    // non-current family had missing/empty efforts) are "missing", not 0-tier.
+    if (efforts.length === 0 && !isAuthoritative) continue;
     const existing = byFamily.get(familyKey);
-    if (!existing || (efforts.length > 0 && existing.supportedReasoningEfforts.length === 0)) {
-      byFamily.set(familyKey, {
-        supportedReasoningEfforts: efforts,
-        ...(model.defaultReasoningEffort ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
-      });
+    const nextEntry: AntigravityFamilyEffortFallback = {
+      supportedReasoningEfforts: efforts,
+      ...(model.defaultReasoningEffort ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
+      ...(efforts.length === 0 && isAuthoritative ? { confirmedZeroTier: true } : {}),
+    };
+    if (
+      !existing
+      || (efforts.length > 0 && existing.supportedReasoningEfforts.length === 0)
+      || (efforts.length === 0 && nextEntry.confirmedZeroTier && !existing.confirmedZeroTier)
+    ) {
+      byFamily.set(familyKey, nextEntry);
     }
   }
   return byFamily;
@@ -1507,7 +1524,11 @@ function readCachedAntigravityColdFamilyMap(): Map<string, AntigravityFamilyEffo
       const extracted = extractFamilyEffortFallbacks(validModels);
       for (const [familyKey, info] of extracted) {
         const existing = combined.get(familyKey);
-        if (!existing || (info.supportedReasoningEfforts.length > 0 && existing.supportedReasoningEfforts.length === 0)) {
+        if (
+          !existing
+          || (info.supportedReasoningEfforts.length > 0 && existing.supportedReasoningEfforts.length === 0)
+          || (info.confirmedZeroTier && !existing.confirmedZeroTier && existing.supportedReasoningEfforts.length === 0)
+        ) {
           combined.set(familyKey, info);
         }
       }
@@ -1527,7 +1548,7 @@ let coldFamilyLastFailedAt = 0;
 const knownLiveFamilyEfforts = new Map<string, AntigravityFamilyEffortFallback>();
 
 function rememberColdFamilyCatalog(models: readonly RuntimeModelInfo[]): void {
-  const byFamily = extractFamilyEffortFallbacks(models);
+  const byFamily = extractFamilyEffortFallbacks(models, { authoritativeCold: true });
   if (byFamily.size === 0) return;
   cachedColdFamilyCatalog = { byFamily, fetchedAt: Date.now() };
   coldFamilyLastFailedAt = 0;
@@ -1547,6 +1568,32 @@ function parseAgyModelsTable(output: string): RuntimeModelInfo[] {
   });
 }
 
+function awaitWithAbortSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function resolveColdFamilyEffortFallbacks(
   modelIds: readonly string[],
   options?: { envPolicy?: RuntimeEnvPolicy; signal?: AbortSignal },
@@ -1558,7 +1605,7 @@ async function resolveColdFamilyEffortFallbacks(
       if (
         !existing
         || (info.supportedReasoningEfforts.length > 0 && existing.supportedReasoningEfforts.length === 0)
-        || (existing.supportedReasoningEfforts.length === 0 && info.supportedReasoningEfforts.length === 0)
+        || (existing.supportedReasoningEfforts.length === 0 && info.confirmedZeroTier && !existing.confirmedZeroTier)
       ) {
         merged.set(familyKey, info);
       }
@@ -1568,7 +1615,7 @@ async function resolveColdFamilyEffortFallbacks(
   // Layer 1: durable on-disk catalog cache (0ms, zero spawn).
   applyLayer(readCachedAntigravityColdFamilyMap());
 
-  // Layer 2: in-process folded cold catalog cache.
+  // Layer 2: in-process authoritative folded cold catalog cache.
   const now = Date.now();
   const memoryCacheFresh =
     cachedColdFamilyCatalog !== null
@@ -1582,7 +1629,10 @@ async function resolveColdFamilyEffortFallbacks(
 
   const hasMissingFamily = modelIds.some((id) => {
     const key = splitAntigravityModelSlug(id).familyId.toLowerCase();
-    return Boolean(key) && !merged.has(key);
+    if (!key) return false;
+    const entry = merged.get(key);
+    if (!entry) return true;
+    return entry.supportedReasoningEfforts.length === 0 && !entry.confirmedZeroTier;
   });
 
   if (
@@ -1592,9 +1642,12 @@ async function resolveColdFamilyEffortFallbacks(
   ) {
     options?.signal?.throwIfAborted();
     if (!coldFamilyProbeInFlight) {
+      // Run the shared single-flight probe detached from any individual caller's
+      // AbortSignal so one cancelled caller never kills the probe for sibling
+      // waiters or poisons the global failure cooldown.
       const probe = (async () => {
         try {
-          const { output } = await queryCli("models", options?.envPolicy, options?.signal);
+          const { output } = await queryCli("models", options?.envPolicy);
           const models = parseAgyModelsTable(output);
           if (models.length === 0) {
             coldFamilyLastFailedAt = Date.now();
@@ -1614,7 +1667,7 @@ async function resolveColdFamilyEffortFallbacks(
         }
       });
     }
-    const probed = await coldFamilyProbeInFlight;
+    const probed = await awaitWithAbortSignal(coldFamilyProbeInFlight, options?.signal);
     options?.signal?.throwIfAborted();
     applyLayer(probed);
     // Keep live-observed efforts authoritative over cold fallback when both exist.
