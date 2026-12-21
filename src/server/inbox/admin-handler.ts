@@ -607,3 +607,61 @@ export async function handleAdminInbox(
       };
   }
 }
+
+export async function routeSessionSend(
+  payload: Record<string, unknown>,
+  sourceKind: InboxSourceKind,
+  callerSessionId: () => string,
+): Promise<Record<string, unknown>> {
+  const desktopDecision = process.env.AGENTEAM_SIDECAR_ROLE === 'global'
+    && payload.replyBack === false && payload.matterDecision === true;
+  const { readEmployees } = await import('../employees/employee-store');
+  const toSessionId =
+    typeof payload.toSessionId === 'string' ? payload.toSessionId : '';
+  const trimmedTargetSessionId = toSessionId.trim();
+  const activeOwners = trimmedTargetSessionId
+    ? readEmployees({ readOnly: true }).filter(
+        (employee) => employee.activeSessionId.trim() === trimmedTargetSessionId,
+      )
+    : [];
+  const expectedOwnerEmployeeId =
+    activeOwners.length === 1 ? activeOwners[0]!.id : undefined;
+  const messageId =
+    typeof payload.messageId === 'string' && payload.messageId.trim()
+      ? payload.messageId.trim()
+      : undefined;
+  const sessionRequest = {
+    resultMode: payload.resultMode as import('../../shared/inboxResultMode').InboxResultMode | undefined,
+    toSessionId,
+    prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
+    replyBack:
+      sourceKind === 'external-cli' ? false : payload.replyBack !== false,
+    ...(expectedOwnerEmployeeId ? { expectedOwnerEmployeeId } : {}),
+    ...(messageId ? { messageId } : {}),
+  };
+  const result = await handleAdminInbox(
+    desktopDecision ? '' : callerSessionId(),
+    sessionRequest,
+    // The authenticated global desktop proxy has no sender Session. Use the
+    // existing one-way inbox identity and its archive/deletion guards.
+    desktopDecision ? 'external-cli' : sourceKind,
+  );
+  // PRD 0.2.18 cross-review CC HIGH #4 — the previous shape spread
+  // `result.response` AFTER `error: string`, so the nested `error: { code,
+  // message }` object overwrote the string. CLI printResult then rendered
+  // `Error: [object Object]`. Put the spread first and let explicit fields
+  // win; also surface `code` at top level so the granular exit-code branch
+  // in cli/agenteam.ts:1627-1633 can read it without destructuring the
+  // nested error object.
+  return result.status >= 200 && result.status < 300
+    ? {
+        success: true,
+        ...(result.response as unknown as Record<string, unknown>),
+      }
+    : {
+        ...(result.response as unknown as Record<string, unknown>),
+        success: false,
+        error: result.response.error?.message ?? 'delivery failed',
+        code: result.response.error?.code,
+      };
+}

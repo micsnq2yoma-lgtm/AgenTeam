@@ -9,8 +9,8 @@ import type { ProjectManagementTab } from './tabContract';
 const ProjectManagementPage = lazy(() => import('./ProjectManagementPage'));
 
 export interface ProjectManagementBinding {
-  /** Jump to the team leader's active session via App's handleOpenTargetSession pipeline. */
-  onOpenSession: (sessionId: string) => void;
+  /** Jump to the source session (and optionally highlight a message) via App's session pipeline. */
+  onOpenSession: (sessionId: string, messageId?: string) => void;
   /** Fallback: open a team workspace when no active leader session exists yet. */
   onOpenWorkspace: (project: Project) => void;
 }

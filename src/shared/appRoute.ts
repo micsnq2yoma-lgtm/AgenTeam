@@ -7,7 +7,16 @@ export interface TaskCommentAppRoute {
   };
 }
 
-export type AppRoute = TaskCommentAppRoute;
+export interface SessionMessageAppRoute {
+  version: 1;
+  name: 'session.message';
+  params: {
+    sessionId: string;
+    messageId: string;
+  };
+}
+
+export type AppRoute = TaskCommentAppRoute | SessionMessageAppRoute;
 
 export interface PendingAppRoute {
   generation: number;
@@ -31,14 +40,34 @@ export function createTaskCommentAppRoute(taskId: string, commentId: string): Ta
   };
 }
 
+export function createSessionMessageAppRoute(sessionId: string, messageId: string): SessionMessageAppRoute {
+  if (!isAppRouteId(sessionId) || !isAppRouteId(messageId)) {
+    throw new Error('App route contains an invalid identifier');
+  }
+  return {
+    version: 1,
+    name: 'session.message',
+    params: { sessionId, messageId },
+  };
+}
+
 export function serializeAppRoute(route: AppRoute): string {
   if (route.version !== 1) {
     throw new Error('Unsupported app route');
   }
-  if (route.name !== 'task.comment' || !isAppRouteId(route.params.taskId) || !isAppRouteId(route.params.commentId)) {
-    throw new Error('Unsupported app route');
+  if (route.name === 'task.comment') {
+    if (!isAppRouteId(route.params.taskId) || !isAppRouteId(route.params.commentId)) {
+      throw new Error('Unsupported app route');
+    }
+    return `agenteam://open/v1/tasks/${encodeURIComponent(route.params.taskId)}/comments/${encodeURIComponent(route.params.commentId)}`;
   }
-  return `agenteam://open/v1/tasks/${encodeURIComponent(route.params.taskId)}/comments/${encodeURIComponent(route.params.commentId)}`;
+  if (route.name === 'session.message') {
+    if (!isAppRouteId(route.params.sessionId) || !isAppRouteId(route.params.messageId)) {
+      throw new Error('Unsupported app route');
+    }
+    return `agenteam://open/v1/sessions/${encodeURIComponent(route.params.sessionId)}/messages/${encodeURIComponent(route.params.messageId)}`;
+  }
+  throw new Error('Unsupported app route');
 }
 
 export function parseAppRouteUrl(raw: string): AppRoute | null {
@@ -71,6 +100,9 @@ export function parseAppRouteUrl(raw: string): AppRoute | null {
     if (!isAppRouteId(parentId) || !isAppRouteId(childId)) return null;
     if (segments[1] === 'tasks' && segments[3] === 'comments') {
       return createTaskCommentAppRoute(parentId, childId);
+    }
+    if (segments[1] === 'sessions' && segments[3] === 'messages') {
+      return createSessionMessageAppRoute(parentId, childId);
     }
     return null;
   } catch {
