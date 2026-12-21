@@ -58,8 +58,10 @@ struct FakeHub {
     avatar_reject_413: AtomicBool,
     // Org icons (ISS-029 7A)
     team_icons: Mutex<std::collections::HashMap<String, Vec<u8>>>,
+    team_icon_content_types: Mutex<std::collections::HashMap<String, String>>,
     team_icon_gets: AtomicU32,
     team_icon_304s: AtomicU32,
+    team_icon_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
 type Shared = Arc<FakeHub>;
@@ -297,6 +299,22 @@ async fn get_team_icon(
     let Some(bytes) = hub.team_icons.lock().unwrap().get(&team_id).cloned() else {
         return error(StatusCode::NOT_FOUND, "not_found");
     };
+    let content_type = hub
+        .team_icon_content_types
+        .lock()
+        .unwrap()
+        .get(&team_id)
+        .cloned()
+        .unwrap_or_else(|| {
+            super::org_icon::sniff_mime(&bytes)
+                .unwrap_or("application/octet-stream")
+                .to_string()
+        });
+    let gate = hub.team_icon_gate.lock().unwrap().take();
+    if let Some((arrived, release)) = gate {
+        arrived.notify_one();
+        release.notified().await;
+    }
     let etag = format!("\"{}\"", super::org_icon::sha256_hex(&bytes));
     if h.get(axum::http::header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -308,6 +326,7 @@ async fn get_team_icon(
     (
         StatusCode::OK,
         [
+            (axum::http::header::CONTENT_TYPE, content_type.as_str()),
             (axum::http::header::CACHE_CONTROL, "private, max-age=86400"),
             (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (axum::http::header::ETAG, etag.as_str()),
@@ -1737,7 +1756,7 @@ async fn org_icon_fetches_with_bearer_validates_sha_and_reuses_304_etag() {
 
     // Conditional revalidation sends If-None-Match and reuses cached bytes on 304
     let revalidated = m
-        .org_icon_data_url_revalidated("team-eent")
+        .org_icon_data_url_with_options("team-eent", true)
         .await
         .unwrap()
         .unwrap();
@@ -1860,6 +1879,181 @@ async fn org_icon_cache_clears_on_team_leave_and_logout() {
     m.logout().await.unwrap();
     assert_eq!(
         super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-b", &sha_b),
+        None
+    );
+}
+
+#[tokio::test]
+async fn org_icon_rejects_mismatched_or_svg_content_type_header() {
+    let f = Fixture::new().await;
+    let png = tiny_png(55);
+    let sha = super::org_icon::sha256_hex(&png);
+    *f.hub.teams.lock().unwrap() = vec![json!({
+        "id": "team-mime",
+        "slug": "mimeorg",
+        "name": "Mime Org",
+        "role": "member",
+        "joined_at": "2026-12-06T00:00:00Z",
+        "icon_mode": "uploaded",
+        "icon_sha256": sha,
+        "icon_content_type": "image/png"
+    })];
+    f.hub
+        .team_icons
+        .lock()
+        .unwrap()
+        .insert("team-mime".into(), png);
+    f.hub
+        .team_icon_content_types
+        .lock()
+        .unwrap()
+        .insert("team-mime".into(), "image/svg+xml".into());
+
+    let m = f.signed_in().await;
+    let user_id = m.status().await.user_id.unwrap();
+    assert_eq!(m.org_icon_data_url("team-mime").await.unwrap(), None);
+    assert_eq!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-mime", &sha),
+        None
+    );
+
+    // Declared image/webp for PNG bytes must also be rejected
+    f.hub
+        .team_icon_content_types
+        .lock()
+        .unwrap()
+        .insert("team-mime".into(), "image/webp".into());
+    assert_eq!(m.org_icon_data_url("team-mime").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn org_icon_cache_clears_on_needs_relogin_and_restart_without_tokens() {
+    let f = Fixture::new().await;
+    let png = tiny_png(77);
+    let sha = super::org_icon::sha256_hex(&png);
+    *f.hub.teams.lock().unwrap() = vec![json!({
+        "id": "team-rel",
+        "slug": "relorg",
+        "name": "Relogin Org",
+        "role": "member",
+        "joined_at": "2026-12-06T00:00:00Z",
+        "icon_mode": "uploaded",
+        "icon_sha256": sha,
+        "icon_content_type": "image/png"
+    })];
+    f.hub
+        .team_icons
+        .lock()
+        .unwrap()
+        .insert("team-rel".into(), png);
+
+    let m = f.signed_in().await;
+    let user_id = m.status().await.user_id.unwrap();
+    assert!(m.org_icon_data_url("team-rel").await.unwrap().is_some());
+    assert!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-rel", &sha)
+            .is_some()
+    );
+
+    // Path A: 401 refresh rejection transitions into NeedsRelogin and wipes cache
+    f.hub.reject_all.store(true, Ordering::SeqCst);
+    *f.hub.refresh_status.lock().unwrap() = Some(StatusCode::UNAUTHORIZED);
+    f.advance(900);
+    assert!(m.access_token().await.is_err());
+    assert_eq!(m.status().await.state, AccountState::NeedsRelogin);
+    assert_eq!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-rel", &sha),
+        None
+    );
+
+    // Path B: Restart with signedIn account file but empty keychain enters NeedsRelogin and wipes cache
+    f.hub.reject_all.store(false, Ordering::SeqCst);
+    *f.hub.refresh_status.lock().unwrap() = None;
+    let m2 = f.signed_in().await;
+    let user_id_2 = m2.status().await.user_id.unwrap();
+    assert!(m2.org_icon_data_url("team-rel").await.unwrap().is_some());
+    f.vault.delete(&f.base).unwrap();
+    let restarted = f.manager();
+    assert_eq!(restarted.status().await.state, AccountState::NeedsRelogin);
+    assert_eq!(
+        super::org_icon::load_cached(
+            restarted.org_icon_cache_dir(),
+            &f.base,
+            &user_id_2,
+            "team-rel",
+            &sha
+        ),
+        None
+    );
+}
+
+#[tokio::test]
+async fn org_icon_stale_download_does_not_overwrite_newer_icon() {
+    let f = Fixture::new().await;
+    let png_old = tiny_png(12);
+    let png_new = tiny_png(88);
+    let sha_old = super::org_icon::sha256_hex(&png_old);
+    let sha_new = super::org_icon::sha256_hex(&png_new);
+    *f.hub.teams.lock().unwrap() = vec![json!({
+        "id": "team-race",
+        "slug": "raceorg",
+        "name": "Race Org",
+        "role": "member",
+        "joined_at": "2026-12-06T00:00:00Z",
+        "icon_mode": "uploaded",
+        "icon_sha256": sha_old,
+        "icon_content_type": "image/png"
+    })];
+    f.hub
+        .team_icons
+        .lock()
+        .unwrap()
+        .insert("team-race".into(), png_old.clone());
+
+    let arrived = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    *f.hub.team_icon_gate.lock().unwrap() = Some((Arc::clone(&arrived), Arc::clone(&release)));
+
+    let m = Arc::new(f.signed_in().await);
+    let user_id = m.status().await.user_id.unwrap();
+
+    // Start downloading old icon and pause inside FakeHub
+    let m_bg = Arc::clone(&m);
+    let stale_task = tauri::async_runtime::spawn(async move {
+        m_bg.org_icon_data_url("team-race").await
+    });
+    arrived.notified().await;
+
+    // While old request is in flight, Hub rotates the icon to sha_new and client refreshes + caches it
+    *f.hub.teams.lock().unwrap() = vec![json!({
+        "id": "team-race",
+        "slug": "raceorg",
+        "name": "Race Org",
+        "role": "member",
+        "joined_at": "2026-12-06T00:00:00Z",
+        "icon_mode": "uploaded",
+        "icon_sha256": sha_new,
+        "icon_content_type": "image/png"
+    })];
+    f.hub
+        .team_icons
+        .lock()
+        .unwrap()
+        .insert("team-race".into(), png_new.clone());
+    m.refresh_profile().await.unwrap();
+    let fresh = m.org_icon_data_url("team-race").await.unwrap();
+    assert!(fresh.is_some());
+
+    // Release the stale response: it must be discarded without overwriting sha_new
+    release.notify_one();
+    let stale_res = stale_task.await.unwrap().unwrap();
+    assert_eq!(stale_res, None);
+    assert_eq!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-race", &sha_new),
+        Some(png_new)
+    );
+    assert_eq!(
+        super::org_icon::load_cached(m.org_icon_cache_dir(), &f.base, &user_id, "team-race", &sha_old),
         None
     );
 }

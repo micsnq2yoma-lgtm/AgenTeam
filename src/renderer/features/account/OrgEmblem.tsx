@@ -1,19 +1,6 @@
 import { useState } from 'react';
 
-import {
-  BriefcaseIcon,
-  Building2Icon,
-  CheckIcon,
-  CpuIcon,
-  FlaskConicalIcon,
-  GlobeIcon,
-  GraduationCapIcon,
-  HospitalIcon,
-  ShieldIcon,
-  SparklesIcon,
-  StethoscopeIcon,
-  type AppIconComponent,
-} from '@/components/icons';
+import { CheckIcon, ORG_PRESET_GLYPHS, type AppIconComponent } from '@/components/icons';
 import type { HubOrgIconMode, HubOrgIconPreset } from '@/config/services/hubAccountService';
 
 import { useAccount } from './useAccount';
@@ -37,7 +24,7 @@ const PINNED_PALETTE: Record<string, number> = {
   eentmzk: 0,
 };
 
-/** Fixed whitelist of 10 official Lucide-adapted preset keys (ISS-029 7A contract). */
+/** Fixed whitelist of 10 official Lucide preset keys (ISS-029 7A contract). */
 export const ORG_ICON_PRESETS: readonly HubOrgIconPreset[] = [
   'building',
   'hospital',
@@ -51,18 +38,8 @@ export const ORG_ICON_PRESETS: readonly HubOrgIconPreset[] = [
   'sparkles',
 ] as const;
 
-const PRESET_ICON_MAP: Record<HubOrgIconPreset, AppIconComponent> = {
-  building: Building2Icon,
-  hospital: HospitalIcon,
-  flask: FlaskConicalIcon,
-  graduation: GraduationCapIcon,
-  briefcase: BriefcaseIcon,
-  shield: ShieldIcon,
-  globe: GlobeIcon,
-  cpu: CpuIcon,
-  stethoscope: StethoscopeIcon,
-  sparkles: SparklesIcon,
-};
+const PRESET_ICON_MAP: Record<HubOrgIconPreset, AppIconComponent> = ORG_PRESET_GLYPHS;
+const DefaultBuildingGlyph = ORG_PRESET_GLYPHS.building;
 
 const SAFE_RASTER_DATA_URL_PREFIXES = [
   'data:image/png;base64,',
@@ -83,6 +60,21 @@ function resolvePresetKey(raw: string | null | undefined): HubOrgIconPreset | nu
   return Object.prototype.hasOwnProperty.call(PRESET_ICON_MAP, normalized)
     ? (normalized as HubOrgIconPreset)
     : null;
+}
+
+/**
+ * Returns true when an organization has explicitly configured a `uploaded` or
+ * valid `preset` icon (used to preserve #394 single-model vendor icon fallback
+ * when `icon_mode` is `"none"` or absent).
+ */
+export function hasExplicitOrgIcon(
+  iconMode?: HubOrgIconMode | null,
+  iconPreset?: string | null,
+  iconSha256?: string | null,
+): boolean {
+  if (iconMode === 'uploaded') return Boolean(iconSha256?.trim());
+  if (iconMode === 'preset') return resolvePresetKey(iconPreset) !== null;
+  return false;
 }
 
 function hashSeed(seed: string): number {
@@ -162,8 +154,8 @@ function resolvePixelSize(size: OrgEmblemProps['size']): number {
 /**
  * Unified organization emblem rendered across all 4 product slots (ISS-029 7A):
  * 1. `uploaded` with verified local PNG/WebP data URL from private Rust cache;
- * 2. `preset` matching the 10-icon whitelist (AppIcons Lucide geometry);
- * 3. Fallback to crisp organization monogram / default Building2 icon.
+ * 2. `preset` matching the 10-icon whitelist (official Lucide glyphs);
+ * 3. Fallback to crisp organization monogram / default Building2 glyph.
  */
 export function OrgEmblem({
   name,
@@ -256,7 +248,7 @@ export function OrgEmblem({
       ) : PresetIcon ? (
         <PresetIcon size={iconGlyphPx} strokeWidth={2} />
       ) : showDefaultBuilding ? (
-        <Building2Icon size={iconGlyphPx} strokeWidth={2} />
+        <DefaultBuildingGlyph size={iconGlyphPx} strokeWidth={2} />
       ) : (
         <span>{monogram}</span>
       )}

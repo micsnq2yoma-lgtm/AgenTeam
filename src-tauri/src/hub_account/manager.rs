@@ -240,6 +240,11 @@ impl HubAccountManager {
         if file.state == AccountState::SignedIn && tokens.is_none() {
             file.state = AccountState::NeedsRelogin;
         }
+        if file.state != AccountState::SignedIn {
+            if let Some(base) = file.base_url.as_deref() {
+                org_icon::clear_issuer_cache(&org_icon_cache_dir, issuer(base));
+            }
+        }
         HubAccountManager {
             inner: Mutex::new(Inner {
                 file,
@@ -260,6 +265,11 @@ impl HubAccountManager {
 
     pub fn with_org_icon_cache_dir(mut self, dir: PathBuf) -> Self {
         self.org_icon_cache_dir = dir;
+        if let Ok(inner) = self.inner.try_lock() {
+            if inner.file.state != AccountState::SignedIn {
+                self.clear_org_icon_cache(inner.file.base_url.as_deref());
+            }
+        }
         self
     }
 
@@ -378,8 +388,15 @@ impl HubAccountManager {
         bearer: Option<&str>,
         max_bytes: usize,
     ) -> Call<Vec<u8>> {
-        self.call_raw_with_etag(base, method, path, body, bearer, None, max_bytes)
+        match self
+            .call_raw_with_etag(base, method, path, body, bearer, None, max_bytes)
             .await
+        {
+            Call::Ok((bytes, _)) => Call::Ok(bytes),
+            Call::NotModified => Call::NotModified,
+            Call::Unauthorized(e) => Call::Unauthorized(e),
+            Call::Failed(e) => Call::Failed(e),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -392,7 +409,7 @@ impl HubAccountManager {
         bearer: Option<&str>,
         if_none_match: Option<&str>,
         max_bytes: usize,
-    ) -> Call<Vec<u8>> {
+    ) -> Call<(Vec<u8>, Option<String>)> {
         let mut retry = true;
         let mut resp = loop {
             let client = match self.client() {
@@ -447,6 +464,11 @@ impl HubAccountManager {
             return Call::NotModified;
         }
         if status.is_success() {
+            let content_type = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|raw| raw.split(';').next().unwrap_or(raw).trim().to_ascii_lowercase());
             let invalid = || HubAccountError::new(codes::INVALID_RESPONSE, "Hub 返回了无效数据");
             if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
                 return Call::Failed(invalid());
@@ -469,7 +491,7 @@ impl HubAccountManager {
                     }
                 }
             }
-            return Call::Ok(bytes);
+            return Call::Ok((bytes, content_type));
         }
         let err = match resp.json::<WireErrorBody>().await {
             Ok(body) => HubAccountError {
@@ -841,6 +863,7 @@ impl HubAccountManager {
     /// summary so the UI can offer "log in again" for the same account.
     async fn invalidate(&self, inner: &mut Inner) {
         self.drop_tokens(inner).await;
+        self.clear_org_icon_cache(inner.file.base_url.as_deref());
         inner.file.state = AccountState::NeedsRelogin;
         inner.generation += 1;
         let _ = self.persist(inner);
@@ -1251,20 +1274,12 @@ impl HubAccountManager {
         &self,
         raw_team_id: &str,
     ) -> Result<Option<String>, HubAccountError> {
-        self.org_icon_data_url_inner(raw_team_id, false).await
+        self.org_icon_data_url_with_options(raw_team_id, false).await
     }
 
-    /// Revalidate a cached organization icon against Hub using `If-None-Match`.
-    /// On `304 Not Modified`, reuses the locally verified cached bytes.
-    #[cfg(test)]
-    pub async fn org_icon_data_url_revalidated(
-        &self,
-        raw_team_id: &str,
-    ) -> Result<Option<String>, HubAccountError> {
-        self.org_icon_data_url_inner(raw_team_id, true).await
-    }
-
-    async fn org_icon_data_url_inner(
+    /// Fetch or conditionally revalidate (`If-None-Match` → `304 Not Modified`)
+    /// an organization's uploaded icon.
+    pub async fn org_icon_data_url_with_options(
         &self,
         raw_team_id: &str,
         revalidate: bool,
@@ -1360,26 +1375,44 @@ impl HubAccountManager {
             other => other,
         };
 
-        // Ensure account / membership has not changed while the network call was in flight.
-        {
-            let inner = self.inner.lock().await;
-            let still_member = inner.generation == generation
-                && inner.file.state == AccountState::SignedIn
-                && inner.file.user_id.as_deref() == Some(user_id.as_str())
-                && inner.file.teams.iter().any(|t| t.id == team_id);
-            if !still_member {
-                return Ok(None);
-            }
-        }
-
         match outcome {
-            Call::NotModified => Ok(cached.and_then(|bytes| org_icon::data_url(&bytes))),
-            Call::Ok(bytes) => {
-                if org_icon::validate_bytes(&bytes, &expected_sha).is_none() {
+            Call::NotModified => {
+                let inner = self.inner.lock().await;
+                let still_matches = inner.generation == generation
+                    && inner.file.state == AccountState::SignedIn
+                    && inner.file.user_id.as_deref() == Some(user_id.as_str())
+                    && inner.file.teams.iter().any(|t| {
+                        t.id == team_id
+                            && t.icon_mode.as_deref() == Some("uploaded")
+                            && t.icon_sha256.as_deref() == Some(expected_sha.as_str())
+                    });
+                if !still_matches {
+                    return Ok(None);
+                }
+                Ok(cached.and_then(|bytes| org_icon::data_url(&bytes)))
+            }
+            Call::Ok((bytes, content_type)) => {
+                let declared_mime = org_icon::normalize_icon_content_type(content_type.as_deref());
+                let sniffed_mime = org_icon::validate_bytes(&bytes, &expected_sha);
+                if declared_mime.as_deref() != sniffed_mime || sniffed_mime.is_none() {
                     crate::ulog_warn!(
-                        "[hub-account] rejected org icon for team={} (magic/size/sha mismatch)",
+                        "[hub-account] rejected org icon for team={} (content-type/magic/size/sha mismatch)",
                         team_id
                     );
+                    return Ok(None);
+                }
+                // Re-verify under lock right before writing to disk so a stale
+                // in-flight response can never overwrite a newer icon hash.
+                let inner = self.inner.lock().await;
+                let still_matches = inner.generation == generation
+                    && inner.file.state == AccountState::SignedIn
+                    && inner.file.user_id.as_deref() == Some(user_id.as_str())
+                    && inner.file.teams.iter().any(|t| {
+                        t.id == team_id
+                            && t.icon_mode.as_deref() == Some("uploaded")
+                            && t.icon_sha256.as_deref() == Some(expected_sha.as_str())
+                    });
+                if !still_matches {
                     return Ok(None);
                 }
                 let _ = org_icon::store_cached(

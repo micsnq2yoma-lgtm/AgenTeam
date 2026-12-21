@@ -315,10 +315,18 @@ pub async fn cmd_hub_avatar() -> Result<Option<String>, HubAccountError> {
 }
 
 /// An organization's uploaded icon as a verified `data:image/png|webp;base64,...`
-/// URL from the private local cache, or `null` when unavailable.
+/// URL from the private local cache, or `null` when unavailable. When
+/// `revalidate` is true and a cached copy exists, sends `If-None-Match` and
+/// reuses the local cache on `304 Not Modified`.
 #[tauri::command]
-pub async fn cmd_hub_org_icon(team_id: String) -> Result<Option<String>, HubAccountError> {
-    ready().await?.org_icon_data_url(&team_id).await
+pub async fn cmd_hub_org_icon(
+    team_id: String,
+    revalidate: Option<bool>,
+) -> Result<Option<String>, HubAccountError> {
+    ready()
+        .await?
+        .org_icon_data_url_with_options(&team_id, revalidate.unwrap_or(false))
+        .await
 }
 
 /// Join a team with a rotatable join code and trigger a Hub skills refresh.

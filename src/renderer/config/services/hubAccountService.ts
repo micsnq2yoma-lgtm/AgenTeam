@@ -115,8 +115,8 @@ export const clearHubAvatar = () => invoke<HubAccountStatus>('cmd_hub_clear_avat
 export const getHubAvatar = () => invoke<string | null>('cmd_hub_avatar');
 
 /** Verified organization icon from private Rust cache as a `data:image/png|webp;base64,...` URL, or `null`. */
-export const getHubOrgIcon = (teamId: string) =>
-  invoke<string | null>('cmd_hub_org_icon', { teamId });
+export const getHubOrgIcon = (teamId: string, revalidate = false) =>
+  invoke<string | null>('cmd_hub_org_icon', { teamId, revalidate });
 
 export const joinHubTeam = (code: string) =>
   invoke<HubAccountStatus>('cmd_hub_join_team', { code });

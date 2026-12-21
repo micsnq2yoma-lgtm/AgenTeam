@@ -1,5 +1,5 @@
 import { useOrganizationGroups } from '../../features/account/ExpiredOrganization';
-import { OrgEmblem } from '../../features/account/OrgEmblem';
+import { hasExplicitOrgIcon, OrgEmblem } from '../../features/account/OrgEmblem';
 import { useAccount } from '../../features/account/useAccount';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../shared/executionTarget';
 import {
@@ -23,7 +23,7 @@ import {
   SlidersIcon,
 } from '@/components/icons';
 import { ModalityBadges } from '@/components/ModalityBadges';
-import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveModelVendor } from '@/components/ModelVendorIcon';
 import RuntimeSelector from '@/components/RuntimeSelector';
 import { Popover, type PopoverPlacement } from '@/components/ui/Popover';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
@@ -782,6 +782,25 @@ function ChatModelPickerContent({
                   {group.id.startsWith('org:') ? (() => {
                     const slug = group.id.slice(4);
                     const team = accountStatus?.teams?.find(item => item.slug === slug);
+                    const isExpired = accountStatus?.state === 'needsRelogin';
+                    const explicitOrgIcon = hasExplicitOrgIcon(
+                      team?.iconMode,
+                      team?.iconPreset,
+                      team?.iconSha256,
+                    );
+                    const singleModel = group.models.length === 1 ? group.models[0] : undefined;
+                    const singleVendor = singleModel
+                      ? resolveModelVendor(group.iconVendorHint || singleModel.id, singleModel.name)
+                      : 'generic';
+                    if (!isExpired && !explicitOrgIcon && singleVendor !== 'generic') {
+                      return (
+                        <ModelVendorIcon
+                          modelId={group.iconVendorHint || singleModel?.id || group.name}
+                          modelName={singleModel?.name}
+                          className="h-[19px] w-[19px]"
+                        />
+                      );
+                    }
                     return (
                       <OrgEmblem
                         name={team?.name ?? group.name}
@@ -792,7 +811,7 @@ function ChatModelPickerContent({
                         iconPreset={team?.iconPreset}
                         iconSha256={team?.iconSha256}
                         size={20}
-                        muted={accountStatus?.state === 'needsRelogin'}
+                        muted={isExpired}
                       />
                     );
                   })() : (

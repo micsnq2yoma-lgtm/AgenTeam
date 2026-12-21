@@ -600,7 +600,7 @@ describe('ChatModelPickerPopover', () => {
     );
 
     const railButton = await screen.findByRole('button', { name: 'EENT 麻醉科' });
-    expect(railButton.querySelector('[data-org-emblem]')).not.toBeNull();
+    expect(railButton.querySelector('[data-vendor="deepseek"]')).not.toBeNull();
 
     await user.click(railButton);
     const modelRow = screen.getByRole('button', { name: 'DeepSeek Chat' });

@@ -355,4 +355,123 @@ describe('OrgEmblem & 4-slot integration (ISS-029 7A)', () => {
     expect(expiredRailEmblem).toHaveAttribute('data-org-emblem-muted', 'true');
     expect(screen.getAllByText('EENT 麻醉科').length).toBeGreaterThan(0);
   });
+
+  it('preserves #394 single-model vendor brand mark when org has no explicit icon and falls back to OrgEmblem for multi-model orgs', () => {
+    const teamNoIcon = makeTeam({
+      iconMode: 'none',
+      iconPreset: null,
+      iconSha256: null,
+    });
+    mocks.accountStatus = {
+      baseUrl: 'https://api.agenteamhub.com',
+      state: 'signedIn',
+      userId: 'u-1',
+      deviceId: 'd-1',
+      identities: [],
+      displayName: 'Dr. Lu',
+      avatarSha256: null,
+      generation: 1,
+      teams: [teamNoIcon],
+    };
+
+    // Single-model org without explicit icon keeps DeepSeek brand mark on card & picker rail
+    const { container: singleCard } = render(
+      <OrgLlmProviderCard
+        provider={makeOrgProvider({
+          iconMode: 'none',
+          iconPreset: null,
+          iconSha256: null,
+        })}
+      />,
+    );
+    expect(singleCard.querySelector('[data-vendor="deepseek"]')).not.toBeNull();
+    expect(singleCard.querySelector('[data-org-emblem]')).toBeNull();
+
+    const singleGroups = [
+      {
+        id: 'org:eentmzk',
+        name: 'EENT 麻醉科',
+        iconVendorHint: 'deepseek',
+        models: [
+          {
+            id: 'deepseek-chat',
+            name: 'DeepSeek Chat',
+            groupId: 'org:eentmzk',
+            groupName: 'EENT 麻醉科',
+            select: vi.fn(),
+            effortChoices: null,
+          },
+        ],
+      },
+    ];
+    const { container: singlePicker } = render(
+      <ChatModelPickerPopover
+        open
+        anchorRef={createRef<HTMLButtonElement>()}
+        onClose={vi.fn()}
+        groups={singleGroups}
+        selectedGroupId="org:eentmzk"
+        selectedModelId="deepseek-chat"
+        reasoningEffort="default"
+        inlinePreview
+      />,
+    );
+    expect(singlePicker.querySelector('[role="toolbar"] [data-vendor="deepseek"]')).not.toBeNull();
+    expect(singlePicker.querySelector('[role="toolbar"] [data-org-emblem]')).toBeNull();
+
+    // Multi-model org without explicit icon falls back to OrgEmblem on both card & picker rail
+    const { container: multiCard } = render(
+      <OrgLlmProviderCard
+        provider={makeOrgProvider({
+          iconMode: 'none',
+          iconPreset: null,
+          iconSha256: null,
+          models: [
+            { model: 'deepseek-chat', modelName: 'DeepSeek Chat', modelSeries: 'deepseek' },
+            { model: 'qwen-max', modelName: 'Qwen Max', modelSeries: 'qwen' },
+          ],
+        })}
+      />,
+    );
+    expect(multiCard.querySelector('[data-org-emblem]')).not.toBeNull();
+
+    const multiGroups = [
+      {
+        id: 'org:eentmzk',
+        name: 'EENT 麻醉科',
+        iconVendorHint: 'generic',
+        models: [
+          {
+            id: 'deepseek-chat',
+            name: 'DeepSeek Chat',
+            groupId: 'org:eentmzk',
+            groupName: 'EENT 麻醉科',
+            select: vi.fn(),
+            effortChoices: null,
+          },
+          {
+            id: 'qwen-max',
+            name: 'Qwen Max',
+            groupId: 'org:eentmzk',
+            groupName: 'EENT 麻醉科',
+            select: vi.fn(),
+            effortChoices: null,
+          },
+        ],
+      },
+    ];
+    const { container: multiPicker } = render(
+      <ChatModelPickerPopover
+        open
+        anchorRef={createRef<HTMLButtonElement>()}
+        onClose={vi.fn()}
+        groups={multiGroups}
+        selectedGroupId="org:eentmzk"
+        selectedModelId="deepseek-chat"
+        reasoningEffort="default"
+        inlinePreview
+      />,
+    );
+    expect(multiPicker.querySelector('[role="toolbar"] [data-org-emblem]')).not.toBeNull();
+  });
 });

@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next';
 
+import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import type { Provider } from '@/config/types';
-import { OrgEmblem } from '@/features/account/OrgEmblem';
+import { hasExplicitOrgIcon, OrgEmblem } from '@/features/account/OrgEmblem';
 import { useAccount } from '@/features/account/useAccount';
 import { ProviderCardShell } from './ProviderCardShell';
 
@@ -41,20 +42,31 @@ export function OrgLlmProviderCard({ provider }: { provider: Provider }) {
       ? t('providers.orgTodayUsage', { percent: roundedPercent })
       : '—';
 
+  const iconMode = provider.iconMode ?? matchedTeam?.iconMode;
+  const iconPreset = provider.iconPreset ?? matchedTeam?.iconPreset;
+  const iconSha256 = provider.iconSha256 ?? matchedTeam?.iconSha256;
+  const explicitOrgIcon = hasExplicitOrgIcon(iconMode, iconPreset, iconSha256);
+  const singleModelVendorHint = resolveProviderIconHint(provider);
+  const useVendorIcon = !explicitOrgIcon && singleModelVendorHint !== 'generic';
+
   return (
     <ProviderCardShell
       dataOrgLlmProvider={provider.id}
       icon={
-        <OrgEmblem
-          name={provider.name}
-          slug={orgSlug}
-          seed={orgSlug || provider.id}
-          teamId={provider.teamId ?? matchedTeam?.id}
-          iconMode={provider.iconMode ?? matchedTeam?.iconMode}
-          iconPreset={provider.iconPreset ?? matchedTeam?.iconPreset}
-          iconSha256={provider.iconSha256 ?? matchedTeam?.iconSha256}
-          size={24}
-        />
+        useVendorIcon ? (
+          <ModelVendorIcon modelId={singleModelVendorHint} className="h-6 w-6" />
+        ) : (
+          <OrgEmblem
+            name={provider.name}
+            slug={orgSlug}
+            seed={orgSlug || provider.id}
+            teamId={provider.teamId ?? matchedTeam?.id}
+            iconMode={iconMode}
+            iconPreset={iconPreset}
+            iconSha256={iconSha256}
+            size={24}
+          />
+        )
       }
       statusTone={exhausted ? 'warning' : 'success'}
       statusLabel={statusLabel}
