@@ -42,7 +42,7 @@ metadata:
 
 **只提议，禁止直接写入或新建 USER 文件。** 允许章节：背景,沟通风格,工作方式,偏好,写作风格,来源概况
 
-先运行 `agenteam memory propose --json` 读取 revisions。按章节提交 `agenteam memory propose '<JSON>' --json`。JSON 含 section、baseRev（对应章节当前版本）、sources（已获用户级授权的普通记忆 ID 数组）、operationId（每次新提议唯一，重试复用）和 text（无标题、无联系方式的摘要）。章节键为 basic 基本信息、background 背景、communication 沟通风格、working_style 工作方式、preferences 偏好、writing_style 写作风格、observations 近期观察、sources 来源概况。只提议本次获准章节；版本冲突先重读，无合法证据或权限则停止。提交只代表待确认，不宣称已修改画像。
+先运行 `agenteam memory propose --json` 读取 revisions。按章节提交 `agenteam memory propose <JSON> --json`。JSON 含 section、baseRev（对应章节当前版本）、sources（已获用户级授权的普通记忆 ID 数组）、operationId（每次新提议唯一，重试复用）和 text（无标题、无联系方式的摘要）。章节键为 basic 基本信息、background 背景、communication 沟通风格、working_style 工作方式、preferences 偏好、writing_style 写作风格、observations 近期观察、sources 来源概况。只提议本次获准章节；版本冲突先重读，无合法证据或权限则停止。提交只代表待确认，不宣称已修改画像。
 
 定向更正只列被指出的那一两个章节。保留自由稿与团队专属内容，不将其升为全局事实。整份不超过 20 KB。
 

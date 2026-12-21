@@ -130,10 +130,15 @@ test('the memory skills describe the same chapter ownership as the profile skill
   const profile = read('agenteam-user-profile');
   assert.match(update, /只往"近期观察"追加/);
   assert.match(update, /背景、沟通风格、工作方式、偏好、写作风格、来源概况由画像 Task/);
-  assert.match(update, /没有"近期观察"章节的旧式 USER 文件，沿用原有做法/);
+  assert.match(update, /没有"近期观察"章节的旧式 USER 文件，保留原文/);
   assert.match(gardener, /唯一整理主体章节的入口/);
-  assert.match(gardener, /并入后\*\*删除\*\*该条/);
-  assert.match(gardener, /没有"近期观察"章节的旧式 USER 文件，沿用原有整编方式/);
+  assert.match(gardener, /提议确认前保留该条/);
+  assert.match(gardener, /没有"近期观察"章节的旧式 USER 文件，保留原文/);
+  for (const skill of [update, gardener, profile]) {
+    assert.match(skill, /agenteam memory propose <JSON> --json/);
+    assert.match(skill, /baseRev.*sources.*operationId/);
+    assert.doesNotMatch(skill, /section_edit\.py/);
+  }
   // The profile skill leaves exactly the chapters the other two skills own.
   assert.match(profile, /\*\*近期观察\*\*[^\n]*不是你负责的章节/);
 });
