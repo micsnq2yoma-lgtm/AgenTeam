@@ -7,6 +7,7 @@ import {
   listPendingSessionWatches,
   registerPendingSessionWatch,
 } from '../inbox/watch-registry';
+import { exposeTurnRequests } from '../inbox/watch-index';
 import { composeSidecarRequestHandler, resolveSidecarComposition } from '../sidecar-composition';
 
 const mocks = vi.hoisted(() => ({
@@ -159,7 +160,28 @@ describe('composed Session watch owner routes', () => {
     });
   });
 
-  it.each(['/api/session-watch/manage', '/api/session-watch/network-remove', '/api/session-watch/rollback'])('%s requires original owner and internal credentials', async path => {
+  it('reads only live local watches without consuming them', async () => {
+    pending('local', 'caller');
+    pending('remote', 'caller', reference);
+    const { dispatch } = composed('session');
+    const response = await dispatch(post('/api/session-watch/index', {}));
+    expect(await response.json()).toEqual([{ watcherSessionId: 'caller', targetSessionId: 'target',
+      watchId: 'local', requestEventIds: [] }]);
+    expect(listPendingSessionWatches()).toHaveLength(2);
+    const current = ['A', 'B'].map(originalMessageId => ({
+      originalMessageId, replyBack: true, fromSessionId: 'caller', fromLabel: 'caller', originalSnippet: 'private',
+    }));
+    exposeTurnRequests(current);
+    const read = async () => (await dispatch(post('/api/session-watch/index', {}))).json();
+    expect(await read()).toEqual([{ watcherSessionId: 'caller', targetSessionId: 'target',
+      watchId: 'local', requestEventIds: ['A', 'B'] }]);
+    mocks.engine.getExecutionTurnId.mockReturnValueOnce('different-turn');
+    expect(await read()).toMatchObject([{ requestEventIds: [] }]);
+    current.length = 0;
+    expect(await read()).toMatchObject([{ requestEventIds: [] }]);
+  });
+
+  it.each(['/api/session-watch/index', '/api/session-watch/manage', '/api/session-watch/network-remove', '/api/session-watch/rollback'])('%s requires original owner and internal credentials', async path => {
     pending('network', 'caller', reference);
     const body = { watcherSessionId: 'caller', all: true, watchId: 'network', targetSessionId: 'target', networkReturn: reference };
     const global = composed('global');

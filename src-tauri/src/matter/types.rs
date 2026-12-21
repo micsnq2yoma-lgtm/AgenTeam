@@ -132,6 +132,10 @@ pub(super) struct MatterRecord {
     pub require_human_acceptance: bool,
     pub accepted_at_ms: Option<i64>,
     pub linked_watcher_task_ids: Vec<String>,
+    #[serde(default)]
+    pub external_waits: Vec<ExternalWait>,
+    #[serde(default)]
+    pub snoozed_until_ms: Option<i64>,
     pub watcher_generations: BTreeMap<String, u64>,
     pub confidence_tier: Confidence,
     pub expires_at_ms: Option<i64>,
@@ -170,7 +174,17 @@ pub(super) struct Mutation {
 }
 
 /// Produced by the management route only, never deserialized from a CLI body.
+pub(crate) struct WatcherGrant {
+    pub task_id: String,
+    pub workspace: String,
+    pub generation: u64,
+    pub parents: Vec<String>,
+}
 pub(crate) struct Caller {
+    pub delegated: bool,
+    pub bound_only: bool,
+    pub employee_ids: Vec<String>,
+    pub watcher: Option<WatcherGrant>,
     pub actor_session_id: String,
     pub actor_turn_id: String,
     pub session_id: String,
@@ -178,4 +192,28 @@ pub(crate) struct Caller {
     pub team_id: String,
     pub channel_kind: String,
     pub generation: u64,
+}
+
+choices!(WaitKind { External, Time });
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct WaitInput {
+    pub wait_key: String,
+    pub kind: WaitKind,
+    pub r#ref: String,
+    pub reason: String,
+    pub not_before_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ExternalWait {
+    #[serde(flatten)]
+    pub input: WaitInput,
+    pub wait_id: String,
+    pub added_revision: u64,
+    pub since_ms: i64,
+    pub declared_by_session_id: String,
+    pub declared_in_turn_id: String,
 }

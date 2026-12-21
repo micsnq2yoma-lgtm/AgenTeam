@@ -3233,12 +3233,14 @@ OUTPUT
   This Session's jobs ordered newest first.
 ERROR RECOVERY
   Retry with a limit from 1 through 100.`,
-  matter: `agenteam matter <list|get|create|update|ask-decision|add-deliverable|deliver|undo> [id] [--json]
+  matter: `agenteam matter <list|get|create|update|ask-decision|add-deliverable|wait-set|wait-clear|deliver|undo> [id] [--json]
   Use --input '<JSON object>' or --input-file <workspace file> for writes.
   Supply expectedRevision (0 on create). Create requires title, ownerEmployeeId, workspaceId,
   teamId and sourceAnchor {quote}. The host binds the exact quote to the original message
   in the current V2 turn. Legacy sessions also require messageId. New CLI cards are candidates.
   Update accepts patch. Ask with decision {decisionId,kind,prompt,options,requestId}.
+  wait-set takes waitKey, kind (external/time), ref, reason and notBeforeMs (required for time).
+  wait-clear takes waitKey and optional waitId. Read externalWaits to verify the instance.
   Attach deliverable {id,kind,label,pathOrUrl,required,version}. Undo accepts targetRevision.
   Only the live host can authorize this command.`,
   mail: `agenteam mail — Read the user's connected mailboxes and save reply drafts

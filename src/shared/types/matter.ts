@@ -1,5 +1,5 @@
 export const MATTER_COMMANDS = [
-  'list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'deliver', 'undo',
+  'list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'wait-set', 'wait-clear', 'deliver', 'undo',
 ] as const;
 
 export type MatterCommand = typeof MATTER_COMMANDS[number];
@@ -56,7 +56,35 @@ export interface MatterFields {
   requireHumanAcceptance: boolean;
 }
 
+export interface MatterWaitInput {
+  waitKey: string;
+  kind: 'external' | 'time';
+  ref: string;
+  reason: string;
+  notBeforeMs?: number | null;
+}
+export interface ExternalWait extends MatterWaitInput {
+  waitId: string;
+  addedRevision: number;
+  sinceMs: number;
+  declaredBySessionId: string;
+  declaredInTurnId: string;
+}
+export type MatterWaitingOn = ExternalWait | { kind: 'user'; decisionId: string; ref: string; reason: string }
+  | { kind: 'agent'; ref: string; reason: 'reply' | 'watch'; sinceMs?: number | null; targetSessionId: string; requestEventId?: string; watchId?: string };
+export type MatterWaitSet = MatterMutation & MatterWaitInput;
+export type MatterWaitClear = MatterMutation & { waitKey: string } & (
+  | { waitId?: string; callback?: never }
+  | { waitId: string; callback: {
+    teamId: string; workspaceId: string; matterId: string; addedRevision: number;
+    sourceRevision: number; outcome: 'completed' | 'failed' | 'expired' | 'revoked';
+  } }
+);
+
 export interface MatterRecord extends MatterFields {
+  externalWaits?: ExternalWait[];
+  snoozedUntilMs?: number | null;
+  waitingOn?: MatterWaitingOn[];
   id: string;
   revision: number;
   createdAtMs: number;

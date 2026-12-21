@@ -1,3 +1,4 @@
+import { exposeTurnRequests } from '../../inbox/watch-index';
 import { getExternalExecutionTurnId } from './turn-lifecycle';
 import { trackInboxDelivery } from '../../inbox/delivery-tracker';
 import {
@@ -151,6 +152,7 @@ export function setExternalTurnInboxMeta(meta: InboxTurnMeta | null, sessionId?:
 export function appendExternalTurnInboxMeta(meta: InboxTurnMeta | null | undefined, sessionId?: string | null): void {
   if (!meta) return;
   pushUniqueExternalInboxMeta(meta);
+  exposeTurnRequests(currentTurnInboxMetas);
   persistInboxTurnMeta(meta, sessionId);
 }
 

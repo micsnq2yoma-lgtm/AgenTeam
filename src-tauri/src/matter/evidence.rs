@@ -217,6 +217,11 @@ impl MatterRecord {
         {
             return Err("Matter has outstanding decisions or acceptance".into());
         }
+        self.preflight(root)?;
+        self.status = Status::Delivered;
+        Ok(())
+    }
+    pub(super) fn preflight(&mut self, root: &Path) -> Result<(), String> {
         let mut any = false;
         for item in &mut self.deliverables {
             let prior = item.verified_size_bytes;
@@ -235,7 +240,6 @@ impl MatterRecord {
         if !any {
             return Err("No verified deliverable".into());
         }
-        self.status = Status::Delivered;
         Ok(())
     }
 }

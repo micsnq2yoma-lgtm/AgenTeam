@@ -2910,7 +2910,7 @@ it('prints structured mail denials in text and JSON including retryable=false', 
 });
 
 describe('internal matter CLI', () => {
-  it.each(['list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'deliver', 'undo'])(
+  it.each(['list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'wait-set', 'wait-clear', 'deliver', 'undo'])(
     'routes %s only inside a session', action => {
       const argv = ['matter', action];
       expect(validateCliCommand(argv)).toBeUndefined();
