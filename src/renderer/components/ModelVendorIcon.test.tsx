@@ -78,7 +78,7 @@ describe('resolveModelVendor', () => {
     // Unknown custom fallback (must NOT false-match o-series / k-series / step-)
     ['mimo-v2.5-pro', 'MiMo V2.5 Pro', 'generic'],
     ['custom-local-llm', 'Custom Model', 'generic'],
-    // Retired aggregator left in old configs falls back to the generic icon
+    // Aggregator without a bundled brand asset falls back to the generic icon
     ['zenmux', 'ZenMux', 'generic'],
   ])('maps (%s, %s) -> %s', (modelId, modelName, expected) => {
     expect(resolveModelVendor(modelId, modelName)).toBe(expected);

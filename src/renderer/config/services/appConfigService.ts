@@ -184,8 +184,8 @@ function normalizeLoadedConfig(config: AppConfig): AppConfig {
 }
 
 /**
- * Remove config left behind by retired providers (TokenDance, OpenCode Go,
- * ZenMux), including the stored API key. Writes under the config lock and
+ * Remove config left behind by retired providers (TokenDance, OpenCode Go),
+ * including the stored API key. Writes under the config lock and
  * only when something is actually removed, so a clean config is never
  * rewritten.
  */

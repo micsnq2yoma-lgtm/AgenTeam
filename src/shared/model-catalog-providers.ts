@@ -46,6 +46,7 @@ export const MODELS_DEV_PROVIDER_BINDINGS: Readonly<Record<string, ModelsDevProv
   volcengine: { modelsDevProviderId: 'volcengine', billing: 'subscription' },
   'volcengine-api': { modelsDevProviderId: 'volcengine', billing: 'metered' },
   siliconflow: { modelsDevProviderId: 'siliconflow-cn', billing: 'metered' },
+  zenmux: { modelsDevProviderId: 'zenmux', billing: 'metered' },
   'aliyun-bailian-coding': { modelsDevProviderId: 'alibaba-cn', billing: 'subscription' },
   openrouter: { modelsDevProviderId: 'openrouter', billing: 'metered' },
 };

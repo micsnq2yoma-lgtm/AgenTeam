@@ -2404,12 +2404,12 @@ mod agent_monitor_tests {
     fn agent_provider_env_value_migration_is_idempotent() {
         let keys = std::collections::HashMap::from([
             ("siliconflow".to_string(), "sk-sf-test".to_string()),
-            ("openrouter".to_string(), "sk-or-test".to_string()),
+            ("zenmux".to_string(), "sk-zen-test".to_string()),
         ]);
         let mut value = serde_json::json!({
             "providerApiKeys": {
                 "siliconflow": "sk-sf-test",
-                "openrouter": "sk-or-test"
+                "zenmux": "sk-zen-test"
             },
             "agents": [{
                 "id": "agent-1",
@@ -2423,7 +2423,7 @@ mod agent_monitor_tests {
                     "enabled": true,
                     "botToken": "bot-token",
                     "overrides": {
-                        "providerId": "openrouter"
+                        "providerId": "zenmux"
                     }
                 }]
             }]
@@ -2432,6 +2432,13 @@ mod agent_monitor_tests {
         assert!(migrate_agent_provider_env_value(&mut value, &keys, false));
         assert!(value["agents"][0]["providerEnvJson"].is_string());
         assert!(value["agents"][0]["channels"][0]["overrides"]["providerEnvJson"].is_string());
+
+        let env: serde_json::Value = serde_json::from_str(
+            value["agents"][0]["channels"][0]["overrides"]["providerEnvJson"].as_str().unwrap(),
+        ).unwrap();
+        assert_eq!(env["baseUrl"], "https://zenmux.ai/api/anthropic");
+        assert_eq!(env["authType"], "auth_token");
+        assert_eq!(env["apiKey"], "sk-zen-test");
 
         let agents = salvage_agents_from_value(&value, &keys).expect("agent should parse");
         assert!(agents[0].provider_env_json.is_some());
@@ -2445,20 +2452,20 @@ mod agent_monitor_tests {
     }
 
     #[test]
-    fn retired_zenmux_provider_does_not_rebuild_env_or_drop_persisted_env() {
+    fn retired_tokendance_provider_does_not_rebuild_env_or_drop_persisted_env() {
         let keys = std::collections::HashMap::from([
-            ("zenmux".to_string(), "sk-zen-legacy".to_string()),
+            ("tokendance".to_string(), "sk-td-legacy".to_string()),
         ]);
-        let persisted_env = r#"{"baseUrl":"https://zenmux.ai/api/anthropic","apiKey":"sk-zen-legacy","authType":"auth_token"}"#;
+        let persisted_env = r#"{"baseUrl":"https://example.com/api","apiKey":"sk-td-legacy","authType":"auth_token"}"#;
         let mut value = serde_json::json!({
-            "providerApiKeys": { "zenmux": "sk-zen-legacy" },
+            "providerApiKeys": { "tokendance": "sk-td-legacy" },
             "agents": [
                 {
                     "id": "agent-missing-env",
                     "name": "Missing Env",
                     "enabled": true,
                     "workspacePath": "/tmp/project",
-                    "providerId": "zenmux",
+                    "providerId": "tokendance",
                     "channels": []
                 },
                 {
@@ -2466,7 +2473,7 @@ mod agent_monitor_tests {
                     "name": "Persisted Env",
                     "enabled": true,
                     "workspacePath": "/tmp/project",
-                    "providerId": "zenmux",
+                    "providerId": "tokendance",
                     "providerEnvJson": persisted_env,
                     "channels": [{
                         "id": "ch-1",
@@ -2474,7 +2481,7 @@ mod agent_monitor_tests {
                         "enabled": true,
                         "botToken": "bot-token",
                         "overrides": {
-                            "providerId": "zenmux"
+                            "providerId": "tokendance"
                         }
                     }]
                 }
@@ -3739,6 +3746,11 @@ fn preset_provider_meta(provider_id: &str) -> Option<PresetProviderMeta> {
         "siliconflow" => Some(PresetProviderMeta {
             base_url: "https://api.siliconflow.cn/",
             auth_type: "api_key",
+            api_protocol: None,
+        }),
+        "zenmux" => Some(PresetProviderMeta {
+            base_url: "https://zenmux.ai/api/anthropic",
+            auth_type: "auth_token",
             api_protocol: None,
         }),
         "aliyun-bailian-coding" => Some(PresetProviderMeta {

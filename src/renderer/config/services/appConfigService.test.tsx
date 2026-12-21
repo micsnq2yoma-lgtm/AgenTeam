@@ -237,17 +237,17 @@ describe('App configuration fanout', () => {
 describe('purgeRetiredProviderConfig', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('scrubs legacy ZenMux credentials and cache from disk config while keeping other providers', async () => {
+  it('scrubs legacy TokenDance credentials and cache from disk config while keeping other providers', async () => {
     vi.spyOn(configStore, 'isBrowserDevMode').mockReturnValue(false);
     vi.spyOn(configStore, 'withConfigLock').mockImplementation(fn => fn());
     vi.spyOn(configStore, 'ensureConfigDir').mockResolvedValue();
     vi.spyOn(configStore, 'getConfigDir').mockResolvedValue('/test');
     vi.spyOn(configStore, 'safeLoadJson').mockResolvedValue({
-      providerApiKeys: { zenmux: 'sk-zen-secret', deepseek: 'sk-deepseek' },
-      providerOrder: ['zenmux', 'deepseek'],
-      customProviders: [{ id: 'zenmux', name: 'ZenMux' }, { id: 'relay', name: 'Relay' }],
-      availableProvidersJson: JSON.stringify([{ id: 'zenmux', apiKey: 'sk-zen-secret' }]),
-      defaultModelSelection: { providerId: 'zenmux', model: 'anthropic/claude-sonnet-4.6' },
+      providerApiKeys: { tokendance: 'sk-td-secret', zenmux: 'sk-zenmux' },
+      providerOrder: ['tokendance', 'zenmux'],
+      customProviders: [{ id: 'tokendance', name: 'TokenDance' }, { id: 'relay', name: 'Relay' }],
+      availableProvidersJson: JSON.stringify([{ id: 'tokendance', apiKey: 'sk-td-secret' }]),
+      defaultModelSelection: { providerId: 'tokendance', model: 'anthropic/claude-sonnet-4.6' },
     });
     const write = vi.spyOn(configStore, 'safeWriteJson').mockResolvedValue();
 
@@ -256,10 +256,10 @@ describe('purgeRetiredProviderConfig', () => {
     expect(write).toHaveBeenCalledTimes(1);
     const [path, written] = write.mock.calls[0];
     expect(path).toBe('/test/config.json');
-    expect(JSON.stringify(written)).not.toMatch(/zenmux|ZenMux|sk-zen-secret/i);
+    expect(JSON.stringify(written)).not.toMatch(/tokendance|sk-td-secret/i);
     expect(written).toMatchObject({
-      providerApiKeys: { deepseek: 'sk-deepseek' },
-      providerOrder: ['deepseek'],
+      providerApiKeys: { zenmux: 'sk-zenmux' },
+      providerOrder: ['zenmux'],
       customProviders: [{ id: 'relay', name: 'Relay' }],
     });
     expect(written).not.toHaveProperty('availableProvidersJson');

@@ -5,7 +5,7 @@
  * disk. Agents or sessions that still name a retired provider fall back the
  * same way as for a deleted custom provider.
  */
-export const RETIRED_PROVIDER_IDS: readonly string[] = ['tokendance', 'opencode-go', 'zenmux'];
+export const RETIRED_PROVIDER_IDS: readonly string[] = ['tokendance', 'opencode-go'];
 
 const PER_PROVIDER_MAPS = [
   'providerApiKeys',
