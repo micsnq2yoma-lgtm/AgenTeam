@@ -1,3 +1,4 @@
+import { pendingDesktopRequestIds } from '../../shared/desktopNotification';
 import { isInboxResultMode } from '../../shared/inboxResultMode';
 import { emitPerfTrace, nowMs, elapsedMs } from '../utils/perf-trace';
 import { messagePageRequest, projectMessagePage, selectMessagePage } from '../session-transcript/message-page';
@@ -219,8 +220,20 @@ export async function handleSessionReadRoute(
   if (pathname === '/api/session-state' && request.method === 'GET') {
     const engine = getSessionEngine();
     const liveState = engine.getLiveSessionState();
+    const sessionId = engine.getRuntimeIdentity().sessionId;
+    let desktopRequestIds: string[] | undefined;
+    if (liveState.waitingForUser && sessionId) {
+      // A notification projection must never prevent reporting busy/pending deliveries.
+      try {
+        const overlay = engine.getLiveSessionOverlay(sessionId, { limit: 1, before: null, from: null });
+        desktopRequestIds = pendingDesktopRequestIds(sessionId, overlay.pendingInteractiveRequests ?? []);
+      } catch {
+        // Retry with the next background snapshot.
+      }
+    }
     return jsonResponse({
-      sessionId: engine.getRuntimeIdentity().sessionId,
+      sessionId,
+      desktopRequestIds,
       sessionState: liveState.sessionState,
       isBusy: liveState.isBusy,
       // Rust BackgroundCompletion pauses its safety budget during a human wait.
