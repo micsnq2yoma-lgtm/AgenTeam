@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
@@ -192,6 +192,17 @@ describe('ProjectManagementPage', () => {
 
   afterAll(() => {
     HTMLCanvasElement.prototype.getContext = originalGetContext;
+  });
+
+  // The fixtures carry fixed calendar dates (due 2026-12-20). Pin "today"
+  // inside that window so overdue alerts do not appear as the wall clock
+  // moves on. Only Date is faked; timers and animation frames stay real.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T09:00:00Z') });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   beforeEach(() => {
@@ -1316,6 +1327,10 @@ describe('ProjectManagementPage', () => {
   });
 
 describe('Project Management sidebar badge', () => {
+  // These fixtures are relative to the real clock captured below.
+  beforeEach(() => {
+    vi.useRealTimers();
+  });
   const now = Date.now();
   const futureDue = formatLocalDateIso(new Date(now + 2 * 86_400_000));
 
