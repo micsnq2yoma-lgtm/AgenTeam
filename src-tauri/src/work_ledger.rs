@@ -320,7 +320,7 @@ impl WorkLedger {
         let Some(existing) = guard.items.get(id) else {
             return Ok(None);
         };
-        if existing.state.is_settled() {
+        if matches!(existing.state, WorkItemState::Delivered | WorkItemState::Settled) {
             return Ok(None);
         }
         let next_attempt = existing.state.attempt_no().saturating_add(1);
@@ -365,7 +365,7 @@ impl WorkLedger {
 
     /// Claim an item for resume via atomic CAS transition to `Resuming`.
     /// Returns `None` when another live claim in this process already owns it,
-    /// when the item is settled, or when it no longer exists.
+    /// when delivery is confirmed, or when the item is settled or gone.
     pub fn claim_resume(
         &self,
         id: &str,
@@ -376,7 +376,7 @@ impl WorkLedger {
         let Some(existing) = guard.items.get(id) else {
             return Ok(None);
         };
-        if existing.state.is_settled() {
+        if matches!(existing.state, WorkItemState::Delivered | WorkItemState::Settled) {
             return Ok(None);
         }
         if let WorkItemState::Resuming {
@@ -845,6 +845,21 @@ impl WorkLedger {
         if !guard.items.contains_key(id) {
             return Ok(false);
         }
+        Self::settle_locked(&mut guard, id, now_ms)
+    }
+
+    /// Finish an interrupted Delivered -> Settled transition under the same
+    /// lock as the state check. Never remove a concurrent sender's live claim.
+    pub(crate) fn settle_if_delivered(&self, id: &str, now_ms: i64) -> Result<bool, String> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.items.get(id).map(|item| &item.state) {
+            None | Some(WorkItemState::Settled) => Ok(true),
+            Some(WorkItemState::Delivered) => Self::settle_locked(&mut guard, id, now_ms),
+            _ => Ok(false),
+        }
+    }
+
+    fn settle_locked(guard: &mut LedgerInner, id: &str, now_ms: i64) -> Result<bool, String> {
         append_wal_record(
             &guard.dir,
             &WalRecord::Transition {
@@ -862,7 +877,7 @@ impl WorkLedger {
         guard.items.remove(id);
         guard.wal_entries_since_compact += 2;
         if guard.wal_entries_since_compact >= WAL_COMPACT_THRESHOLD {
-            compact_locked(&mut guard)?;
+            compact_locked(guard)?;
         }
         Ok(true)
     }
@@ -1586,6 +1601,22 @@ mod tests {
             .settle_session_error_turn("s-wait", Some("t-wait"), 3_000);
         assert!(ledger.get("session:s-wait").is_none());
         assert!(ledger.list_active(3_100).is_empty());
+    }
+
+    #[test]
+    fn delivered_item_cannot_be_claimed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = WorkLedger::open(dir.path().join("ledger")).unwrap();
+        let item = desktop_item("session:delivered", WorkItemState::Delivered, Some("t"));
+        ledger.record_item(item.clone()).unwrap();
+
+        let claim = ledger
+            .claim_resume(&item.id, WorkLedger::recovery_continuation_id(), 3_000)
+            .unwrap();
+        assert!(claim.is_none());
+        let after = ledger.get(&item.id).unwrap();
+        assert_eq!(after.state.attempt_no(), item.state.attempt_no());
+        assert_eq!(after, item);
     }
 
     #[test]
