@@ -1,4 +1,4 @@
-import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
+import { runtimeActivityChanged } from '../session-core/activity-change';
 import { desktopContextOf } from '../../shared/agentMentions';
 import { summarizeQueuedMessagePreview } from "../../shared/systemReminder";
 import { findQueueLocation, moveQueueIndexToFront } from '../session-core/turn-queue';
@@ -46,7 +46,7 @@ export const queueState = {
     return turnAdmissionTicket;
   },
   set turnAdmissionTicket(ticket: TurnAdmissionTicket | null) {
-    notifySessionActivityTransition();
+    runtimeActivityChanged();
     turnAdmissionTicket = ticket;
   },
   get committingTurnAdmissionQueueId(): string | null {
@@ -62,7 +62,7 @@ export const queueState = {
     return inFlightToCliId;
   },
   set inFlightToCliId(queueId: string | null) {
-    notifySessionActivityTransition();
+    runtimeActivityChanged();
     inFlightToCliId = queueId;
   },
   get forceSurfaceInFlightId(): string | null {
@@ -184,12 +184,12 @@ export function getForceTurnBoundaryQueueId(): string | null {
 export function releaseTurnAdmissionTicket(queueId?: string): void {
   if (!turnAdmissionTicket) return;
   if (queueId && turnAdmissionTicket.queueId !== queueId) return;
-  notifySessionActivityTransition();
+  runtimeActivityChanged();
   turnAdmissionTicket = null;
 }
 
 export function setTurnAdmissionTicket(ticket: TurnAdmissionTicket | null): void {
-  notifySessionActivityTransition();
+  runtimeActivityChanged();
   turnAdmissionTicket = ticket;
 }
 
@@ -204,7 +204,7 @@ export function cancelTurnAdmissionTicket(queueId?: string): {
   if (!turnAdmissionTicket || (queueId && turnAdmissionTicket.queueId !== queueId)) return null;
   const canceled = turnAdmissionTicket;
   const settlement = cancelDetachedAdmissionTicket(canceled);
-  notifySessionActivityTransition();
+  runtimeActivityChanged();
   turnAdmissionTicket = null;
   if (committingTurnAdmissionQueueId === canceled.queueId) {
     committingTurnAdmissionQueueId = null;
@@ -277,7 +277,7 @@ export function beginPromotedItem(sourceItem: MessageQueueItem): void {
   const canceledPromise = new Promise<void>((resolve) => {
     resolveCanceled = resolve;
   });
-  notifySessionActivityTransition();
+  runtimeActivityChanged();
   promotedItem = {
     sourceItem,
     canceled: false,
@@ -315,7 +315,7 @@ export function isPromotedItemCanceled(queueId: string): boolean {
 
 export function clearPromotedItem(queueId?: string): void {
   if (!promotedItem || (queueId && promotedItem.sourceItem.id !== queueId)) return;
-  notifySessionActivityTransition();
+  runtimeActivityChanged();
   promotedItem = null;
 }
 
@@ -354,14 +354,14 @@ export function getInFlightMetadata(): InFlightMetadata | null {
 }
 
 export function setInFlightQueueItem(queueId: string | null, metadata: InFlightMetadata | null): void {
-  notifySessionActivityTransition();
+  runtimeActivityChanged();
   inFlightToCliId = queueId;
   inFlightMetadata = metadata;
   awaitingAssistantStartAckQueueId = null;
 }
 
 export function clearInFlightSlot(): void {
-  notifySessionActivityTransition();
+  runtimeActivityChanged();
   inFlightToCliId = null;
   inFlightMetadata = null;
   forceSurfaceInFlightId = null;
@@ -719,7 +719,7 @@ export function resetQueueForTest(): void {
   messageQueue.length = 0;
   pendingMidTurnQueue.length = 0;
   turnBoundaryQueue.length = 0;
-  notifySessionActivityTransition();
+  runtimeActivityChanged();
   turnAdmissionTicket = null;
   committingTurnAdmissionQueueId = null;
   promotedItem = null;

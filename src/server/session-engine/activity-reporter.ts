@@ -1,3 +1,4 @@
+import { observeRuntimeActivity } from '../session-core/activity-change';
 import type { observeMatterBlock } from '../matter/runtime';
 import { timingSafeEqual } from 'node:crypto';
 import type { SessionCompletionStatus } from '../../shared/sessionCompletion';
@@ -279,6 +280,7 @@ export function startSessionActivityReporting(
 ): void {
   reportingRequired = Boolean(process.env.AGENTEAM_SIDECAR_GENERATION && process.env.AGENTEAM_SIDECAR_ID !== '__global__');
   if (!activityToken) return;
+  observeRuntimeActivity(() => sampleActivity?.());
   getReportingEngine = getEngine;
   matterObserver = onMatterBlock;
   observeNetworkTurn = createProductionNetworkResume(getEngine, currentSessionActivityToken);
