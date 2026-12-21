@@ -1,4 +1,9 @@
-import { CheckIcon } from '@/components/icons';
+import { useState } from 'react';
+
+import { CheckIcon, ORG_PRESET_GLYPHS, type AppIconComponent } from '@/components/icons';
+import type { HubOrgIconMode, HubOrgIconPreset } from '@/config/services/hubAccountService';
+
+import { useAccount } from './useAccount';
 
 export interface OrgPaletteEntry {
   id: string;
@@ -18,6 +23,59 @@ const ORG_PALETTE: readonly OrgPaletteEntry[] = [
 const PINNED_PALETTE: Record<string, number> = {
   eentmzk: 0,
 };
+
+/** Fixed whitelist of 10 official Lucide preset keys (ISS-029 7A contract). */
+export const ORG_ICON_PRESETS: readonly HubOrgIconPreset[] = [
+  'building',
+  'hospital',
+  'flask',
+  'graduation',
+  'briefcase',
+  'shield',
+  'globe',
+  'cpu',
+  'stethoscope',
+  'sparkles',
+] as const;
+
+const PRESET_ICON_MAP: Record<HubOrgIconPreset, AppIconComponent> = ORG_PRESET_GLYPHS;
+const DefaultBuildingGlyph = ORG_PRESET_GLYPHS.building;
+
+const SAFE_RASTER_DATA_URL_PREFIXES = [
+  'data:image/png;base64,',
+  'data:image/webp;base64,',
+] as const;
+
+export function sanitizeOrgIconDataUrl(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  return SAFE_RASTER_DATA_URL_PREFIXES.some((prefix) => trimmed.startsWith(prefix))
+    ? trimmed
+    : null;
+}
+
+function resolvePresetKey(raw: string | null | undefined): HubOrgIconPreset | null {
+  const normalized = raw?.trim().toLowerCase();
+  if (!normalized) return null;
+  return Object.prototype.hasOwnProperty.call(PRESET_ICON_MAP, normalized)
+    ? (normalized as HubOrgIconPreset)
+    : null;
+}
+
+/**
+ * Returns true when an organization has explicitly configured a `uploaded` or
+ * valid `preset` icon (used to preserve #394 single-model vendor icon fallback
+ * when `icon_mode` is `"none"` or absent).
+ */
+export function hasExplicitOrgIcon(
+  iconMode?: HubOrgIconMode | null,
+  iconPreset?: string | null,
+  iconSha256?: string | null,
+): boolean {
+  if (iconMode === 'uploaded') return Boolean(iconSha256?.trim());
+  if (iconMode === 'preset') return resolvePresetKey(iconPreset) !== null;
+  return false;
+}
 
 function hashSeed(seed: string): number {
   let hash = 2166136261;
@@ -71,42 +129,130 @@ export interface OrgEmblemProps {
   name: string;
   slug?: string;
   seed?: string;
-  size?: 'sm' | 'md';
+  teamId?: string;
+  iconMode?: HubOrgIconMode | null;
+  iconPreset?: string | null;
+  iconSha256?: string | null;
+  /** Optional pre-resolved safe raster data URL (used by tests/previews). */
+  iconUrl?: string | null;
+  size?: 'xs' | 'sm' | 'md' | number;
   verified?: boolean;
+  /** Grayscale muted presentation for NeedsRelogin placeholder cards/groups. */
+  muted?: boolean;
+  className?: string;
 }
 
-/** Deterministic rounded-square gradient monogram badge for an organization. */
+function resolvePixelSize(size: OrgEmblemProps['size']): number {
+  if (typeof size === 'number' && Number.isFinite(size) && size > 0) {
+    return Math.round(size);
+  }
+  if (size === 'xs') return 18;
+  if (size === 'sm') return 22;
+  return 42;
+}
+
+/**
+ * Unified organization emblem rendered across all 4 product slots (ISS-029 7A):
+ * 1. `uploaded` with verified local PNG/WebP data URL from private Rust cache;
+ * 2. `preset` matching the 10-icon whitelist (official Lucide glyphs);
+ * 3. Fallback to crisp organization monogram / default Building2 glyph.
+ */
 export function OrgEmblem({
   name,
   slug,
   seed,
+  teamId,
+  iconMode,
+  iconPreset,
+  iconSha256,
+  iconUrl,
   size = 'md',
   verified = false,
+  muted = false,
+  className,
 }: OrgEmblemProps) {
+  const { orgIcons } = useAccount();
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  const px = resolvePixelSize(size);
+  const borderRadius = px <= 18 ? 5 : px <= 26 ? 6 : 11;
   const palette = resolveOrgPalette(seed || slug || name);
+
+  const storeKey = teamId && iconSha256 ? `${teamId}:${iconSha256}` : null;
+  const candidateUrl = iconUrl ?? (storeKey ? orgIcons?.[storeKey] : null);
+  const safeUploadedUrl =
+    iconMode === 'uploaded' && !muted ? sanitizeOrgIconDataUrl(candidateUrl) : null;
+  const showUploaded = Boolean(safeUploadedUrl && failedUrl !== safeUploadedUrl);
+
+  const presetKey = iconMode === 'preset' ? resolvePresetKey(iconPreset) : null;
+  const PresetIcon = presetKey ? PRESET_ICON_MAP[presetKey] : null;
+
   const monogram = extractOrgMonogram(name, slug);
-  const isSm = size === 'sm';
-  const px = isSm ? 22 : 42;
   const isCjk = /[\u3400-\u9FFF]/.test(monogram);
-  const fontSize = isSm ? (isCjk ? 9 : 10) : (isCjk ? 14 : 15);
+  const fontSize =
+    px <= 18 ? (isCjk ? 8 : 9) : px <= 26 ? (isCjk ? 9 : 10) : isCjk ? 14 : 15;
+  const iconGlyphPx = Math.max(11, Math.round(px * 0.56));
+  const showVerifiedDot = verified && px >= 32;
+
+  const mode = showUploaded ? 'uploaded' : PresetIcon ? 'preset' : 'fallback';
+  const showDefaultBuilding = mode === 'fallback' && !name.trim() && !slug?.trim();
+
+  const surfaceStyle = showUploaded
+    ? {
+        width: px,
+        height: px,
+        borderRadius,
+      }
+    : muted
+      ? {
+          width: px,
+          height: px,
+          borderRadius,
+          fontSize,
+          lineHeight: 1,
+        }
+      : {
+          width: px,
+          height: px,
+          borderRadius,
+          fontSize,
+          lineHeight: 1,
+          backgroundImage: `linear-gradient(145deg, ${palette.from}, ${palette.to})`,
+        };
 
   return (
     <span
       aria-hidden="true"
       data-org-emblem
+      data-org-emblem-mode={mode}
+      data-org-icon-preset={mode === 'preset' ? (presetKey ?? undefined) : undefined}
+      data-org-emblem-muted={muted ? 'true' : undefined}
       data-org-palette={palette.id}
-      className="relative inline-flex shrink-0 select-none items-center justify-center font-semibold tracking-tight text-white shadow-xs"
-      style={{
-        width: px,
-        height: px,
-        borderRadius: isSm ? 6 : 11,
-        fontSize,
-        lineHeight: 1,
-        backgroundImage: `linear-gradient(145deg, ${palette.from}, ${palette.to})`,
-      }}
+      className={`relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden font-semibold tracking-tight shadow-xs ${
+        showUploaded
+          ? 'bg-[var(--paper-elevated)] ring-1 ring-[var(--line)]'
+          : muted
+            ? 'bg-[var(--paper-inset)] text-[var(--ink-muted)] ring-1 ring-[var(--line)]'
+            : 'text-white'
+      }${className ? ` ${className}` : ''}`}
+      style={surfaceStyle}
     >
-      <span>{monogram}</span>
-      {verified && !isSm && (
+      {showUploaded && safeUploadedUrl ? (
+        <img
+          src={safeUploadedUrl}
+          alt=""
+          draggable={false}
+          className="h-full w-full object-cover"
+          onError={() => setFailedUrl(safeUploadedUrl)}
+        />
+      ) : PresetIcon ? (
+        <PresetIcon size={iconGlyphPx} strokeWidth={2} />
+      ) : showDefaultBuilding ? (
+        <DefaultBuildingGlyph size={iconGlyphPx} strokeWidth={2} />
+      ) : (
+        <span>{monogram}</span>
+      )}
+      {showVerifiedDot && (
         <span
           className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--success)] text-[var(--on-success)] ring-2 ring-[var(--paper-elevated)]"
           data-org-verified-dot

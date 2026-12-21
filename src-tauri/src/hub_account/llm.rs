@@ -25,6 +25,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
+use super::org_icon;
 use super::types::{AccountState, HubAccountError};
 
 /// Provider ids for organization models are `org:<slug>` (contract §4).
@@ -55,6 +56,14 @@ struct WireOrg {
     name: String,
     #[serde(default)]
     joined_at: String,
+    #[serde(default)]
+    icon_mode: Option<String>,
+    #[serde(default)]
+    icon_preset: Option<String>,
+    #[serde(default)]
+    icon_sha256: Option<String>,
+    #[serde(default)]
+    icon_content_type: Option<String>,
     #[serde(default)]
     quota: WireQuota,
     #[serde(default)]
@@ -156,6 +165,14 @@ struct ProviderFile {
     org_slug: String,
     team_id: String,
     joined_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_preset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_content_type: Option<String>,
     org_quota: ProviderQuota,
 }
 
@@ -270,6 +287,12 @@ fn provider_file_for(org: &WireOrg, mgmt_port: u16) -> Option<(String, ProviderF
             org_slug: slug.to_string(),
             team_id: org.team_id.clone(),
             joined_at: org.joined_at.clone(),
+            icon_mode: org_icon::normalize_icon_mode(org.icon_mode.as_deref()),
+            icon_preset: org_icon::normalize_icon_preset(org.icon_preset.as_deref()),
+            icon_sha256: org_icon::normalize_icon_sha256(org.icon_sha256.as_deref()),
+            icon_content_type: org_icon::normalize_icon_content_type(
+                org.icon_content_type.as_deref(),
+            ),
             org_quota: ProviderQuota {
                 day: org.quota.day.clone(),
                 currency: {
@@ -400,9 +423,31 @@ async fn fetch_and_project() -> Result<(), HubAccountError> {
     if current.generation != status.generation || current.state != AccountState::SignedIn {
         return Ok(());
     }
-    let orgs: Vec<_> = catalog.orgs.into_iter().filter(|org| current.teams.iter().any(|team| {
-        team.slug == org.slug && (org.team_id.is_empty() || org.team_id == team.id)
-    })).collect();
+    let orgs: Vec<_> = catalog
+        .orgs
+        .into_iter()
+        .filter_map(|mut org| {
+            let matched = current.teams.iter().find(|team| {
+                team.slug == org.slug && (org.team_id.is_empty() || org.team_id == team.id)
+            })?;
+            if org.team_id.is_empty() {
+                org.team_id = matched.id.clone();
+            }
+            if org.icon_mode.is_none() {
+                org.icon_mode = matched.icon_mode.clone();
+            }
+            if org.icon_preset.is_none() {
+                org.icon_preset = matched.icon_preset.clone();
+            }
+            if org.icon_sha256.is_none() {
+                org.icon_sha256 = matched.icon_sha256.clone();
+            }
+            if org.icon_content_type.is_none() {
+                org.icon_content_type = matched.icon_content_type.clone();
+            }
+            Some(org)
+        })
+        .collect();
     let projected = tauri::async_runtime::spawn_blocking(move || {
         if port > 0 {
             apply_projections(&orgs, port);
@@ -496,6 +541,10 @@ mod tests {
             slug: slug.into(),
             name: "EENT 麻醉科".into(),
             joined_at: "2026-12-06T10:00:00Z".into(),
+            icon_mode: None,
+            icon_preset: None,
+            icon_sha256: None,
+            icon_content_type: None,
             quota: WireQuota {
                 currency: "CNY".into(),
                 day: "2026-12-08".into(),
@@ -566,5 +615,20 @@ mod tests {
         .expect("projection");
         assert_eq!(file.primary_model, "deepseek-reasoner");
         assert_eq!(file.models[0].model, "deepseek-reasoner");
+    }
+
+    #[test]
+    fn projects_icon_metadata_and_sanitizes_svg_content_type() {
+        let mut o = org("eentmzk", vec![model("deepseek-chat", "deepseek", true, 0)]);
+        o.icon_mode = Some("uploaded".into());
+        o.icon_preset = Some("hospital".into());
+        o.icon_sha256 = Some("A".repeat(64));
+        o.icon_content_type = Some("image/svg+xml".into());
+
+        let (_name, file) = provider_file_for(&o, 43123).expect("projection");
+        assert_eq!(file.icon_mode.as_deref(), Some("uploaded"));
+        assert_eq!(file.icon_preset.as_deref(), Some("hospital"));
+        assert_eq!(file.icon_sha256.as_deref(), Some("a".repeat(64).as_str()));
+        assert_eq!(file.icon_content_type, None, "SVG content type must be dropped");
     }
 }

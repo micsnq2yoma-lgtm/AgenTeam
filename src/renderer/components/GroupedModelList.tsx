@@ -1,4 +1,6 @@
 import { useOrganizationGroups } from '../features/account/ExpiredOrganization';
+import { OrgEmblem } from '../features/account/OrgEmblem';
+import { useAccount } from '../features/account/useAccount';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Provider } from '@/config/types';
 import { CheckIcon, ChevronRightIcon } from '@/components/icons';
@@ -116,7 +118,27 @@ export function GroupedModelList({
   const anchor = useContext(PopoverAnchorContext);
   const focusedRow = useRef<HTMLElement | null>(null);
   const preferred = selectedGroupId ?? preferredGroupId;
+  const { status: accountStatus } = useAccount();
   const groups: ModelListGroup[] = useOrganizationGroups(candidates, preferred);
+  const renderOrgEmblem = (group: ModelListGroup) => {
+    if (!group.id.startsWith('org:')) return null;
+    const slug = group.id.slice(4);
+    const team = accountStatus?.teams?.find(item => item.slug === slug);
+    const isExpired = accountStatus?.state === 'needsRelogin';
+    return (
+      <OrgEmblem
+        name={team?.name ?? group.name}
+        slug={slug}
+        seed={slug || group.id}
+        teamId={team?.id}
+        iconMode={team?.iconMode}
+        iconPreset={team?.iconPreset}
+        iconSha256={team?.iconSha256}
+        size={18}
+        muted={isExpired}
+      />
+    );
+  };
   if (typeof browsed === 'string' && !groups.some(group => group.id === browsed)) {
     setBrowsed(undefined);
   }
@@ -218,9 +240,10 @@ export function GroupedModelList({
         );
         return (
           <div key={group.id}>
-            {flat ? (group.name && <div className="px-2 py-1 text-xs font-medium text-[var(--ink-muted)]">{group.name}</div>) : !isCollapsible ? (
+            {flat ? (group.name && <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-[var(--ink-muted)]">{renderOrgEmblem(group)}<span className="truncate">{group.name}</span></div>) : !isCollapsible ? (
               <div className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-semibold text-[var(--ink)]">
                 <ChevronRightIcon aria-hidden="true" className="h-3 w-3 shrink-0 text-[var(--ink-subtle)] opacity-50" />
+                {renderOrgEmblem(group)}
                 <span className="truncate" title={group.name}>{group.name}</span>{' '}{group.badge}
                 {group.headerAction && (
                   <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -240,6 +263,7 @@ export function GroupedModelList({
                   }}
                   className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-semibold text-[var(--ink)]">
                   <ChevronRightIcon aria-hidden="true" className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
+                  {renderOrgEmblem(group)}
                   <span className="truncate" title={group.name}>{group.name}</span>{' '}{group.badge}
                 </button>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -257,6 +281,7 @@ export function GroupedModelList({
                 }}
                 className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-semibold text-[var(--ink)] ${open ? 'bg-[var(--paper-inset)]' : 'hover:bg-[var(--hover-bg)]'}`}>
                 <ChevronRightIcon aria-hidden="true" className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
+                {renderOrgEmblem(group)}
                 <span className="truncate" title={group.name}>{group.name}</span>{' '}{group.badge}{' '}
                 {!open && group.id === selectedGroupId && selected && (
                   <span className="ml-auto flex min-w-0 items-center gap-1 text-xs font-medium text-[var(--accent)]">

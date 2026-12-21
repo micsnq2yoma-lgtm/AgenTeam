@@ -39,12 +39,16 @@ vi.mock('@/config/services/hubAccountService', async (importOriginal) => {
   };
 });
 
-vi.mock('@/features/account/accountStore', () => ({
-  accountActions: {
-    apply: (...args: unknown[]) => mocks.accountApply(...args),
-    refresh: vi.fn(),
-  },
-}));
+vi.mock('@/features/account/accountStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/account/accountStore')>();
+  return {
+    ...actual,
+    accountActions: {
+      apply: (...args: unknown[]) => mocks.accountApply(...args),
+      refresh: vi.fn(),
+    },
+  };
+});
 
 vi.mock('@/features/account/LoginDialog', () => ({
   LoginDialog: ({ needsRelogin, onClose }: { needsRelogin: boolean; onClose: () => void }) => (

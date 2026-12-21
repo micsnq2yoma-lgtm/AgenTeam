@@ -1,4 +1,17 @@
-import type { ComponentType, ReactNode, SVGProps } from 'react';
+import { createElement, type ComponentType, type ReactNode, type SVGProps } from 'react';
+import {
+  Briefcase as LucideBriefcase,
+  Building2 as LucideBuilding2,
+  Cpu as LucideCpu,
+  FlaskConical as LucideFlaskConical,
+  Globe as LucideGlobe,
+  GraduationCap as LucideGraduationCap,
+  Hospital as LucideHospital,
+  Shield as LucideShield,
+  Sparkles as LucideSparkles,
+  Stethoscope as LucideStethoscope,
+  type IconNode as LucideIconNode,
+} from 'lucide';
 
 /**
  * AgenTeam product icon set — the only source of UI glyphs in the renderer.
@@ -1020,6 +1033,55 @@ export const GlobeIcon = createAppIcon('globe', (
     <path d="M3.25 10h13.5" />
   </>
 ));
+
+function createOfficialLucideGlyph(name: string, iconNode: LucideIconNode): AppIconComponent {
+  function OfficialLucideGlyph({
+    size = 24,
+    strokeWidth = 2,
+    color = 'currentColor',
+    className,
+    ...props
+  }: AppIconProps) {
+    const labelled = Boolean(props['aria-label'] || props['aria-labelledby'] || props.role);
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
+        fill="none"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden={labelled ? undefined : true}
+        focusable="false"
+        className={`app-icon app-icon-${name}${className ? ` ${className}` : ''}`}
+        {...props}
+      >
+        {iconNode.map(([tag, attrs], index) =>
+          createElement(tag, { key: `${name}-${index}`, ...attrs }),
+        )}
+      </svg>
+    );
+  }
+  OfficialLucideGlyph.displayName = `OfficialLucideGlyph(${name})`;
+  return OfficialLucideGlyph;
+}
+
+/** Official Lucide glyphs (imported directly from the `lucide` package, zero hand-authored SVG paths). */
+export const ORG_PRESET_GLYPHS = {
+  building: createOfficialLucideGlyph('org-building', LucideBuilding2),
+  hospital: createOfficialLucideGlyph('org-hospital', LucideHospital),
+  flask: createOfficialLucideGlyph('org-flask', LucideFlaskConical),
+  graduation: createOfficialLucideGlyph('org-graduation', LucideGraduationCap),
+  briefcase: createOfficialLucideGlyph('org-briefcase', LucideBriefcase),
+  shield: createOfficialLucideGlyph('org-shield', LucideShield),
+  globe: createOfficialLucideGlyph('org-globe', LucideGlobe),
+  cpu: createOfficialLucideGlyph('org-cpu', LucideCpu),
+  stethoscope: createOfficialLucideGlyph('org-stethoscope', LucideStethoscope),
+  sparkles: createOfficialLucideGlyph('org-sparkles', LucideSparkles),
+} as const;
 export const LocateIcon = createAppIcon('locate', (
   <>
     <circle cx="10" cy="10" r="5.25" />

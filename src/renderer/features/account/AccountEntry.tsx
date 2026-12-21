@@ -297,6 +297,10 @@ export default function AccountEntry({
                       name={primaryTeam.name}
                       slug={primaryTeam.slug}
                       seed={primaryTeam.slug || primaryTeam.id}
+                      teamId={primaryTeam.id}
+                      iconMode={primaryTeam.iconMode}
+                      iconPreset={primaryTeam.iconPreset}
+                      iconSha256={primaryTeam.iconSha256}
                       size="sm"
                     />
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">
