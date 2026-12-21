@@ -276,7 +276,7 @@ fn text(doc: &TantivyDocument, field: Field) -> &str {
 
 fn add_text(doc: &mut TantivyDocument, field: Field, value: &str) {
     if !value.is_empty() {
-        doc.add_text(field, value);
+        doc.add_text(field, crate::privacy::project(value));
     }
 }
 
@@ -749,7 +749,7 @@ pub(super) async fn search_hybrid(
         .embed_scoped(
             &combined_query,
             crate::knowledge::online_embedding::QUERY_EMBED_TIMEOUT,
-            &kb_ids.join(","),
+            &format!("{}:{}",kb_ids.join(","),store.memory_generation()?),
         )
         .await
     {
@@ -934,7 +934,7 @@ impl IndexState {
             SourceKind::Record => "record",
         };
         doc.add_text(f.source_kind, source_kind);
-        doc.add_text(f.title, source.display_title());
+        doc.add_text(f.title, crate::privacy::project(source.display_title()));
         if let Some(tags) = source
             .metadata
             .get(&MetadataKey::Tags)

@@ -384,7 +384,7 @@ impl KnowledgeStore {
             }
             let mut save = |record: SourceRecord| -> StoreResult<Option<KnowledgeSource>> {
                 let source = record.source.clone();
-                files.save_raw(&pool, &source.id, &content_hash, raw)?;
+                files.save_raw(&pool, &source.id, &content_hash, raw,feed)?;
                 for alias in &aliases { catalog.owners.insert(alias.clone(), source.id.clone()); }
                 catalog.upsert_projection(&source.id, &pool, &aliases);
                 files.commit_memory(&catalog, memory::Projection {

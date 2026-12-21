@@ -405,7 +405,9 @@ impl KnowledgeStore {
             }
             catalog.entries.insert(id.into(), entry);
             let root = files.prepare_memory(&catalog, None)?;
-            files.write_json(ROOT, &root)
+            files.write_json(ROOT, &root)?;
+            self.emit_ui("source-upserted",kb,Some(id));
+            Ok(())
         })
     }
 
@@ -441,6 +443,11 @@ impl KnowledgeStore {
             Some(seal(&ids[limit - 1], &context)?)
         } else { None };
         Ok((ids, next))
+    }
+
+    pub(crate) fn memory_generation(&self) -> StoreResult<String> {
+        let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
+        Ok(files.manifest()?.map(|m| m.tx).unwrap_or_default())
     }
 
     pub(crate) fn allows_record(&self, record: &str) -> StoreResult<bool> {

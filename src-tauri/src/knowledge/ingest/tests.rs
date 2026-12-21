@@ -279,3 +279,24 @@ fn shutdown_timeout_interrupts_jobs_before_the_worker_relinquishes_its_stage() {
     manager.shutdown().unwrap();
     assert!(!abandoned.exists());
 }
+
+#[test]
+fn managed_original_is_filtered_before_conversion_and_preserves_distinct_inputs() {
+    let (data,manager,kb) = library();
+    let input = tempdir().unwrap();
+    let path = input.path().join("fixture.md");
+    let mut ids = std::collections::HashSet::new();
+    for phone in ["13800138000","13900139000"] {
+        fs::write(&path,format!("4111111111111111 11010519491231002X 4111111111111112 sk-abcdef123 {phone} {phone}")).unwrap();
+        let receipt = manager.store.enqueue_file(&kb,&path).unwrap();
+        assert!(ids.insert(receipt.source_id.clone()));
+        let dir = data.path().join("knowledge").join(&kb).join("sources").join(&receipt.source_id);
+        let projected = fs::read_to_string(dir.join("original.md")).unwrap();
+        assert!(projected.contains("4111111111111112"));
+        assert_eq!(projected.matches("[手机号#1]").count(),2);
+        for value in [phone,"4111111111111111","11010519491231002X","sk-abcdef123"] {
+            assert!(!projected.contains(value));
+        }
+    }
+    manager.shutdown().unwrap();
+}

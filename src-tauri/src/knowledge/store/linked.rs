@@ -401,9 +401,9 @@ impl KnowledgeStore {
                     extension: extension.to_ascii_lowercase(),
                     content_revision: next_rev,
                 });
+                files.save_raw(kb_id,source_id,&content_hash,raw,"linked")?;
                 if hash_changed {
                     record.curation_pending = true;
-                    files.save_raw(kb_id,source_id,&content_hash,raw)?;
                     files.write_text(&format!("{kb_id}/sources/{source_id}/content.md"), markdown)?;
                 }
                 files.write_json(&source_path(kb_id, source_id), &record)?;
@@ -413,7 +413,7 @@ impl KnowledgeStore {
 
             ingest::check_source_limit(&parent)?;
             let source_id = allocate_id(&parent, |_| false, create_knowledge_source_id)?;
-            files.save_raw(kb_id,&source_id,&content_hash,raw)?;
+            files.save_raw(kb_id,&source_id,&content_hash,raw,"linked")?;
             let record = SourceRecord {
                 source: KnowledgeSource {
                     id: source_id.clone(),

@@ -222,8 +222,15 @@ impl KnowledgeIngestManager {
         authorize: impl Fn(&KnowledgeBase) -> StoreResult<G>,
     ) -> StoreResult<ImportReceipt> {
         self.admit_with(kb_id, |store| {
-            store.enqueue_input(kb_id, file, Some(workspace), authorize)
+            store.enqueue_input(kb_id, file, Some(workspace), None, authorize)
         })
+    }
+
+    pub(super) fn admit_url(self: &Arc<Self>, kb: &str, path: &Path, raw: &str) -> ImportOutcome {
+        match self.admit_with(kb,|store| store.enqueue_input(kb,path,None,Some(raw),|_| Ok(()))) {
+            Ok(receipt) => ImportOutcome::Accepted { receipt },
+            Err(code) => ImportOutcome::Rejected { error: code.into() },
+        }
     }
 
     fn admit(self: &Arc<Self>, kb_id: &str, path: &Path) -> StoreResult<ImportReceipt> {

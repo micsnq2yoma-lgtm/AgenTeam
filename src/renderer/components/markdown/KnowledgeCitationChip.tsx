@@ -10,6 +10,8 @@ import {
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import { listenWithCleanup } from '@/utils/tauriListen';
+import { isTauriEnvironment } from '@/utils/browserMock';
 import { BookIcon } from '@/components/icons';
 import { useToastOptional } from '@/components/Toast';
 import { useFileAction } from '@/context/fileActionState';
@@ -44,6 +46,7 @@ export interface ResolvedKnowledgeRefPayload {
   reference: KnowledgeRef;
   source: {
     id: string;
+    contentHash?: string | null;
     displayName?: string | null;
     currentPath?: string | null;
     status: string;
@@ -60,6 +63,24 @@ type CitationCacheEntry =
 
 const HOVER_DEBOUNCE_MS = 120;
 const revoke = new Set<() => void>();
+let subscription: AbortController | undefined;
+
+function subscribe(reset: () => void): () => void {
+  revoke.add(reset);
+  if (!subscription && isTauriEnvironment()) {
+    subscription = new AbortController();
+    for (const event of ['knowledge:changed', 'session:metadata-changed', 'agent:config-changed']) {
+      void listenWithCleanup(event, clearKnowledgeCitationCache, subscription.signal);
+    }
+  }
+  return () => {
+    revoke.delete(reset);
+    if (!revoke.size) {
+      subscription?.abort();
+      subscription = undefined;
+    }
+  };
+}
 
 export function clearKnowledgeCitationCache(): void {
   revoke.forEach(reset => reset());
@@ -159,6 +180,7 @@ export default function KnowledgeCitationChip({
   const mountedRef = useRef(false);
   const hoverTimerRef = useRef<number | null>(null);
   const requestSeqRef = useRef(0);
+  const revision = useRef<string | null>(null);
 
   const cancelPendingHover = useCallback(() => {
     if (hoverTimerRef.current !== null) {
@@ -176,11 +198,12 @@ export default function KnowledgeCitationChip({
       setLoading(false);
     };
     reset();
-    revoke.add(reset);
+    revision.current = null;
+    const unsubscribe = subscribe(reset);
     window.addEventListener('blur', reset);
     mountedRef.current = true;
     return () => {
-      revoke.delete(reset);
+      unsubscribe();
       window.removeEventListener('blur', reset);
       mountedRef.current = false;
       cancelPendingHover();
@@ -189,11 +212,17 @@ export default function KnowledgeCitationChip({
 
   const resolveReference = useCallback(async (): Promise<CitationCacheEntry | null> => {
 
+    const seq = requestSeqRef.current;
     try {
       const data = await invoke<ResolvedKnowledgeRefPayload>('cmd_kb_resolve_ref', {
         reference,
       });
-      if (data.fragment?.status === 'unavailable') return { state: 'unavailable' };
+      if (seq !== requestSeqRef.current || !mountedRef.current) return null;
+      if (data.fragment?.status === 'unavailable' ||
+          (revision.current !== null && revision.current !== data.source.contentHash)) {
+        return { state: 'unavailable' };
+      }
+      revision.current = data.source.contentHash ?? null;
       const next: CitationCacheEntry = { state: 'resolved', data };
 
       return next;

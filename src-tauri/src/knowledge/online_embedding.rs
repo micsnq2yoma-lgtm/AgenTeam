@@ -301,6 +301,12 @@ pub struct KnowledgeEmbeddingService {
     force_egress_blocked: AtomicBool,
 }
 
+impl ResolvedEmbeddingEndpoint {
+    pub(crate) fn cache_scope(&self) -> String {
+        let context = (&self.provider_id,self.base_url.as_str(),&self.model,self.dimensions,&self.api_key);
+        format!("{:x}",Sha256::digest(serde_json::to_vec(&context).expect("serializable endpoint")))
+    }
+}
 impl KnowledgeEmbeddingService {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
@@ -766,10 +772,7 @@ impl KnowledgeEmbeddingService {
         let endpoint = self.resolve_active_endpoint()?;
         let query_hash = format!("{:x}", Sha256::digest(trimmed.as_bytes()));
         let cache_key = format!(
-            "v1:{scope}:{}:{}:{}:{}:{query_hash}",
-            endpoint.provider_id,endpoint.base_url,
-            endpoint.model,
-            endpoint.dimensions.unwrap_or(0)
+            "v1:{scope}:{}:{query_hash}", endpoint.cache_scope()
         );
 
         if let Ok(mut guard) = self.query_cache.lock() {

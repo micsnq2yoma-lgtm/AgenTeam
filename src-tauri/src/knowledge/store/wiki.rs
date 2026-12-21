@@ -282,7 +282,7 @@ impl KnowledgeStore {
                 .ok_or(KbStoreCorrupt)?;
             files.write_text(&format!("{kb}/sources/{stage_name}/content.md"), text)?;
             let content_hash = format!("{:x}", Sha256::digest(text.as_bytes()));
-            files.save_raw(kb,&record.source.id,&content_hash,raw)?;
+            files.save_raw(kb,&record.source.id,&content_hash,raw,"wiki")?;
             record.source.facts.content_hash = Some(content_hash.clone());
             let _permit = authorize(&library)?;
             let target = files.wiki_target(kb, page)?;
@@ -330,7 +330,7 @@ impl KnowledgeStore {
             let text = format!(
                 "{prior}\n## {}\n\n{}\n",
                 Utc::now().format("%Y-%m-%d"),
-                message.trim()
+                crate::privacy::project(message.trim())
             );
             if text.len() as u64 > MAX_WIKI_PAGE_BYTES {
                 return Err(KbLimitExceeded);
@@ -355,7 +355,7 @@ impl KnowledgeStore {
             }
             let _permit = authorize(&library)?;
             let path = files.wiki_target(kb, &format!("lint/{stamp}.json"))?;
-            files.write_json(&path, &report)?;
+            files.write_json(&path, &crate::privacy::OutboundMemoryGate::json(serde_json::to_value(&report).map_err(|_| KbInvalidInput)?))?;
             self.emit_ui("kb-upserted", kb, None);
             Ok(report.items.len())
         })

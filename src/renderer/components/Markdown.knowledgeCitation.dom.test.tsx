@@ -178,13 +178,36 @@ describe('Markdown knowledge citation chips (K10)', () => {
     errorSpy.mockRestore();
 
     // An unmounted caller cannot warm another session's preview.
-    const second = render(<Markdown>{`???? [????](${validRef})`}</Markdown>);
+    const second = render(<Markdown>{`再次查看 [合同条款](${validRef})`}</Markdown>);
     fireEvent.mouseEnter(second.getByTestId('kb-citation-chip'));
     expect(second.queryByTestId('kb-citation-excerpt')).toBeNull();
     await act(async () => { vi.advanceTimersByTime(150); });
     expect(mocks.invoke).toHaveBeenCalledTimes(2);
     void rerender;
     second.unmount();
+  });
+
+  it('revokes an expanded preview and rejects a different revision on click', async () => {
+    vi.useFakeTimers();
+    const ref = 'kb://kb_0123456789ab/src_0123456789abcdef?page=3';
+    const response = (contentHash: string) => ({
+      source: { id: 'src_0123456789abcdef', contentHash }, excerpt: 'private excerpt',
+      preview: { path: '/data/doc.pdf', name: 'doc.pdf', page: 3 },
+    });
+    mocks.invoke.mockResolvedValueOnce(response('old')).mockResolvedValueOnce(response('new'));
+    const open = vi.fn();
+    const view = render(<FileActionContext.Provider value={makeFileAction(open)}>
+      <Markdown>{`[source](${ref})`}</Markdown>
+    </FileActionContext.Provider>);
+    const chip = view.getByTestId('kb-citation-chip');
+    fireEvent.mouseEnter(chip);
+    await act(async () => { vi.advanceTimersByTime(150); });
+    expect(view.getByTestId('kb-citation-excerpt')).toHaveTextContent('private excerpt');
+    act(clearKnowledgeCitationCache);
+    expect(view.queryByTestId('kb-citation-excerpt')).toBeNull();
+    await act(async () => { fireEvent.click(chip); });
+    expect(open).not.toHaveBeenCalled();
+    expect(chip).toHaveAttribute('data-kb-unavailable', 'true');
   });
 
   it('opens PDF page and Markdown utf16Range via cmd_kb_resolve_ref preview without synthesizing paths, and handles deleted/updated refs gracefully', async () => {

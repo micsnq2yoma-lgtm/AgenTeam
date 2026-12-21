@@ -556,7 +556,7 @@ impl KnowledgeStore {
     }
 
     pub fn enqueue_file(&self, kb: &str, path: &Path) -> StoreResult<ImportReceipt> {
-        self.enqueue_input(kb, path, None, |_| Ok(()))
+        self.enqueue_input(kb, path, None, None, |_| Ok(()))
     }
 
     pub(crate) fn enqueue_input<G>(
@@ -564,6 +564,7 @@ impl KnowledgeStore {
         kb: &str,
         path: &Path,
         workspace: Option<&Path>,
+        url_raw: Option<&str>,
         authorize: impl Fn(&KnowledgeBase) -> StoreResult<G>,
     ) -> StoreResult<ImportReceipt> {
         if !is_knowledge_base_id(kb) {
@@ -596,7 +597,7 @@ impl KnowledgeStore {
         let mut bytes = Vec::new();
         (&mut file).take(limit+1).read_to_end(&mut bytes).map_err(|_| KbInvalidInput)?;
         if bytes.len() as u64 != metadata.len() { return Err(KbInvalidInput); }
-        let mut raw = None;
+        let mut raw = url_raw.map(str::to_owned);
         if matches!(extension.as_str(), "txt" | "md" | "markdown") {
             if let Ok(text) = crate::knowledge::ingest::conversion::decode_text(bytes.clone()) {
                 let projection = crate::privacy::project(&text);
@@ -621,7 +622,10 @@ impl KnowledgeStore {
             let _permit = authorize(&files.read_kb(kb)?)?;
             let parent = files.source_parent(kb)?.ok_or(KbStoreUnavailable)?;
             files.recover_source_publications(&parent)?;
-            let hash_path = format!("{kb}/original-hashes/{hash}.json");
+            // Different originals can have the same placeholder projection.
+            let identity = raw.as_ref().map(|text| format!("{:x}",
+                sha2::Sha256::digest(crate::privacy::hard(text).as_bytes()))).unwrap_or_else(|| hash.clone());
+            let hash_path = format!("{kb}/original-hashes/{identity}.json");
             if let Some(id) = files.read_json::<String>(&hash_path)? {
                 if !is_knowledge_source_id(&id) {
                     return Err(KbStoreCorrupt);
@@ -640,7 +644,7 @@ impl KnowledgeStore {
             }
             check_source_limit(&parent)?;
             let source = allocate_id(&parent, |_| false, create_knowledge_source_id)?;
-            if let Some(text) = raw.as_deref() { files.save_raw(kb,&source,&hash,text)?; }
+            if let Some(text) = raw.as_deref() { files.save_raw(kb,&source,&hash,text,if url_raw.is_some() { "url" } else { "file" })?; }
             let id = files.allocate_job(registry)?;
             let record = SourceRecord {
                 source: KnowledgeSource {

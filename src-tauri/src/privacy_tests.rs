@@ -29,3 +29,20 @@ fn encrypted_bytes_bind_source_and_revision() {
     *bytes.last_mut().unwrap() ^= 1;
     assert!(open(&key, "source", "rev", &bytes).is_none());
 }
+#[test]
+fn locked_envelope_never_falls_back_to_device_key() {
+    let master = Zeroizing::new([7;32]);
+    let blob = wrap(&master,"fixture pass").unwrap();
+    assert!(unlock(&blob,None).is_none());
+    assert!(unlock(&blob,Some("wrong")).is_none());
+    assert_eq!(*unlock(&blob, Some("fixture pass")).unwrap(),*master);
+}
+
+#[test]
+fn placeholder_only_fields_are_missing_even_after_decryption() {
+    let bytes = encrypted("13800138000 alice@example.org password=secret", "kb/src","r", &["phone".into()]).unwrap();
+    let data = open(&device_key(None).unwrap(), "kb/src", "r", &bytes).unwrap();
+    let text = std::str::from_utf8(&data).unwrap();
+    assert!(!text.contains("13800138000") && !text.contains("secret"));
+    assert!(text.contains("alice@example.org"));
+}

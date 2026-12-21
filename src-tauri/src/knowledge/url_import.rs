@@ -257,8 +257,7 @@ pub async fn import_url_into_kb(
         };
         let file_path = temp_dir.path().join(filename);
         std::fs::write(&file_path, crate::privacy::project(&doc.markdown).as_bytes()).map_err(|_| KbStoreUnavailable)?;
-        let mut outcomes = ingest.import_files(&kb_id, vec![file_path]);
-        outcomes.pop().ok_or(KbStoreUnavailable)
+        Ok(ingest.admit_url(&kb_id,&file_path,&doc.markdown))
     })
     .await
     .map_err(|_| KbStoreUnavailable)?

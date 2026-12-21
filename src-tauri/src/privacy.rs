@@ -19,21 +19,30 @@ fn valid_number(s: &str) -> bool {
 }
 
 static HARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(
-    r#"(?is)-----BEGIN [^-\n]*PRIVATE KEY-----.*?(?:-----END [^-\n]*PRIVATE KEY-----|\z)|(?:sk-|ghp_|github_pat_|xox[baprs]-)[\w.-]{6,}|bearer\s+[^\s"',;]+|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:password|passwd|pwd|密码|api[_-]?key|access[_-]?token|secret)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)"#
+    r#"(?is)-----BEGIN [^-\n]*PRIVATE KEY-----.*?(?:-----END [^-\n]*PRIVATE KEY-----|\z)|\b(?:sk-|ghp_|github_pat_|xox[baprs]-)[\w.-]{6,}|bearer\s+[^\s"',;]+|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:password|passwd|pwd|密码|api[_-]?key|access[_-]?token|secret)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)"#
 ).unwrap());
 static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(
-    r"(?i)[0-9]{17}[0-9x]|[0-9]{13,19}|(?:[0-9]{4}[ -]){3}[0-9]{1,7}"
+    r"(?i)[0-9]{17}x|[0-9]{13,19}|(?:[0-9]{4}[ -]){3}[0-9]{1,7}"
 ).unwrap());
 
 pub(crate) fn hard(input: &str) -> String {
-    let clean = HARD.replace_all(input, "[凭据]");
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CREDENTIAL_HITS: AtomicU64 = AtomicU64::new(0);
+    static VERIFIED_NUMBER_HITS: AtomicU64 = AtomicU64::new(0);
+    let clean = HARD.replace_all(input, |_: &regex::Captures<'_>| {
+        CREDENTIAL_HITS.fetch_add(1,Ordering::Relaxed);
+        "[凭据]"
+    });
     NUMBERS.replace_all(&clean, |c: &regex::Captures<'_>| {
-        if valid_number(&c[0]) { "[证件或卡号]".to_owned() } else { c[0].to_owned() }
+        if valid_number(&c[0]) {
+            VERIFIED_NUMBER_HITS.fetch_add(1,Ordering::Relaxed);
+            "[证件或卡号]".to_owned()
+        } else { c[0].to_owned() }
     }).into_owned()
 }
 
 static FIELDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(
-    r"(?i)(?P<email>[\w.+-]+@[\w.-]+\.[a-z]{2,})|(?P<phone>(?:\+?86[ -]?)?1[3-9][0-9]{9})|(?P<address>(?:地址|address)\s*[:：=]\s*[^\n,，;]+)|(?:姓名|name)\s*[:：=]\s*[^\n,，;]+"
+    r"(?i)(?P<email>[\w.+-]+@[\w.-]+\.[a-z]{2,})|(?P<phone>(?:\+?86[ -]?)?1[3-9][0-9]{9})|(?P<address>(?:地址|address)\s*[:：=]\s*[^\n,，;]+)|(?:姓名\s*[:：=]|\bname\s*[:：])\s*[^\n,，;]+"
 ).unwrap());
 
 fn mask(clean: &str) -> (String, HashMap<String,String>) {
@@ -54,8 +63,37 @@ fn mask(clean: &str) -> (String, HashMap<String,String>) {
 pub(crate) fn project(input: &str) -> String { mask(&hard(input)).0 }
 
 pub(crate) fn safe_bytes(bytes: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(bytes);
-    project(&text) == text
+    use std::io::{Cursor, Read};
+    fn clean(bytes: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(bytes);
+        if HARD.is_match(&text) || FIELDS.is_match(&text)
+            || NUMBERS.find_iter(&text).any(|m| valid_number(m.as_str())) { return false; }
+        if bytes.windows(4).any(|v| v[1]==0 && v[3]==0 && v[0].is_ascii_alphanumeric() && v[2].is_ascii_alphanumeric()) {
+            let compact = text.replace('\0',"");
+            return project(&compact) == compact;
+        }
+        true
+    }
+    if !bytes.starts_with(b"PK\x03\x04") { return clean(bytes); }
+    // Inspect Office/ODF/EPUB members before the converter receives a file.
+    // Bound actual decompressed bytes as well as the advertised sizes.
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes)) else { return false; };
+    if zip.len()>4096 { return false; }
+    let mut remaining = 128u64*1024*1024;
+    for i in 0..zip.len() {
+        let Ok(file) = zip.by_index(i) else { return false; };
+        if file.size()>remaining || !clean(file.name().as_bytes()) { return false; }
+        let mut buf = Vec::new();
+        if file.take(remaining+1).read_to_end(&mut buf).is_err()
+            || buf.len() as u64>remaining || !clean(&buf) { return false; }
+        if buf.starts_with(b"<?xml") || buf.starts_with(b"<") {
+            static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
+            let text = String::from_utf8_lossy(&buf);
+            if !clean(TAG.replace_all(&text,"").as_bytes()) { return false; }
+        }
+        remaining -= buf.len() as u64;
+    }
+    true
 }
 
 pub(crate) struct OutboundMemoryGate;
@@ -119,33 +157,75 @@ fn open(key: &Key, source: &str, rev: &str, bytes: &[u8]) -> Option<Zeroizing<Ve
 
 static SESSION: Mutex<Option<Key>> = Mutex::new(None);
 
+// A 32-byte keyring value is the initial device key. Opting in replaces it
+// with a salt and an authenticated envelope. A locked envelope is never
+// treated as a missing key and cannot silently fall back to device mode.
+fn wrap(key: &Key, pass: &str) -> Option<Vec<u8>> {
+    let mut salt = [0;16];
+    SystemRandom::new().fill(&mut salt).ok()?;
+    let mut out = salt.to_vec();
+    out.extend(seal(&derive(pass,&salt)?, "master","v1",&**key)?);
+    Some(out)
+}
+fn unlock(bytes: &[u8], pass: Option<&str>) -> Option<Key> {
+    if bytes.len()==32 { return Some(Zeroizing::new(bytes.try_into().ok()?)); }
+    if bytes.len()!=76 { return None; }
+    let key = derive(pass?, &bytes[..16])?;
+    let secret = open(&key,"master","v1",&bytes[16..])?;
+    Some(Zeroizing::new(secret.as_slice().try_into().ok()?))
+}
 #[cfg(not(test))]
-fn device_key() -> Option<Key> {
+fn device_key(password: Option<&str>) -> Option<Key> {
     let entry = keyring::Entry::new("com.agenteam.memory.v1", "raw").ok()?;
-    match entry.get_secret() {
-        Ok(bytes) => Some(Zeroizing::new(Zeroizing::new(bytes).as_slice().try_into().ok()?)),
+    let key = match entry.get_secret() {
+        Ok(bytes) => {
+            let bytes = Zeroizing::new(bytes);
+            if bytes.len()!=32 || password.is_none() { return unlock(&bytes,password); }
+            unlock(&bytes,None)?
+        }
         Err(keyring::Error::NoEntry) => {
             let mut key = Zeroizing::new([0;32]);
             SystemRandom::new().fill(&mut *key).ok()?;
-            entry.set_secret(&*key).ok()?;
-            Some(key)
+            key
         }
-        _ => None,
+        _ => return None,
+    };
+    if let Some(pass) = password {
+        entry.set_secret(&wrap(&key,pass)?).ok()?;
+    } else {
+        entry.set_secret(&*key).ok()?;
     }
+    Some(key)
 }
 #[cfg(test)]
-fn device_key() -> Option<Key> { Some(Zeroizing::new([5;32])) }
+fn device_key(_: Option<&str>) -> Option<Key> { Some(Zeroizing::new([5;32])) }
 
-pub(crate) fn encrypted(input: &str, source: &str, rev: &str) -> Option<Vec<u8>> {
+#[tauri::command]
+pub(crate) fn memory_placeholder_fields(window: tauri::WebviewWindow,
+    store: tauri::State<'_,std::sync::Arc<crate::knowledge::store::KnowledgeStore>>,
+    feed: String, fields: Vec<String>) -> bool {
+    window.label()=="main" && store.set_placeholder_fields(feed,fields).is_ok()
+}
+
+pub(crate) fn encrypted(input: &str, source: &str, rev: &str, fields: &[String]) -> Option<Vec<u8>> {
     let clean = hard(input);
-    let (_,map) = mask(&clean);
+    let (_,mut map) = mask(&clean);
+    let clean = FIELDS.replace_all(&clean, |c: &regex::Captures<'_>| {
+        let kind = ["phone","email","address"].into_iter().find(|n| c.name(n).is_some()).unwrap_or("name");
+        if fields.iter().any(|f| f==kind) { map[&c[0]].clone() } else { c[0].to_owned() }
+    }).into_owned();
+    map.retain(|_,token| !fields.iter().any(|field| match field.as_str() {
+        "phone" => token.starts_with("[手机号#"),
+        "email" => token.starts_with("[邮箱#"),
+        "address" => token.starts_with("[地址#"),
+        "name" => token.starts_with("[姓名#"),
+        _ => false,
+    }));
     if map.is_empty() { return None; }
     let data = Zeroizing::new(serde_json::to_vec(&(clean,map)).ok()?);
     let guard = SESSION.lock().ok()?;
-    let key = device_key()?;
-    let mut output = vec![u8::from(guard.is_some())];
-    output.extend(seal(guard.as_ref().unwrap_or(&key), source, rev, &data)?);
-    Some(output)
+    let key = guard.clone().or_else(|| device_key(None))?;
+    seal(&key,source,rev,&data)
 }
 
 #[tauri::command]
@@ -155,8 +235,7 @@ pub(crate) fn memory_vault_lock(window: tauri::WebviewWindow, password: Option<S
     *guard = None;
     let Some(pass) = password.map(Zeroizing::new) else { return true; };
     if pass.is_empty() { return false; }
-    let Some(salt) = device_key() else { return false; };
-    *guard = derive(&pass, &*salt);
+    *guard = device_key(Some(&pass));
     guard.is_some()
 }
 
@@ -167,12 +246,8 @@ pub(crate) fn memory_vault_read(window: tauri::WebviewWindow,
     if window.label() != "main" { return None; }
     let bytes = store.raw_bytes(&kb,&source,&revision)?;
     let guard = SESSION.lock().ok()?;
-    let key = match *bytes.first()? {
-        0 => device_key()?,
-        1 => guard.as_ref()?.clone(),
-        _ => return None,
-    };
-    let body = open(&key,&format!("{kb}/{source}"),&revision,&bytes[1..])?;
+    let key = guard.clone().or_else(|| device_key(None))?;
+    let body = open(&key,&format!("{kb}/{source}"),&revision,&bytes)?;
     let (text,_): (String,HashMap<String,String>) = serde_json::from_slice(&body).ok()?;
     Some(text)
 }
