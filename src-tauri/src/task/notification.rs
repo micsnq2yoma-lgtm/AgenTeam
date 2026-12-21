@@ -614,7 +614,7 @@ pub fn record_event(
         ) => DesktopEvent::FinalFailure,
         Some(t) if t.to == TaskStatus::Verifying && t.actor == TransitionActor::Agent =>
             DesktopEvent::UserRequest,
-        _ if !internal && policy.desktop_explicit => DesktopEvent::Subscription,
+        _ if !internal && policy.desktop => DesktopEvent::Subscription,
         _ => DesktopEvent::Background,
     };
     policy.desktop = event.allowed() && (!policy.desktop_explicit || policy.desktop);

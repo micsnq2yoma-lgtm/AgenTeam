@@ -9802,6 +9802,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ses4_success_respects_user_desktop_setting_and_background_scope() {
+        use notification::{normalize_create, record_event, CreationContext, DecisionReason};
+        ensure_test_docs_root();
+        let dir = tempdir().unwrap();
+        let ws = dir.path().join("workspace");
+        std::fs::create_dir_all(&ws).unwrap();
+        let store = TaskStore::new(dir.path().join("data"));
+        let mut task = store.create_direct(sample_direct_input(&ws)).await.unwrap();
+        task.audience = Some(TaskAudience::UserAutomation);
+        task.last_execution = Some(serde_json::from_value(serde_json::json!({
+            "at":1, "trigger":"scheduled", "success":true, "durationMs":1
+        })).unwrap());
+        let mut policy = normalize_create(None, &CreationContext::default()).unwrap();
+        assert!(policy.desktop && !policy.desktop_explicit);
+        task.notification = Some(policy.clone());
+        let delivery = record_event(&mut task, None, Some(("ok", None)));
+        let decision = task.last_execution.as_ref().unwrap().notification.as_ref().unwrap();
+        assert_eq!(decision.reason, DecisionReason::DesktopOnly);
+        assert!(delivery.unwrap().policy.desktop);
+
+        policy.desktop = false;
+        for explicit in [false, true] {
+            policy.desktop_explicit = explicit;
+            task.notification = Some(policy.clone());
+            assert!(record_event(&mut task, None, Some(("ok", None))).is_none());
+        }
+
+        policy.desktop = true;
+        policy.desktop_explicit = true;
+        task.notification = Some(policy);
+        for audience in [TaskAudience::InternalWatcher, TaskAudience::System] {
+            task.audience = Some(audience);
+            assert!(record_event(&mut task, None, Some(("ok", None))).is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn ses4_background_delivery() {
         ensure_test_docs_root();
         let dir = tempdir().unwrap();
