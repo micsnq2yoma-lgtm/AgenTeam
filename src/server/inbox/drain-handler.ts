@@ -26,7 +26,7 @@ import { buildNetworkResumeReminder, buildTaskCommentReminder } from '../../shar
 import { parseNetworkReturnReference } from '../../shared/agentNetworkReturn';
 import {
   InboxEventCoalescer,
-  isCoalescableInboxMessage,
+  isPassiveInboxResult,
   resolveInboxCoalesceOptions,
 } from './coalesce';
 import { maybeAppendLongSessionRotationReminder } from './rotation-advisory';
@@ -203,16 +203,16 @@ type PreparedDrainMessage = {
 export type InboxDrainOptions = {
   /// Override the process-wide coalescer (tests); `null` disables coalescing.
   coalescer?: InboxEventCoalescer | null;
-  /// Live runtime busy probe used only by the rotation advisory.
+  /// Live busy probe for the collection window and rotation advisory.
   isSessionBusy?: () => boolean;
 };
 
-let defaultCoalescer: InboxEventCoalescer | null | undefined;
+let defaultCoalescer: InboxEventCoalescer | undefined;
 
-function getDefaultCoalescer(): InboxEventCoalescer | null {
+function getDefaultCoalescer(): InboxEventCoalescer {
   if (defaultCoalescer === undefined) {
     const options = resolveInboxCoalesceOptions();
-    defaultCoalescer = options.quietMs > 0 ? new InboxEventCoalescer(options) : null;
+    defaultCoalescer = new InboxEventCoalescer(options);
   }
   return defaultCoalescer;
 }
@@ -256,7 +256,7 @@ function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
       channelHandoff,
       taskNotification,
       // A receipt must not steer an already authorized turn or inherit it.
-      ...(msg.kind === 'request' || msg.kind === 'reply' || isCoalescableInboxMessage(msg)
+      ...(msg.kind === 'request' || msg.kind === 'reply' || isPassiveInboxResult(msg)
         ? { independentTurn: true } : {}),
       queueId: msg.messageId,
       ...(queuedMessageRecoveryQueueId ? { queuedMessageRecoveryQueueId } : {}),
@@ -280,10 +280,14 @@ export async function handleInboxDrain(
     return { accepted: false, reason: 'empty message batch' };
   }
 
+  // Rust http_post_drain and the reply/watch senders allow 30s. An older
+  // message timestamp can only shorten our estimate, never extend it.
+  const started = performance.now();
+  const receivedAt = Date.now();
   const coalescer = options.coalescer === undefined ? getDefaultCoalescer() : options.coalescer;
   let acceptedAny = false;
   const rejectReasons: string[] = [];
-  const coalescedAdmissions: Array<{ messageId: string; response: Promise<DrainResponse> }> = [];
+  const admissions: Array<{ messageId: string; response: Promise<DrainResponse> }> = [];
 
   for (const msg of messages) {
     try {
@@ -298,17 +302,9 @@ export async function handleInboxDrain(
             isBusy: options.isSessionBusy,
           });
 
-      const canCoalesce = Boolean(coalescer?.enabled)
-        && isCoalescableInboxMessage(msg)
-        && !prepared.meta
-        && !prepared.injectOptions.channelHandoff
-        && !prepared.injectOptions.taskNotification
-        && !prepared.injectOptions.attachments?.length
-        && !msg.networkReturn;
-
-      if (canCoalesce && coalescer) {
-        // Do not await: later arrivals in the same window must join this batch.
-        coalescedAdmissions.push({
+      if (coalescer) {
+        const age = msg.timestampMs && msg.timestampMs > 0 ? Math.max(0, receivedAt - msg.timestampMs) : 0;
+        admissions.push({
           messageId: msg.messageId,
           response: coalescer.admit(
             {
@@ -316,18 +312,18 @@ export async function handleInboxDrain(
               prompt: prepared.prompt,
               inject: async (text) => inject(injectWithAdvisory(text)),
             },
-            // A busy parent accumulates wider batches, so results that land
-            // during one long turn become a single follow-up turn.
-            { busy: options.isSessionBusy?.() ?? false },
+            {
+              busy: options.isSessionBusy?.() ?? false,
+              hasInboxMeta: prepared.meta !== undefined,
+              hasDispatchGuard: !!prepared.injectOptions.beforeDispatch,
+              hasDedicatedDisplay: !!prepared.injectOptions.taskNotification || !!prepared.injectOptions.allowLazySessionMaterialization,
+              hasChannelHandoff: !!prepared.injectOptions.channelHandoff,
+              deadline: started + Math.max(0, 30_000 - age),
+            },
           ),
         });
         continue;
       }
-
-      // Preserve delivery order: a direct message for this Session must not
-      // overtake passive events already waiting in the aggregate buffer.
-      if (coalescer) await coalescer.flush(msg.toSessionId);
-
       const result = await inject(injectWithAdvisory(prepared.prompt));
       // PRD 0.2.18 cross-review fix (Codex):
       // enqueueUserMessage's `queued` flag is "queued behind other turns" not
@@ -354,18 +350,18 @@ export async function handleInboxDrain(
     }
   }
 
-  for (const admission of coalescedAdmissions) {
+  for (const admission of admissions) {
     const response = await admission.response;
     if (response.mergedReceipt && messages.length === 1) return response;
     if (response.accepted) {
       acceptedAny = true;
       console.log(
-        `[inbox/drain] accepted coalesced event msg_id=${admission.messageId} (aggregated turn)`,
+        `[inbox/drain] accepted msg_id=${admission.messageId}`,
       );
     } else {
       const reason = response.reason ?? 'aggregate injection failed';
       rejectReasons.push(`${admission.messageId}: ${reason}`);
-      console.warn(`[inbox/drain] rejected coalesced msg_id=${admission.messageId}: ${reason}`);
+      console.warn(`[inbox/drain] rejected msg_id=${admission.messageId}: ${reason}`);
     }
   }
 
