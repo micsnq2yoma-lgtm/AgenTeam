@@ -1123,6 +1123,8 @@ pub fn build_task_docs(task_id: &str) -> Result<TaskDocs, String> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskWithDocs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wake_activity: Option<crate::task_scheduler::wake::Activity>,
     pub effective_audience: TaskAudience,
     pub notification_destination: serde_json::Value,
     #[serde(flatten)]
@@ -1141,6 +1143,8 @@ pub struct TaskWithDocs {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskProjection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wake_activity: Option<crate::task_scheduler::wake::Activity>,
     pub effective_audience: TaskAudience,
     pub notification_destination: serde_json::Value,
     #[serde(flatten)]
@@ -1160,6 +1164,7 @@ impl TaskProjection {
             .flatten()
             .map(|value| value.timestamp_millis());
         Self {
+            wake_activity: crate::task_scheduler::wake::snapshot(&task.id),
             effective_audience: classify_task_audience(&task),
             notification_destination: crate::im::task_notification::describe_policy(task.notification.as_ref()),
             task,
@@ -5504,6 +5509,7 @@ pub async fn cmd_task_get(
         .flatten()
         .map(|value| value.timestamp_millis());
     Ok(Some(TaskWithDocs {
+        wake_activity: crate::task_scheduler::wake::snapshot(&task.id),
         effective_audience: classify_task_audience(&task),
         notification_destination: crate::im::task_notification::describe_policy(task.notification.as_ref()),
         task,

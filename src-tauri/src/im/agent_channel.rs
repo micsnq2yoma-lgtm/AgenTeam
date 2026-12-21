@@ -2404,6 +2404,9 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
             let Some(msg) = ready_msg else {
                 continue;
             };
+            // Pre-signal frame assembly and absorbed replies have settled.
+            // Never park a logical human message in the lossy IM buffer.
+            crate::task_scheduler::wake::human();
                     let session_key = {
                         let r = router_clone.lock().await;
                         r.session_key(&msg)

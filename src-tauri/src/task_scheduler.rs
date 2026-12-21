@@ -1532,6 +1532,7 @@ impl TaskSchedulerController {
         }
         let store = crate::task::get_task_store()
             .ok_or_else(|| "task store not initialized".to_string())?;
+        wake::confirm(task_id, queue_id);
         // The exact Runtime admission confirms in-memory SessionStore birth.
         // Release before TaskStore/Inbox acquire this same lifecycle. Active
         // execution ownership continues to protect the Session from deletion.
@@ -1827,7 +1828,10 @@ async fn reserve_claimed_execution_session(
     if !crate::task_execution::uses_session_engine(task) {
         return Ok(None);
     }
-    let selected_session_id = crate::task_execution::select_execution_session(task);
+    let selected_session_id = wake::freeze(
+        crate::wake_policy::WakeTarget::FixedSession, &task.workspace_id, &task.workspace_path,
+        &crate::task_execution::select_execution_session(task), 0, None,
+    ).ok_or("Missing task execution session")?;
     // Deletion takes this same guard before checking durable/transient owners.
     // Hold it from the moment the execution publishes its Session identity,
     // through the durable Task binding and any required Session metadata
@@ -2070,6 +2074,7 @@ async fn release_execution(executions: &ActiveExecutions, task_id: &str, queue_i
     let mut active = executions.write().await;
     if let Some(execution) = active.get(task_id) {
         if execution.queue_id == queue_id {
+            wake::release(task_id, queue_id);
             let was_canceled = execution.canceled;
             active.remove(task_id);
             drop(active);
@@ -2269,7 +2274,7 @@ async fn run_scheduler_loop(
     shutting_down: Arc<AtomicBool>,
     wakeup: Arc<tokio::sync::Notify>,
 ) {
-    loop {
+    'schedule: loop {
         if shutting_down.load(Ordering::SeqCst) {
             return;
         }
@@ -2371,7 +2376,7 @@ async fn run_scheduler_loop(
             }
             return;
         }
-        let mut target = match next_execution_at(&task) {
+        let target = match next_execution_at(&task) {
             Ok(Some(target)) => target,
             Ok(None) => return,
             Err(error) => {
@@ -2386,18 +2391,47 @@ async fn run_scheduler_loop(
                 return;
             }
         };
-        if task.continuity.external_follow_up.is_none() && task.effective_trigger().is_command() {
-            if let Ok(state) = store.read_trigger_state(&task.id).await {
-                if let Some(backoff_until) = state
-                    .backoff_until
-                    .and_then(|value| Utc.timestamp_millis_opt(value).single())
-                {
-                    target = target.max(backoff_until);
-                }
-            }
-        }
+        let started = Instant::now();
         if !sleep_until_wallclock_or_wakeup(target, &wakeup).await {
             continue;
+        }
+        loop {
+            let command = task.continuity.external_follow_up.is_none() && task.effective_trigger().is_command();
+            let cooldown = if command {
+                store.read_trigger_state(&task.id).await.ok().and_then(|state| state.backoff_until)
+            } else { None };
+            let registry = app_handle.read().await.as_ref().and_then(|app| {
+                app.try_state::<Arc<crate::session_activity::SessionActivityRegistry>>()
+                    .map(|state| Arc::clone(state.inner()))
+            });
+            let session = crate::task_execution::reused_session(&task);
+            let (busy, blocked) = match (registry, session) {
+                (Some(activity), Some(id)) => (activity.is_live_busy(id),
+                    activity.interactive().iter().any(|block| block.session_id == id)),
+                _ => (false, false),
+            };
+            // No quiet-hours setting exists on legacy Task rows. Keep the same
+            // occurrence in the timer owner and reload on every wake or deadline.
+            let occupied = busy || executions.read().await.contains_key(&task_id);
+            match wake::timer(&task, cooldown, None, occupied, blocked, started) {
+                crate::wake_policy::Decision::Defer { until_ms } => {
+                    if let Some(until) = Utc.timestamp_millis_opt(until_ms as i64).single() {
+                        if !sleep_until_wallclock_or_wakeup(until, &wakeup).await {
+                            continue 'schedule;
+                        }
+                        continue;
+                    }
+                    return;
+                }
+                crate::wake_policy::Decision::Park { .. } => {
+                    tokio::select! {
+                        _ = wakeup.notified() => continue 'schedule,
+                        _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+                    }
+                    continue;
+                }
+                _ => break,
+            }
         }
 
         let result = run_one(
@@ -3147,6 +3181,7 @@ async fn run_one_claimed(
     let session_was_continuation = reserved_session
         .as_ref()
         .is_some_and(|reservation| !reservation.initialize_session);
+    let permit = wake::Permit::reserve(&task, queue_id, trigger, started)?;
     let execution = match handle.as_ref() {
         Ok(handle) => {
             execute_task_with_reservation(
@@ -3165,6 +3200,11 @@ async fn run_one_claimed(
         }),
     };
 
+    match &execution {
+        Ok(result) if result.turn_dispatched => permit.settle(queue_id, true),
+        Ok(result) if result.termination_unconfirmed => {} // frozen until exact reconciliation
+        _ => permit.settle(queue_id, false),
+    }
     let (record, outcome, preflight_failure_retryable) = match execution {
         Ok(outcome) => (
             CronRunRecord {
@@ -5725,7 +5765,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn quiet_detector_check_never_reserves_or_persists_a_session() {
         let workspace = tempfile::tempdir().unwrap();
@@ -5785,6 +5824,7 @@ mod tests {
         )
         .await
         .expect("quiet check should commit successfully");
+        assert!(!wake::reserved(&task.id));
 
         assert!(!result.activation_detached);
         assert!(matches!(result.disposition, RunDisposition::Continue));
@@ -5801,6 +5841,52 @@ mod tests {
             "quiet must not persist a Session identity"
         );
         release_execution(&executions, &task.id, &queue_id).await;
+    }
+
+    #[test]
+    fn task_wake_activity_is_projection_only() {
+        let mut task = matrix_task(TaskExecutionMode::Recurring);
+        task.id = "projection-only".into();
+        let before = serde_json::to_value(&task).unwrap();
+        let quiet = Utc::now() + chrono::Duration::minutes(2);
+        let decision = wake::timer(&task, Some(quiet.timestamp_millis() - 500),
+            Some(quiet), true, true, Instant::now());
+        assert!(matches!(decision, crate::wake_policy::Decision::Defer { until_ms }
+            if until_ms == quiet.timestamp_millis() as u64));
+        let view = serde_json::to_value(wake::snapshot(&task.id)).unwrap();
+        assert_eq!(view["lastReason"], "defer.quiet");
+        assert_eq!(before, serde_json::to_value(task).unwrap());
+    }
+
+    #[test]
+    fn explicit_poll_fold_preserves_durable_payload_and_rejects_protected_work() {
+        let mut task = matrix_task(TaskExecutionMode::Recurring);
+        task.audience = Some(crate::task::TaskAudience::InternalWatcher);
+        let mut pending = matrix_pending(DetectorInvocationCause::Scheduled);
+        let original = pending.clone();
+        let mut input: crate::wake_policy::WakeInput = serde_json::from_value(serde_json::json!({
+            "kind":"trigger","nowMs":9,
+            "current":{"teamId":"a","workspaceId":task.workspace_id,"accountScope":"a","sourceNamespace":"detector","ruleId":task.id,
+            "authVersion":"1","target":"s","occurrence":"o","eventKey":"second","source":"poll","foldKey":"explicit","dispatched":false}
+        })).unwrap();
+        input.previous = Some(serde_json::from_value(serde_json::json!({
+            "teamId":"a","workspaceId":task.workspace_id,"accountScope":"a","sourceNamespace":"detector","ruleId":task.id,
+            "authVersion":"1","target":"s","occurrence":"o","eventKey":pending.event.id,"source":"poll","foldKey":"explicit","dispatched":false
+        })).unwrap());
+        let mut stats = wake::FoldStats::default();
+        assert!(stats.try_fold(&task, &pending, &input, false));
+        assert_eq!((stats.coalesced_count, stats.last_ms), (1,9));
+        assert_eq!(pending, original);
+        assert!(!stats.try_fold(&task, &pending, &input, true));
+        task.audience = Some(crate::task::TaskAudience::UserAutomation);
+        assert!(!stats.try_fold(&task, &pending, &input, false));
+        task.audience = Some(crate::task::TaskAudience::InternalWatcher);
+        pending.invocation_cause = DetectorInvocationCause::CheckNow;
+        assert!(!stats.try_fold(&task, &pending, &input, false));
+        pending.invocation_cause = DetectorInvocationCause::Scheduled;
+        pending.queue_id = Some("claimed".into());
+        assert!(!stats.try_fold(&task, &pending, &input, false));
+        assert_eq!(stats.coalesced_count, 1);
     }
 
     fn matrix_pending(cause: DetectorInvocationCause) -> PendingTaskActivation {
@@ -6333,3 +6419,5 @@ mod tests {
         assert!(!scheduler.shutting_down.load(Ordering::SeqCst));
     }
 }
+
+pub(crate) mod wake;

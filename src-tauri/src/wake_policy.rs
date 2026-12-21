@@ -147,6 +147,35 @@ pub enum Decision {
     },
 }
 
+impl WakeInput {
+    pub(crate) fn new(kind: Signal, now_ms: u64) -> Self {
+        Self {
+            kind,
+            now_ms,
+            has_inbox_meta: None,
+            reply_type: None,
+            pending_count: None,
+            window_age_ms: None,
+            max_wait_ms: None,
+            quiet_ms: None,
+            remaining_ms: None,
+            reserve_ms: None,
+            remaining_waits: None,
+            not_before_ms: None,
+            expires_at_ms: None,
+            cooldown_until_ms: None,
+            quiet_until_ms: None,
+            budget: None,
+            busy: None,
+            blocked: None,
+            queue_full: None,
+            discardable: None,
+            current: None,
+            previous: None,
+        }
+    }
+}
+
 fn reply(i: &WakeInput) -> Decision {
     let inbox = policy().inbox;
     let defaults = if i.busy == Some(true) {

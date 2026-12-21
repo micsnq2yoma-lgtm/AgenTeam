@@ -5017,6 +5017,7 @@ async fn task_get_handler(Query(q): Query<TaskGetQuery>) -> Json<serde_json::Val
             Json(serde_json::json!({
                 "ok": true,
                 "task": task::TaskWithDocs {
+                    wake_activity: crate::task_scheduler::wake::snapshot(&t.id),
                     effective_audience: task::classify_task_audience(&t),
                     notification_destination: im::task_notification::describe_policy(t.notification.as_ref()),
                     task: t,
@@ -5307,6 +5308,7 @@ async fn apply_task_update(headers: HeaderMap, request: TaskUpdateApiRequest) ->
             Json(serde_json::json!({
                 "ok": true,
                 "task": task::TaskWithDocs {
+                    wake_activity: crate::task_scheduler::wake::snapshot(&task.id),
                     effective_audience: task::classify_task_audience(&task),
                     notification_destination: im::task_notification::describe_policy(task.notification.as_ref()),
                     task,
@@ -7966,6 +7968,7 @@ mod tests {
 
         let response = task_lifecycle_success_response(
             crate::task::TaskProjection {
+                wake_activity: None,
                 effective_audience: crate::task::classify_task_audience(&task),
                 notification_destination: serde_json::Value::Null,
                 task,
