@@ -8,7 +8,7 @@ import { extractErrorMessage } from '@/components/task-center/errors';
 import CronTaskDetailPanel from '@/components/CronTaskDetailPanel';
 import { currentSupportedLocale, formatPastRelativeTime } from '@/i18n/format';
 import { formatCronIntervalLabel, formatCronStatusText } from '@/utils/cronTaskI18n';
-import { humanizeCron } from '@/utils/taskCenterUtils';
+import { cronLabel } from '@/features/task-center/automationDisplay';
 import { isManagedScheduledJob } from '../../../../shared/managedScheduledJob';
 import type { SupportedLocale } from '../../../../shared/i18n';
 import type { TFunction } from 'i18next';
@@ -27,7 +27,7 @@ function formatTaskSchedule(task: CronTask, tTask: TaskT, locale: SupportedLocal
       case 'every':
         return tTask('cron.schedule.every', { interval: formatCronIntervalLabel(task.schedule.minutes, tTask) });
       case 'cron':
-        return humanizeCron(task.schedule.expr, locale) ?? tTask('cron.schedule.cron', { expr: task.schedule.expr });
+        return cronLabel(task.schedule.expr, locale === 'en-US');
       case 'loop':
         return tTask('cron.schedule.loop');
     }

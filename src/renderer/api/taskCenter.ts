@@ -189,6 +189,12 @@ export function taskList(filter?: TaskListFilter): Promise<Task[]> {
   return inv('cmd_task_list', { filter });
 }
 
+export async function taskSetAudience(id: string, audience: 'user_automation' | 'internal_watcher', humanSummary?: string) {
+  const saved = await inv<Task>('cmd_task_set_audience', { id, audience, humanSummary });
+  window.dispatchEvent(new Event('automation-rules-changed'));
+  return { ...saved, effectiveAudience: audience };
+}
+
 export function taskGet(id: string): Promise<Task | null> {
   return inv('cmd_task_get', { id });
 }

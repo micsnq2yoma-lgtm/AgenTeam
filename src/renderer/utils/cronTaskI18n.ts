@@ -1,3 +1,4 @@
+import { cronLabel } from '@/features/task-center/automationDisplay';
 import type { TFunction } from 'i18next';
 
 import type { SupportedLocale } from '../../shared/i18n';
@@ -53,7 +54,7 @@ export function formatCronScheduleDescription(
       case 'every':
         return t('cron.schedule.every', { interval: formatCronIntervalLabel(task.schedule.minutes, t) });
       case 'cron':
-        return t('cron.schedule.cron', { expr: task.schedule.expr });
+        return cronLabel(task.schedule.expr, locale === 'en-US');
       case 'loop':
         return t('cron.schedule.loop');
     }
@@ -74,7 +75,7 @@ export function formatCronScheduleForStatusBar(
       case 'every':
         return t('cron.statusBar.scheduleEvery', { interval: formatCronIntervalLabel(schedule.minutes, t) });
       case 'cron':
-        return t('cron.schedule.cron', { expr: schedule.expr });
+        return cronLabel(schedule.expr, locale === 'en-US');
       case 'loop':
         return t('cron.schedule.loop');
     }

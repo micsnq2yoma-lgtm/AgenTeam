@@ -409,6 +409,7 @@ export interface Task {
   /** Set when `deleted = true`. Used for retention cleanup. */
   deletedAt?: number;
   /** Current concrete turn state. Separate from persisted scheduling status. */
+  nextExecutionAt?: number;
   executionState?: TaskExecutionState;
   /** Stop confirmation failure for the current concrete turn. */
   executionError?: string;
