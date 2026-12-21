@@ -4869,6 +4869,10 @@ fn rebuild_audio_discussion_document(
     };
     let content =
         render_record_text_export(&render_source, RecordTextExportFormat::Markdown, "en-US")?;
+    if !crate::privacy::OutboundMemoryGate::record(&record.id) {
+        return Err("Record unavailable".into());
+    }
+    let content = crate::privacy::project(&content);
     if content.is_empty() || content.len() as u64 > AUDIO_DISCUSSION_DOCUMENT_MAX_BYTES {
         return Err("Record discussion document exceeds the fixed size limit".to_string());
     }

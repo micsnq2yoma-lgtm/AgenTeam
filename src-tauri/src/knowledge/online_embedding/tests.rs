@@ -412,6 +412,9 @@ async fn restricted_mode_rejects_embedding_batch_before_any_http_call() {
         true,
     );
     let svc = KnowledgeEmbeddingService::with_fast_backoff(dir.path().to_path_buf());
+    let err = svc.embed_query("ordinary\npassword=secret", Duration::from_secs(1)).await.unwrap_err();
+    assert_eq!(err.kind, EmbeddingErrorKind::InvalidInput);
+    assert_eq!(hits.load(Ordering::SeqCst),0);
     svc.set_force_egress_blocked(true);
 
     let err = svc

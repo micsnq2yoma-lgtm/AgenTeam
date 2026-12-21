@@ -251,7 +251,8 @@ fn adopt_artifacts(stage: &Path, job: &DocumentJob) -> Result<(), ConversionErro
         }
         rename_directory_noreplace(&assets, &stage.join("assets")).map_err(|_| STORAGE_ERROR)?;
     }
-    create_workspace_file_no_follow(stage, "content.md", &markdown).map_err(|_| STORAGE_ERROR)?;
+    let markdown = crate::privacy::project(std::str::from_utf8(&markdown).map_err(|_| INVALID_TEXT)?);
+    create_workspace_file_no_follow(stage, "content.md", markdown.as_bytes()).map_err(|_| STORAGE_ERROR)?;
     Ok(())
 }
 

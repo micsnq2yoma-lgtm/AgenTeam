@@ -114,7 +114,7 @@ describe('Markdown knowledge citation chips (K10)', () => {
     codeRender.unmount();
   });
 
-  it('AC-K10-2: cancels hover resolution on fast leave, caches hits, and ignores late replies after unmount', async () => {
+  it('AC-K10-2: cancels hover resolution on fast leave, isolates mounts, and ignores late replies after unmount', async () => {
     vi.useFakeTimers();
     const validRef = 'kb://kb_0123456789ab/src_0123456789abcdef?page=2#fedcba9876543210';
 
@@ -177,14 +177,37 @@ describe('Markdown knowledge citation chips (K10)', () => {
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
 
-    // 3. Re-mounting reuses module cache without issuing another IPC call
+    // An unmounted caller cannot warm another session's preview.
     const second = render(<Markdown>{`再次查看 [合同条款](${validRef})`}</Markdown>);
-    const chip2 = second.getByTestId('kb-citation-chip');
-    fireEvent.mouseEnter(chip2);
-    expect(second.getByTestId('kb-citation-excerpt')).toHaveTextContent('第二页合同核心条款摘要内容。');
-    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    fireEvent.mouseEnter(second.getByTestId('kb-citation-chip'));
+    expect(second.queryByTestId('kb-citation-excerpt')).toBeNull();
+    await act(async () => { vi.advanceTimersByTime(150); });
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
     void rerender;
     second.unmount();
+  });
+
+  it('revokes an expanded preview and rejects a different revision on click', async () => {
+    vi.useFakeTimers();
+    const ref = 'kb://kb_0123456789ab/src_0123456789abcdef?page=3';
+    const response = (contentHash: string) => ({
+      source: { id: 'src_0123456789abcdef', contentHash }, excerpt: 'private excerpt',
+      preview: { path: '/data/doc.pdf', name: 'doc.pdf', page: 3 },
+    });
+    mocks.invoke.mockResolvedValueOnce(response('old')).mockResolvedValueOnce(response('new'));
+    const open = vi.fn();
+    const view = render(<FileActionContext.Provider value={makeFileAction(open)}>
+      <Markdown>{`[source](${ref})`}</Markdown>
+    </FileActionContext.Provider>);
+    const chip = view.getByTestId('kb-citation-chip');
+    fireEvent.mouseEnter(chip);
+    await act(async () => { vi.advanceTimersByTime(150); });
+    expect(view.getByTestId('kb-citation-excerpt')).toHaveTextContent('private excerpt');
+    act(clearKnowledgeCitationCache);
+    expect(view.queryByTestId('kb-citation-excerpt')).toBeNull();
+    await act(async () => { fireEvent.click(chip); });
+    expect(open).not.toHaveBeenCalled();
+    expect(chip).toHaveAttribute('data-kb-unavailable', 'true');
   });
 
   it('opens PDF page and Markdown utf16Range via cmd_kb_resolve_ref preview without synthesizing paths, and handles deleted/updated refs gracefully', async () => {
@@ -255,15 +278,9 @@ describe('Markdown knowledge citation chips (K10)', () => {
       ),
     );
 
-    // Click updated-fragment Markdown ref -> opens preview + shows notice
     fireEvent.click(chips[1]);
-    await waitFor(() =>
-      expect(openFileTarget).toHaveBeenCalledWith(
-        { scope: 'local', path: '/managed/kb/content.md', initialLineNumber: 5 },
-        expect.objectContaining({ displayName: 'notes.md', utf16Range: [18, 42] }),
-      ),
-    );
-    expect(await screen.findByText('片段已更新，已为你打开来源文档。')).toBeInTheDocument();
+    await waitFor(() => expect(chips[1]).toHaveAttribute('data-kb-unavailable', 'true'));
+    expect(openFileTarget).toHaveBeenCalledTimes(1);
 
     // Click deleted source ref -> chip switches to unavailable without throwing
     fireEvent.click(chips[2]);

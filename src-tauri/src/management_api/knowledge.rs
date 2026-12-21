@@ -295,7 +295,7 @@ pub(super) async fn handle(
     Json(request): Json<Value>,
 ) -> (HeaderMap, Json<Value>) {
     match dispatch(&action, &headers, request).await {
-        Ok(data) => no_store_json(data),
+        Ok(data) => no_store_json(crate::privacy::OutboundMemoryGate::json(data)),
         Err(code) => no_store_json(error_response(
             code,
             matches!(action.as_str(), "add" | "meta-set" | "organize-propose")

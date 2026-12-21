@@ -2470,7 +2470,7 @@ const CREDENTIAL_PATHS: &[&str] = &[
     ".myagents/codex/auth.json",
     ".myagents/credentials",
     ".agenteam/codex/auth.json",
-    ".agenteam/credentials",
+    ".agenteam/credentials", ".agenteam/knowledge", ".agenteam/records",
 ];
 #[cfg(target_os = "macos")]
 const MAC_SENSITIVE_SUBDIRS: &[&str] = &[

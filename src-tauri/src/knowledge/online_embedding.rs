@@ -301,6 +301,12 @@ pub struct KnowledgeEmbeddingService {
     force_egress_blocked: AtomicBool,
 }
 
+impl ResolvedEmbeddingEndpoint {
+    pub(crate) fn cache_scope(&self) -> String {
+        let context = (&self.provider_id,self.base_url.as_str(),&self.model,self.dimensions,&self.api_key);
+        format!("{:x}",Sha256::digest(serde_json::to_vec(&context).expect("serializable endpoint")))
+    }
+}
 impl KnowledgeEmbeddingService {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
@@ -552,7 +558,7 @@ impl KnowledgeEmbeddingService {
         let mut truncated_inputs = Vec::with_capacity(items.len());
         let mut total_chars = 0usize;
         for (_, text) in items {
-            let trimmed = truncate_chars(text, MAX_ONLINE_EMBED_ITEM_CHARS);
+            let trimmed = truncate_chars(&crate::privacy::project(text), MAX_ONLINE_EMBED_ITEM_CHARS);
             total_chars = total_chars.saturating_add(trimmed.chars().count());
             if total_chars > MAX_ONLINE_EMBED_BATCH_CHARS {
                 return Err(EmbeddingError::new(EmbeddingErrorKind::InvalidInput));
@@ -752,17 +758,21 @@ impl KnowledgeEmbeddingService {
         query: &str,
         timeout: Duration,
     ) -> Result<CachedQueryVector, EmbeddingError> {
-        let trimmed = query.trim();
+        self.embed_scoped(query,timeout,"desktop").await
+    }
+
+    pub(crate) async fn embed_scoped(&self, query: &str, timeout: Duration, scope: &str)
+        -> Result<CachedQueryVector, EmbeddingError> {
+        let clean = crate::privacy::OutboundMemoryGate::query(&[query])
+            .ok_or_else(|| EmbeddingError::new(EmbeddingErrorKind::InvalidInput))?;
+        let trimmed = clean.trim();
         if trimmed.is_empty() {
             return Err(EmbeddingError::new(EmbeddingErrorKind::InvalidInput));
         }
         let endpoint = self.resolve_active_endpoint()?;
         let query_hash = format!("{:x}", Sha256::digest(trimmed.as_bytes()));
         let cache_key = format!(
-            "{}:{}:{}:{query_hash}",
-            endpoint.host,
-            endpoint.model,
-            endpoint.dimensions.unwrap_or(0)
+            "v1:{scope}:{}:{query_hash}", endpoint.cache_scope()
         );
 
         if let Ok(mut guard) = self.query_cache.lock() {

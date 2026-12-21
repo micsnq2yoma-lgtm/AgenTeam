@@ -556,7 +556,7 @@ impl KnowledgeStore {
     }
 
     pub fn enqueue_file(&self, kb: &str, path: &Path) -> StoreResult<ImportReceipt> {
-        self.enqueue_input(kb, path, None, |_| Ok(()))
+        self.enqueue_input(kb, path, None, None, |_| Ok(()))
     }
 
     pub(crate) fn enqueue_input<G>(
@@ -564,6 +564,7 @@ impl KnowledgeStore {
         kb: &str,
         path: &Path,
         workspace: Option<&Path>,
+        url_raw: Option<&str>,
         authorize: impl Fn(&KnowledgeBase) -> StoreResult<G>,
     ) -> StoreResult<ImportReceipt> {
         if !is_knowledge_base_id(kb) {
@@ -576,7 +577,7 @@ impl KnowledgeStore {
             ConversionError::Failed(code, _) => code,
             _ => KbStoreUnavailable,
         })?;
-        let (mut file, metadata) = checked_input(path, limit, workspace)?;
+        let (file, metadata) = checked_input(path, limit, workspace)?;
         let modified = metadata.modified().map_err(|_| KbInvalidInput)?;
         let fingerprint = SourceFingerprint {
             size: metadata.len(),
@@ -591,23 +592,34 @@ impl KnowledgeStore {
             Self::require_user_kb(files, kb)?;
             files.prepare_import(kb, fingerprint.size)
         })?;
-        let hash = copy_checked(
-            &mut file,
-            &stage.path().join(format!("original.{extension}")),
-            fingerprint.size,
-        )?;
-        let copied = file.metadata().map_err(|_| KbInvalidInput)?;
-        if copied.len() != metadata.len()
-            || copied.modified().map_err(|_| KbInvalidInput)? != modified
-        {
-            return Err(KbInvalidInput);
-        }
-        drop(file);
+        use sha2::Digest;
+        let mut bytes = crate::document_processing::read_knowledge_snapshot(file, metadata.len())
+            .map_err(|code| match code {
+                "DOCUMENT_SOURCE_IN_USE" => KbSourceInUse,
+                _ => KbInvalidInput,
+            })?;
+        let mut raw = url_raw.map(str::to_owned);
+        if matches!(extension.as_str(), "txt" | "md" | "markdown") {
+            if let Ok(text) = crate::knowledge::ingest::conversion::decode_text(bytes.clone()) {
+                let projection = crate::privacy::project(&text);
+                if projection != text {
+                    raw = Some(text);
+                    bytes = projection.into_bytes();
+                }
+            } else if !crate::privacy::safe_bytes(&bytes) { return Err(KbInvalidInput); }
+        } else if !crate::privacy::safe_bytes(&bytes) { return Err(KbInvalidInput); }
+        let hash = format!("{:x}", sha2::Sha256::digest(&bytes));
+        crate::workspace_files::path_safety::create_workspace_file_no_follow(
+            stage.path(), &format!("original.{extension}"), &bytes
+        ).map_err(|_| KbStoreUnavailable)?;
         self.locked_kb(kb, None, |files, registry| {
             let _permit = authorize(&files.read_kb(kb)?)?;
             let parent = files.source_parent(kb)?.ok_or(KbStoreUnavailable)?;
             files.recover_source_publications(&parent)?;
-            let hash_path = format!("{kb}/original-hashes/{hash}.json");
+            // Different originals can have the same placeholder projection.
+            let identity = raw.as_ref().map(|text| format!("{:x}",
+                sha2::Sha256::digest(crate::privacy::hard(text).as_bytes()))).unwrap_or_else(|| hash.clone());
+            let hash_path = format!("{kb}/original-hashes/{identity}.json");
             if let Some(id) = files.read_json::<String>(&hash_path)? {
                 if !is_knowledge_source_id(&id) {
                     return Err(KbStoreCorrupt);
@@ -626,13 +638,14 @@ impl KnowledgeStore {
             }
             check_source_limit(&parent)?;
             let source = allocate_id(&parent, |_| false, create_knowledge_source_id)?;
+            if let Some(text) = raw.as_deref() { files.save_raw(kb,&source,&hash,text,if url_raw.is_some() { "url" } else { "file" })?; }
             let id = files.allocate_job(registry)?;
             let record = SourceRecord {
                 source: KnowledgeSource {
                     id: source.clone(),
                     display_name: path
                         .file_name()
-                        .map(|name| name.to_string_lossy().into_owned()),
+                        .map(|name| crate::privacy::project(&name.to_string_lossy())),
                     metadata: BTreeMap::new(),
                     provenance: None,
                     facts: SourceFacts {

@@ -122,21 +122,21 @@ fn truncate_snippet(text: &str) -> String {
     }
 }
 
-fn build_chunk_specs(source: &KnowledgeSource, chunks: &[KnowledgeChunk]) -> Vec<ChunkEmbedSpec> {
-    let title = source.display_title().to_string();
+fn build_chunk_specs(source: &KnowledgeSource, chunks: &[KnowledgeChunk], scope: &str) -> Vec<ChunkEmbedSpec> {
+    let title = crate::privacy::project(&source.display_title());
     chunks
         .iter()
         .map(|chunk| {
-            let embed_text = chunk_embed_text(chunk);
-            let hash = chunk_content_hash(&embed_text);
+            let embed_text = crate::privacy::project(&chunk_embed_text(chunk));
+            let hash = chunk_content_hash(&format!("mem3:{scope}:{embed_text}"));
             let char_count = embed_text.chars().count().min(MAX_ONLINE_EMBED_ITEM_CHARS);
             ChunkEmbedSpec {
                 chunk_id: chunk.chunk_id.clone(),
                 chunk_content_hash: hash,
                 title: title.clone(),
-                prefix: chunk.prefix.clone(),
+                prefix: crate::privacy::project(&chunk.prefix),
                 page: chunk.page,
-                snippet: truncate_snippet(&chunk.text),
+                snippet: truncate_snippet(&crate::privacy::project(&chunk.text)),
                 embed_text,
                 char_count,
             }
@@ -330,7 +330,9 @@ impl EmbeddingStage {
             };
         };
 
-        let specs = build_chunk_specs(&source, &chunks);
+        let scope = format!("{}:{}:{}",kb_id,endpoint.as_ref().map(|ep| ep.cache_scope()).unwrap_or_default(),
+            self.store.memory_generation().unwrap_or_default());
+        let specs = build_chunk_specs(&source, &chunks, &scope);
         let total_chunks = specs.len();
         let total_chars: usize = specs.iter().map(|s| s.char_count).sum();
         let estimated_tokens = estimate_tokens_from_chars(total_chars);
@@ -691,10 +693,13 @@ impl EmbeddingStage {
             return Ok(None);
         };
         // Never serialize projected Record text into an embedding batch.
-        if source.facts.kind == SourceKind::Record {
+        if source.facts.kind == SourceKind::Record || !self.is_user_library(kb_id)
+            || !self.store.memory_denials().is_ok_and(|set| !set.contains(&(kb_id.into(),source_id.into()))) {
             return Ok(None);
         }
-        let specs = build_chunk_specs(&source, &chunks);
+        let Ok(generation) = self.store.memory_generation() else { return Ok(None); };
+        let scope = format!("{}:{}:{}",kb_id,endpoint.cache_scope(),generation);
+        let specs = build_chunk_specs(&source, &chunks, &scope);
         let total_chunks = specs.len();
         let total_chars: usize = specs.iter().map(|s| s.char_count).sum();
         let estimated_tokens = estimate_tokens_from_chars(total_chars);
@@ -780,12 +785,17 @@ impl EmbeddingStage {
                 let sc = Arc::clone(source_cancel);
                 let kc = kb_cancel.cloned();
                 let ab = Arc::clone(&batch_abort);
+                let store = Arc::clone(&self.store);
+                let expected = generation.clone();
+                let identity = (kb_id.to_owned(),source_id.to_owned());
 
                 handles.push(tauri::async_runtime::spawn(async move {
                     let _permit = permit;
                     if sc.load(Ordering::Acquire)
                         || kc.as_ref().is_some_and(|c| c.load(Ordering::Acquire))
                         || ab.load(Ordering::Acquire)
+                        || !store.memory_generation().is_ok_and(|v| v == expected)
+                        || !store.memory_denials().is_ok_and(|set| !set.contains(&identity))
                     {
                         return Ok(None);
                     }

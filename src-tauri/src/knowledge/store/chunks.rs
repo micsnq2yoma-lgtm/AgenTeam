@@ -372,7 +372,7 @@ fn file_sha256_matches(path: &Path, expected_hex: &str) -> bool {
 }
 
 fn normalize_preview_path(path: PathBuf) -> String {
-    crate::sidecar::normalize_external_path(path)
+    crate::commands::normalize_security_path(path)
         .to_string_lossy()
         .into_owned()
 }

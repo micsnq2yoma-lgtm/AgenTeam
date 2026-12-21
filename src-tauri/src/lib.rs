@@ -41,6 +41,7 @@ pub mod i18n;
 pub mod im;
 pub mod inbox;
 pub mod knowledge;
+mod privacy;
 mod keyed_lifecycle;
 pub mod legacy_upgrade;
 mod model_catalog_cache;
@@ -368,6 +369,8 @@ pub fn init_windows_gui_stderr_redirect() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    privacy::protect_process();
     // ── DIAGNOSTIC PANIC HOOK (two-phase low-allocation crash logging) ────
     // Install BEFORE any other init so we capture every panic, including
     // setup-time / did_finish_launching ones that don't reach the unified
@@ -1035,6 +1038,9 @@ pub fn run() {
             knowledge::commands::cmd_kb_reveal_source_original,
             knowledge::commands::cmd_kb_remove_source,
             knowledge::commands::cmd_kb_set_metadata,
+            privacy::memory_placeholder_fields,
+            privacy::memory_vault_lock,
+            privacy::memory_vault_read,
             knowledge::commands::cmd_kb_resolve_ref,
             knowledge::commands::cmd_kb_stream,
             knowledge::commands::cmd_kb_list_feeds,

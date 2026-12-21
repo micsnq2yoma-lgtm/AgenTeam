@@ -1123,6 +1123,7 @@ impl KnowledgeStore {
                     }
                 }
             };
+            if self.memory_denials()?.contains(&(home.clone(),source_id.into())) { return Err(KbNotFound); }
             let kb_id = home.as_str();
             let record: SourceRecord = files
                 .read_json(&source_path(kb_id, source_id))?
@@ -1475,3 +1476,45 @@ impl StoreFiles {
 
 #[cfg(test)]
 mod tests;
+
+impl StoreFiles {
+    fn save_raw(&self, kb: &str, id: &str, rev: &str, text: &str, feed: &str) -> StoreResult<()> {
+        let policies = self.read_json::<BTreeMap<String,Vec<String>>>("memory/redaction.json")?.unwrap_or_default();
+        let fields = policies.get(feed).map(Vec::as_slice).unwrap_or_default();
+        let path = format!("knowledge/vault/{kb}/{id}/{rev}/content.raw.enc");
+        let existing_slot = self.app.join(&path).exists();
+        let bytes = match crate::privacy::encrypted(text, &format!("{kb}/{id}"), rev, fields, existing_slot) {
+            Err(crate::privacy::VaultUnavailable) => return Ok(()),
+            Ok(Some(bytes)) => bytes,
+            Ok(None) if existing_slot => Vec::new(),
+            Ok(None) => return Ok(()),
+        };
+        write_workspace_file_no_follow(&self.app, &path, &bytes)
+            .map_err(|_| KbStoreUnavailable)?;
+        Ok(())
+    }
+}
+impl KnowledgeStore {
+    pub(crate) fn set_placeholder_fields(&self, feed: String, fields: Vec<String>) -> StoreResult<()> {
+        if !matches!(feed.as_str(),"record"|"url"|"wiki"|"linked"|"file") ||
+            fields.len()>4 || fields.iter().any(|f| !matches!(f.as_str(),"phone"|"email"|"address"|"name")) {
+            return Err(KbInvalidInput);
+        }
+        self.locked(|files,_| {
+            let mut rules = files.read_json::<BTreeMap<String,Vec<String>>>("memory/redaction.json")?.unwrap_or_default();
+            rules.insert(feed,fields);
+            files.write_json("memory/redaction.json",&rules)
+        })
+    }
+
+    pub(crate) fn raw_bytes(&self, kb: &str, id: &str, rev: &str) -> Option<Vec<u8>> {
+        if rev.len()!=64 || !rev.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+        self.locked_kb(kb,Some(id),|files,_| {
+            let source = files.require_source(kb,id)?;
+            if source.facts.content_hash.as_deref()!=Some(rev) { return Err(KbNotFound); }
+            read_workspace_file_no_follow(&files.app,
+                &format!("knowledge/vault/{kb}/{id}/{rev}/content.raw.enc"), 64*1024*1024)
+                .map(|(_,data)|data).map_err(|_| KbNotFound)
+        }).ok()
+    }
+}

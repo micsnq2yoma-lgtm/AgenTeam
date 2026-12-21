@@ -405,7 +405,9 @@ impl KnowledgeStore {
             }
             catalog.entries.insert(id.into(), entry);
             let root = files.prepare_memory(&catalog, None)?;
-            files.write_json(ROOT, &root)
+            files.write_json(ROOT, &root)?;
+            self.emit_ui("source-upserted",kb,Some(id));
+            Ok(())
         })
     }
 
@@ -441,6 +443,24 @@ impl KnowledgeStore {
             Some(seal(&ids[limit - 1], &context)?)
         } else { None };
         Ok((ids, next))
+    }
+
+    pub(crate) fn memory_generation(&self) -> StoreResult<String> {
+        let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
+        Ok(files.manifest()?.map(|m| m.tx).unwrap_or_default())
+    }
+
+    pub(crate) fn allows_record(&self, record: &str) -> StoreResult<bool> {
+        let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
+        let catalog = files.snapshot()?;
+        if catalog.owners.is_empty() && catalog.denied.is_empty() { return Ok(true); }
+        let Some(pool) = self.pool_id()? else { return Ok(false); };
+        let key = files.read_json::<String>(KEY)?.ok_or(KbStoreCorrupt)?;
+        let alias = mac(key.as_bytes(), &(&pool, "record", "local", pool::RECORD_FEED, record))?;
+        if catalog.denied.contains(&alias) { return Ok(false); }
+        let Some(id) = catalog.owners.get(&alias) else { return Ok(true); };
+        Ok(catalog.entries.get(id).is_some_and(|entry| entry.live()
+            && entry.sensitivity == Sensitivity::Normal && entry.scopes.is_empty()))
     }
 
     pub(crate) fn memory_denials(&self) -> StoreResult<BTreeSet<(String, String)>> {
