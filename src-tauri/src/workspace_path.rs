@@ -64,6 +64,27 @@ pub(crate) fn normalize_workspace_path_identity(path: &str) -> String {
     normalized
 }
 
+/// Reject device namespaces before attempting I/O. On Windows, expand existing
+/// absolute paths (including 8.3 aliases) without changing historical storage keys.
+pub(crate) fn workspace_path_identity_for_access(path: &str) -> String {
+    #[cfg(windows)]
+    let native = path.replace('/', "\\");
+    #[cfg(windows)]
+    let path = native.as_str();
+    let lexical = normalize_workspace_path_identity(path);
+    #[cfg(windows)]
+    if !lexical.is_empty() && std::path::Path::new(&lexical).is_absolute() {
+        // Preserve the original case and extended path semantics during I/O.
+        if let Ok(real) = fs::canonicalize(path) {
+            return real
+                .to_str()
+                .map(normalize_workspace_path_identity)
+                .unwrap_or_default();
+        }
+    }
+    lexical
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProjectWorkingDirectorySlim {
@@ -82,7 +103,7 @@ struct ProjectSoulPathSlim {
     working_directories: Vec<ProjectWorkingDirectorySlim>,
 }
 
-/// Pure resolver mapping any workspace path (team home, legacy project path, or
+/// Resolver mapping any workspace path (team home, legacy project path, or
 /// mounted external working directory) to the team's authoritative Soul Home
 /// (`teamHomePath || project.path`).
 ///
@@ -97,7 +118,7 @@ pub(crate) fn resolve_soul_home_dir_from_projects_json(
     if trimmed.is_empty() {
         return String::new();
     }
-    let needle = normalize_workspace_path_identity(trimmed);
+    let needle = workspace_path_identity_for_access(trimmed);
     if needle.is_empty() {
         return String::new();
     }
@@ -115,12 +136,12 @@ pub(crate) fn resolve_soul_home_dir_from_projects_json(
             .filter(|s| !s.is_empty());
 
         let matches_project = !project_path.is_empty()
-            && normalize_workspace_path_identity(project_path) == needle;
+            && workspace_path_identity_for_access(project_path) == needle;
         let matches_team_home =
-            team_home.is_some_and(|home| normalize_workspace_path_identity(home) == needle);
+            team_home.is_some_and(|home| workspace_path_identity_for_access(home) == needle);
         let matches_mounted_workdir = project.working_directories.iter().any(|wd| {
             let wd_path = wd.path.trim();
-            !wd_path.is_empty() && normalize_workspace_path_identity(wd_path) == needle
+            !wd_path.is_empty() && workspace_path_identity_for_access(wd_path) == needle
         });
 
         if matches_project || matches_team_home || matches_mounted_workdir {
@@ -141,7 +162,7 @@ pub(crate) fn resolve_soul_home_dir_from_projects_json(
 /// no matching project entry exists.
 pub(crate) fn resolve_soul_home_dir(workspace_path: &str) -> String {
     let trimmed = workspace_path.trim();
-    if normalize_workspace_path_identity(trimmed).is_empty() {
+    if workspace_path_identity_for_access(trimmed).is_empty() {
         return String::new();
     }
     let Some(data_dir) = crate::app_dirs::agenteam_data_dir() else {
@@ -165,27 +186,35 @@ pub(crate) fn resolve_canonical_memory_workspace_id(agent_id: &str, workspace_id
     workspace_id.trim().to_string()
 }
 
-#[test]
-fn workspace_path_canonical_identity() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path().join("中文");
-    std::fs::create_dir(&dir).unwrap();
-    let real = std::fs::canonicalize(&dir).unwrap();
-    let key = normalize_workspace_path_identity;
-    #[cfg(windows)]
-    assert_eq!(key(&real.to_string_lossy()), key(&dir.to_string_lossy()));
-    assert_eq!(key(&real.to_string_lossy()), key(&format!("{}/", real.display())));
-    assert_eq!(key(r"\\?\C:\中文\X\"), "c:/中文/x");
-    assert_eq!(key("//?/C:/中文"), "c:/中文");
-    assert_eq!(key(r"\\?\UNC\Server\Share\目录"), "//server/share/目录");
-    for device in [r"\\.\pipe\x", "//?/GLOBALROOT/x", "//?/UNC/server/pipe/x"] {
-        assert!(key(device).is_empty());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_path_canonical_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("中文");
+        std::fs::create_dir(&dir).unwrap();
+        let real = std::fs::canonicalize(&dir).unwrap();
+        let key = workspace_path_identity_for_access;
+        #[cfg(windows)]
+        {
+            let long = real.to_str().unwrap();
+            let plain = normalize_workspace_path_identity(long);
+            // TEMP can itself contain an 8.3 component on Windows CI.
+            assert_eq!(key(&dir.to_string_lossy()), plain);
+            assert_eq!(key(long), plain);
+            assert_eq!(key(&plain), plain);
+            assert_eq!(key(&long.replace('\\', "/")), plain);
+        }
+        assert_eq!(key(&real.to_string_lossy()), key(&format!("{}/", real.display())));
+        assert_eq!(key(r"\\?\C:\中文\X\"), "c:/中文/x");
+        assert_eq!(key("//?/C:/中文"), "c:/中文");
+        assert_eq!(normalize_workspace_path_identity(r"\\?\UNC\Server\Share\目录"), "//server/share/目录");
+        for device in [r"\\.\pipe\x", "//?/GLOBALROOT/x", "//?/UNC/server/pipe/x"] {
+            assert!(key(device).is_empty());
+        }
+    }
 
     #[test]
     fn soul_home_dir_prefers_team_home_path_and_falls_back_to_project_path() {

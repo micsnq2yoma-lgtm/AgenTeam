@@ -3147,9 +3147,9 @@ async fn validate_goal_identity(
     };
     let workspace_matches = match workspace_path {
         Some(workspace) => {
-            let identity = crate::workspace_path::normalize_workspace_path_identity(workspace);
+            let identity = crate::workspace_path::workspace_path_identity_for_access(workspace);
             !identity.is_empty()
-                && identity == crate::workspace_path::normalize_workspace_path_identity(&goal.workspace_path)
+                && identity == crate::workspace_path::workspace_path_identity_for_access(&goal.workspace_path)
         }
         None => true,
     };

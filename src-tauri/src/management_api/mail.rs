@@ -280,10 +280,10 @@ pub(super) fn admit_caller(
                 if live_task.workspace_id != auth.workspace_id {
                     return Err(CallerRefusal::Denied("task_workspace_mismatch"));
                 }
-                let expected_ws = crate::workspace_path::normalize_workspace_path_identity(
+                let expected_ws = crate::workspace_path::workspace_path_identity_for_access(
                     &live_task.workspace_path.to_string_lossy(),
                 );
-                let actual_ws = crate::workspace_path::normalize_workspace_path_identity(
+                let actual_ws = crate::workspace_path::workspace_path_identity_for_access(
                     &source.workspace_path.to_string_lossy(),
                 );
                 if expected_ws.is_empty() || expected_ws != actual_ws {
@@ -809,8 +809,7 @@ mod tests {
         std::fs::write(&config, r#"{"mailAccessPolicy":{"allowPrivateIm":true,"allowSameTeamDelegation":true}}"#).unwrap();
         let mut allowed = read_policy(&store).unwrap();
 
-        crate::task::ensure_test_docs_root();
-        let tasks = TaskStore::new(dir.path().into());
+        let tasks = TaskStore::with_test_docs_root(dir.path().into());
         let row = tasks.create_direct(serde_json::from_value(json!({
             "name":"mail", "workspaceId":"p1", "workspacePath":plain,
             "taskMdContent":"check", "executionMode":"once", "executor":"agent"

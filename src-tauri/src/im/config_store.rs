@@ -1098,7 +1098,7 @@ fn project_agent_for_workspace_with(
     projects: &[PartialProjectEntry],
     workspace: &str,
 ) -> Result<Option<String>, String> {
-    let identity = crate::workspace_path::normalize_workspace_path_identity(workspace);
+    let identity = crate::workspace_path::workspace_path_identity_for_access(workspace);
     if identity.is_empty() {
         return Ok(None);
     }
@@ -1106,7 +1106,7 @@ fn project_agent_for_workspace_with(
         project
             .path
             .as_deref()
-            .is_some_and(|path| crate::workspace_path::normalize_workspace_path_identity(path) == identity)
+            .is_some_and(|path| crate::workspace_path::workspace_path_identity_for_access(path) == identity)
     });
     let project = matches.next();
     if matches.next().is_some() {

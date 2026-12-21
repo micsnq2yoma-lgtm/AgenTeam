@@ -1,4 +1,3 @@
-import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
 import type { ImEventType } from '../utils/im-event-bus';
 import {
   loadPersistedInboxTurnMetas,
@@ -446,10 +445,10 @@ export function takeCurrentTurnInboxMetas(sessionId?: string | null): import('..
 }
 
 /** Only a native consumption receipt can associate a queued Inbox with a turn. */
-export function consumePendingInboxInput(queueId: string, joinsCurrentTurn: boolean): void {
+export function consumePendingInboxInput(queueId: string, joinsCurrentTurn: boolean): boolean {
   const index = pendingOutputOwners.findIndex(owner => owner.queueId === queueId);
   const item = pendingOutputOwners[index]?.sourceItem;
-  if (item?.inputSource !== 'inbox') return;
+  if (item?.inputSource !== 'inbox') return false;
   if (joinsCurrentTurn && index > 0) {
     // The SDK folded this input into the current turn, so it has no separate result owner.
     pendingOutputOwners.splice(index, 1);
@@ -457,8 +456,9 @@ export function consumePendingInboxInput(queueId: string, joinsCurrentTurn: bool
   } else {
     setCurrentTurnSourceItem(item);
     setCurrentTurnInboxMeta(item.inboxMeta);
-    notifySessionActivityTransition();
+    return true;
   }
+  return false;
 }
 
 export function appendCurrentTurnTextBlock(chunk: string): void {

@@ -1683,6 +1683,15 @@ impl TaskStore {
         tasks
     }
 
+    /// Isolated metadata with the same test document root used by create_direct.
+    #[cfg(test)]
+    pub(crate) fn with_test_docs_root(data_dir: PathBuf) -> Self {
+        ensure_test_docs_root();
+        let mut store = Self::new(data_dir);
+        store.task_artifacts_root = task_docs_root().expect("test task documents");
+        store
+    }
+
     pub(crate) fn task_md_file_path(&self, task_id: &str) -> PathBuf {
         self.task_artifacts_root.join(task_id).join("task.md")
     }
