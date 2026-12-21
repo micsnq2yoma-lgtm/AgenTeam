@@ -6,7 +6,10 @@ import {
   type AntigravityReadinessState,
 } from '../../shared/antigravityModels';
 import type { RuntimeDetection, RuntimeModelInfo } from '../../shared/types/runtime';
-import { normalizeAntigravityRuntimeModels } from '@/utils/antigravityCatalog';
+import {
+  mergeAntigravityCatalogModels,
+  normalizeAntigravityRuntimeModels,
+} from '@/utils/antigravityCatalog';
 
 interface CatalogFetchResult {
   request: number;
@@ -62,6 +65,34 @@ async function defaultFetchAntigravityModels(
   return (await response.json()) as { models: RuntimeModelInfo[] };
 }
 
+function mergeRetainedEffortModels(
+  prev: readonly RuntimeModelInfo[],
+  incoming: readonly RuntimeModelInfo[],
+): RuntimeModelInfo[] {
+  const withEfforts = incoming.filter((m) => (m.supportedReasoningEfforts?.length ?? 0) > 0);
+  if (withEfforts.length === 0) return prev as RuntimeModelInfo[];
+  const nextMap = new Map<string, RuntimeModelInfo>();
+  for (const item of prev) {
+    nextMap.set(item.value.toLowerCase(), item);
+  }
+  let changed = false;
+  for (const item of withEfforts) {
+    const key = item.value.toLowerCase();
+    const existing = nextMap.get(key);
+    const prevSig = existing?.supportedReasoningEfforts?.map((e) => e.reasoningEffort).join(',') ?? '';
+    const nextSig = item.supportedReasoningEfforts?.map((e) => e.reasoningEffort).join(',') ?? '';
+    if (
+      !existing
+      || prevSig !== nextSig
+      || existing.defaultReasoningEffort !== item.defaultReasoningEffort
+    ) {
+      nextMap.set(key, item);
+      changed = true;
+    }
+  }
+  return changed ? [...nextMap.values()] : (prev as RuntimeModelInfo[]);
+}
+
 /**
  * Discovers the local official `agy` CLI readiness (canonical states) and
  * its folded 8-family model catalog for desktop surfaces (Chat, Launcher,
@@ -87,6 +118,18 @@ export function useAntigravityCatalog({
       : EMPTY_MODELS),
     [externalModels],
   );
+
+  const [prevExternal, setPrevExternal] = useState<RuntimeModelInfo[]>(normalizedExternal);
+  const [retainedEffortModels, setRetainedEffortModels] = useState<RuntimeModelInfo[]>(() =>
+    mergeRetainedEffortModels(EMPTY_MODELS, normalizedExternal),
+  );
+  if (prevExternal !== normalizedExternal) {
+    setPrevExternal(normalizedExternal);
+    const nextRetained = mergeRetainedEffortModels(retainedEffortModels, normalizedExternal);
+    if (nextRetained !== retainedEffortModels) {
+      setRetainedEffortModels(nextRetained);
+    }
+  }
 
   const installed = detection?.installed === true;
   const protocolOutdated = installed && detection?.reason === 'protocol-mismatch';
@@ -139,9 +182,30 @@ export function useAntigravityCatalog({
     return () => controller.abort();
   }, [shouldFetch, fetcher, request]);
 
-  const models = normalizedExternal.length > 0
-    ? normalizedExternal
-    : (fetchState?.models ?? EMPTY_MODELS);
+  const fallbackModels = useMemo(() => {
+    const fetched = fetchState?.models ?? EMPTY_MODELS;
+    if (fetched.length === 0) return retainedEffortModels;
+    if (retainedEffortModels.length === 0) return fetched;
+    const byId = new Map<string, RuntimeModelInfo>();
+    for (const model of retainedEffortModels) {
+      byId.set(model.value.toLowerCase(), model);
+    }
+    for (const model of fetched) {
+      const key = model.value.toLowerCase();
+      const existing = byId.get(key);
+      if (!existing || (model.supportedReasoningEfforts?.length ?? 0) > 0) {
+        byId.set(key, model);
+      }
+    }
+    return [...byId.values()];
+  }, [fetchState?.models, retainedEffortModels]);
+
+  const models = useMemo(() => {
+    if (normalizedExternal.length > 0) {
+      return mergeAntigravityCatalogModels(normalizedExternal, fallbackModels);
+    }
+    return fetchState?.models ?? EMPTY_MODELS;
+  }, [fetchState?.models, fallbackModels, normalizedExternal]);
 
   const loading = shouldFetch && fetchState?.request !== request && models.length === 0;
   const error = shouldFetch && fetchState?.request === request && fetchState.status === 'error';

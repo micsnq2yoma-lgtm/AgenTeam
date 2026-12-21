@@ -5,6 +5,7 @@ import {
   buildExecutionTargetFromModelSelection,
   filterVisibleProvidersForModelMenu,
   isAntigravityQuotaExhaustedError,
+  mergeAntigravityCatalogModels,
   normalizeAntigravityRuntimeModels,
   resolveAntigravityEffortForSwitch,
 } from './antigravityCatalog';
@@ -121,5 +122,26 @@ describe('antigravityCatalog helpers', () => {
     expect(isAntigravityQuotaExhaustedError('Antigravity quota exceeded (429)', false)).toBe(true);
     expect(isAntigravityQuotaExhaustedError('Network timeout', true)).toBe(false);
     expect(isAntigravityQuotaExhaustedError('HTTP 429 rate limit exceeded', false)).toBe(false);
+  });
+
+  it('merges hot catalog with cold fallback so non-current and restart-empty families retain real efforts while Orchestrator stays null', () => {
+    const coldFallback = normalizeAntigravityRuntimeModels(POC4_COLD_MODELS);
+    const hotCatalog = [
+      {
+        value: 'gemini-4-neon',
+        displayName: 'Gemini 4 Neon',
+        isCurrent: true,
+        supportedReasoningEfforts: [],
+      },
+      { value: 'gemini-4-carbon', displayName: 'Gemini 4 Carbon' },
+      { value: 'claude-opus-5-5', displayName: 'Claude Opus 5.5' },
+      { value: 'gemini-pro-orchestrator-neon', displayName: 'Orchestrator (Neon)' },
+    ];
+
+    const merged = mergeAntigravityCatalogModels(hotCatalog, coldFallback);
+    expect(antigravityEffortChoicesForModel(merged, 'gemini-4-neon')).toEqual(['low', 'medium', 'high', 'xhigh']);
+    expect(antigravityEffortChoicesForModel(merged, 'gemini-4-carbon')).toEqual(['low', 'medium', 'high']);
+    expect(antigravityEffortChoicesForModel(merged, 'claude-opus-5-5')).toEqual(['low', 'medium', 'high']);
+    expect(antigravityEffortChoicesForModel(merged, 'gemini-pro-orchestrator-neon')).toBeNull();
   });
 });

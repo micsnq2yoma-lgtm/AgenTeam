@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
 import {
+  antigravityEffortChoicesForModel,
+  mergeAntigravityCatalogModels,
+  normalizeAntigravityRuntimeModels,
+} from '@/utils/antigravityCatalog';
+import {
   ChatModelPickerPopover,
   type ChatModelPickerPopoverProps,
   type ModelPickerGroup,
@@ -601,5 +606,85 @@ describe('ChatModelPickerPopover', () => {
     const modelRow = screen.getByRole('button', { name: 'DeepSeek Chat' });
     expect(modelRow.querySelector('[data-vendor="deepseek"]')).not.toBeNull();
     expect(screen.getByText('EENT 麻醉科')).toBeVisible();
+  });
+
+  it('shows selectable reasoning efforts for hot Antigravity models merged with cold fallback and keeps Orchestrator non-adjustable', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const coldFallback = normalizeAntigravityRuntimeModels([
+      { value: 'gemini-4-neon-low', displayName: 'Gemini 4 Neon (Low)' },
+      { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)' },
+      { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+      { value: 'gemini-4-neon-xhigh', displayName: 'Gemini 4 Neon (Extra)' },
+      { value: 'gemini-4-carbon-low', displayName: 'Gemini 4 Carbon (Low)' },
+      { value: 'gemini-4-carbon-medium', displayName: 'Gemini 4 Carbon (Medium)' },
+      { value: 'gemini-4-carbon-high', displayName: 'Gemini 4 Carbon (High)' },
+      { value: 'gemini-pro-orchestrator-neon', displayName: 'Orchestrator (Neon)' },
+    ]);
+    const hotCatalog = [
+      { value: 'gemini-4-neon', displayName: 'Gemini 4 Neon', isCurrent: true, supportedReasoningEfforts: [] },
+      { value: 'gemini-4-carbon', displayName: 'Gemini 4 Carbon' },
+      { value: 'gemini-pro-orchestrator-neon', displayName: 'Orchestrator (Neon)' },
+    ];
+    const merged = mergeAntigravityCatalogModels(hotCatalog, coldFallback);
+
+    const groups: ModelPickerGroup[] = [
+      {
+        id: 'antigravity-cli',
+        name: 'Antigravity',
+        iconVendorHint: 'antigravity',
+        models: merged.map((model) => ({
+          id: model.value,
+          name: model.displayName,
+          groupId: 'antigravity-cli',
+          groupName: 'Antigravity',
+          effortChoices: antigravityEffortChoicesForModel(merged, model.value),
+          defaultReasoningEffort: model.defaultReasoningEffort,
+          select: () => onSelect('antigravity-cli', model.value),
+        })),
+      },
+    ];
+
+    const { unmount } = render(
+      <PickerHarness
+        groups={groups}
+        selectedGroupId="antigravity-cli"
+        selectedModelId="gemini-4-neon"
+        reasoningEffort="high"
+        onReasoningEffortChange={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Gemini 4 Neon');
+    const panel = document.querySelector('[data-model-picker-panel="true"]') as HTMLElement;
+    expect(panel).not.toBeNull();
+    // Selected Gemini 4 Neon should show 4-tier effort choices (not "不可调节")
+    expect(within(panel).queryByText('不可调节')).toBeNull();
+    expect(panel.querySelector('[data-effort="xhigh"]')).not.toBeNull();
+
+    // Clicking non-current Gemini 4 Carbon stages it and shows 3-tier efforts (low/medium/high, no xhigh)
+    await user.click(within(panel).getByRole('button', { name: 'Gemini 4 Carbon' }));
+    expect(within(panel).queryByText('不可调节')).toBeNull();
+    expect(panel.querySelector('[data-effort="high"]')).not.toBeNull();
+    expect(panel.querySelector('[data-effort="xhigh"]')).toBeNull();
+
+    // Clicking 0-tier Orchestrator (Neon) commits directly (no reasoning tiers to stage)
+    await user.click(within(panel).getByRole('button', { name: 'Orchestrator (Neon)' }));
+    expect(onSelect).toHaveBeenCalledWith('antigravity-cli', 'gemini-pro-orchestrator-neon');
+
+    // When 0-tier Orchestrator (Neon) is the active selected model, right column shows "不可调节"
+    unmount();
+    render(
+      <PickerHarness
+        groups={groups}
+        selectedGroupId="antigravity-cli"
+        selectedModelId="gemini-pro-orchestrator-neon"
+        reasoningEffort="default"
+        onReasoningEffortChange={vi.fn()}
+      />,
+    );
+    const orchPanel = document.querySelector('[data-model-picker-panel="true"]') as HTMLElement;
+    expect(orchPanel).not.toBeNull();
+    await waitFor(() => expect(within(orchPanel).getByText('不可调节')).toBeVisible());
   });
 });
