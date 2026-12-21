@@ -105,9 +105,12 @@ import type {
   ScheduledTurnPreparationResult,
 } from './types';
 import { getBuiltinQueuedWorkSnapshot } from '../agent-session';
-import { clearBuiltinPreAdmissionRecovery } from '../builtin-session/queue';
+import {
+  clearAllBuiltinPreAdmissionRecovery,
+  clearBuiltinPreAdmissionRecovery,
+} from '../builtin-session/queue';
 import { currentSessionActivityToken } from './activity-reporter';
-import { persistQueuedAdmissionOrRollback } from './queued-work-report';
+import { persistQueuedAdmissionOrRollback, persistQueuedWorkSnapshot } from './queued-work-report';
 import { decideBuiltinInjectedTurnResult } from '../session-core/turn-result-policy';
 import type { DispatchGuard, TurnTerminalOutcome } from '../session-core/turn-queue';
 import { resolveManualInputResponseMode } from '../session-core/turn-queue';
@@ -469,6 +472,15 @@ export function createBuiltinSessionEngine(): SessionEngine {
       );
       if (result.error) {
         return { success: false, error: result.error, status: 429 };
+      }
+      // A fresh desktop send supersedes any pre-admission request that was
+      // preserved earlier; clear it before writing the new work-ledger snapshot.
+      const clearedPreserved = clearAllBuiltinPreAdmissionRecovery();
+      if (clearedPreserved && !result.queued) {
+        await persistQueuedWorkSnapshot(
+          getBuiltinQueuedWorkSnapshot(),
+          currentSessionActivityToken(),
+        );
       }
       if (!(await persistQueuedAdmissionOrRollback(
         result.queued,

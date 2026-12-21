@@ -1875,6 +1875,107 @@ describe('live Claude reasoning effort', () => {
     expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(false);
   });
 
+  it('clears a preserved pre-admission request on exact cancel and stop', async () => {
+    const workspace = join(state.home, 'egress-pause-clear-recovery');
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const { getBuiltinQueuedWorkSnapshot } = await import('../builtin-session/queue');
+    const preservePaused = async (text: string, queueId: string) => {
+      state.events.length = 0;
+      state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+      const admission = await agent.enqueueUserMessage(
+        text, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        {
+          queueId,
+          channelDelivery: NO_CHANNEL_DELIVERY,
+          queueResponseModeOverride: 'turn',
+          beforeDispatch: async () => ({ accepted: true }),
+        },
+      );
+      expect(admission.queueId).toBe(queueId);
+      await vi.waitFor(() => expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(true));
+      await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+      expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(true);
+    };
+
+    await preservePaused('取消的旧请求', 'builtin-pause-cancel');
+    await expect(agent.cancelQueueItem('builtin-pause-cancel')).resolves.toMatchObject({
+      status: 'cancelled',
+      cancelledText: '取消的旧请求',
+    });
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === 'builtin-pause-cancel')).toBe(false);
+
+    await preservePaused('停止清理的旧请求', 'builtin-pause-stop');
+    await expect(agent.interruptCurrentResponse()).resolves.toBe(true);
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === 'builtin-pause-stop')).toBe(false);
+  });
+
+  it('clears a preserved pre-admission request when a new desktop message is sent', async () => {
+    const workspace = join(state.home, 'egress-pause-clear-on-send');
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: false });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const { getBuiltinQueuedWorkSnapshot } = await import('../builtin-session/queue');
+    state.events.length = 0;
+    state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+    const queueId = 'builtin-pause-superseded';
+    const admission = await agent.enqueueUserMessage(
+      '旧的暂停请求', [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      {
+        queueId,
+        channelDelivery: NO_CHANNEL_DELIVERY,
+        queueResponseModeOverride: 'turn',
+        beforeDispatch: async () => ({ accepted: true }),
+      },
+    );
+    expect(admission.queueId).toBe(queueId);
+    await vi.waitFor(() => expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(true));
+    const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+    const fresh = await engine.sendDesktopMessage({
+      sessionId: meta.id,
+      workspacePath: workspace,
+      scenario: { type: 'desktop' },
+      text: '新的桌面消息',
+    });
+    expect(fresh.success).toBe(true);
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.queueId === queueId)).toBe(false);
+    await vi.waitFor(() => expect(state.sdkInputs.some(input => JSON.stringify(input).includes('新的桌面消息'))).toBe(true));
+    expect(JSON.stringify(state.sdkInputs)).not.toContain('旧的暂停请求');
+  });
+
+  it.each([
+    { sourceType: 'private' as const, imGroup: false },
+    { sourceType: 'group' as const, imGroup: true },
+  ])('never preserves an egress-paused IM $sourceType request as desktop recovery work', async ({ sourceType, imGroup }) => {
+    const workspace = join(state.home, `egress-pause-im-${sourceType}`);
+    await mkdir(workspace);
+    const meta = await store.createSession(workspace, { runtime: 'builtin' });
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    const pauseMessage = '无法核验 chatgpt.com 看到的出口 IP，已暂停本轮模型请求。请检查网络后重试。';
+    const text = `IM ${sourceType} request must not replay automatically`;
+    state.beforeTurn.mockRejectedValueOnce(new ModelEgressError(pauseMessage));
+    const engine = (await import('../session-engine/builtin-adapter')).createBuiltinSessionEngine();
+    const result = await engine.enqueueImMessage({
+      message: text,
+      requestId: `builtin-im-egress-${sourceType}`,
+      sessionId: meta.id,
+      workspacePath: workspace,
+      scenario: { type: 'agent-channel', platform: 'feishu', sourceType },
+      analyticsOrigin: { kind: 'agent-channel', surface: 'channel_message', imGroup },
+      metadata: { source: sourceType === 'group' ? 'feishu_group' : 'feishu_private' },
+      beforeDispatch: async () => ({ accepted: true }),
+    });
+    expect(result.success).toBe(true);
+    await vi.waitFor(() => expect(state.events.some(([name]) => name === 'chat:message-error')).toBe(true));
+    expect(state.sdkInputs).toHaveLength(0);
+    const { getBuiltinQueuedWorkSnapshot } = await import('../builtin-session/queue');
+    expect(getBuiltinQueuedWorkSnapshot().some(item => item.payload.text === text)).toBe(false);
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+  });
+
   it('omits a fixed spawn effort for default and clears lower-precedence settings before the first turn', async () => {
     const workspace = join(state.home, 'default-effort');
     await mkdir(workspace);

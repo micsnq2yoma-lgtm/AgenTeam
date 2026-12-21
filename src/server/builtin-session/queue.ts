@@ -615,12 +615,23 @@ export function preserveBuiltinPreAdmissionRecovery(
   });
 }
 
-export function clearBuiltinPreAdmissionRecovery(queueId: string | undefined): void {
-  if (queueId) builtinPreAdmissionRecovery.delete(queueId);
+export function clearBuiltinPreAdmissionRecovery(queueId: string | undefined): boolean {
+  return queueId ? builtinPreAdmissionRecovery.delete(queueId) : false;
 }
 
-export function clearAllBuiltinPreAdmissionRecovery(): void {
+export function takeBuiltinPreAdmissionRecovery(
+  queueId: string | undefined,
+): QueuedWorkSnapshot | null {
+  if (!queueId) return null;
+  const preserved = builtinPreAdmissionRecovery.get(queueId) ?? null;
+  if (preserved) builtinPreAdmissionRecovery.delete(queueId);
+  return preserved;
+}
+
+export function clearAllBuiltinPreAdmissionRecovery(): boolean {
+  const hadPreserved = builtinPreAdmissionRecovery.size > 0;
   builtinPreAdmissionRecovery.clear();
+  return hadPreserved;
 }
 
 export function getBuiltinQueuedWorkSnapshot(): QueuedWorkSnapshot[] {

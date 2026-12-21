@@ -7,7 +7,12 @@ import {
   setExternalChannelSnapshot,
   setExternalTurnActivityFacts,
 } from '../runtimes/external-session/turn-lifecycle';
-import { classifyActiveTurnOriginKind } from '../session-core/turn-origin';
+import { classifyActiveTurnOriginKind, isDesktopDirectTurnSource } from '../session-core/turn-origin';
+import {
+  DESKTOP_CHANNEL_DELIVERY,
+  IM_CHANNEL_DELIVERY,
+  NO_CHANNEL_DELIVERY,
+} from '../session-core/channel-delivery';
 import { createSessionActivityReporter } from './activity-reporter';
 
 describe('turn-origin classification for fine-grained capability auth', () => {
@@ -216,5 +221,99 @@ describe('4-runtime turn-origin propagation (builtin + external antigravity/code
     bindExternalTurn('q-ext-task', { kind: 'task', id: 'task-1' });
     setExternalTurnActivityFacts({ origin: { kind: 'cron', surface: 'task_scheduler' } } as never);
     expect(getExternalCurrentTurnOrigin()).toBe('automation');
+  });
+});
+
+describe('desktop direct turn source gate for egress pre-admission recovery', () => {
+  it('accepts genuine desktop direct sends, including low-level turn sends without metadata', () => {
+    expect(
+      isDesktopDirectTurnSource({
+        origin: { kind: 'desktop', surface: 'unknown' },
+        scenarioType: 'desktop',
+        analyticsSource: 'desktop',
+        metadataSource: 'desktop',
+        channelDelivery: DESKTOP_CHANNEL_DELIVERY,
+      }),
+    ).toBe(true);
+    expect(
+      isDesktopDirectTurnSource({
+        analyticsSource: 'desktop',
+        channelDelivery: NO_CHANNEL_DELIVERY,
+      }),
+    ).toBe(true);
+    expect(
+      isDesktopDirectTurnSource({
+        origin: { kind: 'desktop', surface: 'floating_ball' },
+        analyticsSource: 'floating_ball',
+        channelDelivery: DESKTOP_CHANNEL_DELIVERY,
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['IM private', {
+      origin: { kind: 'agent-channel', surface: 'channel_message', imGroup: false },
+      scenarioType: 'agent-channel',
+      metadataSource: 'feishu_private',
+      requestId: 'im-request-1',
+      channelDelivery: IM_CHANNEL_DELIVERY,
+    }],
+    ['IM group', {
+      origin: { kind: 'agent-channel', surface: 'channel_message', imGroup: true },
+      scenarioType: 'im',
+      sourceType: 'group',
+      analyticsSource: 'feishu_group',
+      channelDelivery: IM_CHANNEL_DELIVERY,
+    }],
+    ['IM origin even with desktop-looking fields', {
+      origin: { kind: 'agent-channel', surface: 'channel_message' },
+      scenarioType: 'desktop',
+      analyticsSource: 'desktop',
+      metadataSource: 'desktop',
+      channelDelivery: DESKTOP_CHANNEL_DELIVERY,
+    }],
+    ['session inbox', {
+      origin: { kind: 'session-inbox', surface: 'session_send' },
+      isInbox: true,
+      requestId: 'inbox-request-1',
+    }],
+    ['desktop-shaped inbox metadata', {
+      origin: { kind: 'desktop', surface: 'unknown' },
+      inboxMeta: { fromSessionId: 'other', originalMessageId: 'm-1' },
+    }],
+    ['automation owner', {
+      origin: { kind: 'desktop', surface: 'unknown' },
+      turnOwner: { kind: 'task', id: 'task-1' },
+    }],
+    ['group goal flag', {
+      origin: { kind: 'desktop', surface: 'unknown' },
+      groupGoal: true,
+    }],
+    ['request-scoped identifier', {
+      origin: { kind: 'desktop', surface: 'unknown' },
+      requestId: 'req-1',
+    }],
+    ['explicit IM input source', {
+      origin: { kind: 'desktop', surface: 'unknown' },
+      inputSource: 'im',
+    }],
+    ['IM channel delivery', {
+      origin: { kind: 'desktop', surface: 'unknown' },
+      channelDelivery: IM_CHANNEL_DELIVERY,
+    }],
+    ['IM metadata source', {
+      origin: { kind: 'desktop', surface: 'unknown' },
+      metadataSource: 'telegram',
+    }],
+    ['IM analytics source', {
+      origin: { kind: 'desktop', surface: 'unknown' },
+      analyticsSource: 'wechat_private',
+    }],
+    ['non-desktop scenario', {
+      scenarioType: 'cron',
+    }],
+    ['no evidence at all', {}],
+  ] as const)('rejects %s', (_label, input) => {
+    expect(isDesktopDirectTurnSource(input)).toBe(false);
   });
 });

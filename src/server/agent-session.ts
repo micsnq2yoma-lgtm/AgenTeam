@@ -190,6 +190,7 @@ import { projectTranscriptToolInput, toStoredTranscriptMessage, type TranscriptO
 import { firePostTurnTitleHook } from './turn-hooks';
 import { createSessionMetadata, type SessionMetadata, type SessionMessage, type MessageAttachment, type SessionSource, type TurnAnalyticsSource } from './types/session';
 import { originFromTurnAttribution } from '../shared/session-origin';
+import { isDesktopDirectTurnSource } from './session-core/turn-origin';
 import type { SessionOrigin } from '../shared/session-origin';
 import {
   shouldRecordAdmissionActivity,
@@ -398,6 +399,7 @@ import {
   cancelPromotedItemWithSettlement,
   clearPromotedItem,
   clearAllBuiltinPreAdmissionRecovery,
+  clearBuiltinPreAdmissionRecovery,
   clearInFlightSlot as queueClearInFlightSlot,
   clearPendingMidTurn,
   dequeueMessage,
@@ -422,6 +424,7 @@ import {
   hasQueuedOrInFlightWork as queueHasQueuedOrInFlightWork,
   moveQueuedItemToFront,
   preserveBuiltinPreAdmissionRecovery,
+  takeBuiltinPreAdmissionRecovery,
   pushMessage,
   pushPendingMidTurn,
   pushTurnBoundary,
@@ -8447,11 +8450,11 @@ function clearMessageState(): void {
  *   - abortPersistentSession（只转移 pending，不清 queueState.messageQueue；
  *     队列的清除由 abort 的上游调用者决定）
  */
-function drainQueueWithCancellation(): void {
-  clearAllBuiltinPreAdmissionRecovery();
+function drainQueueWithCancellation(): boolean {
+  const clearedPreserved = clearAllBuiltinPreAdmissionRecovery();
   const queuedMessages = getMessageQueue();
   const queuedTurnBoundary = getTurnBoundaryQueue();
-  if (queuedMessages.length === 0 && queuedTurnBoundary.length === 0) return;
+  if (queuedMessages.length === 0 && queuedTurnBoundary.length === 0) return clearedPreserved;
   console.log(`[agent] Draining ${queuedMessages.length + queuedTurnBoundary.length} queued transcriptState.messages (explicit cancel)`);
   // PRD 0.2.18 — items carrying inboxMeta.replyBack=true are inbox transcriptState.messages
   // queued but never yielded. Drop them without telling the caller and they
@@ -8494,6 +8497,7 @@ function drainQueueWithCancellation(): void {
     }
   }
   releaseTurnAdmissionTicket();
+  return true;
 }
 
 /** Push a session_aborted-style inbox reply for a queued item that will be
@@ -10700,10 +10704,37 @@ function settleCancelledInputActivity(): boolean {
   return true;
 }
 
+async function clearBuiltinPreAdmissionRecoveryForStop(): Promise<boolean> {
+  const cleared = clearAllBuiltinPreAdmissionRecovery();
+  if (cleared) {
+    await persistQueuedWorkSnapshot(getBuiltinQueuedWorkSnapshot(), currentSessionActivityToken());
+  }
+  return cleared;
+}
+
+function beginBuiltinPreAdmissionRecoveryStopCleanup(): Promise<boolean> | undefined {
+  const cleared = clearAllBuiltinPreAdmissionRecovery();
+  return cleared
+    ? persistQueuedWorkSnapshot(getBuiltinQueuedWorkSnapshot(), currentSessionActivityToken())
+    : undefined;
+}
+
+async function clearBuiltinPreservedForQueue(
+  queueId: string,
+  skipSnapshotPersist?: boolean,
+): Promise<boolean> {
+  const cleared = clearBuiltinPreAdmissionRecovery(queueId);
+  if (cleared && !skipSnapshotPersist) {
+    await persistQueuedWorkSnapshot(getBuiltinQueuedWorkSnapshot(), currentSessionActivityToken());
+  }
+  return cleared;
+}
+
 export async function interruptCurrentResponse(reason: CancelReason = 'user'): Promise<boolean> {
   traceBuiltinInputProgress('stop-requested');
   if (transientProviderRetryTimer) {
     clearTransientProviderRetryTimer(`interrupt:${reason}`);
+    if (reason === 'user') await clearBuiltinPreAdmissionRecoveryForStop();
     const completionTerminal = handleMessageStopped();
     broadcast('chat:message-stopped', withSessionCompletionTerminal(null, completionTerminal));
     return true;
@@ -10726,6 +10757,7 @@ export async function interruptCurrentResponse(reason: CancelReason = 'user'): P
       // The canonical abort below owns the active/replacing Query.
       if (cancellation.status === 'not_cancelled'
         || getTurnAdmissionTicket()?.queueId === desktopAdmission.queueId) {
+        if (reason === 'user') await clearBuiltinPreAdmissionRecoveryForStop();
         abortPersistentSession();
         return true;
       }
@@ -10736,6 +10768,7 @@ export async function interruptCurrentResponse(reason: CancelReason = 'user'): P
     // abortRequested, so the generator exits immediately after the CAS instead
     // of executing a turn that its deadline caller already stopped.
     if (getCommittingTurnAdmissionQueueId() !== null) {
+      if (reason === 'user') await clearBuiltinPreAdmissionRecoveryForStop();
       abortPersistentSession();
       return true;
     }
@@ -10755,7 +10788,10 @@ export async function interruptCurrentResponse(reason: CancelReason = 'user'): P
       // (empty during startup) — it doesn't touch queueState.messageQueue. Order
       // matters: drain here, then abort sets lifecycleState.abortRequested so the
       // pre-launch guard inside startStreamingSession bails out cleanly.
-      drainQueueWithCancellation();
+      const drained = drainQueueWithCancellation();
+      if (drained) {
+        await persistQueuedWorkSnapshot(getBuiltinQueuedWorkSnapshot(), currentSessionActivityToken());
+      }
       abortPersistentSession();
       // Cold-start race: if the deferred startStreamingSession setTimeout(0)
       // hasn't fired yet, lifecycleState.query is null and lifecycleState.processing is false,
@@ -10784,8 +10820,14 @@ export async function interruptCurrentResponse(reason: CancelReason = 'user'): P
     ]);
     const wasRunning = sessionState === 'running';
     const stoppedQuery = lifecycleState.query;
-    const results = await Promise.all([...queueIds].map(queueId => cancelQueueItem(queueId)));
+    const results = await Promise.all(
+      [...queueIds].map(queueId => cancelQueueItem(queueId, { skipSnapshotPersist: true })),
+    );
     const cancelled = results.some(result => result.status === 'cancelled');
+    const clearedPreserved = clearAllBuiltinPreAdmissionRecovery();
+    if (cancelled || clearedPreserved) {
+      await persistQueuedWorkSnapshot(getBuiltinQueuedWorkSnapshot(), currentSessionActivityToken());
+    }
     // A rebuild-quarantined input cannot accept another message. Explicit Stop
     // retires that exact Query through the existing abort path; a normally
     // parked Query and SDK-accepted future inputs retain their usual semantics.
@@ -10795,13 +10837,21 @@ export async function interruptCurrentResponse(reason: CancelReason = 'user'): P
     }
     const quiescent = settleCancelledInputActivity();
     traceBuiltinInputProgress('stop-settled');
-    const stopped = cancelled || (wasRunning && quiescent);
+    const stopped = cancelled || clearedPreserved || (wasRunning && quiescent);
     if (stopped && quiescent) broadcast('chat:message-stopped', null);
     return stopped;
   }
 
+  // Clear locally before invoking the SDK interrupt so its call timing stays
+  // synchronous (force-send and stop observers rely on it); persist in parallel.
+  const stopCleanup = reason === 'user'
+    ? beginBuiltinPreAdmissionRecoveryStopCleanup()
+    : undefined;
+
   if (builtinInterrupt.isInterrupting()) {
-    return builtinInterrupt.interrupt();
+    const interrupted = builtinInterrupt.interrupt();
+    if (stopCleanup) await stopCleanup;
+    return interrupted;
   }
 
   // Pattern 1 follow-up: abort the turn-scoped controller FIRST so any
@@ -10815,10 +10865,13 @@ export async function interruptCurrentResponse(reason: CancelReason = 'user'): P
     console.log('[agent] No lifecycleState.query but turn is still marked active, resetting state');
     const completionTerminal = handleMessageStopped();
     broadcast('chat:message-stopped', withSessionCompletionTerminal(null, completionTerminal));
+    if (stopCleanup) await stopCleanup;
     return true;
   }
 
-  return builtinInterrupt.interrupt();
+  const interrupted = builtinInterrupt.interrupt();
+  if (stopCleanup) await stopCleanup;
+  return interrupted;
 }
 
 /**
@@ -10906,7 +10959,10 @@ export async function cancelImRequest(
  *   - queueState.inFlightToCliId match: the item is in SDK's commandQueue. Try
  *     cancel_async_message; it succeeds only before SDK dequeues execution.
  */
-export async function cancelQueueItem(queueId: string): Promise<QueueCancelResult> {
+export async function cancelQueueItem(
+  queueId: string,
+  options?: { skipSnapshotPersist?: boolean },
+): Promise<QueueCancelResult> {
   // The durable prepared-session claim is the final admission CAS. Once it
   // starts, cancellation can no longer truthfully report a pre-dispatch win:
   // either rollback wins the same lock and this item is rejected, or admission
@@ -10930,6 +10986,7 @@ export async function cancelQueueItem(queueId: string): Promise<QueueCancelResul
       item.settleDispatchAcceptance?.({ accepted: false, error: 'Queue item was cancelled' });
       await notifyQueuedTurnStopped(item);
       item.resolve();
+      await clearBuiltinPreservedForQueue(queueId, options?.skipSnapshotPersist);
       if (!item.deferVisibleAdmission) broadcast('queue:cancelled', { queueId });
       console.log(`[agent] Queue item ${queueId} cancelled from queueState.messageQueue (wasQueued=${item.wasQueued})`);
       settleCancelledInputActivity();
@@ -10941,6 +10998,7 @@ export async function cancelQueueItem(queueId: string): Promise<QueueCancelResul
       pending.sourceItem.settleDispatchAcceptance?.({ accepted: false, error: 'Queue item was cancelled' });
       await notifyQueuedTurnStopped(pending.sourceItem);
       pending.sourceItem.resolve();
+      await clearBuiltinPreservedForQueue(queueId, options?.skipSnapshotPersist);
       broadcast('queue:cancelled', { queueId });
       console.log(`[agent] Queue item ${queueId} cancelled from queueState.pendingMidTurnQueue (never yielded to CLI)`);
       settleCancelledInputActivity();
@@ -10975,6 +11033,7 @@ export async function cancelQueueItem(queueId: string): Promise<QueueCancelResul
       if (turnBoundary.queueId === getForceTurnBoundaryQueueId()) {
         setForceTurnBoundaryQueueId(null);
       }
+      await clearBuiltinPreservedForQueue(queueId, options?.skipSnapshotPersist);
       if (!invisibleAdmission) broadcast('queue:cancelled', { queueId });
       console.log(`[agent] Queue item ${queueId} cancelled from queueState.turnBoundaryQueue`);
       settleCancelledInputActivity();
@@ -10993,6 +11052,7 @@ export async function cancelQueueItem(queueId: string): Promise<QueueCancelResul
           clearInFlightSlot();
           applyDeferredRestartIfNeeded();
         }
+        await clearBuiltinPreservedForQueue(queueId, options?.skipSnapshotPersist);
         if (settlement.broadcastCancelled) broadcast('queue:cancelled', { queueId });
         console.log(`[agent] Queue item ${queueId} cancelled from SDK commandQueue via cancel_async_message`);
         if (settlement.promoteNext) schedulePostTerminalQueueDrain('stopped');
@@ -11016,11 +11076,23 @@ export async function cancelQueueItem(queueId: string): Promise<QueueCancelResul
       // cancellation token until the generator acknowledges and clears promotion.
       if (getInFlightQueueId() === queueId) clearInFlightSlot();
     }
+    await clearBuiltinPreservedForQueue(queueId, options?.skipSnapshotPersist);
     if (!promotedCancellation?.item.deferVisibleAdmission && !admission?.beforeUserPersistence) {
       broadcast('queue:cancelled', { queueId });
     }
     settleCancelledInputActivity();
     return { status: 'cancelled', cancelledText: source.messageText };
+  }
+
+  const preserved = takeBuiltinPreAdmissionRecovery(queueId);
+  if (preserved) {
+    if (!options?.skipSnapshotPersist) {
+      await persistQueuedWorkSnapshot(getBuiltinQueuedWorkSnapshot(), currentSessionActivityToken());
+    }
+    broadcast('queue:cancelled', { queueId });
+    console.log(`[agent] Preserved pre-admission queue item ${queueId} cancelled`);
+    settleCancelledInputActivity();
+    return { status: 'cancelled', cancelledText: preserved.payload.text || preserved.preview };
   }
 
   console.log(`[agent] Queue item ${queueId} not found — already consumed or never existed`);
@@ -14954,10 +15026,29 @@ async function* messageGenerator(
           desktopSurface: currentScenario.type === 'desktop' ? currentScenario.surface : undefined,
           inboxMeta: item.inboxMeta,
         });
-        if (!item.surfacedUserMessageId) {
+        const desktopDirectTurn = isDesktopDirectTurnSource({
+          origin: item.analyticsOrigin ?? turnOrigin,
+          turnOwner: item.turnOwner,
+          isInbox: item.inputSource === 'inbox',
+          inboxMeta: item.inboxMeta,
+          requestId: item.requestId,
+          inputSource: item.inputSource === 'inbox' ? 'inbox' : null,
+          groupGoal: item.groupGoal === true,
+          scenarioType:
+            item.analyticsSource === 'floating_ball'
+              ? 'desktop'
+              : item.analyticsSource ?? null,
+          analyticsSource: item.analyticsSource,
+          metadataSource:
+            typeof item.metadata?.source === 'string' ? item.metadata.source : null,
+          channelDelivery: item.channelDelivery,
+        });
+        if (!item.surfacedUserMessageId && desktopDirectTurn) {
           // The request never entered conversation history. Preserve its exact
           // text and saved attachments in the durable work ledger so recovery
           // re-delivers the original input instead of a generic continuation.
+          // IM/channel, inbox, group and automation turns must never enter the
+          // desktop-only ledger.
           preserveBuiltinPreAdmissionRecovery(item.id, item.messageText, item.attachments);
           await persistQueuedWorkSnapshot(
             getBuiltinQueuedWorkSnapshot(),
