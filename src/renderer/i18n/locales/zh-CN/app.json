@@ -822,15 +822,15 @@
     },
     "window": {
       "five_hour": "5 小时额度",
-      "seven_day": "每周额度",
+      "seven_day": "周额度",
       "seven_day_opus": "每周 · Opus",
       "seven_day_sonnet": "每周 · Sonnet",
       "seven_day_overage_included": "每周（含超额）",
       "overage": "超额用量",
       "gemini-5h": "Gemini · 5 小时额度",
-      "gemini-weekly": "Gemini · 每周额度",
+      "gemini-weekly": "Gemini · 周额度",
       "3p-5h": "Claude / GPT · 5 小时额度",
-      "3p-weekly": "Claude / GPT · 每周额度",
+      "3p-weekly": "Claude / GPT · 周额度",
       "hours": "{{count}} 小时额度"
     },
     "windowShort": {

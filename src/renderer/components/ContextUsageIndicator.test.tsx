@@ -122,7 +122,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       />,
     );
 
-    const trigger = await screen.findByRole('button', { name: /Claude 每周额度：77%.*上下文已使用 50%/ });
+    const trigger = await screen.findByRole('button', { name: /Claude 周额度：77%.*上下文已使用 50%/ });
     fireEvent.mouseEnter(trigger);
 
     const ctxSection = await screen.findByRole('region', { name: '上下文' });
@@ -160,7 +160,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       readings: [quotaReading({ utilization: 82, status: 'warning' })],
     });
     render(<LauncherQuotaRingIndicator quotaProvider="claude" />);
-    expect(await screen.findByRole('button', { name: /Claude 每周额度：82%/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Claude 周额度：82%/ })).toBeInTheDocument();
   });
 
   describe('live quota reads', () => {
@@ -250,7 +250,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       });
 
       render(<ContextUsageIndicator quotaProvider="antigravity" />);
-      const trigger = await screen.findByRole('button', { name: /Antigravity Gemini · 每周额度：16%/ });
+      const trigger = await screen.findByRole('button', { name: /Antigravity Gemini · 周额度：16%/ });
       expect(refreshCalls).toBe(1);
       expect(mocks.invoke).toHaveBeenCalledWith('cmd_refresh_antigravity_quota');
       expect(mocks.apiPost).not.toHaveBeenCalled();
@@ -314,7 +314,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
         readings: [quotaReading({ utilization: 30, status: 'allowed' })],
       });
       const first = render(<ContextUsageIndicator quotaProvider="claude" />);
-      const normalBtn = await screen.findByRole('button', { name: /Claude 每周额度：30%/ });
+      const normalBtn = await screen.findByRole('button', { name: /Claude 周额度：30%/ });
       expect(normalBtn.querySelector('[data-gauge="speedometer"]')).not.toBeNull();
       expect(normalBtn.querySelector('[data-gauge-track]')).not.toBeNull();
       expect(normalBtn.querySelector('[data-gauge-arc]')?.getAttribute('stroke')).toBe('var(--accent)');
@@ -334,7 +334,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
         readings: [quotaReading({ utilization: 82, status: 'warning' })],
       });
       const second = render(<ContextUsageIndicator quotaProvider="claude" />);
-      const warnBtn = await screen.findByRole('button', { name: /Claude 每周额度：82%/ });
+      const warnBtn = await screen.findByRole('button', { name: /Claude 周额度：82%/ });
       expect(warnBtn.querySelector('[data-gauge-arc]')?.getAttribute('stroke')).toBe('var(--warning)');
       expect(warnBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('var(--warning)');
       second.unmount();
@@ -351,7 +351,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
         readings: [quotaReading({ utilization: 100, status: 'rejected' })],
       });
       render(<ContextUsageIndicator quotaProvider="claude" />);
-      const critBtn = await screen.findByRole('button', { name: /Claude 每周额度：100%/ });
+      const critBtn = await screen.findByRole('button', { name: /Claude 周额度：100%/ });
       const critArc = critBtn.querySelector('[data-gauge-arc]');
       expect(critArc?.getAttribute('stroke')).toBe('var(--error)');
       expect(Number(critArc?.getAttribute('stroke-dashoffset'))).toBeCloseTo(0, 4);
@@ -406,7 +406,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
         readings: [quotaReading({ utilization: 82, status: 'warning' })],
       });
       render(<LauncherQuotaRingIndicator quotaProvider="claude" />);
-      const btn = await screen.findByRole('button', { name: /Claude 每周额度：82%/ });
+      const btn = await screen.findByRole('button', { name: /Claude 周额度：82%/ });
       const arc = btn.querySelector('[data-gauge-arc]');
       const needle = btn.querySelector('[data-gauge-needle]');
       const hub = btn.querySelector('[data-gauge-hub]');
