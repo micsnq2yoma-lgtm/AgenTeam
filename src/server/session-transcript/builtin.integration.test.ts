@@ -398,7 +398,7 @@ describe('builtin V2 execution independent of product storage', () => {
     expect(agent.getMessages()).toHaveLength(0);
   });
 
-  it.each(['complete', 'stopped'] as const)('consumes builtin Inbox C/D during A before manual B, with %s terminal', async ending => {
+  it.each(['complete', 'stopped'] as const)('queues builtin Inbox C/D as separate turns after manual B, with %s terminal for D', async ending => {
     const workspace = join(state.home, 'workspace'); await mkdir(workspace);
     vi.spyOn(await import('../utils/admin-config'), 'loadConfig').mockReturnValue({ chatQueueResponseMode: 'turn' });
     const sessionId = (await store.createSession(workspace, { runtime: 'builtin' })).id;
@@ -409,13 +409,11 @@ describe('builtin V2 execution independent of product storage', () => {
     let release!: () => void;
     releaseWrite = () => release();
     const ready = new Promise<void>(resolve => { release = resolve; });
-    let replays = 0;
+    state.replayInputs = true;
     state.beforeResult.mockImplementation(async value => {
-      if (replays < 2) { await ready; replays++; return true; }
-      if (replays === 2) {
-        replays++;
-        if (ending === 'stopped') value.terminal_reason = 'aborted_streaming';
-      }
+      // A must finish before the SDK can receive any of the three queued turns.
+      if (state.sdkInputs.length === 1) await ready;
+      if (state.sdkInputs.length === 4 && ending === 'stopped') value.terminal_reason = 'aborted_streaming';
       return false;
     });
     const a = await engine.sendDesktopMessage({ text: 'A', images: [], sessionId, workspacePath: workspace, scenario: { type: 'desktop' } });
@@ -425,14 +423,22 @@ describe('builtin V2 execution independent of product storage', () => {
     expect(b.deliveryMode).toBe('turn');
     for (const id of ['C', 'D']) await engine.enqueueInboxMessage({ text: id, sessionId, workspacePath: workspace,
       inboxMeta: { fromSessionId: `caller-${id}`, fromLabel: id, originalMessageId: id, originalSnippet: id, replyBack: true } });
+    expect(state.sdkInputs).toHaveLength(1);
     release();
     await b.dispatchAcceptance;
     await expect(engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    await vi.waitFor(() => expect(delivery).toHaveBeenCalledWith(sessionId,
-      expect.objectContaining({ terminalStatus: ending, requestEventIds: ['C', 'D'], text: expect.stringContaining('answer 1') }),
-      expect.arrayContaining([expect.objectContaining({ originalMessageId: 'C' }), expect.objectContaining({ originalMessageId: 'D' })])));
-    expect(state.sdkInputs.map(input => (input as { message: { content: { text?: string }[] } }).message.content.find(block => block.text)?.text)).toEqual(['A', 'C', 'D', 'B']);
-    expect(delivery.mock.calls.find(call => call[1].text.includes('answer 2'))?.[2]).toEqual([]);
+    await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(4));
+    expect(state.sdkInputs.map(input => (input as { message: { content: { text?: string }[] } }).message.content.find(block => block.text)?.text)).toEqual(['A', 'B', 'C', 'D']);
+    for (const [index, id] of ['A', 'B', 'C', 'D'].entries()) {
+      const inbox = index >= 2;
+      expect(delivery).toHaveBeenNthCalledWith(index + 1, sessionId,
+        expect.objectContaining({
+          terminalStatus: id === 'D' ? ending : 'complete',
+          requestEventIds: inbox ? [id] : [],
+          text: expect.stringContaining(`answer ${index + 1}`),
+        }),
+        inbox ? [expect.objectContaining({ originalMessageId: id, fromSessionId: `caller-${id}` })] : []);
+    }
   });
 
   it.each([

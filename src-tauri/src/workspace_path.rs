@@ -67,6 +67,11 @@ pub(crate) fn normalize_workspace_path_identity(path: &str) -> String {
 /// Reject device namespaces before attempting I/O. On Windows, expand existing
 /// absolute paths (including 8.3 aliases) without changing historical storage keys.
 pub(crate) fn workspace_path_identity_for_access(path: &str) -> String {
+    // Keep POSIX paths lexical even when reading historical projects on Windows.
+    #[cfg(windows)]
+    if path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\") {
+        return normalize_workspace_path_identity(path);
+    }
     #[cfg(windows)]
     let native = path.replace('/', "\\");
     #[cfg(windows)]
@@ -197,6 +202,8 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let real = std::fs::canonicalize(&dir).unwrap();
         let key = workspace_path_identity_for_access;
+        assert_eq!(key("/home/alice/legacy/"), "/home/alice/legacy");
+        assert_eq!(key("/"), "/");
         #[cfg(windows)]
         {
             let long = real.to_str().unwrap();
