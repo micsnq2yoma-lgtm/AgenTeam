@@ -153,6 +153,7 @@ pub(crate) fn read_page(
     }
     let selection = Selection::of(&request, &reference)?;
     let home = store.locate_source(&reference.kb_id, &reference.source_id)?;
+    let scope = store.get(&reference.kb_id)?.scope;
     let source = store.get_source(&home, &reference.source_id)?;
     let hash = source.facts.content_hash.as_deref().ok_or(KbNotFound)?;
     let text = store.read_published_content(&home, &source)?;
@@ -160,8 +161,13 @@ pub(crate) fn read_page(
     if let Selection::Page(page) = selection {
         reference.page = Some(page);
     }
+    if store.get(&reference.kb_id)?.scope != scope
+        || store.locate_source(&reference.kb_id, &reference.source_id)? != home
+        || store.memory_denials()?.contains(&(home, reference.source_id.clone())) {
+        return Err(KbNotFound);
+    }
     let reference = format_knowledge_ref(&reference).ok_or(KbInvalidInput)?;
-    let binding = serde_json::to_vec(&(session, &reference, hash, &selection))
+    let binding = serde_json::to_vec(&(session, "private", &scope, &reference, hash, &selection))
         .map_err(|_| KbStoreUnavailable)?;
     let (content, next_cursor) = page_slice(&text, range, request.cursor.as_deref(), &binding)?;
     Ok(ReadPage {

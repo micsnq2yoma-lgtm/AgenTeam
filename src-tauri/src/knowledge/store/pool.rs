@@ -380,7 +380,7 @@ impl KnowledgeStore {
             let mut save = |record: SourceRecord| -> StoreResult<Option<KnowledgeSource>> {
                 let source = record.source.clone();
                 for alias in &aliases { catalog.owners.insert(alias.clone(), source.id.clone()); }
-                catalog.entries.insert(source.id.clone(), memory::Entry::legacy(&pool, aliases.clone()));
+                catalog.upsert_projection(&source.id, &pool, &aliases);
                 files.commit_memory(&catalog, memory::Projection {
                     kb: pool.clone(), id: source.id.clone(), value: Some((record, markdown.into())),
                 })?;
@@ -440,7 +440,19 @@ impl KnowledgeStore {
     /// nothing left to project.
     pub fn remove_projected_source(&self, source_id: &str) -> StoreResult<()> {
         let pool = self.require_pool()?;
-        self.remove_source(&pool, source_id)?;
+        self.locked_kb(&pool, Some(source_id), |files, _| {
+            files.require_source(&pool, source_id)?;
+            let mut catalog = files.snapshot()?;
+            catalog.remove(source_id);
+            files.commit_memory(&catalog, memory::Projection {
+                kb: pool.clone(), id: source_id.into(), value: None,
+            })?;
+            let _ = self.changes.send(KnowledgeChange::SourceRemoved {
+                kb_id: pool.clone(), source_id: source_id.into(),
+            });
+            self.emit_ui("source-removed", &pool, Some(source_id));
+            Ok(())
+        })?;
         self.unpin_everywhere(source_id)
     }
 
@@ -715,6 +727,8 @@ impl KnowledgeStore {
             }
             Ok(items)
         })?;
+        let denied = self.memory_denials()?;
+        items.retain(|item| !denied.contains(&(item.home_kb_id.clone(), item.source_id.clone())));
         items.sort_by(|a, b| {
             b.occurred_at_ms
                 .cmp(&a.occurred_at_ms)
@@ -731,6 +745,7 @@ impl KnowledgeStore {
             Some(memory::seal(&items[limit - 1].source_id, &context)?)
         } else { None };
         items.truncate(limit);
+        if denied != self.memory_denials()? { return Err(KnowledgeErrorCode::KbAccessDenied); }
         Ok(KnowledgeStreamPage { items, next_cursor })
     }
 }
