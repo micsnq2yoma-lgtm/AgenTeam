@@ -1,3 +1,4 @@
+import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
 import type { ImEventType } from '../utils/im-event-bus';
 import {
   loadPersistedInboxTurnMetas,
@@ -456,6 +457,7 @@ export function consumePendingInboxInput(queueId: string, joinsCurrentTurn: bool
   } else {
     setCurrentTurnSourceItem(item);
     setCurrentTurnInboxMeta(item.inboxMeta);
+    notifySessionActivityTransition();
   }
 }
 

@@ -102,6 +102,7 @@ describe('codex command context', () => {
     vi.stubEnv('OPENAI_API_KEY', 'must-not-leak');
     vi.stubEnv('CODEX_ACCESS_TOKEN', 'must-not-leak');
     vi.stubEnv('CODEX_HOME', '/tmp/user-codex-home');
+    vi.stubEnv('AGENTEAM_SESSION_ID', 'employee');
     vi.stubEnv('AGENTEAM_PORT', '31415');
     vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '27182');
     vi.stubEnv('AGENTEAM_VERSION', '9.9.9-test');
@@ -133,6 +134,7 @@ describe('codex command context', () => {
     expect(context.env.CODEX_HOME).toBe(getManagedCodexHome());
     expect(context.env.OPENAI_API_KEY).toBeUndefined();
     expect(context.env.CODEX_ACCESS_TOKEN).toBeUndefined();
+    expect(context.env.AGENTEAM_SESSION_ID).toBe('employee');
     expect(context.env.AGENTEAM_PORT).toBe('31415');
     expect(context.env.AGENTEAM_MANAGEMENT_PORT).toBe('27182');
     expect(context.env.AGENTEAM_VERSION).toBe('9.9.9-test');

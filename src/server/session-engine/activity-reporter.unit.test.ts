@@ -197,3 +197,34 @@ describe('SessionEngine activity reporting', () => {
     await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('waiting_for_user'));
   });
 });
+
+it('retries unacknowledged activity and fails closed on persistent failure', async () => {
+  const send = vi.fn(async () => { throw new Error('timeout'); });
+  const report = createSessionActivityReporter(() => ({
+    getLiveSessionState: () => ({ isBusy: true, sessionState: 'running' }),
+    getSessionCompletionTerminal: () => null,
+    getExecutionTurnId: () => 'inbox-1',
+  }), send);
+  report();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  await expect(report.flush()).rejects.toThrow();
+  expect(send.mock.calls.length).toBeGreaterThanOrEqual(2);
+});
+
+it('replays a rejected turn before admission and deduplicates only the acknowledged report', async () => {
+  vi.stubEnv('AGENTEAM_SESSION_ACTIVITY_TOKEN', '44444444-4444-4444-8444-844444444444');
+  vi.resetModules();
+  const reporter = await import('./activity-reporter');
+  management.mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
+  reporter.startSessionActivityReporting(() => ({
+    getLiveSessionState: () => ({ isBusy: true, sessionState: 'running' }),
+    getSessionCompletionTerminal: () => null,
+    getCurrentTurnOrigin: () => 'session_inbox',
+    getExecutionTurnId: () => 'message',
+  } as unknown as SessionEngine));
+  await vi.waitFor(() => expect(management).toHaveBeenCalledTimes(1));
+  await reporter.flushPendingSessionActivityReports();
+  await reporter.flushPendingSessionActivityReports();
+  expect(management).toHaveBeenCalledTimes(2);
+  expect(management.mock.calls[1][2]).toMatchObject({ turnOrigin: 'session_inbox', turnId: 'message' });
+});

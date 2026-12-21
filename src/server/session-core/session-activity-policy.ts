@@ -9,6 +9,7 @@ import type { TurnTerminalOutcome } from './turn-queue';
 import { heartbeatAcknowledgementHasSubstantiveRemainder } from './heartbeat-ack';
 
 export interface SessionActivityTurnFacts {
+  isInbox?: boolean;
   origin?: SessionOrigin;
   inputText: string;
   systemMaintenanceKind?: SystemMaintenanceSessionKind;

@@ -75,6 +75,7 @@ const MANAGED_SAFE_ENV_KEYS = [
   // Non-secret AgenTeam control-plane env. Managed Codex still gets an
   // isolated CODEX_HOME and no provider auth env, but its shell tool must be
   // able to run the AgenTeam CLI just like builtin/external runtime shells.
+  'AGENTEAM_SESSION_ID',
   'AGENTEAM_PORT',
   'AGENTEAM_MANAGEMENT_PORT',
   'AGENTEAM_VERSION',

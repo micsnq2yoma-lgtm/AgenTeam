@@ -38,6 +38,13 @@ export function normalizeWorkspacePathIdentity(path: string): string {
     path.startsWith('\\\\') ||
     path.startsWith('//');
   let normalized = windowsStyle ? path.replace(/\\/g, '/') : path;
+  if (normalized.startsWith('//?/')) {
+    const rest = normalized.slice(4);
+    if (/^unc\/[^/]+\/[^/]+/i.test(rest)) normalized = '//' + rest.slice(4);
+    else if (/^[a-z]:\//i.test(rest)) normalized = rest;
+    else return '';
+  }
+  if (/^\/\/(?:[.?](?:\/|$)|[^/]+\/pipe(?:\/|$))/i.test(normalized)) return '';
   if (normalized.length === 0) return normalized;
 
   // Determine the protected root length so trailing-slash trimming never eats
@@ -74,5 +81,7 @@ export function workspacePathsEqual(
   a: string | null | undefined,
   b: string | null | undefined,
 ): boolean {
-  return normalizeWorkspacePathIdentity(a ?? '') === normalizeWorkspacePathIdentity(b ?? '');
+  const left = normalizeWorkspacePathIdentity(a ?? '');
+  const right = normalizeWorkspacePathIdentity(b ?? '');
+  return left === right && (left !== '' || (!a && !b));
 }

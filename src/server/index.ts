@@ -11835,6 +11835,7 @@ description: >
                 sessionId: message.toSessionId,
                 workspacePath: identity.workspacePath,
                 scenario: { type: 'desktop' },
+                independentTurn: message.kind === 'request',
                 inboxMeta: options.inboxMeta,
                 analyticsOrigin: {
                   kind: 'session-inbox',
@@ -11973,6 +11974,7 @@ description: >
                 text,
                 images,
                 beforeDispatch,
+                independentTurn: options?.independentTurn,
                 queueId: options?.queueId,
                 sessionId,
                 workspacePath:

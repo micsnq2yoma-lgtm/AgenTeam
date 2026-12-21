@@ -2891,3 +2891,20 @@ describe('internal result modes', () => {
     }
   });
 });
+
+it('prints structured mail denials in text and JSON including retryable=false', () => {
+  const denial = { success: false, code: 'MAIL_SESSION_REQUIRED', error: 'refused',
+    stage: 'mint', reason: 'workspace_identity_unresolved', traceId: 'trace', retryable: false };
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    printResult('mail', 'read', denial, false);
+    expect(err).toHaveBeenCalledWith('reason: workspace_identity_unresolved');
+    expect(err).toHaveBeenCalledWith('retryable: false');
+    printResult('mail', 'read', denial, true);
+    expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toEqual(denial);
+  } finally {
+    err.mockRestore();
+    log.mockRestore();
+  }
+});

@@ -128,6 +128,7 @@ export type ImCancelResult = {
 };
 
 export type InboxMessageRequest = {
+  independentTurn?: boolean;
   text: string;
   images?: ImagePayload[];
   sessionId: string;

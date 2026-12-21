@@ -1031,11 +1031,13 @@ describe('admin-api mail forwarding', () => {
     enableMailForCurrentSession();
     managementApiMocks.managementApi.mockResolvedValue({
       ok: false, code: 'MAIL_SESSION_REQUIRED', error: 'refused', suggestion: 'Use the desktop chat.',
+      reason: 'caller_not_in_same_team', stage: 'admission', retryable: false, traceId: 'trace', action: 'review',
     });
     const { handleMail } = await import('./admin-api');
 
     expect(await handleMail('search', {})).toMatchObject({
       success: false, code: 'MAIL_SESSION_REQUIRED', suggestion: 'Use the desktop chat.',
+      reason: 'caller_not_in_same_team', stage: 'admission', retryable: false, traceId: 'trace', action: 'review',
     });
   });
 

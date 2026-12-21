@@ -17,6 +17,29 @@ pub(crate) fn normalize_workspace_path_identity(path: &str) -> String {
     } else {
         path.to_string()
     };
+    // Only Win32 extended drive and UNC paths have ordinary filesystem aliases.
+    if let Some(rest) = normalized.strip_prefix("//?/") {
+        let bytes = rest.as_bytes();
+        normalized = if rest.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("UNC/")) {
+            let mut parts = rest[4..].split('/');
+            if parts.next().is_none_or(str::is_empty) || parts.next().is_none_or(str::is_empty) {
+                return String::new();
+            }
+            format!("//{}", &rest[4..])
+        } else if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":/" {
+            rest.to_owned()
+        } else {
+            return String::new();
+        };
+    }
+    if let Some(unc) = normalized.strip_prefix("//") {
+        let mut parts = unc.split('/');
+        if matches!(parts.next(), Some("." | "?"))
+            || parts.next().is_some_and(|share| share.eq_ignore_ascii_case("pipe"))
+        {
+            return String::new();
+        }
+    }
     if normalized.is_empty() {
         return normalized;
     }
@@ -75,6 +98,9 @@ pub(crate) fn resolve_soul_home_dir_from_projects_json(
         return String::new();
     }
     let needle = normalize_workspace_path_identity(trimmed);
+    if needle.is_empty() {
+        return String::new();
+    }
     let Ok(projects) = serde_json::from_str::<Vec<ProjectSoulPathSlim>>(strip_bom(projects_json))
     else {
         return trimmed.to_string();
@@ -115,7 +141,7 @@ pub(crate) fn resolve_soul_home_dir_from_projects_json(
 /// no matching project entry exists.
 pub(crate) fn resolve_soul_home_dir(workspace_path: &str) -> String {
     let trimmed = workspace_path.trim();
-    if trimmed.is_empty() {
+    if normalize_workspace_path_identity(trimmed).is_empty() {
         return String::new();
     }
     let Some(data_dir) = crate::app_dirs::agenteam_data_dir() else {
@@ -137,6 +163,24 @@ pub(crate) fn resolve_canonical_memory_workspace_id(agent_id: &str, workspace_id
         return agent.to_string();
     }
     workspace_id.trim().to_string()
+}
+
+#[test]
+fn workspace_path_canonical_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("中文");
+    std::fs::create_dir(&dir).unwrap();
+    let real = std::fs::canonicalize(&dir).unwrap();
+    let key = normalize_workspace_path_identity;
+    #[cfg(windows)]
+    assert_eq!(key(&real.to_string_lossy()), key(&dir.to_string_lossy()));
+    assert_eq!(key(&real.to_string_lossy()), key(&format!("{}/", real.display())));
+    assert_eq!(key(r"\\?\C:\中文\X\"), "c:/中文/x");
+    assert_eq!(key("//?/C:/中文"), "c:/中文");
+    assert_eq!(key(r"\\?\UNC\Server\Share\目录"), "//server/share/目录");
+    for device in [r"\\.\pipe\x", "//?/GLOBALROOT/x", "//?/UNC/server/pipe/x"] {
+        assert!(key(device).is_empty());
+    }
 }
 
 #[cfg(test)]
