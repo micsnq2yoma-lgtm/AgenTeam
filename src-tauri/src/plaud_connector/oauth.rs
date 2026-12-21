@@ -268,7 +268,7 @@ fn token_request(
     token_endpoint: &str,
     form: Vec<(String, String)>,
     now_ms: u64,
-) -> PlaudResult<(String, Option<String>, u64)> {
+) -> PlaudResult<(String, Option<String>, u64, Option<String>)> {
     let response = http.send(Request {
         method: "POST",
         url: token_endpoint.to_string(),
@@ -308,7 +308,12 @@ fn token_request(
         .and_then(Value::as_u64)
         .unwrap_or(3600)
         .clamp(60, 7 * 86_400);
-    Ok((access, refresh, now_ms + expires_in * 1000))
+    // Use only the authenticated token response. No decoded JWT, email or device id.
+    let account = body.get("account_id").and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.len() <= 128 &&
+            id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))
+        .map(str::to_owned);
+    Ok((access, refresh, now_ms + expires_in * 1000, account))
 }
 
 /// Renew the access token. Plaud may rotate the refresh token; when it does
@@ -326,7 +331,7 @@ pub fn refresh(
             "the Plaud authorization cannot be renewed",
         ));
     };
-    let (access, refresh, expires_at_ms) = token_request(
+    let (access, refresh, expires_at_ms, account_id) = token_request(
         http,
         &endpoint,
         vec![
@@ -337,7 +342,11 @@ pub fn refresh(
         ],
         now_ms,
     )?;
+    if matches!((&credential.account_id, &account_id), (Some(a), Some(b)) if a != b) {
+        return Err(err(PlaudErrorCode::AuthRequired, "Plaud account changed"));
+    }
     Ok(PlaudCredential {
+        account_id: account_id.or_else(|| credential.account_id.clone()),
         region: credential.region,
         client_id: credential.client_id.clone(),
         token_endpoint: credential.token_endpoint.clone(),
@@ -431,7 +440,7 @@ impl PendingAuthorization {
             .wait_for_code_until(&self.state, timeout, &self.cancel)
             .map_err(from_listener)?;
         self.region.ensure_enabled()?;
-        let (access, refresh, expires_at_ms) = token_request(
+        let (access, refresh, expires_at_ms, account_id) = token_request(
             http,
             &self.server.token_endpoint,
             vec![
@@ -445,6 +454,7 @@ impl PendingAuthorization {
             now_ms(),
         )?;
         Ok(PlaudCredential {
+            account_id,
             region: self.region,
             client_id: self.client_id,
             token_endpoint: self.server.token_endpoint,

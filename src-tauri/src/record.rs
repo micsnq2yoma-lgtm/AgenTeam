@@ -1208,7 +1208,7 @@ impl RecordStore {
     /// connector). It differs from [`Self::create_text`] only in keeping the
     /// source's own capture time, so the Record list orders it by when it was
     /// recorded rather than when it arrived.
-    pub async fn import_text(&self, input: ImportedTextRecordInput) -> Result<Record, String> {
+    pub(crate) async fn import_text(&self, id: Uuid, input: ImportedTextRecordInput) -> Result<Record, String> {
         if input.content.trim().is_empty() {
             return Err("record content must not be empty".to_string());
         }
@@ -1219,7 +1219,7 @@ impl RecordStore {
             now
         };
         let record = Record {
-            id: Uuid::new_v4().to_string(),
+            id: id.to_string(),
             kind: RecordKind::Text,
             title: derive_text_title(&input.content),
             tags: parse_tags(&input.content),
@@ -2610,6 +2610,19 @@ impl RecordStore {
             .map(|stored| stored.record.clone())
     }
 
+    /// Keep the Record publication lease until the gateway commits.
+    pub(crate) async fn memory_snapshot(&self, id: &str)
+        -> Result<(Record, Vec<RecordSearchDocument>, String, impl Send + 'static), String>
+    {
+        let lease = self.inner.clone().read_owned().await;
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let stored = lease.get(&id).ok_or("missing record")?;
+            let (docs, stamp) = projection_documents(stored, true)?;
+            Ok((stored.record.clone(), docs, stamp, lease))
+        }).await.map_err(|e| e.to_string())?
+    }
+
     pub async fn search_documents(&self, id: &str) -> Result<Vec<RecordSearchDocument>, String> {
         let inner = Arc::clone(&self.inner);
         let id = id.to_owned();
@@ -3973,9 +3986,15 @@ fn base_record_search_document(stored: &StoredRecord) -> RecordSearchDocument {
 fn build_record_search_documents(
     stored: &StoredRecord,
 ) -> Result<Vec<RecordSearchDocument>, String> {
+    projection_documents(stored, false).map(|(docs, _)| docs)
+}
+
+fn projection_documents(stored: &StoredRecord, memory: bool)
+    -> Result<(Vec<RecordSearchDocument>, String), String>
+{
     let mut documents = vec![base_record_search_document(stored)];
     if stored.record.kind != RecordKind::Audio {
-        return Ok(documents);
+        return Ok((documents, String::new()));
     }
     let _audio = stored
         .record
@@ -4001,13 +4020,22 @@ fn build_record_search_documents(
             });
         }
     }
-    for item in read_timeline_projection(stored)?.items {
+    let timeline = read_timeline_projection(stored)?;
+    let stamp = if memory {
+        sha256_bytes(&serde_json::to_vec(&(&transcript, &diarization, &timeline))
+            .map_err(|e| e.to_string())?)
+    } else { String::new() };
+    for item in timeline.items {
         if let RecordTimelineItem::Note {
             anchor_media_ms,
             text,
             ..
         } = item
         {
+            if memory {
+                documents[0].content.push_str(&format!("\n{text}"));
+                continue;
+            }
             documents.push(RecordSearchDocument {
                 record_id: stored.record.id.clone(),
                 kind: RecordKind::Audio,
@@ -4018,7 +4046,7 @@ fn build_record_search_documents(
             });
         }
     }
-    Ok(documents)
+    Ok((documents, stamp))
 }
 
 fn project_diarization(
@@ -6369,6 +6397,12 @@ mod tests {
             .unwrap();
         assert_eq!(first.segment_id, "live-microphone-1000-5000");
         assert_eq!(first.revision, 1);
+        let store = std::sync::Arc::new(store);
+        let kb = std::sync::Arc::new(crate::knowledge::store::KnowledgeStore::new(temp.path().join("kb-test")));
+        kb.ensure_pool().unwrap();
+        let projector = crate::knowledge::record_projector::RecordProjector::new(kb.clone(), store.clone());
+        projector.reconcile().await.unwrap();
+        let before = kb.projected_entries("record").unwrap()[&record.id].clone();
         assert!(journal
             .append_segment(
                 AudioTrackKind::Microphone,
@@ -6390,6 +6424,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(corrected.revision, 2);
+        projector.reconcile().await.unwrap();
+        let after = kb.projected_entries("record").unwrap()[&record.id].clone();
+        assert_eq!(before.revision, after.revision);
+        assert_ne!(before.content_hash, after.content_hash);
         assert_eq!(
             journal.replay_offsets(),
             vec![
@@ -7955,6 +7993,9 @@ mod tests {
         let duplicate = store.add_note(note).await.unwrap();
         assert!(first.items == duplicate.items);
         assert_eq!(duplicate.items.len(), 1);
+        let (_, docs, _, _lease) = store.memory_snapshot(&record.id).await.unwrap();
+        assert!(crate::knowledge::record_projector::render_record(&docs, crate::i18n::SupportedLocale::EnUs).is_none());
+        drop(_lease);
         let note_id = match &duplicate.items[0] {
             RecordTimelineItem::Note { note_id, .. } => note_id.clone(),
             _ => panic!("expected note"),

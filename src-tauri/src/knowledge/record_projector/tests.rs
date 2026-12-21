@@ -147,6 +147,7 @@ async fn reconcile_projects_every_record_once_and_follows_edits_and_deletes() {
     assert!(!world.projections().contains_key(&second));
 
     // A Record deleted while nothing listened is removed by the next baseline.
+    world.store.set_feed_enabled(RECORD_FEED, false).unwrap();
     world.records.delete(&first).await.unwrap();
     projector.reconcile().await.unwrap();
     assert!(world.projections().is_empty());

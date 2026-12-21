@@ -301,6 +301,7 @@ impl TestEnv {
 
 fn credential(access: &str, expires_at_ms: u64) -> PlaudCredential {
     PlaudCredential {
+        account_id: None,
         region: PlaudRegion::Ai,
         client_id: "client-1".into(),
         token_endpoint: "https://mcp.plaud.ai/token".into(),
