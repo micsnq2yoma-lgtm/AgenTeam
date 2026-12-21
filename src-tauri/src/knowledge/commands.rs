@@ -126,6 +126,16 @@ fn decode<T: DeserializeOwned>(input: Value) -> StoreResult<T> {
     serde_json::from_value(input).map_err(|_| KnowledgeErrorCode::KbInvalidInput)
 }
 
+/// Desktop owner only. No management API / agent write bridge.
+#[tauri::command]
+pub async fn cmd_memory_curator(
+    state: State<'_, Arc<KnowledgeStore>>,
+    request: Value,
+) -> StoreResult<Value> {
+    let input = decode(request)?;
+    run_store(state, move |store| store.curator_request(input)).await
+}
+
 #[tauri::command]
 pub async fn cmd_kb_list(state: State<'_, Arc<KnowledgeStore>>) -> StoreResult<Vec<KnowledgeBase>> {
     run_store(state, KnowledgeStore::list).await

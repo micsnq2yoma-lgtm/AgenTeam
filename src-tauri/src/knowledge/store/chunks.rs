@@ -118,6 +118,7 @@ impl KnowledgeStore {
         kb: &str,
         source_id: &str,
     ) -> StoreResult<Option<(KnowledgeSource, Vec<KnowledgeChunk>)>> {
+        if self.memory_denials()?.contains(&(kb.into(),source_id.into())) { return Ok(None); }
         let source = self.get_source(kb, source_id)?;
         // Pending captures stay out of every derived reader until admitted.
         if source.facts.status != SourceStatus::Ready

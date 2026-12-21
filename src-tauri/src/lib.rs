@@ -1077,6 +1077,7 @@ pub fn run() {
             knowledge::commands::cmd_kb_organize_approve,
             knowledge::commands::cmd_kb_organize_execute,
             knowledge::commands::cmd_kb_organize_undo,
+            knowledge::commands::cmd_memory_curator,
             knowledge::commands::cmd_kb_import_url,
             knowledge::commands::cmd_kb_global_search,
             knowledge::commands::cmd_kb_test_embedding_connection,
@@ -2046,7 +2047,7 @@ pub fn run() {
                     );
                     tauri::async_runtime::spawn(projector.run());
                 }
-                knowledge::commands::spawn_ui_event_forwarder(app.handle().clone(), store);
+                knowledge::commands::spawn_ui_event_forwarder(app.handle().clone(), Arc::clone(&store));
                 tauri::async_runtime::spawn_blocking(move || {
                     if let Err(code) = ingest.recover() {
                         ulog_error!("[knowledge] ingest recovery failed code={:?}", code);
@@ -2061,7 +2062,9 @@ pub fn run() {
                 match search::SearchEngine::new(data_dir) {
                     Ok(engine) => {
                         engine.start_background_indexing(app.handle().clone());
-                        app.manage(Arc::new(engine));
+                        let engine = Arc::new(engine);
+                        let _ = store.search_engine.set(Arc::downgrade(&engine));
+                        app.manage(engine);
                         ulog_info!("[App] SearchEngine initialized");
                     }
                     Err(e) => {

@@ -737,6 +737,7 @@ fn library_template_writes_refuse_a_redirected_library_directory() {
     store.create(settings("Seed")).unwrap();
     let outside = tempdir().unwrap();
     let files = StoreFiles {
+        purge: Default::default(),
         app: data.path().into(),
         root: data.path().join("knowledge"),
     };

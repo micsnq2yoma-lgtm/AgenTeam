@@ -236,6 +236,28 @@ pub(crate) async fn execute_task(
 ) -> Result<TaskExecutionOutcome, TaskExecutionFailure> {
     let started = Instant::now();
 
+    if task.managed_kind.as_deref() == Some(crate::task::MANAGED_KIND_KNOWLEDGE_CURATOR) {
+        let store = handle.state::<Arc<crate::knowledge::store::KnowledgeStore>>().inner().clone();
+        let owned = task.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || store.scheduled_curator(&owned))
+            .await
+            .map_err(|_| TaskExecutionFailure::retryable("memory worker unavailable"))?
+            .map_err(|_| TaskExecutionFailure::permanent("memory curation unavailable"))?;
+        if let Some(summary) = result {
+            return Ok(TaskExecutionOutcome {
+                success: true,
+                turn_dispatched: false,
+                termination_unconfirmed: false,
+                error: None,
+                failure_retryable: false,
+                ai_exit_reason: None,
+                output_text: Some(summary),
+                session_id: None,
+                duration_ms: started.elapsed().as_millis() as u64,
+            });
+        }
+    }
+
     let is_memory_evolution = matches!(
         task.managed_kind.as_deref(),
         Some(crate::task::MANAGED_KIND_MEMORY_GARDENER)

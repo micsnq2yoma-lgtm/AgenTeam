@@ -73,6 +73,10 @@ pub(crate) struct Entry {
     effective_until: Option<i64>,
     supersedes: Option<String>,
     superseded_by: Option<String>,
+    #[serde(default,skip_serializing_if="std::ops::Not::not")]
+    retained: bool,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    lease_until: Option<i64>,
 }
 
 impl Entry {
@@ -82,7 +86,7 @@ impl Entry {
             home: home.into(), kind: Kind::Episode, state: State::Active,
             scopes: BTreeSet::new(), sensitivity: Sensitivity::Normal, evidence: BTreeSet::new(),
             pending: false, watermark: None, aliases, effective_from: None, effective_until: None,
-            supersedes: None, superseded_by: None,
+            supersedes: None, superseded_by: None, retained:false, lease_until:None,
         }
     }
 
@@ -108,12 +112,16 @@ impl Entry {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Catalog {
     pub(super) entries: BTreeMap<String, Entry>,
     pub(super) denied: BTreeSet<String>,
     pub(super) owners: BTreeMap<String, String>,
     forgotten: BTreeSet<(String, String)>,
+    derived: BTreeMap<String, curator::Derived>,
+    rounds: BTreeMap<String, curator::Round>,
+    receipts: BTreeMap<String, curator::Receipt>,
+    archives: BTreeMap<String, curator::Archive>,
     reverse: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -166,6 +174,8 @@ impl Catalog {
 
     pub(super) fn remove(&mut self, id: &str) {
         self.entries.remove(id);
+        self.derived.remove(id);
+        self.archives.remove(id);
         self.owners.retain(|_, v| v != id);
         let mut visited = BTreeSet::new();
         let mut queue = vec![id.to_owned()];
@@ -188,6 +198,10 @@ enum Row {
     Owner(String, String),
     Edge(String, String),
     Removed(String, String),
+    Derived(String, curator::Derived),
+    Round(curator::Round),
+    Receipt(String, curator::Receipt),
+    Archive(String, curator::Archive),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -231,6 +245,10 @@ impl StoreFiles {
         for part in root.parts {
             for row in self.load_part(&part)? {
                 match row {
+                    Row::Derived(id,d) => { c.derived.insert(id,d); }
+                    Row::Round(r) => { c.rounds.insert(r.round_id.clone(),r); }
+                    Row::Receipt(k,r) => { c.receipts.insert(k,r); }
+                    Row::Archive(k,r) => { c.archives.insert(k,r); }
                     Row::Item(id, e) => { c.entries.insert(id, e); }
                     Row::Deny(key) => { c.denied.insert(key); }
                     Row::Owner(key, id) => { c.owners.insert(key, id); }
@@ -254,6 +272,10 @@ impl StoreFiles {
         rows.extend(c.owners.iter().map(|(k,v)| Row::Owner(k.clone(), v.clone())));
         rows.extend(c.denied.iter().cloned().map(Row::Deny));
         rows.extend(c.forgotten.iter().map(|(k,v)| Row::Removed(k.clone(), v.clone())));
+        rows.extend(c.derived.iter().map(|(id,d)| Row::Derived(id.clone(),d.clone())));
+        rows.extend(c.rounds.values().cloned().map(Row::Round));
+        rows.extend(c.receipts.iter().map(|(id,r)| Row::Receipt(id.clone(),r.clone())));
+        rows.extend(c.archives.iter().map(|(id,r)| Row::Archive(id.clone(),r.clone())));
         let tx = Uuid::new_v4().to_string();
         let mut parts = Vec::new();
         let mut starts = BTreeMap::new();
@@ -283,9 +305,24 @@ impl StoreFiles {
     }
 
     pub(super) fn commit_memory(&self, c: &Catalog, change: Projection) -> StoreResult<()> {
-        let root = self.prepare_memory(c, Some(&change))?;
+        let current = self.snapshot()?;
+        let mut next = c.clone();
+        if change.value.is_some() && current.entries.contains_key(&change.id) {
+            next.invalidate_dependents(&change.id);
+        }
+        next.scrub_history();
+        let root = self.prepare_memory(&next, Some(&change))?;
         self.write_json(ROOT, &root)?;
+        self.queue_removed(&current,&next);
         self.replay_memory()
+    }
+
+    fn queue_removed(&self, old:&Catalog, next:&Catalog) {
+        for (id,e) in &old.entries {
+            if next.entries.get(id).is_none_or(|n|n.state!=State::Active && n.state!=e.state) {
+                self.purge.borrow_mut().insert((e.home.clone(),id.clone()));
+            }
+        }
     }
 
     pub(super) fn replay_memory(&self) -> StoreResult<()> {
@@ -444,7 +481,7 @@ impl KnowledgeStore {
             || reader.actor.is_empty() || reader.session.is_empty() || !(1..=50).contains(&limit) {
             return Err(KnowledgeErrorCode::KbAccessDenied);
         }
-        let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
+        let files = StoreFiles { purge: Default::default(), app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
         let Some(root) = files.manifest()? else { return Ok((vec![], None)) };
         let context = ("memory", reader, limit, &root.tx);
         let after = cursor.map(|c| open(c, &context)).transpose()?.unwrap_or_default();
@@ -470,12 +507,12 @@ impl KnowledgeStore {
     }
 
     pub(crate) fn memory_generation(&self) -> StoreResult<String> {
-        let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
+        let files = StoreFiles { purge: Default::default(), app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
         Ok(files.manifest()?.map(|m| m.tx).unwrap_or_default())
     }
 
     pub(crate) fn allows_record(&self, record: &str) -> StoreResult<bool> {
-        let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
+        let files = StoreFiles { purge: Default::default(), app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
         let catalog = files.snapshot()?;
         if catalog.owners.is_empty() && catalog.denied.is_empty() { return Ok(true); }
         let Some(pool) = self.pool_id()? else { return Ok(false); };
@@ -492,7 +529,7 @@ impl KnowledgeStore {
     }
 
     pub(super) fn projection_denials(&self, inbox: bool) -> StoreResult<BTreeSet<(String, String)>> {
-        let files = StoreFiles { app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
+        let files = StoreFiles { purge: Default::default(), app: self.app_data_dir.clone(), root: self.app_data_dir.join("knowledge") };
         let c = files.snapshot()?;
         let mut denied = c.forgotten;
         for (id, entry) in c.entries {
@@ -507,3 +544,4 @@ impl KnowledgeStore {
 #[cfg(test)]
 #[path = "memory_tests.rs"]
 mod tests;
+pub(crate) mod curator;
