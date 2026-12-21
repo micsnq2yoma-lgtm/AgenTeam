@@ -74,6 +74,9 @@ import OverlayBackdrop from '@/components/OverlayBackdrop';
 import SessionStatsModal from '@/components/SessionStatsModal';
 import SessionContextMenu from '@/components/SessionContextMenu';
 import SessionTagBadge from '@/components/SessionTagBadge';
+import { EmployeeCapsule } from './EmployeeCapsule';
+import { useEmployeeCapsules, type Capsule } from '@/api/employeeCapsules';
+import { requestMatterFocus } from '@/features/project-management/matterFocus';
 import TabActivityIndicator from '@/components/TabActivityIndicator';
 import { useSessionActivity, type SessionActivity } from '@/hooks/useSessionActivity';
 import { registerPassiveWorkspaceSessionDemand } from '@/hooks/taskCenterStore';
@@ -1761,6 +1764,10 @@ export default memo(function GlobalSidebar({
       taskCenterData={taskCenterData}
       tabs={tabs}
       activity={activity}
+      onMatter={(id) => {
+        requestMatterFocus(id);
+        onOpenProjectManagement?.();
+      }}
       activeTab={activeTab}
       activeWorkspacePath={activeWorkspacePath}
       chatExpandedWorkspaceKeys={chatExpandedWorkspaceKeys}
@@ -2485,6 +2492,7 @@ interface WorkspaceTreeProps {
   showAutomationSessions: boolean;
   sessionView: 'all' | 'favorites';
   archivedExpanded: boolean;
+  onMatter: (id: string) => void;
   activity: ReadonlyMap<string, SessionActivity>;
   sessionNotificationBadgeCounts?: ReadonlyMap<string, number>;
   onToggleWorkspace: (project: Project) => void;
@@ -2657,6 +2665,7 @@ function WorkspaceTree({
   sessionView,
   archivedExpanded,
   activity,
+  onMatter,
   sessionNotificationBadgeCounts,
   onToggleWorkspace,
   onRetryProjects,
@@ -2780,6 +2789,7 @@ function WorkspaceTree({
   const activeWorkspaceKey = activeWorkspacePath
     ? normalizeWorkspacePathIdentity(activeWorkspacePath)
     : null;
+  const capsules = useEmployeeCapsules(employees);
   const activeSessionId = activeTab?.view === 'chat' ? activeTab.sessionId : null;
   const attentionSessionIds = useMemo(() => {
     const ids = new Set<string>();
@@ -2862,6 +2872,8 @@ function WorkspaceTree({
               key={session.id}
               session={session}
               employee={boundEmployee}
+              capsule={boundEmployee ? capsules[session.id] : undefined}
+              onMatter={onMatter}
               isLeader={isLeader}
               project={project}
               activity={activity.get(session.id)}
@@ -3718,6 +3730,8 @@ function WaitingActivityDot() {
 }
 
 interface SessionRowProps {
+  capsule?: Capsule;
+  onMatter: (id: string) => void;
   session: SessionMetadata;
   employee?: EmployeeRecord;
   isLeader?: boolean;
@@ -3743,6 +3757,8 @@ interface SessionRowProps {
 }
 
 function SessionRow({
+  capsule,
+  onMatter,
   session,
   employee,
   isLeader = false,
@@ -3988,7 +4004,7 @@ function SessionRow({
         {!activity && (
           <UnreadNotificationIndicator count={unreadNotificationCount} label={statusLabel} />
         )}
-        <span
+        {!capsule && <span
           className={`ml-auto shrink-0 text-xs tabular-nums text-[var(--ink-muted)] transition-opacity ${
             waiting
               ? 'pr-16'
@@ -4015,8 +4031,9 @@ function SessionRow({
               {formatTime(session.lastActiveAt, new Date(), locale)}
             </span>
           )}
-        </span>
+        </span>}
       </button>
+      <EmployeeCapsule capsule={capsule} onSession={onOpen} onMatter={onMatter} />
       <div
         className="pointer-events-none absolute inset-y-0 right-1 flex items-center justify-end gap-0.5"
         data-global-sidebar-session-action-overlay
