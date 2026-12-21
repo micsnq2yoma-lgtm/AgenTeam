@@ -832,6 +832,7 @@ describe('session-engine selector and adapters', () => {
   it('exposes fresh inbox dispatch acceptance through builtin and external adapters', async () => {
     const builtinGuard = vi.fn(async () => ({ accepted: true as const }));
     const builtinResult = await getSessionEngine().enqueueInboxMessage({
+      independentTurn: true,
       text: 'fresh builtin work',
       sessionId: 'fresh-builtin',
       workspacePath: '/workspace',
@@ -841,7 +842,7 @@ describe('session-engine selector and adapters', () => {
 
     expect(mocks.enqueueUserMessage.mock.calls.at(-1)?.[11]).toMatchObject({
       queueId: 'request-builtin',
-      queueResponseModeOverride: 'realtime',
+      queueResponseModeOverride: 'turn',
       inputSource: 'inbox',
       beforeDispatch: builtinGuard,
     });

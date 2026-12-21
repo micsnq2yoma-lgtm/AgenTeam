@@ -269,10 +269,11 @@ function mgmtError(
     success: false,
     error: String(resp.error ?? fallbackMsg),
   };
-  for (const field of ['code', 'suggestion', 'suggestedCommand'] as const) {
+  for (const field of ['code', 'suggestion', 'suggestedCommand', 'reason', 'stage', 'traceId', 'action'] as const) {
     if (typeof resp[field] === 'string' && resp[field])
       response[field] = resp[field];
   }
+  if (typeof resp.retryable === 'boolean') response.retryable = resp.retryable;
   const hint = resp.recoveryHint;
   if (hint && typeof hint === 'object' && !Array.isArray(hint)) {
     response.recoveryHint = hint as RecoveryHint;
@@ -294,6 +295,11 @@ function wrapMgmtResponse(mgmt: Record<string, unknown>): AdminResponse {
 // ---------------------------------------------------------------------------
 
 interface AdminResponse<T = unknown> {
+  reason?: string;
+  stage?: string;
+  traceId?: string;
+  retryable?: boolean;
+  action?: string;
   success: boolean;
   data?: T;
   error?: string;
@@ -5480,8 +5486,21 @@ export async function handleMail(
   payload: Record<string, unknown>,
 ): Promise<AdminResponse> {
   const caller = resolveMailAdminCaller(command);
-  if ('success' in caller) return caller;
-  await flushPendingSessionActivityReports();
+  if ('success' in caller) {
+    const reason = caller.code === 'MAIL_TOOL_DISABLED' ? 'mail_tool_disabled'
+      : caller.code === 'MAIL_DESKTOP_ONLY_ACTION' ? 'desktop_only_action'
+        : getSessionEngine().getCurrentTurnOrigin?.() === 'im_group' ? 'group_chat_blocked'
+          : 'caller_identity_unresolved';
+    return { ...caller, reason, stage: 'sidecar', traceId: crypto.randomUUID(), retryable: false };
+  }
+  try {
+    await flushPendingSessionActivityReports();
+  } catch {
+    return {
+      success: false, error: 'Session activity was not acknowledged.', code: 'MAIL_SESSION_REQUIRED',
+      reason: 'activity_unconfirmed', stage: 'activity', traceId: crypto.randomUUID(), retryable: true,
+    };
+  }
   return wrapMailResponse(
     await managementApi(`/api/mail/${command}`, 'POST', { ...payload, sidecarId: caller.sidecarId }),
   );

@@ -1185,7 +1185,9 @@ async function surfaceInFlightQueueItem(
   if (product && (!isCurrentQueryAuthority(authority) || getBuiltinProductContent() !== product
     || getInFlightQueueId() !== queueId)) return;
 
-  consumePendingInboxInput(queueId, options.joinsCurrentTurn === true);
+  if (consumePendingInboxInput(queueId, options.joinsCurrentTurn === true)) {
+    notifySessionActivityTransition();
+  }
 
   const userMessage: MessageWire = {
     id: allocateMessageId(),

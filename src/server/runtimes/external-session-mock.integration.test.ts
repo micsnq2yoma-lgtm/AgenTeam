@@ -8709,10 +8709,12 @@ describe('external SessionEngine with fake runtime', () => {
     expect(delivery.mock.calls.filter(call => call[2]?.some(meta => meta.originalMessageId === 'forwarded-request'))).toHaveLength(1);
   });
 
-  it.each(['codex'] as const)('injects %s Inbox ahead of a manual query waiting for the next turn, preserving all reply identities', async runtimeType => {
+  it.each(['codex'] as const)('isolates %s Inbox requests behind a manual query, preserving all reply identities', async runtimeType => {
     const harness = await createHarness([
       { kind: 'success', text: 'shared A result', completeDelayMs: 600 },
       { kind: 'success', text: 'B result' },
+      { kind: 'success', text: 'C result' },
+      { kind: 'success', text: 'D result' },
     ], { runtimeType, realtimeSteering: true, config: { chatQueueResponseMode: 'turn' } });
     const delivery = vi.spyOn(await import('../inbox/watch-deliver'), 'deliverSessionWatchEvents').mockResolvedValue(undefined);
     const sessionId = `mixed-inbox-${runtimeType}`;
@@ -8723,21 +8725,18 @@ describe('external SessionEngine with fake runtime', () => {
     const b = await harness.engine.sendDesktopMessage({ ...desktopRequest(sessionId, workspacePath, 'B'), permissionMode: getMaxPermissionForRuntime(runtimeType) });
     expect(b.deliveryMode).toBe('turn');
     const inputs = [];
-    for (const id of ['C', 'D']) inputs.push(await harness.engine.enqueueInboxMessage({ text: id, sessionId, workspacePath,
+    for (const id of ['C', 'D']) inputs.push(await harness.engine.enqueueInboxMessage({ text: id, sessionId, workspacePath, queueId: id, independentTurn: true,
       inboxMeta: { fromSessionId: `caller-${id}`, fromLabel: id, originalMessageId: id, originalSnippet: id, replyBack: true } }));
-    await Promise.all(inputs.map(input => input.dispatchAcceptance));
-    expect(harness.runtime.sentMessages).toEqual(['A']);
-    expect(harness.runtime.steeredMessages.map(input => input.message)).toEqual(['C', 'D']);
-    expect(broadcastEvents.filter(item => item.event === 'queue:started')).toEqual([]);
-    for (const input of harness.runtime.steeredMessages) harness.runtime.emitUserMessageAccepted(input.clientUserMessageId);
-    await waitFor(() => broadcastEvents.filter(item => item.event === 'queue:started').length === 2, 'Inbox consumption');
-    expect(harness.runtime.sentMessages).toEqual(['A']);
     await b.dispatchAcceptance;
+    await Promise.all(inputs.map(input => input.dispatchAcceptance));
     await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    expect(harness.runtime.sentMessages).toEqual(['A', 'B']);
-    await vi.waitFor(() => expect(delivery).toHaveBeenCalledWith(sessionId,
-      expect.objectContaining({ text: expect.stringContaining('shared A result'), requestEventIds: ['C', 'D'] }),
-      expect.arrayContaining([expect.objectContaining({ originalMessageId: 'C' }), expect.objectContaining({ originalMessageId: 'D' })])));
+    expect(harness.runtime.steeredMessages).toEqual([]);
+    expect(harness.runtime.sentMessages).toEqual(['A', 'B', 'C', 'D']);
+    for (const id of ['C', 'D']) {
+      await vi.waitFor(() => expect(delivery).toHaveBeenCalledWith(sessionId,
+        expect.objectContaining({ text: expect.stringContaining(id + ' result'), requestEventIds: [id] }),
+        [expect.objectContaining({ originalMessageId: id })]));
+    }
     expect(delivery.mock.calls.find(call => call[1].text.includes('B result'))?.[2]).toEqual([]);
   });
 
@@ -8775,45 +8774,35 @@ describe('external SessionEngine with fake runtime', () => {
     expect(broadcastEvents.filter(item => item.event === 'queue:started' && (item.data as { queueId: string }).queueId === 'inbox-C')).toHaveLength(1);
   });
 
-  it.each(['stop', 'late-error'] as const)('retains native-consumed Inbox authority when RPC is pending: %s', async outcome => {
-    const harness = await createHarness([{ kind: 'success', text: 'A result', completeDelayMs: 500 }],
-      { realtimeSteering: true, deferSteerSuccess: true, rejectSteer: outcome === 'late-error' });
+  it.each([true, false])('never steers a request into an active turn even with replyBack=%s', async replyBack => {
+    const harness = await createHarness([
+      { kind: 'success', text: 'A result', completeDelayMs: 350 },
+      { kind: 'success', text: 'C result', completeDelayMs: 150 },
+    ], { realtimeSteering: true, config: { chatQueueResponseMode: 'realtime' } });
     const reply = vi.spyOn(await import('../inbox/reply-deliver'), 'deliverInboxReply').mockResolvedValue(true);
-    const sessionId = `inbox-consume-before-rpc-${outcome}`; const workspacePath = join(harness.home, 'workspace');
+    const sessionId = 'inbox-isolated';
+    const workspacePath = join(harness.home, 'workspace');
     const a = await harness.engine.sendDesktopMessage(desktopRequest(sessionId, workspacePath, 'A'));
     await a.dispatchAcceptance;
-    const c = await harness.engine.enqueueInboxMessage({ text: 'C', sessionId, workspacePath,
-      inboxMeta: { fromSessionId: 'caller', fromLabel: 'caller', originalMessageId: 'C', originalSnippet: 'C', replyBack: true } });
-    await waitFor(() => harness.runtime.steeredMessages.length === 1, 'steer pending');
-    harness.runtime.emitUserMessageAccepted(harness.runtime.steeredMessages[0].clientUserMessageId);
+    const c = await harness.engine.enqueueInboxMessage({
+      text: 'C', sessionId, workspacePath, independentTurn: true, queueId: 'msg-C',
+      inboxMeta: replyBack ? { fromSessionId: 'caller', fromLabel: 'caller', originalMessageId: 'msg-C',
+        originalSnippet: 'C', replyBack } : undefined,
+    });
     await c.dispatchAcceptance;
-    if (outcome === 'stop') await harness.engine.stopTurn();
-    harness.runtime.releaseSteerSuccess();
-    await harness.engine.waitIdle(2_000, 10);
-    await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
-    expect(reply.mock.calls[0][2].error?.code).not.toBe('input_not_consumed');
-    expect(broadcastEvents.filter(item => item.event === 'queue:started')).toHaveLength(1);
+    await waitFor(() => harness.runtime.sentMessages.includes('C'), 'independent Inbox dispatch');
+    expect(harness.engine.getExecutionTurnId?.()).toBe('msg-C');
+    expect(harness.engine.getCurrentTurnOrigin?.()).toBe('session_inbox');
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    expect(harness.runtime.steeredMessages).toEqual([]);
+    expect(harness.runtime.sentMessages).toEqual(['A', 'C']);
+    if (replyBack) {
+      await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
+      expect(reply.mock.calls[0][2].error).toBeUndefined();
+    } else expect(reply).not.toHaveBeenCalled();
     expect(broadcastEvents.filter(item => item.event === 'queue:cancelled')).toEqual([]);
     const users = (await harness.sessionStore.getSessionData(sessionId))?.messages.filter(message => message.role === 'user');
     expect(users?.map(message => message.content)).toContain('C');
-  });
-
-  it('never treats an ack-only Inbox steer as consumed and returns an independent failure', async () => {
-    const harness = await createHarness([{ kind: 'success', text: 'A result', completeDelayMs: 250 }], { realtimeSteering: true });
-    const reply = vi.spyOn(await import('../inbox/reply-deliver'), 'deliverInboxReply').mockResolvedValue(true);
-    const sessionId = 'inbox-ack-only'; const workspacePath = join(harness.home, 'workspace');
-    const a = await harness.engine.sendDesktopMessage(desktopRequest(sessionId, workspacePath, 'A'));
-    await a.dispatchAcceptance;
-    const c = await harness.engine.enqueueInboxMessage({ text: 'C', sessionId, workspacePath,
-      inboxMeta: { fromSessionId: 'caller', fromLabel: 'caller', originalMessageId: 'C', originalSnippet: 'C', replyBack: true } });
-    await c.dispatchAcceptance;
-    await harness.engine.waitIdle(2_000, 10);
-    await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(sessionId, expect.objectContaining({ originalMessageId: 'C' }),
-      expect.objectContaining({ error: expect.objectContaining({ code: 'input_not_consumed' }) })));
-    expect(harness.runtime.sentMessages).toEqual(['A']);
-    expect(broadcastEvents.filter(item => item.event === 'queue:started')).toEqual([]);
-    harness.runtime.emitUserMessageAccepted(harness.runtime.steeredMessages[0].clientUserMessageId);
-    expect(broadcastEvents.filter(item => item.event === 'queue:started')).toEqual([]);
   });
 
   it.each(['auto', 'tool_only'] as const)('accepts Task results into the destination Session using %s without a caller-owned send', async mode => {

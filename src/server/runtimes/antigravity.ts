@@ -1627,7 +1627,7 @@ export class AntigravityRuntime implements AgentRuntime {
     ];
     const args = buildAntigravitySpawnArgs(path, trustedAdditionalDirs);
     const child = spawn(args, {
-      env,
+      env: { ...env, AGENTEAM_SESSION_ID: options.sessionId },
       cwd: effectiveCwd,
       stdin: "pipe",
       stdout: "pipe",

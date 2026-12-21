@@ -582,7 +582,7 @@ export function createBuiltinSessionEngine(): SessionEngine {
           allowLazySessionMaterialization: request.allowLazySessionMaterialization === true,
           sessionBirthOrigin: request.birthOrigin,
           queueId: request.queueId,
-          queueResponseModeOverride: 'realtime',
+          queueResponseModeOverride: request.independentTurn || request.inboxMeta ? 'turn' : 'realtime',
           inputSource: 'inbox',
           beforeDispatch: request.beforeDispatch,
           channelDelivery: SESSION_BOUND_CHANNEL_DELIVERY,

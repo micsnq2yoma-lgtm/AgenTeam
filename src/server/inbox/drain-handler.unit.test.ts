@@ -16,6 +16,7 @@ describe('handleInboxDrain scenario routing', () => {
       messageId: 'msg-network-request', fromSessionId: 'source-session', fromLabel,
       toSessionId: 'target-session', text: 'Please review the change.', replyBack, kind: 'request',
     }], injector)).toMatchObject({ accepted: true });
+    expect(injector.mock.calls[0][2]).toMatchObject({ independentTurn: true, queueId: 'msg-network-request' });
     const prompt = injector.mock.calls[0][0];
     expect(parseSessionSendRequestDisplay(parseLeadingSystemReminder(prompt))).toEqual({
       payload: 'Please review the change.', sourceLabel: fromLabel,

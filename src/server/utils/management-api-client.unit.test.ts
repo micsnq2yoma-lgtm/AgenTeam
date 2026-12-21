@@ -87,3 +87,14 @@ describe('loopback input error projection', () => {
     await expect(readLoopbackJson(response, 'Management API')).resolves.toEqual({ ok: false, code: 'INPUT_VALIDATION_ERROR', error: 'Invalid input: trigger.bogus: unknown field bogus' });
   });
 });
+
+it('preserves mail denials and requires HTTP 200 for activity acknowledgements', async () => {
+  vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '31415');
+  const { managementApi } = await import('./management-api-client');
+  const denial = { ok: false, code: 'MAIL_SESSION_REQUIRED', stage: 'mint',
+    reason: 'workspace_identity_unresolved', traceId: 'trace', retryable: false };
+  mocks.cancellableFetch.mockResolvedValueOnce(Response.json(denial, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ ok: true }, { status: 202 }));
+  await expect(managementApi('/api/mail/read', 'POST')).resolves.toEqual(denial);
+  await expect(managementApi('/api/session/activity', 'POST')).resolves.toEqual({ ok: false });
+});

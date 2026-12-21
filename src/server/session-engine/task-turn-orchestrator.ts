@@ -271,10 +271,9 @@ export function createTaskTurnOrchestrator() {
             effectiveSessionId = initialized.sessionId;
           } else {
             const existing = getSessionMetadata(effectiveSessionId);
-            await updateSessionMetadata(effectiveSessionId, {
-              ...(existing?.origin ? {} : { origin }),
-              cronTaskId: payload.taskId,
-            });
+            if (existing?.origin?.kind === 'automation') {
+              await updateSessionMetadata(effectiveSessionId, { cronTaskId: payload.taskId });
+            }
           }
 
           const scenario = {

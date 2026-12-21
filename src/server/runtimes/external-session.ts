@@ -6024,6 +6024,7 @@ async function dispatchExternalMessageOperation(
   const activitySessionId =
     context?.sessionId ?? getExternalLifecycleSessionId();
   const activityFacts: SessionActivityTurnFacts = {
+    isInbox: Boolean(context?.inboxInput || context?.inboxMeta),
     origin: turnAnalyticsOrigin,
     inputText: text,
     systemMaintenanceKind:
@@ -6614,6 +6615,7 @@ async function steerExternalMessage(input: {
     operation: input.operation,
     text: input.text,
     activityFacts: {
+      isInbox: input.operation.inputSource === 'inbox',
       origin: steerOrigin,
       inputText: input.text,
       systemMaintenanceKind: getSessionMetadata(input.context.sessionId)
@@ -6859,7 +6861,8 @@ export async function validateExternalAsyncQuestionReply(
 export function enqueueExternalSendForInbox(
   text: string, context: ExternalSendContext, images?: ImagePayload[],
 ): ReturnType<typeof enqueueExternalQueuedMessage> {
-  return enqueueExternalQueuedMessage(text, images, undefined, undefined, context, 'realtime', 'inbox');
+  return enqueueExternalQueuedMessage(text, images, undefined, undefined, context,
+    context.independentTurn || context.inboxMeta ? 'turn' : 'realtime', 'inbox');
 }
 
 /** Full admission shared by human input and independent work. The caller owns

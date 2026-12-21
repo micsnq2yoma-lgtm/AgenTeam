@@ -158,6 +158,8 @@ describe('Task turn orchestrator', () => {
 
     expect(result).toMatchObject({ success: true, sessionId: 'session-1', outputText: 'done' });
     expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.updateSessionMetadata).not.toHaveBeenCalled();
+    expect(mocks.metadata.get('session-1')).not.toHaveProperty('cronTaskId');
     expect(prepareScheduledTurn).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: 'session-1',
       operation: expect.objectContaining({ kind: 'task', initializeSession: false }),

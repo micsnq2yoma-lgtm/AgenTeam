@@ -402,7 +402,15 @@ export async function handleAdminInbox(
     };
   }
 
-  await flushPendingSessionActivityReports();
+  try {
+    await flushPendingSessionActivityReports();
+  } catch {
+    markInboxRequestSettled(requestMessageId, 'failed', { reason: 'activity_unconfirmed' });
+    return {
+      status: 503,
+      response: { delivered: false, error: { code: 'delivery_failed', message: 'Session activity unconfirmed' } },
+    };
+  }
   const callerSidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim() || undefined;
   let resp: Response;
   try {

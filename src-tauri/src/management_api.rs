@@ -3147,8 +3147,9 @@ async fn validate_goal_identity(
     };
     let workspace_matches = match workspace_path {
         Some(workspace) => {
-            crate::workspace_path::normalize_workspace_path_identity(&goal.workspace_path)
-                == crate::workspace_path::normalize_workspace_path_identity(workspace)
+            let identity = crate::workspace_path::workspace_path_identity_for_access(workspace);
+            !identity.is_empty()
+                && identity == crate::workspace_path::workspace_path_identity_for_access(&goal.workspace_path)
         }
         None => true,
     };
@@ -6790,22 +6791,57 @@ pub(crate) fn mint_delegation_provenance_for_caller(
     born_on_desktop: impl FnOnce(&str) -> bool,
     resolve_team_agent_id: impl FnOnce(&std::path::Path) -> Option<String>,
 ) -> Option<crate::session_activity::DelegationProvenance> {
+    let decision = mint_checked(message, caller, born_on_desktop, resolve_team_agent_id);
+    if message.kind == crate::inbox::InboxMessageKind::Request {
+        let reason = decision.as_ref().err().copied().unwrap_or("delegation_dropped_on_delivery");
+        let mut audit = mint_audit().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if audit.len() == 256 {
+            audit.pop_front();
+        }
+        audit.push_back(MintAudit { message_id: message.message_id.clone(), reason });
+    }
+    decision.ok()
+}
+
+// Diagnostics only. An audit entry can never grant a capability.
+struct MintAudit {
+    message_id: String,
+    reason: &'static str,
+}
+
+fn mint_audit() -> &'static std::sync::Mutex<std::collections::VecDeque<MintAudit>> {
+    static AUDIT: OnceLock<std::sync::Mutex<std::collections::VecDeque<MintAudit>>> = OnceLock::new();
+    AUDIT.get_or_init(Default::default)
+}
+
+fn missing_delegation_reason(turn: Option<&str>) -> &'static str {
+    mint_audit().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter().rev().find(|row| Some(row.message_id.as_str()) == turn)
+        .map_or("delegation_not_minted_origin_unknown", |row| row.reason)
+}
+
+fn mint_checked(
+    message: &crate::inbox::PendingInboxMessage,
+    caller: Option<&crate::sidecar::SessionProcessSource>,
+    born_on_desktop: impl FnOnce(&str) -> bool,
+    resolve_team_agent_id: impl FnOnce(&std::path::Path) -> Option<String>,
+) -> Result<crate::session_activity::DelegationProvenance, &'static str> {
     use crate::inbox::{InboxMessageKind, InboxSourceKind};
     use crate::session_activity::{DelegationProvenance, DelegationRootOrigin, TurnOriginKind};
 
     if message.kind != InboxMessageKind::Request
         || message.source_kind != InboxSourceKind::InternalSession
     {
-        return None;
+        return Err("delegation_ineligible_message");
     }
-    let caller = caller?;
+    let caller = caller.ok_or("caller_sidecar_unresolved")?;
     // The claimed sender session must match the verified Sidecar process.
     if message.from_session_id.as_deref() != Some(caller.product_session_id.as_str()) {
-        return None;
+        return Err("delegation_sender_mismatch");
     }
     // Strictly cap at 1 hop: a caller already running under delegation cannot re-delegate.
     if caller.active_delegation.is_some() {
-        return None;
+        return Err("delegation_hop_limit");
     }
     let root_origin = match caller.active_turn_origin {
         Some(TurnOriginKind::Desktop) if caller.is_desktop_turn_attended() => {
@@ -6815,10 +6851,15 @@ pub(crate) fn mint_delegation_provenance_for_caller(
         None if caller.attended_desktop && born_on_desktop(&caller.product_session_id) => {
             DelegationRootOrigin::Desktop
         }
-        _ => return None,
+        Some(TurnOriginKind::ImGroup) => return Err("group_chat_blocked"),
+        Some(TurnOriginKind::Desktop) => return Err("desktop_unattended"),
+        Some(TurnOriginKind::SessionInbox) => return Err("delegation_hop_limit"),
+        Some(TurnOriginKind::Automation) => return Err("automation_cannot_delegate"),
+        _ => return Err("delegation_not_minted_origin_unknown"),
     };
-    let origin_team_agent_id = resolve_team_agent_id(&caller.workspace_path)?;
-    Some(DelegationProvenance {
+    let origin_team_agent_id = resolve_team_agent_id(&caller.workspace_path)
+        .ok_or("workspace_identity_unresolved")?;
+    Ok(DelegationProvenance {
         root_origin,
         origin_team_agent_id,
         hop: 1,

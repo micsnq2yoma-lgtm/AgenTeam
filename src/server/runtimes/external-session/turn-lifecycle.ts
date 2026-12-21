@@ -285,6 +285,7 @@ export function getExternalCurrentTurnOrigin(): ActiveTurnOriginKind | null {
   const origin = currentTurnActivityFacts?.origin ?? null;
   return classifyActiveTurnOriginKind({
     origin,
+    isInbox: currentTurnActivityFacts?.isInbox,
     turnOwner: owner,
     sourceType: origin?.kind === 'desktop' ? null : (channelSnapshot?.scope.sourceType ?? null),
   });

@@ -610,6 +610,8 @@ export function createExternalSessionEngine(): SessionEngine {
             permissionMode: config.permissionMode,
             reasoningEffort: config.reasoningEffort ?? 'default',
           } : {}),
+          independentTurn: request.independentTurn,
+          inboxInput: true,
           inboxMeta: request.inboxMeta,
           metadataBirthPending: request.allowLazySessionMaterialization === true,
           analyticsOrigin: request.analyticsOrigin,

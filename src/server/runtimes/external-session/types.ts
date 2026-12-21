@@ -204,6 +204,8 @@ export interface ExternalAssistantSnapshotState {
 }
 
 export interface ExternalSendContext {
+  independentTurn?: boolean;
+  inboxInput?: boolean;
   channelPrimaryReminder?: boolean;
   channelSnapshot?: import('../../session-core/channel-context').ChannelTurnSnapshot | null;
   /** DSH uses the Product Provider picker; external CLIs own their Provider. */

@@ -71,3 +71,11 @@ describe('workspacePathsEqual', () => {
     expect(workspacePathsEqual(undefined, undefined)).toBe(true);
   });
 });
+
+it('matches Windows canonical paths without aliasing devices', () => {
+  expect(workspacePathsEqual('\\\\?\\C:\\团队\\Work\\', 'c:/团队/work')).toBe(true);
+  expect(workspacePathsEqual('//?/UNC/Host/Share/项目', '\\\\host\\share\\项目\\')).toBe(true);
+  expect(workspacePathsEqual('//?/c:/x', 'C:\\X')).toBe(true);
+  expect(workspacePathsEqual('//./pipe/test', '//./pipe/test')).toBe(false);
+  expect(workspacePathsEqual('//?/GLOBALROOT/x', '//?/GLOBALROOT/x')).toBe(false);
+});

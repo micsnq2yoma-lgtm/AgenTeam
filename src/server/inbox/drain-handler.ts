@@ -159,6 +159,7 @@ export type InboxInjector = (
   inboxMeta?: InboxTurnMeta,
   options?: {
     allowLazySessionMaterialization?: boolean;
+    independentTurn?: boolean;
     queueId?: string;
     beforeDispatch?: DispatchGuard;
     taskNotification?: import('./session-event').TaskResultEvent;
@@ -247,6 +248,7 @@ function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
       allowLazySessionMaterialization,
       channelHandoff,
       taskNotification,
+      ...(msg.kind === 'request' ? { independentTurn: true } : {}),
       queueId: msg.messageId,
       ...(queuedAttachments ? { attachments: queuedAttachments } : {}),
     },

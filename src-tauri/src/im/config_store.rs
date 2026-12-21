@@ -171,7 +171,10 @@ pub(super) fn read_projects_for_agent_projection() -> Vec<PartialProjectEntry> {
     let Some(data_dir) = crate::app_dirs::agenteam_data_dir() else {
         return Vec::new();
     };
-    let path = data_dir.join("projects.json");
+    read_project_rows(&data_dir.join("projects.json"))
+}
+
+fn read_project_rows(path: &std::path::Path) -> Vec<PartialProjectEntry> {
     let Ok(content) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -1082,16 +1085,28 @@ pub(crate) fn project_agent_for_workspace(
     )
 }
 
+#[cfg(test)]
+pub(crate) fn project_agent_from_file(
+    file: &std::path::Path,
+    workspace: &std::path::Path,
+) -> Option<String> {
+    project_agent_for_workspace_with(&read_project_rows(file), &workspace.to_string_lossy())
+        .unwrap()
+}
+
 fn project_agent_for_workspace_with(
     projects: &[PartialProjectEntry],
     workspace: &str,
 ) -> Result<Option<String>, String> {
-    let identity = crate::cron_task::normalize_path(workspace);
+    let identity = crate::workspace_path::workspace_path_identity_for_access(workspace);
+    if identity.is_empty() {
+        return Ok(None);
+    }
     let mut matches = projects.iter().filter(|project| {
         project
             .path
             .as_deref()
-            .is_some_and(|path| crate::cron_task::normalize_path(path) == identity)
+            .is_some_and(|path| crate::workspace_path::workspace_path_identity_for_access(path) == identity)
     });
     let project = matches.next();
     if matches.next().is_some() {
