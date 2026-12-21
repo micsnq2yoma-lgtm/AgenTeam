@@ -361,6 +361,10 @@ pub fn normalize_replacement(
     existing: Option<&NotificationConfig>,
 ) -> Result<NotificationConfig, String> {
     validate(&config)?;
+    if let Some(old) = existing.filter(|_| !config.desktop_explicit) {
+        config.desktop = old.desktop;
+        config.desktop_explicit = old.desktop_explicit;
+    }
     if config.im.is_none() && config.bot_channel_id.is_none() && config.bot_thread.is_none() {
         if let Some(existing) = existing {
             let existing = migrate_legacy(existing.clone());
@@ -368,9 +372,6 @@ pub fn normalize_replacement(
             config.channel_owner = existing.channel_owner;
             config.source = existing.source;
             config.error = existing.error;
-            if !config.desktop_explicit {
-                config.desktop = existing.desktop;
-            }
             if config.events.is_none() {
                 config.events = existing.events;
             }
@@ -548,6 +549,23 @@ pub struct NotificationDecision {
     pub delivery_id: Option<String>,
 }
 
+fn background_task(task: &Task) -> bool {
+    task.dispatch_origin == TaskDispatchOrigin::AttachedSession
+        || matches!(classify_task_audience(task), TaskAudience::InternalWatcher | TaskAudience::System)
+}
+
+pub(super) fn freeze_desktop_default(task: &mut Task) {
+    if background_task(task) {
+        let policy = task.notification.get_or_insert_with(|| NotificationConfig {
+            desktop_explicit: false,
+            ..Default::default()
+        });
+        if !policy.desktop_explicit {
+            policy.desktop = false;
+        }
+    }
+}
+
 /// Called inside the original Task mutation, before its atomic persist. This
 /// coalesces execution and terminal subscriptions into one notification intent.
 pub fn record_event(
@@ -558,15 +576,12 @@ pub fn record_event(
     if task.deleted {
         return None;
     }
-    let internal = matches!(
-        task.managed_kind.as_deref(),
-        Some(MANAGED_KIND_MEMORY_GARDENER | MANAGED_KIND_MEMORY_MOLT)
-    ) || task.dispatch_origin == TaskDispatchOrigin::AttachedSession;
+    let internal = background_task(task);
     let mut policy = task
         .notification
         .clone()
         .map(migrate_legacy)
-        .unwrap_or_default();
+        .unwrap_or_else(|| NotificationConfig { desktop_explicit: false, ..Default::default() });
     let subscribed = effective_events(Some(&policy));
     let mut events = Vec::new();
     if execution.is_some() {
@@ -590,20 +605,31 @@ pub fn record_event(
         }
         delivery
     };
-    if internal {
-        // Keep domain-managed jobs quiet unless an existing explicit IM policy
-        // opted in. Public source defaults never enter these creation paths.
-        if policy
-            .im
-            .as_ref()
-            .is_none_or(|target| matches!(target, NotificationTarget::Off))
-        {
-            return finish(task, DecisionReason::InternalTask, None);
-        }
-        policy.desktop = false;
+    use crate::notification::DesktopEvent;
+    let event = match transition {
+        Some(t) if t.to == TaskStatus::Stopped => DesktopEvent::Stopped,
+        Some(t) if t.to == TaskStatus::Blocked && (
+            matches!(t.source, Some(TransitionSource::Crash | TransitionSource::Watchdog))
+            || (execution.is_some() && task.last_execution.as_ref().is_some_and(|run| !run.success))
+        ) => DesktopEvent::FinalFailure,
+        Some(t) if t.to == TaskStatus::Verifying && t.actor == TransitionActor::Agent =>
+            DesktopEvent::UserRequest,
+        _ if !internal && policy.desktop_explicit => DesktopEvent::Subscription,
+        _ => DesktopEvent::Background,
+    };
+    policy.desktop = event.allowed() && (!policy.desktop_explicit || policy.desktop);
+    if internal && !policy.desktop && policy.im.as_ref().is_none_or(|target| matches!(target, NotificationTarget::Off)) {
+        return finish(task, DecisionReason::InternalTask, None);
     }
+    let default_review = policy.events.is_none() && transition.is_some_and(|t|
+        t.to == TaskStatus::Verifying && t.actor == TransitionActor::Agent);
     if !events.iter().any(|e| subscribed.contains(e)) {
-        return finish(task, DecisionReason::NotSubscribed, None);
+        if !default_review || !policy.desktop {
+            return finish(task, DecisionReason::NotSubscribed, None);
+        }
+        // A desktop-only escalation must never create an unsubscribed IM/Session push.
+        policy.im = Some(NotificationTarget::Off);
+        policy.error = None;
     }
     let now = now_ms();
     let result = execution

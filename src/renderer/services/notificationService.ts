@@ -16,11 +16,11 @@
 
 import { invoke } from '@tauri-apps/api/core';
 
+import { desktopRequestId, type InteractiveRequest } from '../../shared/desktopNotification';
 import { i18n } from '@/i18n';
 import { isTauriEnvironment } from '../utils/browserMock';
 
-let lastNotifyTime = 0;
-const NOTIFY_THROTTLE_MS = 3000;
+const recentRequests = new Set<string>();
 
 let isWindowVisible = true;
 
@@ -44,23 +44,26 @@ export function shouldNotifyUser(): boolean {
     return false;
 }
 
-async function notify(title: string, body?: string, tabId?: string): Promise<void> {
+async function notify(kind: string, request: InteractiveRequest, title: string, body: string): Promise<void> {
     if (!isTauriEnvironment()) return;
     if (!shouldNotifyUser()) return;
 
-    const now = Date.now();
-    if (now - lastNotifyTime < NOTIFY_THROTTLE_MS) return;
-    lastNotifyTime = now;
+    const eventId = desktopRequestId(kind, request);
+    if (recentRequests.has(eventId)) return;
+    recentRequests.add(eventId);
+    if (recentRequests.size > 512) recentRequests.delete(recentRequests.values().next().value!);
 
     try {
         await invoke('cmd_show_notification', {
             title,
-            body: body ?? '',
-            tabId: tabId ?? null,
-            sessionId: null,
+            body,
+            eventId,
+            tabId: null,
+            sessionId: request.sessionId ?? null,
             workspacePath: null,
         });
     } catch (error) {
+        recentRequests.delete(eventId);
         console.warn('[Notification] cmd_show_notification failed:', error);
     }
 }
@@ -69,26 +72,16 @@ function notificationText(key: string, options?: Record<string, unknown>): strin
     return String(i18n.t(`app:notifications.${key}`, options));
 }
 
-/**
- * Notify that a cron task has completed.
- * Used by the cron path that originates inside Rust — kept on the front-end
- * surface for symmetry, but the cron module emits via Rust directly so the
- * normal flow doesn't pass through this function.
- */
-export function notifyCronTaskComplete(title: string, body: string, tabId?: string): void {
-    void notify(title, body, tabId);
+export function notifyPermissionRequest(toolName: string, request: InteractiveRequest): void {
+    void notify('permission', request, notificationText('permissionTitle'), notificationText('permissionBody', { toolName }));
 }
 
-export function notifyPermissionRequest(toolName: string): void {
-    void notify(notificationText('permissionTitle'), notificationText('permissionBody', { toolName }));
+export function notifyAskUserQuestion(request: InteractiveRequest): void {
+    void notify('question', request, notificationText('askUserTitle'), notificationText('askUserBody'));
 }
 
-export function notifyAskUserQuestion(): void {
-    void notify(notificationText('askUserTitle'), notificationText('askUserBody'));
-}
-
-export function notifyPlanModeRequest(): void {
-    void notify(notificationText('planModeTitle'), notificationText('planModeBody'));
+export function notifyPlanModeRequest(request: InteractiveRequest): void {
+    void notify('plan', request, notificationText('planModeTitle'), notificationText('planModeBody'));
 }
 
 /**

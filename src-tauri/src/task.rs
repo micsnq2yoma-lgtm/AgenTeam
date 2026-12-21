@@ -286,7 +286,6 @@ pub struct NotificationConfig {
     pub source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    #[serde(skip)]
     pub desktop_explicit: bool,
     #[serde(default = "default_true")]
     pub desktop: bool,
@@ -331,7 +330,7 @@ impl TryFrom<serde_json::Value> for NotificationConfig {
             channel_owner: field(&value, "channelOwner")?,
             version: field(&value, "version")?, im: if value.get("im").is_some_and(serde_json::Value::is_null) || value.get("botChannelId").is_some_and(serde_json::Value::is_null) { Some(notification::NotificationTarget::Off) } else { field(&value, "im")? },
             source: field(&value, "source")?, error: field(&value, "error")?,
-            desktop: field(&value, "desktop")?.unwrap_or(true), desktop_explicit: object.contains_key("desktop"),
+            desktop: field(&value, "desktop")?.unwrap_or(true), desktop_explicit: field(&value, "desktopExplicit")?.unwrap_or_else(|| object.contains_key("desktop")),
             bot_channel_id: field(&value, "botChannelId")?, bot_thread: field(&value, "botThread")?, events: field(&value, "events")?,
         };
         if config.version.is_some_and(|v| v != notification::VERSION) { return Err("Unsupported notification version; refusing a lossy rewrite".into()); }
@@ -399,13 +398,19 @@ impl TaskNotificationPatch {
         if self.version.is_some_and(|v| v != notification::VERSION) { return Err("Unsupported notification version".into()); }
         let legacy = !matches!(self.bot_channel_id, NotificationFieldPatch::Unchanged) || !matches!(self.bot_thread, NotificationFieldPatch::Unchanged);
         if legacy && !matches!(self.im, NotificationFieldPatch::Unchanged) { return Err("Do not mix notification.im and legacy bot fields".into()); }
-        let mut config = existing.map(notification::migrate_legacy).unwrap_or_default();
+        let mut config = existing.map(notification::migrate_legacy).unwrap_or_else(|| NotificationConfig {
+            desktop_explicit: false, ..Default::default()
+        });
         match self.im {
             NotificationFieldPatch::Unchanged => {},
             NotificationFieldPatch::Clear => { config.im = Some(notification::NotificationTarget::Off); config.error = None; config.source = Some("explicit".into()); notification::freeze_channel_owner(&mut config)?; },
             NotificationFieldPatch::Set(value) => { config.im = Some(value); config.error = None; config.source = Some("explicit".into()); notification::freeze_channel_owner(&mut config)?; },
         }
-        match self.desktop { NotificationFieldPatch::Unchanged => {}, NotificationFieldPatch::Clear => config.desktop = true, NotificationFieldPatch::Set(v) => config.desktop = v }
+        match self.desktop {
+            NotificationFieldPatch::Unchanged => {},
+            NotificationFieldPatch::Clear => { config.desktop = true; config.desktop_explicit = false; },
+            NotificationFieldPatch::Set(v) => { config.desktop = v; config.desktop_explicit = true; }
+        }
         match self.bot_channel_id {
             NotificationFieldPatch::Unchanged => {}, // botThread alone never selected a destination.
             NotificationFieldPatch::Clear => { config.im = Some(notification::NotificationTarget::Off); config.error = None; config.channel_owner = None; },
@@ -2972,7 +2977,7 @@ impl TaskStore {
             }
         }
 
-        let t = Task {
+        let mut t = Task {
             audience: watcher.as_ref().map(|_| TaskAudience::InternalWatcher),
             human_summary: None,
             parent_matter_id: watcher.as_ref().and_then(|lease| lease.parent_ids.first().cloned()),
@@ -3032,6 +3037,7 @@ impl TaskStore {
             deleted: false,
             deleted_at: None,
         };
+        notification::freeze_desktop_default(&mut t);
 
         // Materialize task.md FIRST, commit JSONL LAST (fix cross-review C3):
         // if the docs dir is unwritable (disk full, permissions, etc.) the task.md
@@ -3161,7 +3167,7 @@ impl TaskStore {
         // UUID so it cannot fail; the explicit check is still cheap insurance.
         let task_dir = task_docs_dir(&id)?;
 
-        let t = Task {
+        let mut t = Task {
             audience: None,
             human_summary: None,
             parent_matter_id: None,
@@ -3221,6 +3227,7 @@ impl TaskStore {
             deleted: false,
             deleted_at: None,
         };
+        notification::freeze_desktop_default(&mut t);
 
         // Materialize task.md FIRST, commit JSONL LAST (same ordering invariant
         // as create_direct — see fix for C3). Orphan docs dir on JSONL failure is
@@ -3346,7 +3353,7 @@ impl TaskStore {
             source: Some(TransitionSource::Cli),
         };
 
-        let t = Task {
+        let mut t = Task {
             audience: None,
             human_summary: None,
             parent_matter_id: None,
@@ -3400,6 +3407,7 @@ impl TaskStore {
             deleted_at: None,
         };
 
+        notification::freeze_desktop_default(&mut t);
         // Session deletion uses this same guard before checking Task/Goal/live
         // owners. Hold it until the attached Task's docs, JSONL row, and
         // in-memory authority all expose the binding atomically.
@@ -3967,6 +3975,7 @@ impl TaskStore {
                 updated.notification = Some(patch.apply(updated.notification)?);
             }
         }
+        notification::freeze_desktop_default(&mut updated);
         // PRD 0.2.9 — Pin runtime='builtin' on the merged state when the
         // post-merge shape has provider_id set without an explicit runtime.
         // Mirrors the pin done in create_direct; closes the cross-talk hole.
@@ -6502,6 +6511,7 @@ mod tests {
 
         let created = store.create_system_managed_direct(input).await.unwrap();
         assert!(is_managed_task(&created));
+        assert!(!created.notification.as_ref().unwrap().desktop);
         assert!(store.list(TaskListFilter::default()).await.is_empty());
 
         let visible_to_system = store
@@ -9789,6 +9799,64 @@ mod tests {
         assert!(matches!(delivery.policy.im, Some(NotificationTarget::Session { .. })));
         let decision = completed.last_execution.as_ref().unwrap().notification.as_ref().unwrap();
         assert_eq!(decision.reason, notification::DecisionReason::DeliveryRecorded);
+    }
+
+    #[tokio::test]
+    async fn ses4_background_delivery() {
+        ensure_test_docs_root();
+        let dir = tempdir().unwrap();
+        let ws = dir.path().join("workspace");
+        std::fs::create_dir_all(&ws).unwrap();
+        let store = TaskStore::new(dir.path().join("data"));
+        let mut input = sample_direct_input(&ws);
+        input.notification = Some(serde_json::from_value(serde_json::json!({
+            "version":1, "desktop":true, "desktopExplicit":false
+        })).unwrap());
+        let created = store.create_direct(input).await.unwrap();
+        let mut task = store.set_audience(&created.id, TaskAudience::InternalWatcher, None).await.unwrap();
+        assert!(!task.notification.as_ref().unwrap().desktop);
+        for kind in [None, Some("knowledge_curator"), Some("memory_auto_update_batch"), Some("memory_gardener"), Some("memory_molt")] {
+            task.managed_kind = kind.map(str::to_owned);
+            task.last_execution = Some(serde_json::from_value(serde_json::json!({
+                "at":1, "trigger":"scheduled", "success":true, "durationMs":1
+            })).unwrap());
+            let blocked = StatusTransition {
+                from: Some(TaskStatus::Running), to: TaskStatus::Blocked, at: 1,
+                actor: TransitionActor::System, source: Some(TransitionSource::Scheduler), message: None,
+            };
+            assert!(notification::record_event(&mut task, None, Some(("ok", None))).is_none());
+            assert!(notification::record_event(&mut task, Some(&blocked), None).is_none());
+            task.last_execution.as_mut().unwrap().success = false;
+            let event = notification::record_event(&mut task, Some(&blocked), Some(("error", None))).unwrap();
+            assert!(event.policy.desktop);
+            assert_eq!(event.events, vec!["execution", "blocked"]);
+            let review = StatusTransition { to: TaskStatus::Verifying, actor: TransitionActor::Agent, ..blocked };
+            let mut subscribed = task.clone();
+            subscribed.notification.as_mut().unwrap().im = Some(notification::NotificationTarget::Session {
+                session_id: "parent".into(),
+            });
+            let review_event = notification::record_event(&mut subscribed, Some(&review), None).unwrap();
+            assert!(review_event.policy.desktop);
+            assert_eq!(review_event.policy.im, Some(notification::NotificationTarget::Off));
+            assert!(subscribed.notification_deliveries.is_empty());
+            let result = notification::record_event(&mut subscribed, None, Some(("ok", None))).unwrap();
+            assert!(!result.policy.desktop);
+            assert_eq!(result.policy.im, subscribed.notification.unwrap().im);
+        }
+    }
+
+    #[test]
+    fn ses4_desktop_source_survives_reload() {
+        let policy = NotificationConfig { desktop_explicit: false, ..Default::default() };
+        let restored: NotificationConfig = serde_json::from_value(serde_json::to_value(policy).unwrap()).unwrap();
+        assert!(!restored.desktop_explicit);
+        let legacy: NotificationConfig = serde_json::from_value(serde_json::json!({"desktop":true})).unwrap();
+        assert!(legacy.desktop_explicit);
+        let replaced = notification::normalize_replacement(
+            serde_json::from_value(serde_json::json!({"version":1,"im":{"type":"off"}})).unwrap(),
+            Some(&legacy),
+        ).unwrap();
+        assert!(replaced.desktop && replaced.desktop_explicit);
     }
 
     #[tokio::test]

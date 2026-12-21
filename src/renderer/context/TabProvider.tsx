@@ -5411,7 +5411,7 @@ export default function TabProvider({
               }),
             );
             // Send system notification if user is not focused on the app
-            notifyPermissionRequest(payload.toolName);
+            notifyPermissionRequest(payload.toolName, { ...payload, sessionId: payload.sessionId ?? currentSessionIdRef.current });
             if (!isActiveRef.current || shouldNotifyUser()) {
               onUnreadChangeRef.current?.(true);
             }
@@ -5467,7 +5467,7 @@ export default function TabProvider({
               previewFormat: payload.previewFormat,
             });
             // Send system notification if user is not focused on the app
-            notifyAskUserQuestion();
+            notifyAskUserQuestion({ ...payload, sessionId: payload.sessionId ?? currentSessionIdRef.current });
             if (!isActiveRef.current || shouldNotifyUser()) {
               onUnreadChangeRef.current?.(true);
             }
@@ -5492,7 +5492,7 @@ export default function TabProvider({
               plan: payload.plan,
               allowedPrompts: payload.allowedPrompts,
             });
-            notifyPlanModeRequest();
+            notifyPlanModeRequest({ ...payload, sessionId: payload.sessionId ?? currentSessionIdRef.current });
             if (!isActiveRef.current || shouldNotifyUser()) {
               onUnreadChangeRef.current?.(true);
             }
