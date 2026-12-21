@@ -1937,6 +1937,7 @@ export default function Chat({
   // Ref for chat content area (for Tauri drop zone)
   const chatContentRef = useRef<HTMLDivElement>(null);
   const [inputOverlayHeight, setInputOverlayHeight] = useState(176);
+  const [composerHeight, setComposerHeight] = useState(176);
 
   // Ref for directory panel container (for Tauri drop zone)
   const directoryPanelContainerRef = useRef<HTMLDivElement>(null);
@@ -4579,6 +4580,11 @@ export default function Chat({
   } = chatScrollController;
   const handleInputOverlayHeightChange = useCallback((height: number) => {
     setInputOverlayHeight((prev) =>
+      Math.abs(prev - height) < 1 ? prev : Math.ceil(height),
+    );
+  }, []);
+  const handleComposerHeightChange = useCallback((height: number) => {
+    setComposerHeight((prev) =>
       Math.abs(prev - height) < 1 ? prev : Math.ceil(height),
     );
   }, []);
@@ -7704,22 +7710,6 @@ export default function Chat({
               onElaborate={handleElaborateSelection}
             />
 
-            <ScrollToBottomButton
-              visible={
-                isAwayFromBottom &&
-                !showStartupOverlay &&
-                !isSessionLoading &&
-                chatScrollModel.data.length > 0
-              }
-              isStreaming={
-                isLoading ||
-                sessionState === 'running' ||
-                sessionState === 'starting'
-              }
-              bottomOffsetPx={inputOverlayHeight + 12}
-              onClick={() => scrollToBottom('smooth')}
-            />
-
             {/* Floating input with integrated cron task components.
               PRD 0.2.17 — AgentStatusPanel (Todo + SubAgent 聚合) 现在作为 slot
               传给 SimpleChatInput，与 QueuedMessagesPanel 同居一个 flex 行，避
@@ -7911,6 +7901,23 @@ export default function Chat({
               onForceExecuteQueued={handleForceExecuteQueuedVoid}
               agentStatusSlot={agentStatusSlot}
               onOverlayHeightChange={handleInputOverlayHeightChange}
+              onComposerHeightChange={handleComposerHeightChange}
+            />
+
+            <ScrollToBottomButton
+              visible={
+                isAwayFromBottom &&
+                !showStartupOverlay &&
+                !isSessionLoading &&
+                chatScrollModel.data.length > 0
+              }
+              isStreaming={
+                isLoading ||
+                sessionState === 'running' ||
+                sessionState === 'starting'
+              }
+              bottomOffsetPx={composerHeight + 12}
+              onClick={() => scrollToBottom('smooth')}
             />
           </div>
         </div>
