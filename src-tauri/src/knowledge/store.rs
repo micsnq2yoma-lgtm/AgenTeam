@@ -575,6 +575,7 @@ pub struct KnowledgeStore {
     app_data_dir: PathBuf,
     changes: broadcast::Sender<KnowledgeChange>,
     ui_events: broadcast::Sender<KnowledgeUiEvent>,
+    pub(crate) search_engine: std::sync::OnceLock<std::sync::Weak<crate::search::SearchEngine>>,
     pub(super) curator_control: tokio::sync::Mutex<()>,
 }
 
@@ -587,6 +588,7 @@ impl KnowledgeStore {
             app_data_dir,
             changes,
             ui_events,
+            search_engine: Default::default(),
             curator_control: tokio::sync::Mutex::new(()),
         }
     }
@@ -638,8 +640,8 @@ impl KnowledgeStore {
         }
         let (root, _handle) = ensure_workspace_directory_no_follow(&app, "knowledge")
             .map_err(|_| KbStoreUnavailable)?;
-        let files = StoreFiles { app, root };
-        with_file_lock_blocking(
+        let files = StoreFiles { app, root, purge: Default::default() };
+        let outcome = with_file_lock_blocking(
             &files.root.join(".store.lock"),
             FileLockOptions::default(),
             || {
@@ -650,7 +652,15 @@ impl KnowledgeStore {
                 }))
             },
         )
-        .map_err(|_| KbStoreUnavailable)?
+        .map_err(|_| KbStoreUnavailable)?;
+        // Index refresh reads the store. Never take the index writer under .store.lock.
+        for (kb, id) in files.purge.into_inner() {
+            if let Some(engine) = self.search_engine.get().and_then(std::sync::Weak::upgrade) {
+                engine.purge_knowledge_projection(self, &kb, &id)?;
+            }
+            let _ = self.changes.send(KnowledgeChange::SourceRemoved { kb_id: kb, source_id: id });
+        }
+        outcome
     }
 
     fn locked_kb<T>(
@@ -1241,6 +1251,7 @@ fn source_path(kb_id: &str, source_id: &str) -> String {
 }
 
 struct StoreFiles {
+    purge: std::cell::RefCell<BTreeSet<(String,String)>>,
     app: PathBuf,
     root: PathBuf,
 }

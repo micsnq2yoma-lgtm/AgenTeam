@@ -62,7 +62,7 @@ fn readable(e: &Entry, a: &Principal, user: bool) -> bool {
 fn pending(e: &Entry) -> bool {
     e.pending && e.visible_in_inbox() && e.sensitivity == Sensitivity::Normal && e.scopes.is_empty()
 }
-fn body(files: &StoreFiles, e: &Entry, id: &str) -> StoreResult<String> {
+pub(super) fn body(files: &StoreFiles, e: &Entry, id: &str) -> StoreResult<String> {
     files
         .read_text(
             &format!("{}/sources/{id}/content.md", e.home),
@@ -201,6 +201,11 @@ impl KnowledgeStore {
                     return Err(KbNotFound);
                 }
                 let kb = e.home.clone();
+                if action == "forget" && c.derived.contains_key(id) {
+                    c.forget(id, &[]);
+                    c.publish(files)?;
+                    return Ok(json!({"ok":true}));
+                }
                 if !registry.contains(&kb) || files.read_kb(&kb)?.role != KbRole::Pool {
                     return Err(KbAccessDenied);
                 }
@@ -298,14 +303,27 @@ impl KnowledgeStore {
                 if !visible || !registry.contains(&e.home) {
                     continue;
                 }
-                let source = files.require_source(&e.home, key)?;
-                if source.facts.status != SourceStatus::Ready {
-                    continue;
-                }
-                let title = source.display_title().to_owned();
-                let at = source.provenance.as_ref().map_or(0, |p| p.occurred_at_ms);
+                let derived = c.derived.get(key);
+                let (title, at) = if let Some(d) = derived {
+                    if !d.valid(files, &c)? {
+                        continue;
+                    }
+                    (d.text.chars().take(60).collect(), d.at)
+                } else {
+                    let source = files.require_source(&e.home, key)?;
+                    if source.facts.status != SourceStatus::Ready {
+                        continue;
+                    }
+                    let title = source.display_title().to_owned();
+                    let at = source.provenance.as_ref().map_or(0, |p| p.occurred_at_ms);
+                    (title, at)
+                };
+                let content = || match derived {
+                    Some(d) => Ok(d.text.clone()),
+                    None => body(files, e, key),
+                };
                 if action == "read" {
-                    let text = body(files, e, key)?;
+                    let text = content()?;
                     if start > text.len() || !text.is_char_boundary(start) {
                         return Err(KbInvalidInput);
                     }
@@ -319,7 +337,7 @@ impl KnowledgeStore {
                 }
                 if action == "search"
                     && !title.to_lowercase().contains(&query)
-                    && !body(files, e, key)?.to_lowercase().contains(&query)
+                    && !content()?.to_lowercase().contains(&query)
                 {
                     continue;
                 }

@@ -449,7 +449,7 @@ impl KnowledgeEmbeddingService {
         None
     }
 
-    fn build_http_client(
+    pub(crate) fn build_http_client(
         &self,
         endpoint: &ResolvedEmbeddingEndpoint,
         timeout: Duration,
