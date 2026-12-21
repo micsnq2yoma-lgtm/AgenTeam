@@ -198,7 +198,14 @@ fn device_key(password: Option<&str>) -> Option<Key> {
     Some(key)
 }
 #[cfg(test)]
-fn device_key(_: Option<&str>) -> Option<Key> { Some(Zeroizing::new([5;32])) }
+thread_local! {
+    static TEST_CREDENTIAL: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![5; 32]);
+}
+
+#[cfg(test)]
+fn device_key(password: Option<&str>) -> Option<Key> {
+    TEST_CREDENTIAL.with(|slot| unlock(&slot.borrow(), password))
+}
 
 #[tauri::command]
 pub(crate) fn memory_placeholder_fields(window: tauri::WebviewWindow,
@@ -244,10 +251,19 @@ pub(crate) fn memory_vault_read(window: tauri::WebviewWindow,
     store: tauri::State<'_,std::sync::Arc<crate::knowledge::store::KnowledgeStore>>,
     kb: String, source: String, revision: String) -> Option<String> {
     if window.label() != "main" { return None; }
-    let bytes = store.raw_bytes(&kb,&source,&revision)?;
+    read_current_raw(&store, &kb, &source, &revision)
+}
+
+fn read_current_raw(
+    store: &crate::knowledge::store::KnowledgeStore,
+    kb: &str,
+    source: &str,
+    revision: &str,
+) -> Option<String> {
+    let bytes = store.raw_bytes(kb, source, revision)?;
     let guard = SESSION.lock().ok()?;
     let key = guard.clone().or_else(|| device_key(None))?;
-    let body = open(&key,&format!("{kb}/{source}"),&revision,&bytes)?;
+    let body = open(&key,&format!("{kb}/{source}"),revision,&bytes)?;
     let (text,_): (String,HashMap<String,String>) = serde_json::from_slice(&body).ok()?;
     Some(text)
 }

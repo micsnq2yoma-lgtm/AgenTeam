@@ -46,3 +46,44 @@ fn placeholder_only_fields_are_missing_even_after_decryption() {
     assert!(!text.contains("13800138000") && !text.contains("secret"));
     assert!(text.contains("alice@example.org"));
 }
+
+#[test]
+fn locked_republish_preserves_existing_ciphertext_until_unlock() {
+    use crate::knowledge::store::{KnowledgeStore, SourceOwner};
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = KnowledgeStore::new(temp.path().into());
+    let kb = store.ensure_pool().unwrap();
+    let original = "Contact alice@example.org";
+    let publish = |revision| {
+        let owner = SourceOwner { kind: "record".into(), id: "fixture".into(), revision };
+        store.publish_projected_source(None, "record", owner, "fixture", original, 1)
+            .unwrap().unwrap()
+    };
+    let first = publish(1);
+    let id = &first.id;
+    let rev = first.facts.content_hash.as_deref().unwrap();
+    let file = temp.path().join("knowledge/vault").join(&kb).join(id).join(rev).join("content.raw.enc");
+    let before = std::fs::read(&file).unwrap();
+    assert!(!before.is_empty());
+
+    // Exercise the real password envelope without changing other tests' credentials.
+    let envelope = wrap(&device_key(None).unwrap(), "fixture pass").unwrap();
+    TEST_CREDENTIAL.with(|slot| slot.replace(envelope));
+    assert!(read_current_raw(&store, &kb, id, rev).is_none());
+    let again = publish(2);
+    assert_eq!(&again.id, id);
+    assert_eq!(again.facts.content_hash.as_deref(), Some(rev));
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+
+    // Even an empty field map cannot authorize cleanup while locked.
+    store.set_placeholder_fields("record".into(), vec!["email".into()]).unwrap();
+    publish(3);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+
+    let key = device_key(Some("fixture pass")).unwrap();
+    TEST_CREDENTIAL.with(|slot| slot.replace(key.to_vec()));
+    assert_eq!(read_current_raw(&store, &kb, id, rev).as_deref(), Some(original));
+    publish(4);
+    assert!(read_current_raw(&store, &kb, id, rev).is_none());
+}
