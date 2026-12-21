@@ -6,6 +6,7 @@
 
 | 目录 / 文件 | 状态 |
 |---|---|
+| [`session_scheduling/`](./session_scheduling/) | 会话模式调度升级：方案见 [`PROPOSAL.md`](./session_scheduling/PROPOSAL.md)，唤醒策略留在 Node（已定）；交执行团队审核与施工，任务见 [`HANDOFF.md`](./session_scheduling/HANDOFF.md)；未开工 |
 | [`agent_memory/`](./agent_memory/) | 智能体记忆（知识库升级）：方案见 [`PROPOSAL.md`](./agent_memory/PROPOSAL.md)，8 项决策待用户拍板；M1 任务与开工前提见 [`HANDOFF.md`](./agent_memory/HANDOFF.md)，依赖 P0（PR #384）先合入；未开工 |
 | [`knowledge_base/`](./knowledge_base/) | 知识库：K0–K21 已合并；开发与验收由知识库协作者负责，见 [`HANDOFF.md`](./knowledge_base/HANDOFF.md)。M3–M5 阶段验收待执行 |
 | [`dsh_retirement/HANDOFF.md`](./dsh_retirement/HANDOFF.md) | 下线 Integrated DSH：已交接给协作者，分支 `dev/dsh-retirement` |
