@@ -28,6 +28,7 @@
       "working": "Working",
       "waiting_agents": "Waiting on {{count}} subtasks",
       "waiting_external": "Waiting externally",
+      "waiting_agents_other": "Waiting on {{count}} subtasks",
       "waiting_agents_one": "Waiting on 1 subtask"
     },
     "activity": {

@@ -1,18 +1,8 @@
-/**
- * App-level resident Project Management (MatterStore) state + desktop reminder scheduler.
- *
- * Strictly bound to Rust `MatterStore`:
- * - `alertCount` counts ONLY confirmed `needs_me` matters with unresolved
- *   (`pending` or `confirming`) decisions. Never counts `in_progress`,
- *   `candidate`, `delivered`, `archived`, or background automation tasks.
- * - OS notifications fire only for unresolved `needs_me` matters with cooldown dedup.
- */
-
+import { useWaitingInbox } from './waitingInbox';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 
 import {
-  countPendingNeedsMeMatters,
   getActiveMatterDecision,
   matterList,
   matterStoreAvailable,
@@ -57,7 +47,7 @@ export async function dispatchMatterReminders({
   const firedIds: string[] = [];
 
   for (const matter of matters) {
-    if (matter.confidenceTier !== 'confirmed' || matter.status !== 'needs_me') {
+    if ((matter.snoozedUntilMs ?? 0) > nowMs || matter.confidenceTier !== 'confirmed' || matter.status !== 'needs_me') {
       continue;
     }
     const decision = getActiveMatterDecision(matter);
@@ -199,7 +189,7 @@ export function useProjectManagementReminders({
     });
   }, [matters, workspacePathById]);
 
-  const alertCount = useMemo(() => countPendingNeedsMeMatters(matters), [matters]);
+  const { alertCount } = useWaitingInbox(matters);
 
   return { matters, alertCount, refresh };
 }

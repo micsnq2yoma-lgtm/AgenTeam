@@ -4,7 +4,8 @@ import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordi
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
-import { currentSessionActivityToken, notifySessionActivityTransition } from './session-engine/activity-reporter';
+import { managementApi } from './utils/management-api-client';
+import { currentSessionActivityToken, flushPendingSessionActivityReports, notifySessionActivityTransition } from './session-engine/activity-reporter';
 import { persistQueuedWorkSnapshot } from './session-engine/queued-work-report';
 import { isEgressPauseText } from './session-engine/network-resume';
 import { isOfficialClaudeSubscriptionProviderEnv, readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../shared/subscriptionQuota';
@@ -476,6 +477,7 @@ import {
   removePendingOutputOwnerByQueueId as turnRemovePendingOutputOwnerByQueueId,
   resetTurnAccounting,
   resetTurnUsage as resetBuiltinTurnUsage,
+  getCurrentTurnOrigin,
   setAssistantMessagePresent,
   setCurrentPlanFileMinMtimeMs,
   setCurrentTurnAnalyticsOrigin,
@@ -1662,8 +1664,39 @@ function getBuiltinTranscriptPresentation(): TranscriptPresentation | undefined 
   return ensureBuiltinTranscriptPresentation(product);
 }
 
+// Only the original handler supplies an outcome. Expiry never implies approval.
+function reportInteraction(kind: string, requestId: string, outcome: 'open' | 'answered' | 'denied' | 'cancelled' | 'interrupted') {
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID;
+  if (!sidecarId) return;
+  const hostProof = currentSessionActivityToken();
+  const turnId = getDispatchedTurnIdentity()?.queueId;
+  const origin = getCurrentTurnOrigin();
+  if (!hostProof || !turnId || !origin || origin === 'im_group') return;
+  const send = () => managementApi('/api/matter/update', 'POST', {
+    sidecarId, turnId, origin, input: { hostInteraction: { kind, requestId, outcome, hostProof } },
+  }, { sessionActivityToken: hostProof });
+  if (outcome === 'open') {
+    void flushPendingSessionActivityReports().then(() => {
+      const pending = kind === 'permission' ? pendingPermissions.has(requestId)
+        : kind === 'ask-user-question' ? pendingAskUserQuestions.has(requestId)
+        : kind === 'enter-plan-mode' ? pendingEnterPlanMode.has(requestId)
+        : pendingExitPlanMode.has(requestId);
+      if (pending && turnId === getDispatchedTurnIdentity()?.queueId && currentSessionActivityToken() === hostProof) return send();
+    }).catch(() => undefined);
+  } else {
+    void send().catch(() => undefined);
+  }
+}
+
 function broadcast(event: string, data: unknown): void {
   notifySessionActivityTransition(event, data);
+  const match = /^(permission|ask-user-question|enter-plan-mode|exit-plan-mode):(request|expired)$/.exec(event);
+  if (match) {
+    const row = data as {requestId?: string; blocksRoot?: boolean; reason?: string};
+    if (row?.requestId && row.blocksRoot !== false && row.reason !== 'resolved') {
+      reportInteraction(match[1], row.requestId, match[2] === 'request' ? 'open' : 'interrupted');
+    }
+  }
   // The native tool mutator already confirmed the full result. A preview or
   // later attachment-only update must not replace that canonical body.
   if (!/^chat:(?:subagent-)?tool-result-(?:start|complete)$/.test(event)) getBuiltinTranscriptPresentation()?.record(event, data);
@@ -5163,6 +5196,8 @@ export function handleAskUserQuestionResponse(
 
   pendingAskUserQuestions.delete(requestId);
 
+  reportInteraction('ask-user-question', requestId, answers === null ? 'cancelled' : 'answered');
+  notifySessionActivityTransition();
   if (answers === null) {
     console.log('[AskUserQuestion] User cancelled');
     pending.resolve(null);
@@ -5279,6 +5314,7 @@ export function handleExitPlanModeResponse(
     broadcast('chat:permission-mode-changed', { permissionMode: configState.currentPermissionMode });
   }
   const trimmed = feedback?.trim();
+  reportInteraction('exit-plan-mode', requestId, approved ? 'answered' : 'denied');
   pending.resolve({ approved, feedback: !approved && trimmed ? trimmed : undefined });
   return true;
 }
@@ -5348,6 +5384,7 @@ export function handleEnterPlanModeResponse(requestId: string, approved: boolean
     console.debug(`[EnterPlanMode] Saved configState.prePlanPermissionMode=${configState.prePlanPermissionMode}, switched to plan`);
     broadcast('chat:permission-mode-changed', { permissionMode: 'plan' });
   }
+  reportInteraction('enter-plan-mode', requestId, approved ? 'answered' : 'denied');
   pending.resolve(approved);
   return true;
 }
@@ -5484,6 +5521,7 @@ export function handlePermissionResponse(
   pendingPermissions.delete(requestId);
   try { broadcast('permission:expired', { ...interactiveEventScope(), requestId, reason: 'resolved' }); } catch { /* swallow — response path must not fail on SSE */ }
 
+  reportInteraction('permission', requestId, decision === 'deny' ? 'denied' : 'answered');
   if (decision === 'deny') {
     console.log(`[permission] ${pending.toolName}: user denied`);
     pending.resolve('deny');
@@ -5508,6 +5546,7 @@ export function handlePermissionResponse(
         console.log(`[permission] ${otherPending.toolName}: cascade auto-approved (requestId=${otherId})`);
         pendingPermissions.delete(otherId);
         try { broadcast('permission:expired', { ...interactiveEventScope(), requestId: otherId, reason: 'resolved' }); } catch { /* swallow — cascade must not fail on SSE */ }
+        reportInteraction('permission', otherId, 'answered');
         otherPending.resolve('allow');
       }
     }
@@ -5539,6 +5578,7 @@ function approvePendingPermissionsForFullAgency(): number {
     try {
       broadcast('permission:expired', { ...interactiveEventScope(), requestId, reason: 'resolved' });
     } catch { /* swallow — re-eval must not fail on SSE */ }
+    reportInteraction('permission', requestId, 'answered');
     pending.resolve('allow');
     approved += 1;
   }

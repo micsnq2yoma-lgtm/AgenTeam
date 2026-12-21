@@ -144,17 +144,27 @@ fn require_all_real_artifacts_and_acceptance_then_preserve_history() {
     let row = attach("local_file", path.to_str().unwrap()).unwrap();
     assert_eq!(row["deliverables"][0]["verifiedSizeBytes"], 4);
     assert!(deliver(2).is_err());
-    store
-        .execute("accept", json!({"id":id,"expectedRevision":2}), None)
+    assert_eq!(row["awaitingAcceptance"], true);
+    let snooze = store
+        .execute(
+            "snooze",
+            json!({"id":id,"expectedRevision":2,"snoozedUntilMs":now()+60000}),
+            None,
+        )
         .unwrap();
-    assert_eq!(deliver(3).unwrap()["status"], "delivered");
+    assert!(snooze["snoozedUntilMs"].is_number());
+    store
+        .execute("accept", json!({"id":id,"expectedRevision":3}), None)
+        .map(|r| assert!(r["snoozedUntilMs"].is_null()))
+        .unwrap();
+    assert_eq!(deliver(4).unwrap()["status"], "delivered");
     fs::remove_file(path).unwrap();
     let row = store.execute("get", json!({"id":id}), None).unwrap();
     assert_eq!(row["status"], "delivered");
     assert_eq!(row["deliverables"][0]["verificationStatus"], "unavailable");
     assert_eq!(row["deliverables"][0]["verifiedSizeBytes"], 4);
     store
-        .execute("archive", json!({"id":id,"expectedRevision":4}), None)
+        .execute("archive", json!({"id":id,"expectedRevision":5}), None)
         .unwrap();
     drop(store);
     assert_eq!(
@@ -539,4 +549,49 @@ fn desktop_commit_invalidates_but_reads_do_not() {
     store.execute("list", json!({}), None).unwrap();
     ipc::notify_commit(before, seq(), || events += 1);
     assert_eq!(events, 1);
+}
+
+#[test]
+fn interaction_outcomes_require_exact_identity_and_never_steal_claims() {
+    let (_dir, store) = fixture();
+    let item = store.execute("create", create(), None).unwrap();
+    let id = &item["id"];
+    let caller = agent();
+    store.execute("ask-decision",json!({"id":id,"expectedRevision":1,"decision":{
+        "decisionId":"e3-q","kind":"runtime_question","prompt":"choose","options":[],"requestId":"q"
+    }}),Some(&caller)).unwrap();
+    let apply = |kind, outcome| store.reconcile(&caller, "q", kind, outcome).unwrap();
+    for outcome in ["cancelled", "interrupted"] {
+        apply("ask-user-question", outcome);
+    }
+    apply("permission", "answered");
+    assert_eq!(
+        store.execute("get", json!({"id":id}), None).unwrap()["revision"],
+        2
+    );
+    store
+        .claim_decision(id.as_str().unwrap(), "e3-q", 2, "action", "choice")
+        .unwrap();
+    apply("ask-user-question", "answered");
+    assert_eq!(
+        store.execute("get", json!({"id":id}), None).unwrap()["decisions"][0]["status"],
+        "confirming"
+    );
+    store
+        .confirm_decision_delivery(id.as_str().unwrap(), "e3-q", "action")
+        .unwrap();
+    for (rev, outcome, status) in [(4, "answered", "resolved"), (6, "denied", "dismissed")] {
+        let key = format!("q{rev}");
+        store.execute("ask-decision",json!({"id":id,"expectedRevision":rev,"decision":{
+            "decisionId":format!("e3-{key}"),"kind":"runtime_question","prompt":"choose","options":[],"requestId":key
+        }}),Some(&caller)).unwrap();
+        store
+            .reconcile(&caller, &key, "ask-user-question", outcome)
+            .unwrap();
+        let row = store.execute("get", json!({"id":id}), None).unwrap();
+        assert_eq!(
+            row["decisions"].as_array().unwrap().last().unwrap()["status"],
+            status
+        );
+    }
 }

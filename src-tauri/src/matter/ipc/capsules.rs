@@ -70,10 +70,13 @@ pub(crate) async fn cmd_employee_capsules(
 ) -> Result<BTreeMap<String, Capsule>, String> {
     let store = store()?;
     // Copy only live owner facts under the matter lock. Never call another store here.
-    let records = store.lock()?.snapshot.records.values()
+    let mut records = store.lock()?.snapshot.records.values()
         .filter(|r| r.visible(None) && r.confidence_tier == Confidence::Confirmed
             && matches!(r.status, Status::NeedsMe | Status::InProgress))
         .cloned().collect::<Vec<_>>();
+    records.sort_by(|a, b| {
+        b.updated_at_ms.cmp(&a.updated_at_ms).then_with(|| a.id.cmp(&b.id))
+    });
     let mut rows = serde_json::to_value(records).map_err(err)?;
     let owners = waits::project_with_owners(&mut rows, &store.root).await;
     let activity = registry.snapshot();

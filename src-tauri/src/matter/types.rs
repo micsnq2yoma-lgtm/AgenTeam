@@ -65,6 +65,8 @@ pub(super) struct DecisionInput {
     pub source_generation: u64,
     pub source_turn_id: String,
     pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_kind: Option<String>,
     pub expires_at_ms: Option<i64>,
 }
 

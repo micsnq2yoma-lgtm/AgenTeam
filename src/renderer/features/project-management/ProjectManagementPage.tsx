@@ -1,9 +1,9 @@
+import { useWaitingInbox, decisionKey, snooze } from './waitingInbox';
 import { subscribeMatterFocus } from './matterFocus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
-  getActiveMatterDecision,
   matterAccept,
   matterAddDeliverable,
   matterArchive,
@@ -227,12 +227,15 @@ export default function ProjectManagementPage({
     [filteredMatters],
   );
 
-  const needsMeMatters = useMemo(
-    () => confirmedMatters.filter((m) => m.status === 'needs_me'),
-    [confirmedMatters],
-  );
+  const inbox = useWaitingInbox(confirmedMatters);
+  const defer = async (row: typeof inbox.active[number], restore=false) => {
+    try {
+      await snooze(row,restore);
+      if ('matter' in row) await loadAll();
+    } catch { toast.error(t('matter.decisionSessionUnavailable')); }
+  };
   const inProgressMatters = useMemo(
-    () => confirmedMatters.filter((m) => m.status === 'in_progress'),
+    () => confirmedMatters.filter((m) => m.status === 'in_progress' && !('awaitingAcceptance' in m && m.awaitingAcceptance)),
     [confirmedMatters],
   );
   const deliveredMatters = useMemo(
@@ -411,7 +414,7 @@ export default function ProjectManagementPage({
         const result = await submitMatterDecision({ matter, decision, answer: trimmed });
         if (result.status === 'resolved') {
           toast.success(t('matter.decisionResolved'));
-          setDecisionInputs((prev) => ({ ...prev, [decision.decisionId]: '' }));
+          setDecisionInputs((prev) => ({ ...prev, [decisionKey(matter,decision)]: '' }));
         } else if (result.reason === 'navigate_approval') {
           toast.info(t('matter.decisionOpenApproval'));
           handleJumpToSource(decision.sourceSessionId, matter.sourceAnchor.messageId);
@@ -561,7 +564,7 @@ export default function ProjectManagementPage({
     [loadAll, selectedMatterId, toast],
   );
 
-  const isEmptyAll = !loading && matters.length === 0;
+  const isEmptyAll = !loading && matters.length === 0 && !inbox.active.length && !inbox.later.length;
 
   return (
     <div data-matter-page className="flex h-full min-h-0 flex-1 bg-[var(--paper)] text-[var(--ink)]">
@@ -791,23 +794,35 @@ export default function ProjectManagementPage({
             /* Overview: Plan 1 (A+C) 4-state layout */
             <div className="mx-auto max-w-4xl space-y-6">
               {/* 1. Pinned Needs Me Decision Deck */}
-              {needsMeMatters.length > 0 && (
+              {inbox.active.length > 0 && (
                 <section data-matter-section="needs_me" className="space-y-2.5">
                   <div className="flex items-center gap-2">
                     <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
                     <h2 className="text-xs font-semibold text-[var(--ink)]">
-                      {t('matter.status.needs_me')} ({needsMeMatters.length})
+                      {t('matter.inbox')} ({inbox.active.length})
                     </h2>
                   </div>
 
                   <div className="space-y-3">
-                    {needsMeMatters.map((matter) => {
-                      const decision = getActiveMatterDecision(matter);
+                    {inbox.active.map((row) => {
+                      const { key } = row;
+                      const delayButton = <button type="button" className="text-xs text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                        onClick={() => void defer(row)}>{t('matter.snooze')}</button>;
+                      if ('block' in row) {
+                        const { block } = row;
+                        return <article key={key} className="flex items-center gap-3 rounded-2xl border border-[var(--line)] p-4 text-sm">
+                          <button type="button" className="flex-1 text-left" onClick={() => handleJumpToSource(block.sessionId)}>
+                            {t(`matter.${block.kind}`)} · {sessions.find(s => s.id === block.sessionId)?.title || t('matter.jumpToSource')}
+                          </button>
+                          {delayButton}
+                        </article>;
+                      }
+                      const {matter,decision} = row;
                       const isConfirming = decision?.status === 'confirming';
-                      const customAnswer = decision ? (decisionInputs[decision.decisionId] ?? '') : '';
+                      const customAnswer = decision ? (decisionInputs[decisionKey(matter,decision)] ?? '') : '';
                       return (
                         <article
-                          key={matter.id}
+                          key={key}
                           data-matter-card={matter.id}
                           data-decision-status={decision?.status ?? 'none'}
                           className="rounded-2xl border border-[var(--accent)]/35 bg-[var(--paper-elevated)] p-4 shadow-xs"
@@ -836,6 +851,9 @@ export default function ProjectManagementPage({
                                 {employeeNameById.get(matter.ownerEmployeeId) ?? matter.ownerEmployeeId}
                               </p>
                             </button>
+                            {delayButton}
+                            {!decision && <button type="button" className="text-sm text-[var(--accent)]" disabled={busy}
+                              onClick={() => setSelectedMatterId(matter.id)}>{t('matter.review')}</button>}
                             {matter.sourceAnchor.sessionId && (
                               <button
                                 type="button"
@@ -894,7 +912,7 @@ export default function ProjectManagementPage({
                                       onChange={(e) =>
                                         setDecisionInputs((prev) => ({
                                           ...prev,
-                                          [decision.decisionId]: e.target.value,
+                                          [decisionKey(matter,decision)]: e.target.value,
                                         }))
                                       }
                                       placeholder={t('matter.decisionReplyPlaceholder')}
@@ -922,6 +940,14 @@ export default function ProjectManagementPage({
                 </section>
               )}
 
+              {inbox.other.length > 0 && <section className="space-y-2">
+                <h2 className="text-xs font-semibold">{t('matter.other')}</h2>
+                {inbox.other.map(({matter,agents,reasons}) => (
+                  <button key={matter.id} type="button" className="block text-left text-sm" onClick={() => setSelectedMatterId(matter.id)}>
+                    {matter.title} · {[agents ? t('matter.agents',{count:agents}) : '', ...reasons].filter(Boolean).join(' · ')}
+                  </button>
+                ))}
+              </section>}
               {/* 2. In Progress */}
               <section data-matter-section="in_progress" className="space-y-2.5">
                 <h2 className="text-xs font-semibold text-[var(--ink-secondary)]">
@@ -1152,6 +1178,16 @@ export default function ProjectManagementPage({
                   )}
                 </section>
               )}
+              {inbox.later.length > 0 && <details className="space-y-2 text-sm">
+                <summary className="cursor-pointer">{t('matter.later')} ({inbox.later.length})</summary>
+                {inbox.later.map(row => <div key={row.key} className="flex items-center gap-3">
+                  <button type="button" className="flex-1 text-left" onClick={() => 'block' in row
+                    ? handleJumpToSource(row.block.sessionId) : setSelectedMatterId(row.matter.id)}>
+                    {'block' in row ? t(`matter.${row.block.kind}`) : row.decision?.prompt ?? row.matter.title}
+                  </button>
+                  <button type="button" onClick={() => void defer(row,true)}>{t('matter.restore')}</button>
+                </div>)}
+              </details>}
             </div>
           )}
         </div>
