@@ -157,7 +157,7 @@ export function PermissionModeMenuContent({
                 />
               </span>
               <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-                <span className={`block truncate text-sm font-medium leading-tight ${
+                <span className={`block truncate text-sm font-semibold leading-tight ${
                   selected ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
                 }`}>
                   {item.label}

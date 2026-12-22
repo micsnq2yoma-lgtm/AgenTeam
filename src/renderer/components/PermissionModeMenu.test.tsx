@@ -121,6 +121,7 @@ describe('PermissionModeMenuContent (Option 3 monochrome linear style & monotoni
       '全程免审，自主读写与执行',
     ]);
     for (const button of buttons) {
+      expect(button.querySelector('.text-sm')).toHaveClass('font-semibold');
       expect(button.querySelector('.text-xs')).toHaveClass('truncate', 'whitespace-nowrap');
     }
 
