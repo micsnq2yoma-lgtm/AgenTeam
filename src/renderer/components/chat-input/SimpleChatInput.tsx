@@ -32,7 +32,6 @@ import {
   formatReasoningEffortLabel,
   type ModelPickerGroup,
 } from './ChatModelPickerPopover';
-import { useImagePreview } from '@/context/ImagePreviewContext';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import { type PermissionMode, PERMISSION_MODES, type Provider, type ProviderVerifyStatus } from '@/config/types';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
@@ -103,7 +102,6 @@ import {
   LINE_HEIGHT,
   MAX_LINES,
 } from './constants';
-import { imageAttachmentName } from './attachmentNames';
 import { MentionPicker } from './components/MentionPicker';
 import { ComposerPluginPickerPopover } from './ComposerPluginPickerPopover';
 import { FileMentionChips } from './components/FileMentionChips';
@@ -581,7 +579,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     return true;
   }, [composerConfigLockedReason]);
 
-  const { openPreview } = useImagePreview();
   // Use external ref if provided, otherwise use internal ref
   const internalRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? internalRef;
@@ -1864,10 +1861,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           />
         )}
 
-        <div className={`relative border border-[var(--line)] bg-[var(--paper-elevated)] shadow-md ${
+        <div className={`composer-surface relative border bg-[var(--paper-elevated)] ${
           hasStatusBar
-            ? 'rounded-b-2xl rounded-t-none border-t-0'  // StatusBar visible: no top rounded, no top border
-            : 'rounded-2xl'  // Normal: fully rounded
+            ? 'rounded-b-[var(--radius-composer)] rounded-t-none border-t-0'  // StatusBar visible: no top rounded, no top border
+            : 'rounded-[var(--radius-composer)]'  // Normal: fully rounded
         }`}>
           {/* Context header (Launcher: project + runtime). Outside the
               click-to-focus area so clicking its labels never steals focus
@@ -1930,39 +1927,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
             );
           })()}
 
-          {/* Image attachments preview */}
-          {images.length > 0 && (
-            <div className="flex gap-2 px-4 pt-3 pb-1 overflow-x-auto">
-              {images.map((img) => (
-                <div key={img.id} className="relative group flex-shrink-0">
-                  <button
-                    type="button"
-                    aria-label={imageAttachmentName(img)}
-                    title={imageAttachmentName(img)}
-                    onClick={() => openPreview(img.preview, imageAttachmentName(img))}
-                    className="block h-16 w-16 cursor-pointer overflow-hidden rounded-lg border border-[var(--line)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
-                  >
-                    <img
-                      src={img.preview}
-                      alt="attachment"
-                      className="h-full w-full object-cover"
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeImage(img.id)}
-                    className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-[var(--error)] text-[var(--on-error)] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                    title={t('input.deleteImage')}
-                  >
-                    <CloseIcon className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
           {/* Agent, file, and folder reference chips */}
           <FileMentionChips
+            images={images}
+            onRemoveImage={removeImage}
+            fileService={fileService}
             mentions={fileMentions}
             onRemove={handleRemoveFileMention}
             agentMentions={inputSessionMentions}
@@ -2129,7 +2098,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 onClose={() => setShowPlusMenu(false)}
                 anchorRef={plusBtnRef}
                 placement="top-start"
-                className="composer-toolbar-menu-enter w-48 py-1"
+                className="composer-toolbar-menu-enter composer-popover w-48 py-1"
               >
                 {/* Order: 创建项目 · 上传文件 · 选文件夹 · 使用技能 · 定时任务.
                   * 创建项目 only belongs to the Launcher, where no project is bound yet; a Chat
@@ -2771,7 +2740,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   type="button"
                   onClick={handleSend}
                   disabled={!canSendMessage || (!inputValue.trim() && images.length === 0)}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85 disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60 disabled:hover:opacity-100"
+                  className="composer-send inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--send-cta-bg)] text-[var(--button-primary-text)] enabled:hover:bg-[var(--send-cta-hover)] disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60"
                   title={!canSendMessage
                     ? (providerUnavailableMessage ?? t(managedModelSelectionMissing ? 'input.selectModel' : 'input.providerUnavailableDefault'))
                     : `${t('input.send')} (${sendKeyHint(sendShortcut, isMac).shortcut})`}

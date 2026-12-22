@@ -1688,7 +1688,7 @@ describe('SimpleChatInput send paths', () => {
     const thumbnail = await screen.findByRole('button', { name: 'clip.png' });
     await user.click(thumbnail);
 
-    expect(screen.getByAltText('clip.png')).toBeInTheDocument();
+    expect(await screen.findByAltText('clip.png')).toBeInTheDocument();
   });
 
   it('accepts up to eight pasted image attachments', async () => {
