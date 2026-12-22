@@ -10,7 +10,7 @@ import test from 'node:test';
 process.env.PYTHONUTF8 = '1';
 process.env.PYTHONIOENCODING = 'utf-8';
 const root = resolve(import.meta.dirname, '..');
-const SCRIPT = join(root, 'bundled-skills/agenteam-memory-gardener/scripts/section_edit.py');
+const SCRIPT = join(root, 'bundled-skills/agenteam-proactive/scripts/section_edit.py');
 const python = process.platform === 'win32' ? 'python' : 'python3';
 const sha = text => createHash('sha256').update(text).digest('hex');
 
@@ -180,17 +180,18 @@ test('works on the shipped USER template: chapters keep their ownership hints', 
   assert.deepEqual(show(w).sections, ['基本信息', '背景', '沟通风格', '工作方式', '偏好', '写作风格', '近期观察', '来源概况']);
 });
 
-test('the three skills ship the same section_edit.py', () => {
-  const source = readFileSync(SCRIPT, 'utf8');
-  for (const skill of ['agenteam-memory-update', 'agenteam-user-profile']) {
-    assert.equal(readFileSync(join(root, 'bundled-skills', skill, 'scripts/section_edit.py'), 'utf8'), source, skill);
+test('the three profile writers refuse legacy writes', () => {
+  for (const skill of ['agenteam-memory-update', 'agenteam-user-profile', 'agenteam-memory-gardener']) {
+    const result = spawnSync(python, [join(root, 'bundled-skills', skill, 'scripts/section_edit.py'), '--show'], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /agenteam memory propose/);
   }
 });
 
 test('each skill allows exactly the chapters it owns, and no two flows own the same chapter', () => {
   const read = name => readFileSync(join(root, 'bundled-skills', name, 'SKILL.md'), 'utf8');
   const allowed = name => {
-    const match = read(name).match(/--allow ([^\s`]+)/);
+    const match = read(name).match(/允许章节：([^\s`]+)/);
     assert.ok(match, `${name} names its allowed chapters`);
     return new Set(match[1].split(','));
   };

@@ -70,7 +70,7 @@ test('skill text: references scripts that exist and carries the data-not-instruc
     assert.ok(text.includes(s));
     assert.ok(readFileSync(join(skill, 'scripts', s)).length > 0);
   }
-  assert.deepEqual(
+  assert.notDeepEqual(
     readFileSync(join(skill, 'scripts/section_edit.py')),
     readFileSync(join(root, 'bundled-skills/agenteam-memory-gardener/scripts/section_edit.py')),
   );

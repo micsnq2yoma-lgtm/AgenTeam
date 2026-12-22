@@ -2,6 +2,14 @@
 
 适用于助理模式（`bundled-workspaces/atmer`）及任何使用 `.claude/rules/*USER*.md` 的工作区。设计背景和取舍见 `specs/handoff/assistant_profile/proposal.md`；本文只记录当前实现的 owner、不变量和限制。
 
+## MEM-6 当前契约
+
+App 级 KnowledgeStore 持有画像，L0 与团队 USER 文件为逻辑只读投影。章节仅通过 agenteam memory propose 提议，须提供有效用户级证据、章节版本与操作标识。桌面受控确认与逐文件恢复见 [MEM-6](../handoff/agent_memory/delivery/MEM-6.md)。
+
+## 历史实现（仅供迁移对照）
+
+以下旧版章节直接写入、Python 编辑及单向同步流程已退役，禁止据此操作。
+
 ## 数据与 owner
 
 用户画像是**工作区文件**，不是 App 级状态。Rust 的 `workspace_files::memory_rules` 只在缺失时补齐默认模板（`src/shared/default-user.md`），已有文件一律不改写。文件内容由下面几个流程按章节分工写入，没有任何流程拥有整个文件。

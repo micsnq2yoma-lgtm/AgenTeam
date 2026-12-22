@@ -99,7 +99,7 @@ export function buildKnowledgeInput(
       return { enabled: mode === 'on' };
     }
     case 'memory/propose':
-      return { proposal: JSON.parse(oneArgument(args, '<JSON>')) };
+      return args.length ? { proposal: JSON.parse(oneArgument(args, '<JSON>')) } : {};
     case 'kb/list':
       if (args.length) throw new Error('kb list takes no positional arguments.');
       return {};

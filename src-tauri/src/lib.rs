@@ -11,7 +11,6 @@ pub mod browser_resource;
 pub mod browser_runtime_authority;
 pub mod brief_sources;
 pub mod cli;
-pub mod profile_sync;
 pub mod qa_sandbox;
 pub mod cliproxy;
 mod commands;
@@ -1042,6 +1041,7 @@ pub fn run() {
             privacy::memory_placeholder_fields,
             privacy::memory_vault_lock,
             privacy::memory_vault_read,
+            knowledge::store::memory::controlled::profile::memory_profiles,
             knowledge::commands::cmd_kb_resolve_ref,
             knowledge::commands::cmd_kb_stream,
             knowledge::commands::cmd_kb_list_feeds,
@@ -1416,8 +1416,6 @@ pub fn run() {
             crash_artifact_retention::start_crash_artifact_retention_owner();
             if !qa_sandbox_mode {
                 tauri::async_runtime::spawn(grok_auth::reconcile_provider_projection());
-                // Shared user-profile chapters flow from the primary assistant to the others.
-                profile_sync::start_background_sync();
                 let network_sidecar_state = app.state::<sidecar::ManagedSidecarManager>().inner().clone();
                 agent_network::registry::start(
                     app.handle().clone(),
@@ -2034,6 +2032,9 @@ pub fn run() {
                 ));
                 app.manage(vector_index);
                 app.manage(embedding_service);
+                if !qa_sandbox_mode && store.review_profiles(Default::default()).is_err() {
+                    ulog_warn!("Profile reconciliation deferred");
+                }
                 app.manage(Arc::clone(&store));
                 app.manage(Arc::clone(&ingest));
                 app.manage(Arc::clone(&linked));

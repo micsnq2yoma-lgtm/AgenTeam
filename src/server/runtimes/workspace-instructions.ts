@@ -255,6 +255,53 @@ function isWorkspaceUserRulePath(workspacePath: string, filePath: string): boole
   return rel === '.claude/rules/03-user.md';
 }
 
+// Policy is owned by Rust. Resolve against the soul home, never a mounted cwd.
+// A shared home has one native rule audience. For explicit injection use the
+// intersection when the current principal cannot be distinguished.
+function profileAccess(workspace: string, options?: LayeredSoulOptions) {
+  const home = dirname(dirname(resolveGlobalUserProfilePath({ homeDir: options?.homeDir })));
+  const memory = join(home, 'knowledge', 'memory');
+  const policy = join(memory, 'reader-policy.json');
+  try {
+    if (!existsSync(policy)) return true;
+    const { blocked } = JSON.parse(readFileSync(policy, 'utf8'));
+    if (!Array.isArray(blocked)) return false;
+    if (!blocked.length) return true;
+    const projects: { agentId?: string; path: string; teamHomePath?: string }[] =
+      JSON.parse(readFileSync(join(home, 'projects.json'), 'utf8').replace(/^\uFEFF/, ''));
+    const owners = projects.filter(p => workspacePathsEqual(workspace, p.teamHomePath || p.path));
+    return owners.length > 0 && owners.every(p => p.agentId && !blocked.includes(p.agentId));
+  } catch {
+    return false;
+  }
+}
+
+function verifiedProfile(entry: WorkspaceInstruction, options?: LayeredSoulOptions): boolean {
+  const home = dirname(dirname(resolveGlobalUserProfilePath({ homeDir: options?.homeDir })));
+  const relativePath = relative(home, entry.path).replaceAll('\\', '/');
+  const identity = sha256Text(relativePath);
+  const receipt = join(home, 'knowledge', 'memory', 'profile-receipts', identity + '.json');
+  try {
+    if (!existsSync(receipt)) return true; // pre-migration or unmanaged legacy profile
+    const state = JSON.parse(readFileSync(receipt, 'utf8'));
+    const raw = readFileSync(entry.path, 'utf8');
+    return state.identity === identity && !state.conflict && !state.pending
+      && state.sha256 === sha256Text(raw) && raw.replace(/^\uFEFF/, '').trim() === entry.content;
+  } catch {
+    return false;
+  }
+}
+
+function layeredProfile(workspace: string, options?: LayeredSoulOptions) {
+  const allowed = profileAccess(workspace, options);
+  const global = allowed ? readGlobalOwnerProfile(options) : null;
+  return {
+    globalProfile: global && verifiedProfile(global, options) ? global : null,
+    rules: () => readClaudeRulesOnly(workspace).filter(rule =>
+      !isWorkspaceUserRulePath(workspace, rule.path) || (allowed && verifiedProfile(rule, options))),
+  };
+}
+
 function readGlobalOwnerProfile(options?: LayeredSoulOptions): WorkspaceInstruction | null {
   const profilePath = options?.userProfilePath?.trim()
     || resolveGlobalUserProfilePath({ homeDir: options?.homeDir });
@@ -662,7 +709,7 @@ export function resolveNativeClaudeLayeredSoulInstructions(
     nativeSeen.add(sha256Text(entry.content));
   }
 
-  const globalProfile = readGlobalOwnerProfile(options);
+  const { globalProfile, rules } = layeredProfile(workspacePath, options);
   const candidates: WorkspaceInstruction[] = [];
   if (globalProfile) {
     // Always inject the global user profile when present, even if workspace
@@ -679,7 +726,7 @@ export function resolveNativeClaudeLayeredSoulInstructions(
     candidates.push(
       ...applyGlobalOwnerProfileToRules(
         workspacePath,
-        readClaudeRulesOnly(workspacePath),
+        rules(),
         globalProfile,
       ),
     );
@@ -715,19 +762,19 @@ export function resolveAntigravityWorkspaceInstructions(
     if (nativeEntry) seenHashes.add(sha256Text(nativeEntry.content));
   }
 
-  const globalProfile = readGlobalOwnerProfile(options);
+  const { globalProfile, rules } = layeredProfile(workspacePath, options);
   const newLayout = readNewLayoutTeamSoulFiles(workspacePath);
   const legacyRoot = readLegacyClaudeRootFiles(workspacePath);
   const legacyRules = applyGlobalOwnerProfileToRules(
     workspacePath,
-    readClaudeRulesOnly(workspacePath),
+    rules(),
     globalProfile,
   );
 
   const externalRepoOverlay: WorkspaceInstruction[] = dualMode
     ? [
         ...readLegacyClaudeRootFiles(nativeRoot),
-        ...readClaudeRulesOnly(nativeRoot),
+        ...readClaudeRulesOnly(nativeRoot).filter(rule => !isWorkspaceUserRulePath(nativeRoot, rule.path)),
       ]
     : [];
 
@@ -768,15 +815,15 @@ export function resolveCodexWorkspaceInstructions(
   const nativeClaudeMd = readIfExists(join(nativeRoot, 'CLAUDE.md'));
   if (nativeClaudeMd) seenHashes.add(sha256Text(nativeClaudeMd.content));
 
-  const globalProfile = readGlobalOwnerProfile(options);
+  const { globalProfile, rules } = layeredProfile(workspacePath, options);
   const newLayout = readNewLayoutTeamSoulFiles(workspacePath);
   const soulLegacyRoot = dualMode ? readLegacyClaudeRootFiles(workspacePath) : [];
   const legacyRules = applyGlobalOwnerProfileToRules(
     workspacePath,
-    readClaudeRulesOnly(workspacePath),
+    rules(),
     globalProfile,
   );
-  const externalRepoRules = dualMode ? readClaudeRulesOnly(nativeRoot) : [];
+  const externalRepoRules = dualMode ? readClaudeRulesOnly(nativeRoot).filter(rule => !isWorkspaceUserRulePath(nativeRoot, rule.path)) : [];
 
   const candidates: WorkspaceInstruction[] = [
     ...(globalProfile ? [globalProfile] : []),
