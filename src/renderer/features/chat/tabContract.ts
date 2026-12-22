@@ -37,6 +37,7 @@ export interface InitialMessage {
   systemCliRuntime?: import('@/../shared/integrated-runtimes/identity').ExternalRuntimeId;
   runtimeModel?: string;
   providerExecutionIdentity?: RuntimeBackedProviderIdentity;
+  codexFastMode?: boolean;
   reasoningEffort?: string;
   requiredSystemSkill?: ProductSystemSkillRequirement;
   cron?: InitialMessageCron;

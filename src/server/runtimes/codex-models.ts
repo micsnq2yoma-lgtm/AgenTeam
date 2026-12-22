@@ -13,6 +13,8 @@ export async function readCodexModels(rpc: ModelRpc): Promise<RuntimeModelInfo[]
     const result = await rpc.call('model/list', { includeHidden: false, ...(cursor ? { cursor } : {}) }, 10_000) as {
       data: Array<{
         id: string; model?: string; displayName?: string; description?: string;
+        serviceTiers?: { id: string }[];
+        additionalSpeedTiers?: string[];
         hidden?: boolean; isDefault?: boolean;
         supportedReasoningEfforts?: { reasoningEffort: string; description?: string }[];
         defaultReasoningEffort?: string;
@@ -21,11 +23,16 @@ export async function readCodexModels(rpc: ModelRpc): Promise<RuntimeModelInfo[]
     };
     for (const model of result.data) {
       if (model.hidden) continue;
+      // Codex 0.177.3 advertises Fast as "priority" and retains the legacy "fast" alias.
+      const supportsFastMode =
+        (Array.isArray(model.serviceTiers) && model.serviceTiers.some(tier => tier?.id === 'priority' || tier?.id === 'fast')) ||
+        (Array.isArray(model.additionalSpeedTiers) && model.additionalSpeedTiers.includes('fast'));
       models.push({
         value: model.model || model.id,
         displayName: model.displayName || model.id,
         description: model.description,
         isDefault: model.isDefault,
+        ...(supportsFastMode ? { supportsFastMode: true } : {}),
         supportedReasoningEfforts: model.supportedReasoningEfforts,
         defaultReasoningEffort: model.defaultReasoningEffort,
       });

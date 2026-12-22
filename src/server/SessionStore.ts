@@ -2973,6 +2973,7 @@ export async function updateSessionMetadata(
         | 'runtimeUsageTotals'
         | 'lastContextUsage'
         | 'model'
+        | 'codexFastMode'
         | 'reasoningEffort'
         | 'permissionMode'
         | 'mcpEnabledServers'

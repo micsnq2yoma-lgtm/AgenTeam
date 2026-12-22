@@ -2507,6 +2507,29 @@ export default function Chat({
     [],
   );
 
+  // A tab can reuse its pending ID after a conversation ends. Give each
+  // visit its own identity so even a late write cannot light up the next chat.
+  const fastModeScope = useMemo(() => ({ sessionId, agentDir }), [sessionId, agentDir]);
+  const [pendingFastMode, setPendingFastMode] = useState<{
+    scope: typeof fastModeScope;
+    enabled: boolean;
+  }>();
+  const codexFastMode = sessionMeta && sessionMeta.id === sessionId
+    ? sessionMeta.codexFastMode
+    : pendingFastMode?.scope === fastModeScope
+      ? pendingFastMode.enabled
+      : false;
+  const speedWrite = useRef<Promise<void>>(Promise.resolve());
+  const changeFastMode = useCallback((enabled: boolean) => {
+    const write = speedWrite.current.then(async () => {
+      await apiPost('/api/codex/fast-mode', { enabled, sessionId: sessionId && !isPendingSessionId(sessionId) ? sessionId : undefined });
+      setPendingFastMode({ scope: fastModeScope, enabled });
+      setSessionMeta(meta => meta?.id === sessionId && meta ? { ...meta, codexFastMode: enabled } : meta);
+    });
+    speedWrite.current = write.catch(() => {});
+    return write;
+  }, [apiPost, sessionId, fastModeScope, setSessionMeta]);
+
   // Auto-send initial message from Launcher
   const initialMessageConsumedRef = useRef(false);
   const currentLaunchMessageRef = useRef(initialMessage);
@@ -2693,6 +2716,7 @@ export default function Chat({
         // write having landed before this tab seeded from currentAgent).
         // Set BEFORE the sends below so the builtin send payload carries it;
         // for external runtimes push it explicitly (no payload channel).
+        if (launchMessage.codexFastMode && currentRuntime === 'codex') await changeFastMode(true);
         if (launchMessage.reasoningEffort) {
           const launchReasoningEffort = inputUsesExternalRuntimeControls
             ? (coerceReasoningEffortForUi(
@@ -5392,6 +5416,7 @@ export default function Chat({
         const outgoingText = activeQuote
           ? buildQuotedMessageEnvelope(activeQuote, baseMessageText)
           : baseMessageText;
+        if (currentRuntime === 'codex') await speedWrite.current;
         const admitted = await sendMessage(
           outgoingText,
           images,
@@ -7854,6 +7879,11 @@ export default function Chat({
                   ? handleRuntimeModelChange
                   : handleModelChange
               }
+              codexFastMode={codexFastMode}
+              onCodexFastModeChange={enabled => {
+                void changeFastMode(enabled).catch(() => toastRef.current.error(t('shell.toasts.syncFailedRetry')));
+              }}
+              managedCodexModels={managedProviderRuntimeActive ? codexModels : undefined}
               reasoningEffort={reasoningEffort}
               onReasoningEffortChange={handleReasoningEffortChange}
               onCompactContext={onCompactContext}

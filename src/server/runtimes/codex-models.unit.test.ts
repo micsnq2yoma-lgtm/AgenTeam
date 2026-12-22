@@ -6,6 +6,28 @@ import type { RuntimeProcess } from './types';
 const models = [{ value: 'sol', displayName: 'Sol', isDefault: true, defaultReasoningEffort: 'low', supportedReasoningEfforts: ['low', 'high', 'ultra', 'future-tier'].map(reasoningEffort => ({ reasoningEffort })) }, { value: 'luna', displayName: 'Luna', defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }] }];
 
 describe('Codex model capabilities', () => {
+  it('reads fast mode only from native service tiers', async () => {
+    const result = await readCodexModels({ call: async () => ({ data: [
+      { id: 'gpt-6.3-astra', serviceTiers: [{ id: 'priority', name: 'Fast' }], additionalSpeedTiers: ['fast'] },
+      { id: 'priority-only', serviceTiers: [{ id: 'priority', name: 'Fast' }] },
+      { id: 'legacy-fast', additionalSpeedTiers: ['fast'] },
+      { id: 'a', serviceTiers: [{ id: 'fast' }] },
+      { id: 'b', serviceTiers: [{ id: 'default' }] },
+      { id: 'legacy' },
+    ] }) });
+    expect(result.map(m => Boolean(m.supportsFastMode))).toEqual([true, true, true, true, false, false]);
+  });
+
+  it('applies fast mode and resets sticky speed only on capable models', () => {
+    const base = { threadId: 'thread', input: [], cwd: '/tmp', approvalPolicy: 'never' as const, sandbox: 'danger-full-access' as const };
+    const turn = (fastMode?: boolean, supportsFastMode = true) =>
+      buildCodexTurnStartParams({ ...base, fastMode, supportsFastMode });
+    expect(turn()).not.toHaveProperty('serviceTier');
+    expect(turn(true).serviceTier).toBe('fast');
+    expect(turn(false).serviceTier).toBe('default');
+    expect(turn(true, false)).not.toHaveProperty('serviceTier');
+  });
+
   it('reads every page, preserving canonical model IDs and future effort descriptions', async () => {
     const call = vi.fn().mockResolvedValueOnce({ data: [{ id: 'alias', model: 'sol', displayName: 'Sol', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'future-tier', description: 'Native description' }] }], nextCursor: 'page2' }).mockResolvedValueOnce({ data: [{ id: 'luna' }], nextCursor: null });
     const result = await readCodexModels({ call });
@@ -20,6 +42,28 @@ describe('Codex model capabilities', () => {
     expect(efforts).toEqual(['ultra', 'low', 'medium', 'future-tier']);
     expect(resolveManagedCodexEffort(models, '', '')).toBe('low');
   });
+  it('reads fast mode on each turn of a prewarmed system CLI process', async () => {
+    let enabled = true;
+    const call = vi.fn().mockResolvedValueOnce({ data: [{ id: 'sol', serviceTiers: [{ id: 'fast' }] }, { id: 'legacy' }] })
+      .mockResolvedValue({ turn: { id: 'turn' } });
+    const state = { exited: false, runtimeSource: 'system-cli', model: 'sol', models: [], readFastMode: () => enabled,
+      rpc: { call }, workspacePath: '/tmp', threadId: 'thread', approvalPolicy: 'never', sandbox: 'danger-full-access', activeRootTurnAdmission: null };
+    const process = state as unknown as RuntimeProcess;
+    const runtime = new CodexRuntime();
+    const send = async (clientUserMessageId: string) => {
+      state.activeRootTurnAdmission = null;
+      await runtime.sendMessage(process, 'message', undefined, { clientUserMessageId });
+    };
+    await send('1');
+    enabled = false;
+    await send('2');
+    enabled = true;
+    await runtime.setModel(process, 'legacy');
+    await send('3');
+    expect(call.mock.calls.filter(([method]) => method === 'turn/start').map(([, params]) => params.serviceTier))
+      .toEqual(['fast', 'default', undefined]);
+  });
+
   it('sends model defaults after an in-place effort reset and model switch on the actual adapter', async () => {
     const call = vi.fn().mockResolvedValue({ turn: { id: 'turn' } });
     const state = { exited: false, runtimeSource: 'managed-provider', model: 'sol', models, reasoningEffort: 'ultra', rpc: { call }, workspacePath: '/tmp', threadId: 'thread', approvalPolicy: 'never', sandbox: 'danger-full-access', activeRootTurnAdmission: null };

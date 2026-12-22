@@ -358,6 +358,7 @@ export type RuntimeDetections = Record<RuntimeType, RuntimeDetection>;
  * Model info from an external runtime CLI
  */
 export interface RuntimeModelInfo {
+  supportsFastMode?: boolean;
   value: string;        // Value passed to CLI (e.g., "sonnet", "o3")
   displayName: string;  // UI display name (e.g., "Sonnet 4.6")
   description?: string; // Optional description

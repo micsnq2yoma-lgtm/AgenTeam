@@ -154,6 +154,7 @@ export interface SessionMetadata {
    *  shared/reasoningEffort.ts). For owned sessions, undefined means default.
    *  The literal 'default' is persisted so a session can explicitly revert to
    *  default even when the agent-level value is non-default. */
+  codexFastMode?: boolean;
   reasoningEffort?: string;
   /** Snapshot permission mode. For owned sessions, undefined means "not pinned". */
   permissionMode?: string;

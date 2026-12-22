@@ -297,6 +297,7 @@ export default function Launcher({
   );
   // #324 — 推理强度 setting ('default' | level). Seeded from the agent in the
   // workspace-sync effect below; persisted via persistInputOptionChange.
+  const [codexFastMode, setCodexFastMode] = useState(false);
   const [launcherReasoningEffort, setLauncherReasoningEffort] =
     useState<string>(() =>
       initialSelectionDraft?.hasReasoningEffort && initialSelectionDraft.reasoningEffort
@@ -470,9 +471,10 @@ export default function Launcher({
   ) as PermissionMode;
   // Codex and Antigravity models come from their CLI; Claude Code's are static.
   const runtimeModelCatalog = useRuntimeModelCatalog(
-    effectiveLauncherRuntime === 'codex' || effectiveLauncherRuntime === 'antigravity'
-      ? effectiveLauncherRuntime
-      : undefined,
+    executionDisplay.runtime === 'codex' ? 'codex'
+      : effectiveLauncherRuntime === 'antigravity' ? 'antigravity' : undefined,
+    true,
+    executionDisplay.source === 'managed-provider' ? 'managed-provider' : 'system-cli',
   );
   const antigravityCatalog = useAntigravityCatalog({
     detection: runtimeDetections.antigravity,
@@ -1311,6 +1313,7 @@ export default function Launcher({
           : {}),
         // #324 — hand-carry: don't bet the async agent-config write wins
         // the race against the new tab's mount/seed.
+        ...(executionDisplay.runtime === 'codex' && codexFastMode ? { codexFastMode } : {}),
         ...(launcherReasoningEffort !== 'default'
           ? { reasoningEffort: launcherReasoningEffort }
           : {}),
@@ -1458,6 +1461,8 @@ export default function Launcher({
       launcherRuntime,
       launcherAntigravityPicked,
       effectiveLauncherIsExternal,
+      codexFastMode,
+      executionDisplay.runtime,
       effectiveLauncherRuntime,
       launcherProviderModelIncomplete,
       providers,
@@ -1504,6 +1509,9 @@ export default function Launcher({
           selectedModel={displayedLauncherModel}
           onProviderChange={handleLauncherProviderChange}
           onModelChange={handleLauncherModelChange}
+          codexFastMode={codexFastMode}
+          onCodexFastModeChange={setCodexFastMode}
+          managedCodexModels={executionDisplay.runtime === 'codex' && executionDisplay.source === 'managed-provider' ? runtimeModelCatalog.models : undefined}
           reasoningEffort={launcherReasoningEffort}
           onReasoningEffortChange={handleLauncherReasoningEffortChange}
           permissionMode={effectiveLauncherPermissionMode}

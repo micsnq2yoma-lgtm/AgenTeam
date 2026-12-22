@@ -91,6 +91,7 @@ export interface SessionStartOptions {
   permissionMode?: string;
   /** #324 — NORMALIZED reasoning effort level (never 'default'); absent =
    *  runtime default. CC maps to `--effort`, Codex to `turn/start.effort`. */
+  readCodexFastMode?: () => boolean | undefined;
   reasoningEffort?: string;
   maxTurns?: number;
   resumeSessionId?: string;

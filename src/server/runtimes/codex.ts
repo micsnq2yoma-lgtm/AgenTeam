@@ -1230,6 +1230,8 @@ export function buildCodexTurnStartParams(args: {
   /** #324 — reasoning effort level; falsy = omit (Codex default applies).
    *  Schema: TurnStartParams.effort "Override the reasoning effort for this
    *  turn and subsequent turns" (codex app-server v2). */
+  fastMode?: boolean;
+  supportsFastMode?: boolean;
   reasoningEffort?: string | null;
   clientUserMessageId?: string | null;
 }): Record<string, unknown> {
@@ -1244,6 +1246,9 @@ export function buildCodexTurnStartParams(args: {
     summary: 'concise',
     // Omit when default — an explicit null is "no override" per schema, but
     // omitting is the conservative shape older codex builds also accept.
+    // Explicit off must clear a previous thread override, including after resume.
+    ...(args.supportsFastMode && args.fastMode !== undefined
+      ? { serviceTier: args.fastMode ? 'fast' : 'default' } : {}),
     ...(args.reasoningEffort ? { effort: args.reasoningEffort } : {}),
     ...(args.clientUserMessageId ? { clientUserMessageId: args.clientUserMessageId } : {}),
   };
@@ -2774,6 +2779,18 @@ type CodexCompactControl = {
   reject: (error: Error) => void;
 };
 
+async function fastModeParams(proc: CodexProcess) {
+  const fastMode = proc.readFastMode?.();
+  if (fastMode === undefined) return {};
+  // System CLI prewarm can precede the first desktop toggle.
+  if (!proc.models.length) {
+    try { proc.models = await readCodexModels(proc.rpc); }
+    catch { return {}; }
+  }
+  const selected = proc.models.find(item => proc.model ? item.value === proc.model : item.isDefault);
+  return { fastMode, supportsFastMode: selected?.supportsFastMode };
+}
+
 class CodexProcess implements RuntimeProcess {
   readonly pid: number;
   readonly runtimeGeneration: string;
@@ -2891,6 +2908,8 @@ class CodexProcess implements RuntimeProcess {
   /** #324 — NORMALIZED effort level ('' = Codex default). Carried on every
    *  turn/start (its `effort` overrides "this turn and subsequent turns"),
    *  which is also what makes setReasoningEffort an in-place update. */
+  readFastMode?: () => boolean | undefined;
+
   reasoningEffort = '';
   models: RuntimeModelInfo[] = [];
 
@@ -4340,6 +4359,7 @@ export class CodexRuntime implements AgentRuntime {
         CODEX_SKILL_LIST_TIMEOUT_MS,
       );
       codexProc.loadedSkillNames = skillProjection.loadedSkillNames;
+      codexProc.readFastMode = options.readCodexFastMode;
       if (runtimeSource === 'managed-provider') {
         try { codexProc.models = await readCodexModels(codexProc.rpc); }
         catch (error) { console.warn('[codex] Model capabilities unavailable:', summarizeCodexErrorForLog(error)); }
@@ -4482,6 +4502,7 @@ export class CodexRuntime implements AgentRuntime {
           sandbox,
           workspacePolicy: codexProc.workspacePolicy,
           model: options.model || null,
+          ...await fastModeParams(codexProc),
           reasoningEffort: codexProc.runtimeSource === 'managed-provider'
             ? resolveManagedCodexEffort(codexProc.models, codexProc.model, codexProc.reasoningEffort)
             : codexProc.reasoningEffort || null,
@@ -4574,6 +4595,7 @@ export class CodexRuntime implements AgentRuntime {
         sandbox: codexProc.sandbox,
         workspacePolicy: codexProc.workspacePolicy,
         model: codexProc.model || null,
+        ...await fastModeParams(codexProc),
         reasoningEffort: codexProc.runtimeSource === 'managed-provider'
             ? resolveManagedCodexEffort(codexProc.models, codexProc.model, codexProc.reasoningEffort)
             : codexProc.reasoningEffort || null,

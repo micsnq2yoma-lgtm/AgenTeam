@@ -95,6 +95,9 @@ interface BrandSectionProps {
   onProviderChange?: (id: string, targetModel?: string) => void;
   onModelChange?: (id: string) => void;
   /** #324 — 推理强度 (pass-through to SimpleChatInput) */
+  codexFastMode?: boolean;
+  onCodexFastModeChange?: (enabled: boolean) => void;
+  managedCodexModels?: RuntimeModelInfo[];
   reasoningEffort?: string;
   onReasoningEffortChange?: (effort: string) => void;
   permissionMode?: PermissionMode;
@@ -190,6 +193,9 @@ export default memo(function BrandSection({
   selectedModel,
   onProviderChange,
   onModelChange,
+  codexFastMode,
+  onCodexFastModeChange,
+  managedCodexModels,
   reasoningEffort,
   onReasoningEffortChange,
   permissionMode,
@@ -565,6 +571,9 @@ export default memo(function BrandSection({
                 selectedModel={selectedModel}
                 onProviderChange={onProviderChange}
                 onModelChange={onModelChange}
+                codexFastMode={codexFastMode}
+                onCodexFastModeChange={onCodexFastModeChange}
+                managedCodexModels={managedCodexModels}
                 reasoningEffort={reasoningEffort}
                 onReasoningEffortChange={onReasoningEffortChange}
                 permissionMode={permissionMode}

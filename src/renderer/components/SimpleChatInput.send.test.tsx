@@ -1,7 +1,7 @@
 import { TASK_ALIGNMENT_SKILL_REQUIREMENT } from "../../shared/systemSkills";
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRef } from 'react';
+import { createRef, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ImagePreviewProvider } from '@/context/ImagePreviewContext';
@@ -114,6 +114,28 @@ function unifiedMcpPlugin(overrides: {
     developerMeta: { wrapperKind: 'mcp-service' },
   };
 }
+
+it('toggles fast mode on a capable Codex model', () => {
+  const change = vi.fn();
+  function Input() {
+    const [fast, setFast] = useState(false);
+    return <SimpleChatInput runtime="codex" isLoading={false} onSend={vi.fn()}
+      selectedModel="sol" runtimeModels={[{ value: 'sol', displayName: 'Sol', supportsFastMode: true }]}
+      codexFastMode={fast} onCodexFastModeChange={value => { change(value); setFast(value); }} />;
+  }
+  render(<ToastProvider><ImagePreviewProvider><Input /></ImagePreviewProvider></ToastProvider>);
+  const button = screen.getByRole('button', { name: i18n.t('chat:input.fastMode') });
+  expect(button.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(button);
+  expect(change).toHaveBeenCalledWith(true);
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+});
+
+it.each(['builtin', 'codex'] as const)('hides unavailable fast mode on %s', runtime => {
+  renderInput({ runtime, selectedModel: 'sol', onCodexFastModeChange: vi.fn(),
+    runtimeModels: [{ value: 'sol', displayName: 'Sol', supportsFastMode: runtime === 'builtin' }] });
+  expect(screen.queryByRole('button', { name: i18n.t('chat:input.fastMode') })).toBeNull();
+});
 
 function renderInput(props: Partial<React.ComponentProps<typeof SimpleChatInput>> = {}) {
   const onSend = vi.fn();
