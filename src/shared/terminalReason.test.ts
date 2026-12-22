@@ -11,6 +11,15 @@ import {
 } from './terminalReason';
 
 describe('describeTerminalReason — banner suppression', () => {
+  it.each([
+    ['conversation_ended', 'info'],
+    ['five_hour_line_reached', 'notice'],
+  ])('recognizes %s without offering error diagnostics', (reason, severity) => {
+    expect(describeTerminalReason(reason)?.severity).toBe(severity);
+    expect(shouldOfferTerminalReasonDiagnostics(reason)).toBe(false);
+    expect(isAbortedTerminalReason(reason)).toBe(false);
+  });
+
   it('returns null for non-disruptive reasons (completed + any aborted_*)', () => {
     expect(describeTerminalReason('completed')).toBeNull();
     expect(describeTerminalReason('aborted_streaming')).toBeNull();

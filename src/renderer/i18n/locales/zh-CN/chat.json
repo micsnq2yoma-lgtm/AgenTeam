@@ -1293,6 +1293,14 @@
           "label": "工具调用格式多次失败",
           "detail": "模型多次生成无效的工具调用格式，SDK 已停止本轮执行。可重新发送或调整模型。"
         },
+        "conversation_ended": {
+          "label": "对话已结束",
+          "detail": "如需继续，请新建对话。"
+        },
+        "five_hour_line_reached": {
+          "label": "已达到 5 小时用量阈值",
+          "detail": "本轮已暂停，请检查剩余额度后再继续。"
+        },
         "budget_exhausted": {
           "label": "已达到本轮执行预算",
           "detail": "本轮已达到 SDK 执行预算，尚未正常完成。可继续对话或调整任务范围。"
