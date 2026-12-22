@@ -54,7 +54,6 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: unknown) => mocks.invoke(cmd, args),
 }));
@@ -134,7 +133,6 @@ vi.mock('@/components/HistorySearchOverlayContent', () => ({
     </div>
   ),
 }));
-
 
 vi.mock('@/components/Toast', () => ({
   useToast: () => mocks.toast,
@@ -883,6 +881,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     const knowledgeCard = within(cardsStream).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
     expect(knowledgeCard).toHaveClass('global-sidebar-nav-row');
+    expect(knowledgeCard.querySelector('svg.app-icon-memory-brain')).toHaveClass('h-4', 'w-4');
     expect(knowledgeCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.knowledge')));
     expect(knowledgeCard.querySelector('[data-global-sidebar-knowledge-badge]')).toBeNull();
     fireEvent.click(knowledgeCard);
@@ -949,6 +948,8 @@ describe('GlobalSidebar rail flyout', () => {
       String(i18n.t('app:globalSidebar.tasks')),
       String(i18n.t('app:globalSidebar.knowledge')),
     ]);
+    expect(railButtons[4]).toHaveClass('h-10', 'w-10');
+    expect(railButtons[4].querySelector('svg.app-icon-memory-brain')).toHaveClass('h-4', 'w-4');
     fireEvent.click(railButtons[2]);
     expect(onOpenProjectManagement).toHaveBeenCalledTimes(2);
     fireEvent.click(railButtons[3]);
@@ -2126,7 +2127,6 @@ describe('GlobalSidebar rail flyout', () => {
     expect(onHistoryTagIntentConsumed).toHaveBeenCalledWith(41);
   });
 
-
   it('does not let an old Session completion close a newly reopened search overlay', async () => {
     mocks.isTauri = true;
     mocks.forcedRail = false;
@@ -2300,7 +2300,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSession.firstElementChild?.textContent).toBe('Session 1');
     expect(within(firstSession).getByRole('img', { name: 'Telegram' })).toHaveAttribute('data-session-tag', 'im');
     expect(within(firstSession).getByRole('img', { name: String(i18n.t('app:sessionTags.cron')) })).toHaveAttribute('data-session-tag', 'cron');
-    // Completed background session removes its background badge immediately while keeping status dot intact.
+    // Completed background session removes its background badge immediately while keeping completion state intact.
     expect(firstSession.querySelector('[data-session-tag="background"]')).toBeNull();
     const secondSession = screen.getByRole('button', { name: /Session 2/ });
     const runningBgBadge = within(secondSession).getByRole('img', { name: String(i18n.t('app:sessionTags.backgroundRunning')) });
@@ -2309,10 +2309,9 @@ describe('GlobalSidebar rail flyout', () => {
     expect(runningBgBadge.querySelector('svg.app-icon-background-progress')).toHaveClass('animate-spin');
     const firstSessionRow = firstSession.closest('[data-global-sidebar-session-row]');
     expect(firstSessionRow).toHaveClass('h-8', 'pl-2', 'gap-1.5');
-    const firstStatusSlot = firstSessionRow?.querySelector('[data-global-sidebar-session-status-slot]');
-    expect(firstStatusSlot).toHaveClass('flex', 'w-4', 'shrink-0');
-    expect(firstStatusSlot).not.toHaveClass('absolute', '-left-[15px]');
-    expect(firstSessionRow?.querySelector('[data-session-status-dot="completed"]')).not.toBeNull();
+    expect(firstSessionRow?.querySelector('[data-global-sidebar-session-status-slot]')).toBeNull();
+    expect(firstSessionRow).toHaveAttribute('data-session-activity', 'completed');
+
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).toHaveClass('text-sm');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('text-xs');
     expect(screen.getByRole('img', { name: 'Telegram' })).toHaveClass('h-5', 'w-5', 'rounded-md');
@@ -2427,17 +2426,18 @@ describe('GlobalSidebar rail flyout', () => {
     expect(activeRow).toHaveAttribute('aria-current', 'page');
     expect(activeRow).toHaveAttribute('data-session-activity', 'waiting_for_user');
     expect(within(activeRow).getByText('待确认')).toBeInTheDocument();
-    expect(activeRow.querySelector('[data-global-sidebar-session-date]')).toHaveClass('pr-16');
+    expect(activeRow.querySelector('[data-global-sidebar-session-date]')).not.toHaveClass('pr-16');
     expect(activeRow.querySelector('[data-global-sidebar-session-date-text]')).toBeNull();
     expect(within(activeRow).getByRole('button', { name: /Active session/ })).toHaveAccessibleDescription('需要你处理');
     expect(rowFor('Open session').querySelector('[data-tab-activity-indicator]')).toBeNull();
 
     expect(rowFor('Unread session')).toHaveAttribute('data-session-activity', 'unread');
-    expect(rowFor('Unread session').querySelector('[data-global-sidebar-session-date]')).toBeInTheDocument();
+    expect(rowFor('Unread session').querySelector('[data-global-sidebar-session-date]')).toHaveTextContent('1');
+    expect(rowFor('Unread session').querySelector('[data-global-sidebar-session-date-text]')).toBeNull();
     expect(rowFor('Open session')).toHaveAttribute('data-session-activity', 'idle');
     expect(rowFor('Generating session')).toHaveAttribute('data-session-activity', 'running');
     expect(rowFor('Failed session')).toHaveAttribute('data-session-activity', 'error');
-    expect(rowFor('Failed session').querySelector('[data-session-status-dot="error"]')).not.toBeNull();
+    expect(rowFor('Failed session').querySelector('[data-session-status-dot]')).toBeNull();
     expect(within(rowFor('Failed session')).getByRole('button', { name: /Failed session/ })).toHaveAccessibleDescription('上次运行出错');
 
     // Replacing the active Tab leaves the SessionEngine's waiting state and the rest
@@ -2576,7 +2576,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(mocks.refreshConfig).toHaveBeenCalled();
   });
 
-  it('renders dedicated status dots for running/waiting/completed/error/idle, keeps a stable slot, and excludes completed from workspace running summary', () => {
+  it('exposes activity without a leading dot slot, and excludes completed from workspace running summary', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push(
@@ -2597,37 +2597,22 @@ describe('GlobalSidebar rail flyout', () => {
     expandAllTeamCards();
     const rows = view.container.querySelectorAll('[data-global-sidebar-session-row]');
     expect(rows).toHaveLength(5);
-    // Every row reserves the fixed status-dot slot so titles never shift horizontally.
     for (const row of rows) {
-      expect(row.querySelector('[data-global-sidebar-session-status-slot]')).not.toBeNull();
+      expect(row.querySelector('[data-global-sidebar-session-status-slot], [data-session-status-dot], [data-tab-activity-indicator]')).toBeNull();
     }
 
     const rowByActivity = (name: string) =>
       view.container.querySelector(`[data-global-sidebar-session-row][data-session-activity="${name}"]`)!;
 
-    // Running: orange-yellow pulsing dot (--status-running)
-    const runRow = rowByActivity('running');
-    expect(runRow.querySelector('[data-tab-activity-indicator="generating"] .bg-\\[var\\(--status-running\\)\\]')).not.toBeNull();
-
-    // Waiting: solid non-pulsing dot (--accent-warm) + waiting pill in date column
+    expect(rowByActivity('running').querySelector('[data-session-spinner]')).toBeInTheDocument();
     const waitRow = rowByActivity('waiting_for_user');
-    const waitDot = waitRow.querySelector('[data-session-status-dot="waiting_for_user"]');
-    expect(waitDot).not.toBeNull();
-    expect(waitDot?.className).toContain('bg-[var(--accent-warm)]');
-    expect(waitDot?.className).not.toContain('animate-');
+
     expect(within(waitRow as HTMLElement).getByText(String(i18n.t('app:globalSidebar.activity.waitingLabel')))).toBeInTheDocument();
 
-    // Completed: green solid dot (--success)
-    const doneRow = rowByActivity('completed');
-    const doneDot = doneRow.querySelector('[data-session-status-dot="completed"]');
-    expect(doneDot).not.toBeNull();
-    expect(doneDot?.className).toContain('bg-[var(--success)]');
-
-    // Error: red solid dot (--error), and no AlertIcon in the date column
+    expect(rowByActivity('completed')).toBeInTheDocument();
     const errRow = rowByActivity('error');
-    const errDot = errRow.querySelector('[data-session-status-dot="error"]');
-    expect(errDot).not.toBeNull();
-    expect(errDot?.className).toContain('bg-[var(--error)]');
+    expect(errRow).toBeInTheDocument();
+
     expect(errRow.querySelector('[data-global-sidebar-session-date] svg')).toBeNull();
 
     // Workspace summary: completed-only activity renders green done dot, NOT running dot.
@@ -2639,7 +2624,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(workspaceRow.querySelector('[data-team-card-status="done"]')).not.toBeNull();
   });
 
-  it('clears the green dot on an IM-bound team lead row once completed activity is acknowledged while keeping its IM tag badge', () => {
+  it('clears completion on an IM-bound team lead row once completed activity is acknowledged while keeping its IM tag badge', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'EENT', path: '/work/eent' });
     mocks.taskData.sessions.push({
@@ -2658,19 +2643,18 @@ describe('GlobalSidebar rail flyout', () => {
     expandAllTeamCards();
     const getLeadRow = () => screen.getByText('团队负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
 
-    // Before clicking: shows completed green dot.
-    expect(getLeadRow().querySelector('[data-session-status-dot="completed"]')).not.toBeNull();
+    // Completion remains accessible without a leading dot.
+    expect(getLeadRow()).toHaveAttribute('data-session-activity', 'completed');
     expect(getLeadRow().querySelector('[data-session-status-dot="idle"]')).toBeNull();
 
-    // After clicking and acknowledging completed activity: green dot disappears to idle gray dot,
-    // never replaced by a permanent green dot for IM bindings.
+    // Acknowledging completion restores the idle state without an IM dot.
+
     mocks.activity = new Map();
     view.rerender(sidebar());
     expect(getLeadRow().querySelector('[data-session-status-dot="completed"]')).toBeNull();
     expect(getLeadRow().querySelector('[data-session-status-dot="im-on-call"]')).toBeNull();
-    const idleDot = getLeadRow().querySelector('[data-session-status-dot="idle"]');
-    expect(idleDot).not.toBeNull();
-    expect(idleDot?.className).not.toContain('bg-[var(--success)]');
+    expect(getLeadRow()).toHaveAttribute('data-session-activity', 'idle');
+
   });
 
   it('moves the sidebar IM icon from the old team lead to the target team lead after /team switch even before any new IM message arrives', async () => {
@@ -2794,10 +2778,10 @@ describe('GlobalSidebar rail flyout', () => {
 
     expect(addFavBtn).toHaveAttribute('aria-pressed', 'false');
     expect(removeFavBtn).toHaveAttribute('aria-pressed', 'true');
-    // Favorited star is always visible (opacity-100); unfavorited star reveals on hover/focus.
-    expect(removeFavBtn.className).toContain('opacity-100');
+    // Both actions appear on hover or keyboard focus.
+    expect(removeFavBtn).toHaveClass('opacity-0', 'group-hover/session:opacity-100');
     const favRow = screen.getByText('Fav').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
-    expect(favRow.querySelector('[data-global-sidebar-session-date]')).toHaveClass('pr-8');
+    expect(favRow.querySelector('[data-global-sidebar-session-date]')).not.toHaveClass('pr-8');
     expect(favRow.querySelector('[data-global-sidebar-session-date-text]')).toHaveClass(
       'inline-block',
       'whitespace-nowrap',
@@ -3297,7 +3281,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(screen.queryByText('后台定时巡检')).not.toBeInTheDocument();
     expect(screen.queryByText('自动化任务流水')).not.toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-empty-team-cta]')).toBeNull();
-    expect(document.querySelector('[data-session-status-dot="idle"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-session-status-dot="idle"]')).toBeNull();
 
     // No standalone hover gear button on the team row; keep only More (...) and New (+).
     expect(document.querySelector('[data-global-sidebar-team-settings-trigger]')).toBeNull();
@@ -3496,7 +3480,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const memberTree = branch.querySelector<HTMLElement>('[data-global-sidebar-member-tree]');
     expect(leaderSection).not.toBeNull();
     expect(memberTree).not.toBeNull();
-    expect(memberTree).toHaveClass('border-l', 'mt-0.5');
+    expect(memberTree).not.toHaveClass('border-l');
 
     const leaderRow = screen.getByText('项目负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(leaderSection!.contains(leaderRow)).toBe(true);
@@ -3507,12 +3491,11 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(leaderRow).not.toHaveClass('global-sidebar-leader-row');
     expect(leaderRow.querySelector('.tabular-nums')).toHaveClass('text-[var(--ink-muted)]');
     expect(leaderSection).toHaveClass('ml-2', 'gap-0.5', 'pt-0.5');
-    expect(memberTree).toHaveClass('ml-6', 'gap-0.5', 'border-l', 'pl-1.5');
-    expect(leaderRow.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('w-4');
+    expect(memberTree).toHaveClass('global-sidebar-branches', 'gap-0.5');
+    expect(leaderRow.querySelector('[data-global-sidebar-session-status-slot]')).toBeNull();
     expect(leaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-semibold');
     expect(leaderRow.querySelector('[data-global-sidebar-session-pinned]')).not.toBeNull();
-    // Idle status dot stays unchanged (gray dot) even when leader row is active.
-    expect(leaderRow.querySelector('[data-session-status-dot="idle"]')).toHaveClass('bg-[var(--ink-subtle)]/50');
+    expect(leaderRow.querySelector('[data-session-status-dot]')).toBeNull();
 
     // Member and manually pinned plain session stay inside the member tree.
     const memberRow = screen.getByText('智能体一号').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
@@ -3521,9 +3504,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(pinnedPlainRow)).toBe(true);
     expect(memberRow).not.toHaveAttribute('data-global-sidebar-leader-row');
     expect(memberRow).toHaveClass('h-8', 'global-sidebar-resource-row', 'gap-1.5', 'pl-2', 'pr-1');
-    const memberStatusSlot = memberRow.querySelector('[data-global-sidebar-session-status-slot]');
-    expect(memberStatusSlot).toHaveClass('flex', 'w-4', 'shrink-0');
-    expect(memberStatusSlot).not.toHaveClass('absolute', '-left-[15px]');
+    expect(memberRow.querySelector('[data-global-sidebar-session-status-slot]')).toBeNull();
+
     expect(pinnedPlainRow).not.toHaveAttribute('data-global-sidebar-leader-row');
     expect(pinnedPlainRow).toHaveClass('global-sidebar-resource-row');
 
@@ -3541,7 +3523,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('font-semibold');
     expect(updatedLeaderRow).toHaveAttribute('data-session-activity', 'running');
     expect(updatedLeaderRow.querySelector('[data-session-status-dot="idle"]')).toBeNull();
-    expect(updatedLeaderRow.querySelector('[data-tab-activity-indicator="generating"]')).not.toBeNull();
+    expect(updatedLeaderRow.querySelector('[data-tab-activity-indicator]')).toBeNull();
   });
 
   it('keeps the original branch structure unchanged for workspaces without a leader employee', async () => {
@@ -3584,9 +3566,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const row = screen.getByText('普通会话').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(row).toHaveClass('global-sidebar-resource-row', 'gap-1.5', 'pl-2');
     expect(row).not.toHaveAttribute('data-global-sidebar-leader-row');
-    const plainStatusSlot = row.querySelector('[data-global-sidebar-session-status-slot]');
-    expect(plainStatusSlot).toHaveClass('flex', 'w-4', 'shrink-0');
-    expect(plainStatusSlot).not.toHaveClass('absolute', '-left-[15px]');
+    expect(row.querySelector('[data-global-sidebar-session-status-slot]')).toBeNull();
+
   });
 
   it('opens a standalone popout window on double-click, context menu action, or dragging out of the sidebar', async () => {
@@ -3878,7 +3859,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(css).toContain('.global-sidebar-mode-segmented {');
     expect(css).toContain('.global-sidebar-nav-stream {');
     const navRowActive = css.match(/\.global-sidebar-nav-row\[aria-current='page'\]\s*\{([^}]*)\}/)?.[1];
-    expect(navRowActive).toContain('background: var(--paper-inset);');
+    expect(navRowActive).toContain('background: var(--selected-bg);');
     expect(navRowActive).toContain('font-weight: 600;');
   });
 

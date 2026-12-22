@@ -1,7 +1,7 @@
 {
   "memory": {
     "chat": "Chat",
-    "title": "Memory",
+    "title": "Agent Memory",
     "stream": "Memory Stream",
     "activity": "Curation Activity",
     "profile": "Profile",

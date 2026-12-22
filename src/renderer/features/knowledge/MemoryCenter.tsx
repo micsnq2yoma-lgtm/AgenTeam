@@ -1,3 +1,4 @@
+import { KNOWLEDGE_ERROR_CODES } from '../../../shared/knowledge';
 import CustomSelect from '@/components/CustomSelect';
 import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -58,6 +59,12 @@ const control =
   'rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-sm text-[var(--ink)] focus:border-[var(--accent)]';
 const button =
   'rounded-lg px-2.5 py-1.5 text-sm text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50';
+function logFailure(cause: unknown) {
+  const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : cause;
+  console.warn('[MemoryCenter]', KNOWLEDGE_ERROR_CODES.find((value) => value === code) ?? 'unknown');
+}
+
+const retryStyle = 'rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-3 py-1.5 text-sm text-[var(--button-secondary-text)] hover:bg-[var(--button-secondary-bg-hover)]';
 const row = 'flex flex-wrap items-center gap-2 border-b border-[var(--line)] py-4';
 function useLabels() {
   const { t } = useTranslation('launcher');
@@ -80,7 +87,8 @@ export function MemoryAccess({ agent }: { agent: string }) {
           enabled,
         });
         if (typeof result?.enabled === 'boolean') set(result);
-      } catch {
+      } catch (cause) {
+        logFailure(cause);
         fail(true);
       } finally {
         wait(false);
@@ -103,7 +111,7 @@ export function MemoryAccess({ agent }: { agent: string }) {
         {l('access')}
       </label>
       {value?.shared && <span className="text-xs text-[var(--ink-muted)]">{l('shared')}</span>}
-      {failed && <button onClick={() => void update()}>{l('retry')}</button>}
+      {failed && <button type="button" className={retryStyle} onClick={() => void update()}>{l('retry')}</button>}
     </div>
   );
 }
@@ -189,7 +197,8 @@ function Panel({ tab }: { tab: Tab }) {
         ready(true);
         fail('');
       }
-    } catch {
+    } catch (cause) {
+      logFailure(cause);
       if (seq === generation.current) {
         ready(false);
         fail('failed');
@@ -214,7 +223,8 @@ function Panel({ tab }: { tab: Tab }) {
       if ((await fn()) === false) throw Error();
       confirm('');
       await refresh();
-    } catch {
+    } catch (cause) {
+      logFailure(cause);
       fail('failed');
     } finally {
       wait(false);
@@ -252,7 +262,8 @@ function Panel({ tab }: { tab: Tab }) {
           if (seq === generation.current) fail(state.locked ? 'locked' : 'noRaw');
         } else show(text);
       }
-    } catch {
+    } catch (cause) {
+      logFailure(cause);
       fail('failed');
     }
   }
@@ -301,9 +312,9 @@ function Panel({ tab }: { tab: Tab }) {
   return (
     <section className="h-full overflow-auto px-4 pb-10">
       {error && (
-        <div role="alert" className={row}>
-          {l(error)}
-          {error === 'locked' ? vault() : <button onClick={() => void refresh()}>{l('retry')}</button>}
+        <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-[var(--line)] py-4">
+          <span>{l(error)}</span>
+          {error === 'locked' ? vault() : <button type="button" className={retryStyle} onClick={() => void refresh()}>{l('retry')}</button>}
         </div>
       )}
       {detail !== undefined && (

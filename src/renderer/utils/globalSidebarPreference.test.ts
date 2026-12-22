@@ -163,7 +163,7 @@ describe('globalSidebarPreference', () => {
 
   it('defines half-minWidth collapse threshold and dual-speed motion timings', () => {
     expect(GLOBAL_SIDEBAR_COLLAPSE_THRESHOLD).toBe(GLOBAL_SIDEBAR_MIN_WIDTH / 2);
-    expect(GLOBAL_SIDEBAR_DRAG_TRANSITION_MS).toBe(220);
-    expect(GLOBAL_SIDEBAR_BUTTON_TRANSITION_MS).toBe(260);
+    expect(GLOBAL_SIDEBAR_DRAG_TRANSITION_MS).toBe(200);
+    expect(GLOBAL_SIDEBAR_BUTTON_TRANSITION_MS).toBe(200);
   });
 });

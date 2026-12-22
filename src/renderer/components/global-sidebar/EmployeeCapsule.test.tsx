@@ -16,6 +16,9 @@ it('renders a single actionable employee status or nothing', async () => {
     ['needs_you', '等你', null],
   ] as const) {
     view.rerender(<EmployeeCapsule {...props} capsule={{ status, matterId, count: 2 }} />);
+    const button = screen.getByRole('button', { name: label });
+    expect(button).not.toHaveClass('mr-8');
+    if (status === 'working') expect(button.querySelector('[data-session-spinner]')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: label }));
     if (matterId) expect(onMatter).toHaveBeenCalledWith(matterId);
   }

@@ -60,7 +60,7 @@ impl KnowledgeStore {
                 if !derived {
                     self.dismiss_pool_source(id)?;
                 }
-                if self.app_data_dir.join("knowledge/memory/profiles").exists() {
+                if self.app_data_dir.join("knowledge").join("memory").join("profiles").exists() {
                     self.review_profiles(Default::default())?;
                 }
                 Ok(json!(true))
@@ -192,6 +192,73 @@ impl KnowledgeStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn knowledge_production_home_self_lockout() {
+        use crate::workspace_files::path_safety::*;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let app = home.join(".agenteam");
+        std::fs::create_dir(&app).unwrap();
+        crate::commands::with_test_home(&home, || {
+            for name in ["knowledge", "records"] {
+                assert!(resolve_inside_workspace(&app, name)
+                    .unwrap_err()
+                    .contains("protected credential"));
+                assert!(ensure_workspace_directory_no_follow(&app, name).is_err());
+            }
+            let store = KnowledgeStore::new(app.clone());
+            assert!(store.list().unwrap().is_empty());
+            store.ensure_pool().unwrap();
+            for action in ["list", "privacy"] {
+                store.center(json!({"action": action})).unwrap();
+            }
+            store.review_profiles(Default::default()).unwrap();
+            let kb = store
+                .create(crate::knowledge::store::KnowledgeBasePatch {
+                    name: Some("Reference".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            let input = home.join("source.md");
+            std::fs::write(&input, b"sample").unwrap();
+            let job = store.enqueue_file(&kb.id, &input).unwrap().job.unwrap();
+            let pending = store.begin_ingest(&job.id).unwrap();
+            crate::knowledge::ingest::conversion::convert(
+                &pending.original,
+                pending.stage.path(),
+                None,
+                &std::sync::atomic::AtomicBool::new(false),
+                |_| Ok(()),
+            )
+            .unwrap();
+            store.publish_ingest(&job.id, pending.stage.path()).unwrap();
+            for name in ["knowledge", "records"] {
+                let key = format!("{name}/internal.txt");
+                let target = write_app_data_file_no_follow(&app, &key, b"safe").unwrap();
+                assert_eq!(
+                    read_app_data_file_no_follow(&app, &key, 4).unwrap().1,
+                    b"safe"
+                );
+                assert!(read_app_data_file_no_follow(&app, &key, 3).is_err());
+                assert!(create_app_data_file_no_follow(&app, &key, b"overwrite").is_err());
+                assert!(write_workspace_file_no_follow(&app, &key, b"bad").is_err());
+                assert!(read_workspace_file_no_follow(&app, &key, 10).is_err());
+                assert!(read_workspace_file_no_follow(&app, target.to_str().unwrap(), 10).is_err());
+                assert!(
+                    validate_workspace_root(target.parent().unwrap().to_str().unwrap()).is_err()
+                );
+                assert!(store.enqueue_file(&kb.id, &target).is_err());
+            }
+            for key in ["../outside", "knowledge/../records", "knowledge/CON"] {
+                assert!(write_app_data_file_no_follow(&app, key, b"x").is_err());
+            }
+            for key in [".ssh/key", ".aws/config"] {
+                assert!(write_app_data_file_no_follow(&home, key, b"x").is_err());
+            }
+            assert!(!store.list().unwrap().is_empty());
+        });
+    }
+
     #[test]
     fn desktop_feed_scope_rechecks_agent_access_and_forget() {
         let dir = tempfile::tempdir().unwrap();

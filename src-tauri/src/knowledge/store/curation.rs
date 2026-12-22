@@ -188,13 +188,13 @@ pub(super) fn with_category(rules: &str, path: &str) -> String {
 
 impl StoreFiles {
     pub(super) fn read_text(&self, relative: &str, max_bytes: u64) -> StoreResult<Option<String>> {
-        match fs::symlink_metadata(self.root.join(relative)) {
+        match fs::symlink_metadata(storage_join(&self.root, relative)) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(KbStoreUnavailable),
             Ok(_) => {}
         }
         let (_, bytes) =
-            read_workspace_file_no_follow(&self.app, &format!("knowledge/{relative}"), max_bytes)
+            read_app_data_file_no_follow(&self.app, &format!("knowledge/{relative}"), max_bytes)
                 .map_err(|_| KbStoreUnavailable)?;
         String::from_utf8(bytes)
             .map(Some)

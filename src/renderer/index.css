@@ -745,12 +745,12 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
    retracts the Theme surface at the same boundary the user perceives. */
 .global-sidebar {
   isolation: isolate;
-  --global-sidebar-motion-duration: 260ms;
-  --global-sidebar-motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --global-sidebar-motion-duration: var(--duration-normal);
+  --global-sidebar-motion-ease: cubic-bezier(0.165, 0.84, 0.44, 1);
 }
 
 .global-sidebar[data-global-sidebar-motion-source='drag'] {
-  --global-sidebar-motion-duration: 220ms;
+  --global-sidebar-motion-duration: var(--duration-normal);
 }
 
 .global-sidebar::before {
@@ -838,40 +838,76 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   --global-sidebar-row-bg: var(--paper-inset);
 }
 
-/* Promoted team-leader row: subtle elevated paper card above the member tree. */
+[data-global-sidebar-session-row][aria-current='page'] {
+  --global-sidebar-row-bg: var(--selected-bg);
+}
+
+/* The branch axis sits 17.5px inside the leader. Each 32px row
+   owns its elbow and the 2px gap above it, including during scrolling. */
 .global-sidebar-leader-row {
-  --global-sidebar-row-bg: var(--paper);
-  --global-sidebar-row-bg: color-mix(in srgb, var(--paper-elevated) 55%, var(--global-sidebar-surface));
-  border: 1px solid var(--line);
+  --global-sidebar-row-bg: color-mix(in srgb, var(--selected-bg) 50%, transparent);
   background-color: var(--global-sidebar-row-bg);
-  transition:
-    background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .global-sidebar-leader-row:is(:hover, :focus-within, [data-menu-open='true']) {
-  --global-sidebar-row-bg: var(--paper-inset);
-  --global-sidebar-row-bg: color-mix(in srgb, var(--paper-inset) 65%, var(--paper-elevated));
-  border-color: var(--line-strong);
+  --global-sidebar-row-bg: var(--hover-bg);
 }
 
-.global-sidebar-leader-row[data-session-activity='waiting_for_user'] {
-  --global-sidebar-row-bg: var(--accent-warm-subtle);
-  border-color: var(--accent-warm-muted);
+.global-sidebar-branches {
+  --branch-line: var(--line-strong);
+  padding-top: 2px;
 }
 
-.global-sidebar-leader-row[aria-current='page'] {
-  --global-sidebar-row-bg: var(--accent-warm-subtle);
-  --global-sidebar-row-bg: color-mix(in srgb, var(--accent) 7%, var(--paper-elevated));
-  border: 1.5px solid var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
-  padding-left: 6.5px;
-  padding-right: 2.5px;
+.global-sidebar-branches [data-global-sidebar-session-row] {
+  margin-left: 32px;
 }
 
-.global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-pinned] {
-  color: var(--accent);
+.global-sidebar-branches [data-global-sidebar-session-row]::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  left: -15px;
+  top: -2px;
+  bottom: 50%;
+  width: 12px;
+  border-left: 1px solid var(--branch-line);
+  border-bottom: 1px solid var(--branch-line);
+  border-bottom-left-radius: 7px;
+}
+
+/* Extend only toward an actual following row. Pagination and the
+   earlier-section toggle bridge the gap only when older rows are visible. */
+.global-sidebar-branches [data-global-sidebar-session-row]:has(~ [data-global-sidebar-session-row], ~ * [data-global-sidebar-session-row]) > button:first-of-type::after,
+.global-sidebar-branches :is([data-global-sidebar-load-more], [data-global-sidebar-earlier-toggle]):has(~ * [data-global-sidebar-session-row])::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  left: -15px;
+  top: calc(50% - 7px);
+  bottom: 0;
+  border-left: 1px solid var(--branch-line);
+}
+
+.global-sidebar-branches :is([data-global-sidebar-load-more], [data-global-sidebar-earlier-toggle]) {
+  position: relative;
+}
+
+.global-sidebar-branches :is([data-global-sidebar-load-more], [data-global-sidebar-earlier-toggle])::after {
+  left: 17px;
+  top: -2px;
+}
+
+.global-sidebar-branches [data-global-sidebar-earlier-section].mt-0\.5 [data-global-sidebar-earlier-toggle]::after {
+  top: -4px;
+}
+
+.global-sidebar-capsule {
+  transition: margin-inline-end var(--duration-fast) var(--ease-default);
+}
+
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true']) .global-sidebar-capsule {
+  margin-inline-end: calc(2 * var(--global-sidebar-action-size) + var(--space-2));
 }
 
 /* Primary top navigation (v0.8.10 high-contrast meeting hero + 3-col width-adaptive row via CSS Container Query). */
@@ -1314,14 +1350,6 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
   right: calc(var(--global-sidebar-action-inset) - var(--space-2));
 }
 
-.global-sidebar-leader-row [data-global-sidebar-session-action-overlay] {
-  right: calc(var(--global-sidebar-action-inset) - var(--space-2) - 1px);
-}
-
-.global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-action-overlay] {
-  right: calc(var(--global-sidebar-action-inset) - var(--space-2) - 1.5px);
-}
-
 .global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-copy {
   opacity: 0;
   clip-path: inset(0 100% 0 0);
@@ -1329,7 +1357,7 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
 }
 
 [data-global-sidebar-workspace-region] {
-  animation: global-sidebar-expanded-content-in var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) both;
+  animation: global-sidebar-expanded-content-in var(--global-sidebar-motion-duration, var(--duration-normal)) var(--global-sidebar-motion-ease, cubic-bezier(0.165, 0.84, 0.44, 1)) both;
 }
 
 .global-sidebar[data-global-sidebar-mode='rail'] [data-global-sidebar-workspace-region] {
@@ -1338,7 +1366,7 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
 }
 
 [data-global-sidebar-workspace-rail] {
-  animation: global-sidebar-rail-content-in var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) both;
+  animation: global-sidebar-rail-content-in var(--global-sidebar-motion-duration, var(--duration-normal)) var(--global-sidebar-motion-ease, cubic-bezier(0.165, 0.84, 0.44, 1)) both;
 }
 
 /* Expanded navigation places each 16px glyph at x=24px (12px section inset
@@ -1375,13 +1403,13 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
 [data-global-sidebar-motion='collapse'] ~ [data-tab-workspace]
   > .custom-titlebar {
   --app-shell-follow-offset: var(--global-sidebar-tab-content-shift);
-  animation: app-shell-sidebar-follow var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+  animation: app-shell-sidebar-follow var(--global-sidebar-motion-duration, var(--duration-normal)) var(--global-sidebar-motion-ease, cubic-bezier(0.165, 0.84, 0.44, 1)) backwards;
 }
 
 [data-global-sidebar-motion='expand'] ~ [data-tab-workspace]
   > .custom-titlebar {
   --app-shell-follow-offset: var(--global-sidebar-tab-content-shift-negative);
-  animation: app-shell-sidebar-follow-expand var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+  animation: app-shell-sidebar-follow-expand var(--global-sidebar-motion-duration, var(--duration-normal)) var(--global-sidebar-motion-ease, cubic-bezier(0.165, 0.84, 0.44, 1)) backwards;
 }
 
 /* Windows keeps the toggle inside the rail, so its Tab row travels the full
@@ -1405,18 +1433,18 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
 [data-global-sidebar-motion='collapse'] ~ [data-tab-workspace]
   > [data-tab-content-workspace] {
   --app-shell-follow-offset: var(--global-sidebar-content-center-shift);
-  animation: app-shell-sidebar-follow var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+  animation: app-shell-sidebar-follow var(--global-sidebar-motion-duration, var(--duration-normal)) var(--global-sidebar-motion-ease, cubic-bezier(0.165, 0.84, 0.44, 1)) backwards;
 }
 
 [data-global-sidebar-motion='expand'] ~ [data-tab-workspace]
   > [data-tab-content-workspace] {
   --app-shell-follow-offset: var(--global-sidebar-content-center-shift-negative);
-  animation: app-shell-sidebar-follow-expand var(--global-sidebar-motion-duration, 260ms) var(--global-sidebar-motion-ease, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+  animation: app-shell-sidebar-follow-expand var(--global-sidebar-motion-duration, var(--duration-normal)) var(--global-sidebar-motion-ease, cubic-bezier(0.165, 0.84, 0.44, 1)) backwards;
 }
 
 [data-global-sidebar-motion-source='drag'] ~ [data-tab-workspace] > .custom-titlebar,
 [data-global-sidebar-motion-source='drag'] ~ [data-tab-workspace] > [data-tab-content-workspace] {
-  --global-sidebar-motion-duration: 220ms;
+  --global-sidebar-motion-duration: var(--duration-normal);
 }
 
 @keyframes global-sidebar-flyout-in {
@@ -1938,50 +1966,28 @@ pre code {
    `.markdown-content`。本类只给 host prose 容器提供默认正文 fallback，不能再
    添加 descendant 间距规则，否则会重新形成跨文件双 owner。 */
 
-/* User message bubble (Plan 2: deep charcoal-ink anchor with inverted light text).
-   Light schemes mix 92% --ink with 8% --paper for a rich warm-charcoal surface;
-   dark schemes lift --paper-elevated with 14% --ink and a subtle hairline border
-   so the bubble stands out cleanly from both --paper and thinking/tool cards. */
+/* Opaque composites keep the collapsed-text fade on the same surface. */
 .user-message-bubble {
-  --user-bubble-bg: var(--ink);
-  --user-bubble-bg: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  --user-bubble-bg: color-mix(in srgb, var(--ink) 5%, var(--paper));
   --user-bubble-bg-a0: color-mix(in srgb, var(--user-bubble-bg) 0%, transparent);
-  --user-bubble-ink: var(--paper);
-  --user-bubble-ink-secondary: color-mix(in srgb, var(--paper) 84%, var(--ink));
-  --user-bubble-ink-muted: color-mix(in srgb, var(--paper) 74%, var(--ink));
-  --user-bubble-line: color-mix(in srgb, var(--paper) 18%, transparent);
-  --user-bubble-line-strong: color-mix(in srgb, var(--paper) 34%, transparent);
-  --user-bubble-surface-subtle: color-mix(in srgb, var(--paper) 10%, transparent);
-  --user-bubble-surface-hover: color-mix(in srgb, var(--paper) 16%, transparent);
-  --user-bubble-link: color-mix(in srgb, var(--accent-warm) 35%, var(--paper));
-  --user-bubble-link-hover: var(--paper);
-  --user-bubble-accent-bg: color-mix(in srgb, var(--accent-warm) 28%, transparent);
-  --user-bubble-accent-ink: color-mix(in srgb, var(--accent-warm) 22%, var(--paper));
-  --user-bubble-selection-bg: color-mix(in srgb, var(--accent-warm) 48%, var(--paper) 20%);
-
+  --user-bubble-ink: var(--ink);
+  --user-bubble-ink-secondary: var(--ink-secondary);
+  --user-bubble-ink-muted: var(--ink-muted);
+  --user-bubble-line: var(--line);
+  --user-bubble-line-strong: var(--line-strong);
+  --user-bubble-surface-subtle: var(--hover-bg);
+  --user-bubble-surface-hover: var(--selected-bg);
+  --user-bubble-link: var(--accent-warm);
+  --user-bubble-link-hover: var(--ink);
+  --user-bubble-accent-bg: var(--accent-warm-subtle);
+  --user-bubble-accent-ink: var(--ink);
+  --user-bubble-selection-bg: color-mix(in srgb, var(--accent-warm) 25%, transparent);
   background-color: var(--user-bubble-bg);
   color: var(--user-bubble-ink);
-  box-shadow: var(--theme-shadow-xs);
 }
 
 :is(.dark, html[data-color-scheme='dark']) .user-message-bubble {
-  --user-bubble-bg: var(--paper-elevated);
-  --user-bubble-bg: color-mix(in srgb, var(--paper-elevated) 86%, var(--ink));
-  --user-bubble-bg-a0: color-mix(in srgb, var(--user-bubble-bg) 0%, transparent);
-  --user-bubble-ink: var(--ink);
-  --user-bubble-ink-secondary: color-mix(in srgb, var(--ink) 86%, var(--paper-elevated));
-  --user-bubble-ink-muted: color-mix(in srgb, var(--ink) 76%, var(--paper-elevated));
-  --user-bubble-line: var(--line-strong);
-  --user-bubble-line-strong: color-mix(in srgb, var(--ink) 32%, transparent);
-  --user-bubble-surface-subtle: color-mix(in srgb, var(--ink) 8%, transparent);
-  --user-bubble-surface-hover: color-mix(in srgb, var(--ink) 14%, transparent);
-  --user-bubble-link: color-mix(in srgb, var(--accent-warm) 72%, var(--ink));
-  --user-bubble-link-hover: var(--ink);
-  --user-bubble-accent-bg: color-mix(in srgb, var(--accent-warm) 22%, transparent);
-  --user-bubble-accent-ink: color-mix(in srgb, var(--accent-warm) 76%, var(--ink));
-  --user-bubble-selection-bg: color-mix(in srgb, var(--accent-warm) 44%, transparent);
-
-  border: 1px solid var(--line);
+  --user-bubble-bg: color-mix(in srgb, white 6%, var(--paper));
 }
 
 .user-message-bubble ::selection {
@@ -3496,7 +3502,7 @@ button.meeting-avatar:focus-visible {
 }
 
 .global-sidebar-nav-row[aria-current='page'] {
-  background: var(--paper-inset);
+  background: var(--selected-bg);
   color: var(--ink);
   font-weight: 600;
 }
