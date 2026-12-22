@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionMetadata } from '../types/session';
 import { createConcreteProviderRoute } from '../../shared/providerRoute';
 import { createRuntimeBackedProviderIdentity } from '../../shared/providerExecution';
+import { nativeBindingPatch } from '../utils/native-session-bindings';
 import { legacyMetadataFromExecutionTarget, type ExecutionTarget, type NativeThreadMap } from '../../shared/executionTarget';
 
 const mocks = vi.hoisted(() => ({
@@ -138,7 +139,9 @@ beforeEach(() => {
     if (args.predicate && !args.predicate(metadata)) {
       return { httpStatus: 409, body: { success: false, error: `Failed to update activeTarget for session ${args.sessionId}` } };
     }
-    const mergedNativeSessions = args.nativeSessions ? { ...args.nativeSessions } : { ...(metadata.nativeSessions ?? {}) };
+    const mergedNativeSessions = nativeBindingPatch(metadata, {
+      activeTarget: args.target, nativeSessions: args.nativeSessions,
+    }).nativeSessions ?? {};
     const legacy = legacyMetadataFromExecutionTarget(args.target, mergedNativeSessions);
     metadata = {
       ...metadata,
