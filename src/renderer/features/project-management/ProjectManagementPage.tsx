@@ -481,12 +481,12 @@ export default function ProjectManagementPage({
           expectedRevision: matter.revision,
           deliverable,
         });
-        setUndoBanner({
+        setUndoBanner(updated.undoHistory.some(step => step.revision === updated.revision) ? {
           matterId: updated.id,
           matterTitle: updated.title,
           revision: updated.revision,
           targetRevision: updated.revision,
-        });
+        } : null);
         await loadAll();
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err));
@@ -1195,6 +1195,7 @@ export default function ProjectManagementPage({
 
       {/* Right detail drawer */}
       <MatterDetailDrawer
+        onRevision={setSelectedMatterId}
         matter={selectedMatter}
         teamNameById={teamNameById}
         employeeNameById={employeeNameById}

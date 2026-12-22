@@ -226,7 +226,7 @@ fn bound_action(action: &str, origin: TurnOriginKind) -> bool {
 
 // Knowledge treats every channel as a group. Matter also admits proven
 // private-owner turns, but never an explicit group or an ambiguous channel.
-fn non_group(data: &std::path::Path, id: &str) -> Option<bool> {
+pub(crate) fn non_group(data: &std::path::Path, id: &str) -> Option<bool> {
     let raw = match std::fs::read_to_string(data.join("sessions.json")) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(true),

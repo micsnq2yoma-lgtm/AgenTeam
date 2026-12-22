@@ -81,7 +81,7 @@ pub(super) fn bind_input(
     Ok(())
 }
 
-fn content(row: &Value) -> String {
+pub(super) fn content(row: &Value) -> String {
     let value = &row["content"];
     if let Some(text) = value.as_str() {
         return text.into();
@@ -189,7 +189,12 @@ impl MatterDeliverable {
 }
 
 impl MatterRecord {
-    pub(super) fn attach(&mut self, root: &Path, input: DeliverableInput) -> Result<(), String> {
+    pub(super) fn attach(
+        &mut self,
+        root: &Path,
+        input: DeliverableInput,
+        producer: &str,
+    ) -> Result<(), String> {
         if self.deliverables.iter().any(|d| {
             d.input.id == input.id
                 && (d.input.version >= input.version || (d.input.required && !input.required))
@@ -201,8 +206,36 @@ impl MatterRecord {
             verification_status: Verification::Attached,
             verified_at_ms: None,
             verified_size_bytes: None,
+            sha256: None,
+            stale: false,
+            versions: vec![],
+            comments: vec![],
+            reviews: vec![],
+            pending_review: None,
         };
         item.verify(root, &self.source_anchor.session_id)?;
+        if let Some(old) = self
+            .deliverables
+            .iter()
+            .find(|d| d.input.id == item.input.id)
+        {
+            if old.sha256.is_some() && !matches!(item.input.kind, Kind::LocalFile | Kind::Image) {
+                return Err("Cannot downgrade file evidence".into());
+            }
+            item.versions = old.versions.clone();
+            item.comments = old.comments.clone();
+            item.reviews = old.reviews.clone();
+            item.input.version = old
+                .input
+                .version
+                .checked_add(1)
+                .ok_or("Version exhausted")?;
+        } else {
+            item.input.version = 1;
+        }
+        if matches!(item.input.kind, Kind::LocalFile | Kind::Image) {
+            item.capture(root, producer)?;
+        }
         // Only the latest version of each logical artifact participates.
         self.deliverables.retain(|d| d.input.id != item.input.id);
         self.deliverables.push(item);
@@ -218,12 +251,18 @@ impl MatterRecord {
             return Err("Matter has outstanding decisions or acceptance".into());
         }
         self.preflight(root)?;
+        if self.review_gate.enabled && self.deliverables.iter().any(|d| !d.passed()) {
+            return Err("Review required".into());
+        }
         self.status = Status::Delivered;
         Ok(())
     }
     pub(super) fn preflight(&mut self, root: &Path) -> Result<(), String> {
         let mut any = false;
         for item in &mut self.deliverables {
+            if !item.current() {
+                return Err("Refresh file evidence".into());
+            }
             let prior = item.verified_size_bytes;
             if item.verify(root, &self.source_anchor.session_id).is_err() {
                 item.verification_status = Verification::Unavailable;

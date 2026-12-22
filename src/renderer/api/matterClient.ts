@@ -410,3 +410,22 @@ export async function submitMatterDecision(
     };
   }
 }
+
+export async function matterArtifact(matter: MatterRecord, artifact: Record<string, unknown>, instructions: string) {
+  const result = await invoke<MatterRecord & { diff?: string; dispatch?: {
+    toSessionId: string; messageId: string; payload: unknown;
+  } }>('cmd_matter_update', { input: { id: matter.id, expectedRevision: matter.revision, artifact } });
+  if (artifact.op !== 'diff') emitMatterChanged();
+  if (result.dispatch) {
+    const { toSessionId, messageId, payload } = result.dispatch;
+    const response = await apiFetch('/api/admin/session/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ matterDecision: true, toSessionId, messageId, replyBack: false,
+        prompt: instructions + '\n' + JSON.stringify(payload) }),
+    });
+    if (!response.ok) throw new Error('Dispatch failed');
+    const ack = await response.json();
+    if (!ack.success || !(ack.delivered || ack.queued)) throw new Error('Missing receipt');
+  }
+  return result;
+}

@@ -1,4 +1,5 @@
 //! One local writer for host IPC and internal, live-turn management calls.
+mod artifact;
 mod evidence;
 mod interaction;
 pub(crate) mod ipc;
@@ -209,6 +210,11 @@ impl MatterRecord {
             .position(|s| s.revision == target)
             .ok_or("Undo version unavailable")?;
         let step = &self.undo_history[pos];
+        if step.after.contains_key("deliverables")
+            && self.deliverables.iter().any(|d| d.sha256.is_some())
+        {
+            return Err("Versioned evidence cannot be rewound".into());
+        }
         if !manual && step.manual {
             return Err("Cannot undo a manual change".into());
         }
@@ -309,6 +315,8 @@ impl MatterStore {
             locked_fields: vec![],
             decisions: vec![],
             deliverables: vec![],
+            review_gate: Default::default(),
+            revision_of_matter_id: None,
             linked_watcher_task_ids: vec![],
             external_waits: vec![],
             snoozed_until_ms: None,
@@ -375,8 +383,30 @@ impl MatterStore {
         if !row.visible(caller) {
             return Err("Matter not found".into());
         }
+        if matches!(action, "get" | "deliver" | "accept")
+            && !matches!(row.status, Status::Delivered | Status::Archived)
+            && row.invalidate()
+        {
+            row.bump();
+            state.save(&row)?;
+        }
+        if action == "update" && input.get("artifact").is_some() {
+            row.check_revision(expected(&input)?)?;
+            return self.artifact(&mut state, row, &input["artifact"], caller);
+        }
         if action == "get" {
-            return row.projection(&self.root);
+            // Report drift without modifying sealed evidence or reviving any watchers.
+            let mut out = row.projection(&self.root)?;
+            for (i, d) in row.deliverables.iter().enumerate() {
+                if d.sha256.is_some()
+                    && (matches!(row.status, Status::Delivered | Status::Archived)
+                        || !Path::new(&d.input.path_or_url).is_file())
+                    && !d.current()
+                {
+                    out["deliverables"][i]["stale"] = json!(true);
+                }
+            }
+            return Ok(out);
         }
         if matches!(action, "wait-set" | "wait-clear" | "snooze") {
             if !manual {
@@ -466,7 +496,11 @@ impl MatterStore {
                 if !manual && row.locked_fields.contains(&field) {
                     return Err(format!("Locked field: {field}"));
                 }
-                row.attach(&self.root, item)?;
+                let producer = caller.map_or_else(
+                    || row.source_anchor.session_id.clone(),
+                    |c| c.actor_session_id.clone(),
+                );
+                row.attach(&self.root, item, &producer)?;
                 if manual && !row.locked_fields.contains(&field) {
                     row.locked_fields.push(field);
                 }
@@ -524,7 +558,9 @@ impl MatterStore {
             row.snoozed_until_ms = None;
         }
         row.bump();
-        if matches!(action, "update" | "add-deliverable" | "ask-decision") {
+        if matches!(action, "update" | "ask-decision")
+            || (action == "add-deliverable" && row.deliverables.iter().all(|d| d.sha256.is_none()))
+        {
             row.remember(&prior, manual)?;
         }
         state.save(&row)?;

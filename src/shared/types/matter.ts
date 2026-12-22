@@ -42,6 +42,14 @@ export interface MatterDeliverableInput {
 }
 
 export interface MatterDeliverable extends MatterDeliverableInput {
+  sha256?: string | null;
+  stale?: boolean;
+  versions?: { version: number; sha256: string; bytes: number; hasText: boolean; pathOrUrl?: string; producerSessionId?: string }[];
+  comments?: { id: string; deliverableId: string; version: number; sha256: string; body: string; author: string;
+    excerpt: string; createdAt: number; startLine?: number | null; endLine?: number | null; status: 'open' | 'resolved' }[];
+  reviews?: { requestId: string; reviewerSessionId: string; reviewerModel: string; isolationMode: 'independent_review' | 'host_isolated_blind';
+    version: number; sha256: string; deliverableId: string; summary: string; verdict: 'PASS' | 'BLOCK'; stale: boolean; recordedAt: number }[];
+  pendingReview?: { requestId: string } | null;
   verificationStatus: 'verified' | 'attached' | 'unavailable';
   verifiedAtMs: number | null;
   verifiedSizeBytes: number | null;
@@ -82,6 +90,8 @@ export type MatterWaitClear = MatterMutation & { waitKey: string } & (
 );
 
 export interface MatterRecord extends MatterFields {
+  reviewGate?: { enabled: boolean };
+  revisionOfMatterId?: string | null;
   externalWaits?: ExternalWait[];
   snoozedUntilMs?: number | null;
   waitingOn?: MatterWaitingOn[];
