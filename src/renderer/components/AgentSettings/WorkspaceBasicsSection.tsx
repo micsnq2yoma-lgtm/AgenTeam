@@ -542,12 +542,14 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
                 className="h-4 w-4 shrink-0"
               />
             )}
-            <span className="truncate">{providerName} / {modelName}</span>
-            {showSavedEffort && (
-              <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
-                {formatReasoningEffortLabel(effectiveReasoningEffort, tChat)}
-              </span>
-            )}
+            <span className="inline-flex min-w-0 items-baseline gap-2">
+              <span className="truncate">{providerName} / {modelName}</span>
+              {showSavedEffort && (
+                <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]">
+                  {formatReasoningEffortLabel(effectiveReasoningEffort, tChat)}
+                </span>
+              )}
+            </span>
             {!isSelectedProviderAvailable && selectedProvider && (
               // Saved provider lost credentials — warn the user inline so
               // they don't hit a runtime error when a message fires.

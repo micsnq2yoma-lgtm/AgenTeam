@@ -500,21 +500,23 @@ export function DefaultModelSetting({
               className={`h-4 w-4 shrink-0 ${resolvedSelection.available ? '' : 'opacity-60'}`}
             />
           )}
-          <span
-            className={`min-w-0 flex-1 truncate ${
-              resolvedSelection.available ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
-            }`}
-          >
-            {resolvedSelection.displayLabel}
-          </span>
-          {displayedEffort !== REASONING_EFFORT_DEFAULT && (
+          <span className="inline-flex min-w-0 items-baseline flex-1 gap-2">
             <span
-              data-default-effort={displayedEffort}
-              className="shrink-0 rounded-md bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
+              className={`min-w-0 flex-1 truncate ${
+                resolvedSelection.available ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
+              }`}
             >
-              {formatReasoningEffortLabel(displayedEffort, tChat)}
+              {resolvedSelection.displayLabel}
             </span>
-          )}
+            {displayedEffort !== REASONING_EFFORT_DEFAULT && (
+              <span
+                data-default-effort={displayedEffort}
+                className="shrink-0 rounded-md bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
+              >
+                {formatReasoningEffortLabel(displayedEffort, tChat)}
+              </span>
+            )}
+          </span>
         </span>
         <ChevronDownIcon
           aria-hidden="true"

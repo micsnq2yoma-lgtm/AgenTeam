@@ -2287,12 +2287,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <PluginIcon className="h-4 w-4 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
                 {pluginBadgeCount > 0 && (
-                  <sup
+                  <span
                     data-tool-count-badge
-                    className="relative -top-1 -ml-0.5 font-mono text-xs font-medium leading-none tabular-nums text-[var(--ink-subtle)]"
+                    className="text-xs font-medium leading-none tabular-nums text-[var(--ink-subtle)]"
                   >
                     {pluginBadgeCount}
-                  </sup>
+                  </span>
                 )}
               </button>
               <ComposerPluginPickerPopover
@@ -2384,12 +2384,14 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   modelName={currentModelName}
                   className="h-[15px] w-[15px] shrink-0"
                 />
-                <span className="max-w-[180px] truncate">{currentModelName}</span>
-                {effortChoices !== null && reasoningEffort !== REASONING_EFFORT_DEFAULT && (
-                  <span className="shrink-0 text-xs font-medium text-[var(--accent)]">
-                    {formatReasoningEffortLabel(reasoningEffort, t)}
-                  </span>
-                )}
+                <span className="inline-flex min-w-0 items-baseline gap-1.5">
+                  <span className="max-w-[180px] truncate">{currentModelName}</span>
+                  {effortChoices !== null && reasoningEffort !== REASONING_EFFORT_DEFAULT && (
+                    <span className="shrink-0 text-xs font-medium text-[var(--accent)]">
+                      {formatReasoningEffortLabel(reasoningEffort, t)}
+                    </span>
+                  )}
+                </span>
                 <ChevronUpIcon className="h-3 w-3 shrink-0" />
               </button>
               {(() => {

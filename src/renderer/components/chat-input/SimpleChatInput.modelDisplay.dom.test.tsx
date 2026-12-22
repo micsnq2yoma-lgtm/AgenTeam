@@ -231,7 +231,10 @@ describe('Model trigger button display name consistency', () => {
     const trigger = screen.getByTitle('切换模型');
     expect(trigger.querySelector('[data-vendor="claude"]')).toBeInTheDocument();
     expect(trigger).toHaveTextContent('Claude Opus 4.6');
-    expect(trigger).toHaveTextContent('High');
+    const labels = within(trigger).getByText('Claude Opus 4.6').parentElement;
+    expect(labels).toBe(within(trigger).getByText('High').parentElement);
+    expect(labels).toHaveClass('items-baseline');
+    expect(trigger).toHaveClass('items-center');
     expect(trigger.querySelector('.border-l')).toBeNull();
     unmount();
 
@@ -246,7 +249,7 @@ describe('Model trigger button display name consistency', () => {
     expect(screen.getByTitle('切换模型').querySelector('[data-vendor="openai"]')).toBeInTheDocument();
   });
 
-  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons with terracotta tool badge, and circular send/stop controls', () => {
+  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons with inline plugin count, and circular send/stop controls', () => {
     const { rerender } = render(
       <ToastProvider>
         <ImagePreviewProvider>
@@ -302,11 +305,11 @@ describe('Model trigger button display name consistency', () => {
 
     const toolBadge = toolBtn.querySelector('[data-tool-count-badge]');
     expect(toolBadge).toBeInTheDocument();
-    expect(toolBadge?.tagName).toBe('SUP');
+    expect(toolBadge?.tagName).toBe('SPAN');
     expect(toolBadge).toHaveTextContent('2');
     const badgeClass = toolBadge?.className ?? '';
     expect(badgeClass).toContain('text-xs');
-    expect(badgeClass).toContain('font-mono');
+    expect(badgeClass).not.toContain('font-mono');
     expect(badgeClass).toContain('tabular-nums');
     expect(badgeClass).toContain('text-[var(--ink-subtle)]');
     expect(badgeClass).not.toContain('rounded-full');

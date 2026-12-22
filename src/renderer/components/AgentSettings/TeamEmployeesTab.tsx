@@ -1495,14 +1495,16 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                     ) : (
                       <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
                     )}
-                    <span className={`min-w-0 flex-1 truncate ${form.model ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'}`}>
-                      {formModelDisplayName}
-                    </span>
-                    {activeEffortConfig.effortChoices !== null && form.reasoningEffort && form.reasoningEffort !== 'default' && (
-                      <span className="shrink-0 text-xs text-[var(--ink-muted)]">
-                        {formatReasoningEffortLabel(form.reasoningEffort, tChat)}
+                    <span className="inline-flex min-w-0 items-baseline flex-1 gap-2">
+                      <span className={`min-w-0 flex-1 truncate ${form.model ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'}`}>
+                        {formModelDisplayName}
                       </span>
-                    )}
+                      {activeEffortConfig.effortChoices !== null && form.reasoningEffort && form.reasoningEffort !== 'default' && (
+                        <span className="shrink-0 text-xs text-[var(--ink-muted)]">
+                          {formatReasoningEffortLabel(form.reasoningEffort, tChat)}
+                        </span>
+                      )}
+                    </span>
                   </span>
                   <ChevronDownIcon
                     aria-hidden="true"
