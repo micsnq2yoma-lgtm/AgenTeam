@@ -781,3 +781,27 @@ pub(super) fn goal_started(goal: &crate::session_goal::SessionGoal) -> Option<()
     crate::matter::lifecycle::start(input, &format!("goal:{}", goal.id), session);
     Some(())
 }
+
+// Read-only desktop projection. A tab's plan is never proof of turn origin.
+pub(crate) fn desktop_plan_source(session: &str) -> Option<Value> {
+    let source = {
+        let state = get_sidecar_state()?.lock().ok()?;
+        let generation = state.generation_for(session)?;
+        if !state.is_live(session, generation) {
+            return None;
+        }
+        state.matter_session_source(session, generation)?
+    };
+    if source.active_turn_origin != Some(TurnOriginKind::Desktop)
+        || !source.is_desktop_turn_attended()
+        || source.active_task_id.is_some()
+        || !known_source(&crate::app_dirs::agenteam_data_dir()?, session)?
+    {
+        return None;
+    }
+    let team = config_store::project_agent_for_workspace(&source.workspace_path).ok()??;
+    let mut input = json!({});
+    fill_identity(&mut input, &team, session)?;
+    input["turnId"] = json!(source.active_turn_id?);
+    Some(input)
+}

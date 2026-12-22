@@ -183,7 +183,7 @@ export function MatterDetailDrawer({
           </p>
         </section>
 
-        {/* Source quote with deep-link */}
+        {matter.sourceAnchor.quote ? (
         <section className="space-y-1">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-[var(--ink-muted)]">{t('matter.drawer.sourceQuote')}</span>
@@ -203,6 +203,10 @@ export function MatterDetailDrawer({
             {matter.sourceAnchor.quote}
           </blockquote>
         </section>
+        ) : matter.sourceAnchor.sessionId ? (
+          <button type="button" onClick={() => onJumpToSource(matter.sourceAnchor.sessionId)}
+            className="text-xs text-[var(--accent)]">{t('matter.backChat')}</button>
+        ) : null}
 
         {/* Deliverables */}
         <section className="space-y-2">

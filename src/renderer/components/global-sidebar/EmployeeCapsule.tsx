@@ -10,8 +10,8 @@ export function EmployeeCapsule({ capsule, onSession, onMatter }: {
   const { t } = useTranslation('app');
   if (!capsule) return null;
   const { status, matterId, count } = capsule;
-  const tone = status === 'needs_you' ? 'bg-[var(--accent-warm-subtle)] text-[var(--ink)]'
-    : status === 'error' ? 'bg-[var(--paper-inset)] text-[var(--error)]'
+  const tone = status === 'needs_you' ? 'px-1.5 bg-[var(--accent-warm-subtle)] text-[var(--ink)]'
+    : status === 'error' ? 'px-1.5 bg-[var(--paper-inset)] text-[var(--error)]'
     : 'text-[var(--ink-muted)]';
   return (
     <button

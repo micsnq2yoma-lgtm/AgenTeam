@@ -14,6 +14,21 @@ export interface Block {
 type Row = { key: string; matter: MatterRecord; decision?: MatterDecision } | { key: string; block: Block };
 export const requestKey = (b: Block) =>
   JSON.stringify([b.sessionId, b.generation, b.turnId, b.requestId, b.kind]);
+function boundRequest(decision: MatterDecision) {
+  const kind =
+    (decision as MatterDecision & { requestKind?: Block['kind'] }).requestKind ??
+    (decision.kind === 'runtime_question' ? 'ask-user-question' : undefined);
+  return (
+    kind &&
+    requestKey({
+      kind,
+      sessionId: decision.sourceSessionId,
+      generation: decision.sourceGeneration,
+      turnId: decision.sourceTurnId,
+      requestId: decision.requestId,
+    })
+  );
+}
 export const decisionKey = (m: MatterRecord, d: MatterDecision) => JSON.stringify([m.id, d.decisionId]);
 
 export function buildInbox(
@@ -39,30 +54,25 @@ export function buildInbox(
     }
     if (agentIds.size || reasons.length) other.push({ matter, agents: agentIds.size, reasons });
     const bucket = (matter.snoozedUntilMs ?? 0) > now ? later : active;
-    const before = bucket.length;
+    const before = active.length;
     for (const decision of matter.decisions) {
       if (decision.status !== 'pending' && decision.status !== 'confirming') continue;
       const key = decisionKey(matter, decision);
       if (decisions.has(key)) continue;
       decisions.add(key);
-      bucket.push({ key, matter, decision });
-      const kind =
-        (decision as MatterDecision & { requestKind?: Block['kind'] }).requestKind ??
-        (decision.kind === 'runtime_question' ? 'ask-user-question' : undefined);
-      if (kind)
-        covered.add(
-          requestKey({
-            kind,
-            sessionId: decision.sourceSessionId,
-            generation: decision.sourceGeneration,
-            turnId: decision.sourceTurnId,
-            requestId: decision.requestId,
-          }),
-        );
+
+      const request = boundRequest(decision);
+      let target = bucket;
+      if (request) {
+        if (covered.has(request)) continue;
+        covered.add(request);
+        if ((delays.get(request) ?? 0) > now) target = later;
+      }
+      target.push({ key, matter, decision });
     }
     if ((matter as MatterRecord & { awaitingAcceptance?: boolean }).awaitingAcceptance)
       bucket.push({ key: JSON.stringify([matter.id]), matter });
-    if (bucket === active && bucket.length > before) votes.add('m:' + matter.id);
+    if (active.length > before) votes.add('m:' + matter.id);
   }
   for (const block of blocks) {
     const key = requestKey(block);
@@ -80,6 +90,11 @@ const changed = 'project-inbox-delay';
 export async function snooze(row: Row, restore: boolean) {
   const until = restore ? null : Date.now() + 3600000;
   if ('matter' in row) {
+    const inherited = row.decision && boundRequest(row.decision);
+    if (restore && inherited && delays.delete(inherited)) {
+      window.dispatchEvent(new Event(changed));
+      if (!row.matter.snoozedUntilMs) return;
+    }
     await invoke('cmd_matter_snooze', {
       input: { id: row.matter.id, expectedRevision: row.matter.revision, snoozedUntilMs: until },
     });

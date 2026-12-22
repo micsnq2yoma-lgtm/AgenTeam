@@ -231,3 +231,18 @@ pub(crate) async fn cmd_matter_create_watcher(
     broadcast();
     Ok(task)
 }
+
+#[tauri::command]
+pub(crate) async fn cmd_matter_plan_source(session_id: String) -> Option<Value> {
+    let proof = crate::management_api::matter::desktop_plan_source(&session_id)?;
+    let turn = proof["turnId"].as_str()?;
+    let state = initialized()?.lock().ok()?;
+    if state
+        .snapshot
+        .suppressed_sources
+        .contains(&(session_id, turn.into()))
+    {
+        return None;
+    }
+    Some(json!({"turnId":turn, "teamId":proof["teamId"]}))
+}

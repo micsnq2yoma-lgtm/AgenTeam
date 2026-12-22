@@ -136,6 +136,8 @@ impl MatterRecord {
                 .iter()
                 .filter_map(|(k, v)| k.strip_prefix("reply:").map(|id| (id, v)))
                 .collect::<BTreeMap<_, _>>());
+            out["hostAutoTitle"] = json!(trace.auto_title);
+            out["hostGoalActive"] = json!(trace.pending.keys().any(|key| key.starts_with("goal:")));
             out["hostBlocked"] = json!(trace.blocked);
             out["pendingDelegations"] = json!(trace
                 .pending

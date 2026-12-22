@@ -1,3 +1,4 @@
+import { usePublishPlan } from '@/features/project-management/livePlans';
 import { antigravityToolTelemetryName } from '../../shared/antigravityToolTelemetry';
 import { perfMark } from '@/utils/perfMark';
 import { clearAskUserQuestionDraft } from '@/utils/askUserQuestionDraft';
@@ -1681,6 +1682,9 @@ export default function TabProvider({
   const [agentPlanTodos, setAgentPlanTodos] = useState<
     AgentStatusTodoSnapshot[] | null
   >(null);
+  const planRoot = agentPlanTodos?.length ? historyMessages.findLast(m => m.role === 'user') : undefined;
+  usePublishPlan(currentSessionId, backendIsLoading, agentPlanTodos,
+    typeof planRoot?.content === 'string' ? planRoot.content : '');
   const clearRuntimePlanTodos = useCallback(() => {
     setAgentPlanTodos((prev) => (prev === null ? prev : []));
   }, []);
