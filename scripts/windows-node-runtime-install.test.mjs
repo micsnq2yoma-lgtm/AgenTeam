@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, symlinkSync, unlinkSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { realpathSync, readdirSync, symlinkSync, unlinkSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -20,7 +20,10 @@ function put(path, source) {
   writeFileSync(path, source);
 }
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'agenteam-node-install-'));
+  // Windows TEMP can be a protected system directory or an 8.3 alias.
+  // Use the same canonical runner sandbox as candidate upgrade QA.
+  const base = realpathSync.native(process.env.RUNNER_TEMP || tmpdir());
+  const root = mkdtempSync(join(base, 'agenteam-node-install-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
@@ -203,7 +206,7 @@ test('Windows upgrade transaction rejects junctions, restores old trees and remo
     const run = (action, expected = 0) => {
       const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper,
         action, target, join(root, 'journal')], { encoding: 'utf8' });
-      assert.equal(result.status, expected, result.stdout + result.stderr);
+      assert.equal(result.status, expected, `${action} in ${target}: ${result.stdout}${result.stderr}`);
     };
     put(join(target, 'shared/old'), 'original');
     run('Prepare', 1);
