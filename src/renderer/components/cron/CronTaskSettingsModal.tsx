@@ -31,12 +31,8 @@ import { type EndMode, deriveInitialEndMode } from './cronEndMode';
 function ToggleSwitch({ enabled, onChange }: { enabled: boolean; onChange: (v: boolean) => void }) {
   return (
     <button type="button" role="switch" aria-checked={enabled} onClick={() => onChange(!enabled)}
-      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors ${
-        enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-      }`}>
-      <span className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm transition-transform ${
-        enabled ? 'translate-x-4' : 'translate-x-0.5'
-      }`} />
+      className="settings-switch">
+      <span aria-hidden="true" />
     </button>
   );
 }
@@ -46,10 +42,10 @@ function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: (v
   return (
     <button type="button" role="checkbox" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
       className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border-2 transition-colors ${
-        checked ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--line-strong)] bg-transparent hover:border-[var(--accent-muted)]'
+        checked ? 'border-[var(--control-accent,var(--accent))] bg-[var(--control-accent,var(--accent))]' : 'border-[var(--line-strong)] bg-transparent hover:border-[var(--accent-muted)]'
       }`}>
       {checked && (
-        <CheckIcon className="h-3 w-3 text-[var(--on-accent)]" strokeWidth={3} />
+        <CheckIcon className="h-3 w-3 text-[var(--on-control-accent,var(--on-accent))]" strokeWidth={3} />
       )}
     </button>
   );

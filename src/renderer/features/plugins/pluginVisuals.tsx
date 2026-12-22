@@ -308,15 +308,9 @@ export function PluginSwitch({
         e.stopPropagation();
         if (!disabled) onChange(!checked);
       }}
-      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
-        checked ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-      } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+      className="settings-switch"
     >
-      <span
-        className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm ring-0 transition-transform ${
-          checked ? 'translate-x-4' : 'translate-x-0.5'
-        }`}
-      />
+      <span aria-hidden="true" />
     </button>
   );
 }

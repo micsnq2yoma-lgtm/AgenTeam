@@ -76,15 +76,9 @@ export function ProviderDefaultsSection({
           aria-checked={isDefaultProvider}
           aria-label={t('providers.defaults.defaultProvider')}
           onClick={() => onDefaultProviderChange(!isDefaultProvider)}
-          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors ${
-            isDefaultProvider ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-          }`}
+          className="settings-switch"
         >
-          <span
-            className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm transition-transform ${
-              isDefaultProvider ? 'translate-x-4' : 'translate-x-0.5'
-            }`}
-          />
+          <span aria-hidden="true" />
         </button>
       </div>
 

@@ -121,10 +121,10 @@ function ProviderOrderRow({ provider, index, isLast, enabled, onMove, onToggle }
                 aria-label={provider.name}
                 aria-checked={enabled}
                 onClick={() => onToggle(provider.id, !enabled)}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors ${enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'}`}
+                className="settings-switch"
                 title={enabled ? t('providers.order.enabled') : t('providers.order.disabled')}
             >
-                <span className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-[var(--toggle-thumb)] shadow-sm transition-transform ${enabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                <span aria-hidden="true" />
             </button>
         </div>
     );

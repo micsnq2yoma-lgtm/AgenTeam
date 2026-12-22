@@ -106,7 +106,7 @@ describe('ThemeRegistry', () => {
     }
     expect(themeRegistry.getPreviewSwatches('agenteam-default').light).toBe('#c26d3a');
     expect(themeRegistry.getPreviewSwatches('default-black').light).toBe('#111111');
-    expect(themeRegistry.getPreviewSwatches('agenteam-light').light).toBe('#111111');
+    expect(themeRegistry.getPreviewSwatches('agenteam-light')).toEqual({ light: '#191919', dark: '#ba5b3c' });
   });
 
   it('keeps Theme and Appearance orthogonal for every production package', () => {

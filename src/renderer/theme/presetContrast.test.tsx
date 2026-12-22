@@ -21,8 +21,18 @@ function luminance(hex: string): number {
     + 0.0722 * channel(value & 255);
 }
 
+function composite(color: string, background: string): string {
+  if (color.length === 7) return color;
+  expect(color).toMatch(/^#[a-f0-9]{8}$/i);
+  const alpha = Number.parseInt(color.slice(7), 16) / 255;
+  return '#' + [1, 3, 5].map(i => Math.round(
+    Number.parseInt(color.slice(i, i + 2), 16) * alpha
+    + Number.parseInt(background.slice(i, i + 2), 16) * (1 - alpha),
+  ).toString(16).padStart(2, '0')).join('');
+}
+
 function contrast(foreground: string, background: string): number {
-  const first = luminance(foreground);
+  const first = luminance(composite(foreground, background));
   const second = luminance(background);
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
@@ -131,9 +141,9 @@ describe('production Theme contrast', () => {
           expect(luminance(bg), `${label} vs paper`).toBeLessThan(luminance(paper));
           expect(luminance(bg), `${label} vs paper-inset`).toBeLessThan(luminance(paperInset));
         } else {
-          const bg = mixSrgb(paperElevated, ink, 0.86);
-          const fg = ink;
-          const muted = mixSrgb(ink, paperElevated, 0.76);
+          const bg = mixSrgb(paperElevated, composite(ink, paperElevated), 0.86);
+          const fg = composite(ink, bg);
+          const muted = mixSrgb(composite(ink, paperElevated), paperElevated, 0.76);
           expect(contrast(fg, bg), `${label} primary`).toBeGreaterThanOrEqual(7);
           expect(contrast(muted, bg), `${label} muted`).toBeGreaterThanOrEqual(4.5);
           expect(luminance(bg), `${label} vs paper`).toBeGreaterThan(luminance(paper));
@@ -142,7 +152,24 @@ describe('production Theme contrast', () => {
       }
     }
   });
-  it('keeps the global sidebar subtly deeper than page paper in every scheme', () => {
+  it.each(['light', 'dark'] as const)('keeps default %s placeholders readable on input surfaces', scheme => {
+    const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-light')!;
+    const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
+    const root = "html[data-theme-id='agenteam-light']";
+    const palette = collectDeclaredTokens(collectContractBlocks(
+      parseThemeStylesheet(theme.stylesheetText).topLevelBlocks, root, [[root]], root,
+    ));
+    for (const control of ['--control-accent', '--control-accent-hover', '--send-cta-bg', '--send-cta-hover']) {
+      expect(contrast('#ffffff', palette.get(control)!), control).toBeGreaterThanOrEqual(3);
+    }
+    for (const surface of ['--paper', '--paper-elevated', '--global-sidebar-bg', '--paper-inset']) {
+      for (const text of ['--ink', '--ink-secondary', '--ink-muted', '--ink-subtle', '--text-accent']) {
+        expect(contrast(tokens.get(text)!, tokens.get(surface)!), text + ' on ' + surface).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('keeps the sidebar between inset and paper or raised above the dark default canvas', () => {
     for (const definition of themeRegistry.getAcceptedDefinitions()) {
       for (const scheme of ['light', 'dark'] as const) {
         const tokens = tokensFor(definition.stylesheetText, definition.id, scheme);
@@ -150,7 +177,13 @@ describe('production Theme contrast', () => {
         const sidebar = luminance(tokens.get('--global-sidebar-bg')!);
         const inset = luminance(tokens.get('--paper-inset')!);
 
-        expect(sidebar, `${definition.id}.${scheme} sidebar vs paper`).toBeLessThan(paper);
+        if (definition.id === 'agenteam-light' && scheme === 'dark') {
+          expect(inset).toBeLessThan(paper);
+          expect(sidebar).toBeGreaterThan(paper);
+          expect(sidebar).toBeLessThan(luminance(tokens.get('--paper-elevated')!));
+        } else {
+          expect(sidebar).toBeLessThan(paper);
+        }
         expect(sidebar, `${definition.id}.${scheme} sidebar vs inset`).toBeGreaterThan(inset);
         expect(tokens.get('--global-sidebar-bg'), `${definition.id}.${scheme} sidebar identity`)
           .not.toBe(tokens.get('--paper-elevated'));
@@ -359,7 +392,7 @@ describe('production Theme contrast', () => {
       for (const scheme of ['light', 'dark'] as const) {
         const tokens = tokensFor(definition.stylesheetText, definition.id, scheme);
         const accent = resolvedColorToken(tokens, '--accent');
-        const ink = resolvedColorToken(tokens, '--ink');
+        const ink = composite(resolvedColorToken(tokens, '--ink'), tokens.get('--paper')!);
         const badgeBg = scheme === 'light'
           ? mixHex(accent, ink, 0.65)
           : mixHex(accent, ink, 0.85);

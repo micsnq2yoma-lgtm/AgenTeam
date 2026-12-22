@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import switchStyles from '@/theme/settings-switch.css?inline';
 import { ToastProvider } from '@/components/Toast';
 import { i18n } from '@/i18n';
 
@@ -283,12 +284,19 @@ describe('ExternalCliSettingsSection', () => {
     renderSection();
 
     const toggle = await screen.findByRole('switch');
-    expect(toggle).toHaveClass('h-6', 'w-11', 'shrink-0');
-    expect(toggle.querySelector('span')).toHaveClass(
-      'left-0.5',
-      'top-0.5',
-      'translate-x-0',
-      'bg-[var(--toggle-thumb)]',
-    );
+    const style = document.createElement('style');
+    style.textContent = switchStyles;
+    document.head.append(style);
+    try {
+      const thumb = toggle.firstElementChild!;
+      expect(toggle).toHaveStyle({ width: '36px', height: '20px' });
+      expect(thumb).toHaveStyle({ width: '16px', height: '16px', left: '2px', top: '2px' });
+      expect(getComputedStyle(thumb).transition).toContain('var(--ease-switch)');
+      expect(getComputedStyle(thumb).transform).not.toBe('translateX(16px)');
+      await userEvent.click(toggle);
+      await waitFor(() => expect(thumb).toHaveStyle({ transform: 'translateX(16px)' }));
+    } finally {
+      style.remove();
+    }
   });
 });

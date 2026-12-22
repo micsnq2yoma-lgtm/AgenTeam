@@ -4939,19 +4939,9 @@ export default function Settings({
                         toast.error(tSettings('general.saveFailedRetry'));
                       }
                     }}
-                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                      config.showFloatingAssistant !== false
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
+                    className="settings-switch"
                   >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        config.showFloatingAssistant !== false
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
+                    <span aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -4970,6 +4960,10 @@ export default function Settings({
                     </p>
                   </div>
                   <button
+                    type="button"
+                    role="switch"
+                    aria-label={tSettings('general.autostartTitle')}
+                    aria-checked={autostartEnabled ?? false}
                     onClick={async () => {
                       const success = await setAutostart(!autostartEnabled);
                       if (success) {
@@ -4983,21 +4977,9 @@ export default function Settings({
                       }
                     }}
                     disabled={autostartLoading}
-                    className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
-                      autostartLoading
-                        ? 'opacity-50 cursor-not-allowed'
-                        : 'cursor-pointer'
-                    } ${
-                      autostartEnabled
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
+                    className="settings-switch"
                   >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        autostartEnabled ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
+                    <span aria-hidden="true" />
                   </button>
                 </div>
 
@@ -5009,6 +4991,10 @@ export default function Settings({
                     </p>
                   </div>
                   <button
+                    type="button"
+                    role="switch"
+                    aria-label={tSettings('general.minimizeToTrayTitle')}
+                    aria-checked={config.minimizeToTray ?? false}
                     onClick={() => {
                       updateConfig({ minimizeToTray: !config.minimizeToTray });
                       toast.success(
@@ -5017,19 +5003,9 @@ export default function Settings({
                           : tSettings('general.minimizeToTrayEnabled'),
                       );
                     }}
-                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                      config.minimizeToTray
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
+                    className="settings-switch"
                   >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        config.minimizeToTray
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
+                    <span aria-hidden="true" />
                   </button>
                 </div>
 
@@ -5055,19 +5031,9 @@ export default function Settings({
                           : tSettings('general.taskResultPushBackDisabled'),
                       );
                     }}
-                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                      config.taskResultPushBack !== false
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
+                    className="settings-switch"
                   >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        config.taskResultPushBack !== false
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
+                    <span aria-hidden="true" />
                   </button>
                 </div>
 
@@ -5087,6 +5053,10 @@ export default function Settings({
                     </p>
                   </div>
                   <button
+                    type="button"
+                    role="switch"
+                    aria-label={tSettings('general.forceWakeTitle')}
+                    aria-checked={config.forceWakeLock ?? false}
                     onClick={() => {
                       const next = !config.forceWakeLock;
                       updateConfig({ forceWakeLock: next });
@@ -5096,17 +5066,9 @@ export default function Settings({
                           : tSettings('general.forceWakeDisabled'),
                       );
                     }}
-                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                      config.forceWakeLock
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
+                    className="settings-switch"
                   >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        config.forceWakeLock ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
+                    <span aria-hidden="true" />
                   </button>
                 </div>
 
@@ -5153,6 +5115,10 @@ export default function Settings({
                     </p>
                   </div>
                   <button
+                    type="button"
+                    role="switch"
+                    aria-label={tSettings('general.notificationEnableTitle')}
+                    aria-checked={config.osNotifications ?? false}
                     onClick={() => {
                       const enabling = !config.osNotifications;
                       updateConfig({ osNotifications: enabling });
@@ -5172,19 +5138,9 @@ export default function Settings({
                           : tSettings('general.notificationEnabled'),
                       );
                     }}
-                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                      config.osNotifications
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
+                    className="settings-switch"
                   >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        config.osNotifications
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
+                    <span aria-hidden="true" />
                   </button>
                 </div>
 
@@ -5200,6 +5156,10 @@ export default function Settings({
                         </p>
                       </div>
                       <button
+                        type="button"
+                        role="switch"
+                        aria-label={tSettings('general.notificationSoundTitle')}
+                        aria-checked={config.notificationSound ?? false}
                         onClick={() => {
                           updateConfig({
                             notificationSound: !config.notificationSound,
@@ -5210,19 +5170,9 @@ export default function Settings({
                               : tSettings('general.notificationSoundEnabled'),
                           );
                         }}
-                        className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                          config.notificationSound
-                            ? 'bg-[var(--accent)]'
-                            : 'bg-[var(--line-strong)]'
-                        }`}
+                        className="settings-switch"
                       >
-                        <span
-                          className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                            config.notificationSound
-                              ? 'translate-x-5'
-                              : 'translate-x-0'
-                          }`}
-                        />
+                        <span aria-hidden="true" />
                       </button>
                     </div>
 
@@ -5233,6 +5183,10 @@ export default function Settings({
                         </p>
                       </div>
                       <button
+                        type="button"
+                        role="switch"
+                        aria-label={tSettings('general.notificationBadgeTitle')}
+                        aria-checked={config.notificationBadge ?? false}
                         onClick={() => {
                           const enabled = config.notificationBadge ?? false;
                           updateConfig({ notificationBadge: !enabled });
@@ -5242,19 +5196,9 @@ export default function Settings({
                               : tSettings('general.notificationBadgeEnabled'),
                           );
                         }}
-                        className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                          (config.notificationBadge ?? false)
-                            ? 'bg-[var(--accent)]'
-                            : 'bg-[var(--line-strong)]'
-                        }`}
+                        className="settings-switch"
                       >
-                        <span
-                          className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                            (config.notificationBadge ?? false)
-                              ? 'translate-x-5'
-                              : 'translate-x-0'
-                          }`}
-                        />
+                        <span aria-hidden="true" />
                       </button>
                     </div>
                   </>
@@ -5327,21 +5271,9 @@ export default function Settings({
                           })
                         }
                         disabled={!isTauriEnvironment()}
-                        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                          !isTauriEnvironment()
-                            ? 'cursor-not-allowed opacity-50'
-                            : 'cursor-pointer'
-                        } ${
-                          summonEnabled
-                            ? 'bg-[var(--accent)]'
-                            : 'bg-[var(--line-strong)]'
-                        }`}
+                        className="settings-switch"
                       >
-                        <span
-                          className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                            summonEnabled ? 'translate-x-4' : 'translate-x-0'
-                          }`}
-                        />
+                        <span aria-hidden="true" />
                       </button>
                     </div>
                     <div className="flex items-center gap-2">
@@ -5421,6 +5353,10 @@ export default function Settings({
                     </p>
                   </div>
                   <button
+                    type="button"
+                    role="switch"
+                    aria-label={tSettings('proxy.enableTitle')}
+                    aria-checked={config.proxySettings?.enabled ?? false}
                     onClick={() => {
                       // patchProxySettings merges against disk-latest config, so
                       // toggling enabled preserves protocol/host/port (and seeds
@@ -5429,19 +5365,9 @@ export default function Settings({
                         enabled: !config.proxySettings?.enabled,
                       });
                     }}
-                    className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                      config.proxySettings?.enabled
-                        ? 'bg-[var(--accent)]'
-                        : 'bg-[var(--line-strong)]'
-                    }`}
+                    className="settings-switch"
                   >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                        config.proxySettings?.enabled
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
+                    <span aria-hidden="true" />
                   </button>
                 </div>
 
@@ -5827,17 +5753,9 @@ export default function Settings({
                       aria-checked={autoCheckEnabled}
                       aria-label={tSettings('about.autoCheckTitle')}
                       onClick={() => void onSetAutoCheck?.(!autoCheckEnabled)}
-                      className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                        autoCheckEnabled
-                          ? 'bg-[var(--accent)]'
-                          : 'bg-[var(--line-strong)]'
-                      }`}
+                      className="settings-switch"
                     >
-                      <span
-                        className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                          autoCheckEnabled ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
+                      <span aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -5911,22 +5829,16 @@ export default function Settings({
                           {tSettings('about.developer.devModeTitle')}
                         </h3>
                         <button
+                          type="button"
+                          role="switch"
+                          aria-label={tSettings('about.developer.devModeTitle')}
+                          aria-checked={config.showDevTools ?? false}
                           onClick={() =>
                             updateConfig({ showDevTools: !config.showDevTools })
                           }
-                          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                            config.showDevTools
-                              ? 'bg-[var(--accent)]'
-                              : 'bg-[var(--line-strong)]'
-                          }`}
+                          className="settings-switch"
                         >
-                          <span
-                            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                              config.showDevTools
-                                ? 'translate-x-5'
-                                : 'translate-x-0'
-                            }`}
-                          />
+                          <span aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -5951,19 +5863,9 @@ export default function Settings({
                             'about.developer.chatHistoryEntryTitle',
                           )}
                           aria-pressed={config.showChatHistoryEntry === true}
-                          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                            config.showChatHistoryEntry === true
-                              ? 'bg-[var(--accent)]'
-                              : 'bg-[var(--line-strong)]'
-                          }`}
+                          className="settings-switch"
                         >
-                          <span
-                            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                              config.showChatHistoryEntry === true
-                                ? 'translate-x-5'
-                                : 'translate-x-0'
-                            }`}
-                          />
+                          <span aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -5993,19 +5895,9 @@ export default function Settings({
                             });
                           }}
                           aria-pressed={managedCodexProviderGateEnabled}
-                          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                            managedCodexProviderGateEnabled
-                              ? 'bg-[var(--accent)]'
-                              : 'bg-[var(--line-strong)]'
-                          }`}
+                          className="settings-switch"
                         >
-                          <span
-                            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                              managedCodexProviderGateEnabled
-                                ? 'translate-x-5'
-                                : 'translate-x-0'
-                            }`}
-                          />
+                          <span aria-hidden="true" />
                         </button>
                       </div>
                     </div>)}
@@ -6019,6 +5911,10 @@ export default function Settings({
                           </h3>
                         </div>
                         <button
+                          type="button"
+                          role="switch"
+                          aria-label={tSettings('about.developer.splitViewTitle')}
+                          aria-checked={config.experimentalSplitView ?? true}
                           onClick={() =>
                             updateConfig({
                               experimentalSplitView: !(
@@ -6026,19 +5922,9 @@ export default function Settings({
                               ),
                             })
                           }
-                          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                            (config.experimentalSplitView ?? true)
-                              ? 'bg-[var(--accent)]'
-                              : 'bg-[var(--line-strong)]'
-                          }`}
+                          className="settings-switch"
                         >
-                          <span
-                            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                              (config.experimentalSplitView ?? true)
-                                ? 'translate-x-5'
-                                : 'translate-x-0'
-                            }`}
-                          />
+                          <span aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -6106,6 +5992,10 @@ export default function Settings({
                           </p>
                         </div>
                         <button
+                          type="button"
+                          role="switch"
+                          aria-label={tSettings('about.developer.modelCatalogRefreshTitle')}
+                          aria-checked={config.modelCatalogRefresh ?? true}
                           onClick={() =>
                             updateConfig({
                               modelCatalogRefresh: !(
@@ -6113,19 +6003,9 @@ export default function Settings({
                               ),
                             })
                           }
-                          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                            (config.modelCatalogRefresh ?? true)
-                              ? 'bg-[var(--accent)]'
-                              : 'bg-[var(--line-strong)]'
-                          }`}
+                          className="settings-switch"
                         >
-                          <span
-                            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                              (config.modelCatalogRefresh ?? true)
-                                ? 'translate-x-5'
-                                : 'translate-x-0'
-                            }`}
-                          />
+                          <span aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -6925,6 +6805,10 @@ export default function Settings({
                   </div>
                 </div>
                 <button
+                  type="button"
+                  role="switch"
+                  aria-label={tSettings('toolbox.dialogs.geminiImage.searchGrounding')}
+                  aria-checked={geminiImageSettings.searchGrounding ?? false}
                   onClick={() =>
                     setGeminiImageSettings((prev) =>
                       prev
@@ -6932,19 +6816,9 @@ export default function Settings({
                         : null,
                     )
                   }
-                  className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                    geminiImageSettings.searchGrounding
-                      ? 'bg-[var(--accent)]'
-                      : 'bg-[var(--line-strong)]'
-                  }`}
+                  className="settings-switch"
                 >
-                  <span
-                    className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                      geminiImageSettings.searchGrounding
-                        ? 'translate-x-5'
-                        : 'translate-x-0'
-                    }`}
-                  />
+                  <span aria-hidden="true" />
                 </button>
               </div>
 
@@ -7035,24 +6909,18 @@ export default function Settings({
                   </div>
                 </div>
                 <button
+                  type="button"
+                  role="switch"
+                  aria-label={tSettings('toolbox.dialogs.playwright.headless')}
+                  aria-checked={playwrightSettings.headless ?? false}
                   onClick={() =>
                     setPlaywrightSettings((prev) =>
                       prev ? { ...prev, headless: !prev.headless } : null,
                     )
                   }
-                  className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                    playwrightSettings.headless
-                      ? 'bg-[var(--accent)]'
-                      : 'bg-[var(--line-strong)]'
-                  }`}
+                  className="settings-switch"
                 >
-                  <span
-                    className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                      playwrightSettings.headless
-                        ? 'translate-x-5'
-                        : 'translate-x-0'
-                    }`}
-                  />
+                  <span aria-hidden="true" />
                 </button>
               </div>
 
@@ -8854,7 +8722,7 @@ export default function Settings({
                               : null,
                           )
                         }
-                        className="accent-[var(--ink)]"
+                        className="accent-[var(--control-accent,var(--ink))]"
                       />
                       <span className="text-sm text-[var(--ink)]">
                         {tSettings('providers.custom.anthropicProtocol')}
@@ -8877,7 +8745,7 @@ export default function Settings({
                               : null,
                           )
                         }
-                        className="accent-[var(--ink)]"
+                        className="accent-[var(--control-accent,var(--ink))]"
                       />
                       <span className="text-sm text-[var(--ink)]">
                         {tSettings('providers.custom.openaiProtocol')}
@@ -8950,7 +8818,7 @@ export default function Settings({
                                   : null,
                               )
                             }
-                            className="accent-[var(--ink)]"
+                            className="accent-[var(--control-accent,var(--ink))]"
                           />
                           <span className="text-sm text-[var(--ink)]">
                             Chat Completions
@@ -8976,7 +8844,7 @@ export default function Settings({
                                   : null,
                               )
                             }
-                            className="accent-[var(--ink)]"
+                            className="accent-[var(--control-accent,var(--ink))]"
                           />
                           <span className="text-sm text-[var(--ink)]">
                             Responses API
@@ -9071,7 +8939,7 @@ export default function Settings({
                               p ? { ...p, editAuthType: 'auth_token' } : null,
                             )
                           }
-                          className="accent-[var(--ink)]"
+                          className="accent-[var(--control-accent,var(--ink))]"
                         />
                         <span className="text-sm text-[var(--ink)]">
                           AUTH_TOKEN
@@ -9088,7 +8956,7 @@ export default function Settings({
                               p ? { ...p, editAuthType: 'api_key' } : null,
                             )
                           }
-                          className="accent-[var(--ink)]"
+                          className="accent-[var(--control-accent,var(--ink))]"
                         />
                         <span className="text-sm text-[var(--ink)]">
                           API_KEY

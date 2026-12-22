@@ -167,9 +167,9 @@ function RestrictionForm({
           aria-describedby={explanationId}
           disabled={pending}
           onClick={() => void submit(status.enabled ? 'disable' : 'enable')}
-          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${status.enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'}`}
+          className="settings-switch"
         >
-          <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${status.enabled ? 'translate-x-5' : 'translate-x-0'}`} />
+          <span aria-hidden="true" />
         </button>
       </div>
       <div className="border-t border-[var(--line)] pt-4">

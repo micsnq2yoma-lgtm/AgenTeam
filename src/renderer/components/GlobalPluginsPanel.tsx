@@ -359,16 +359,10 @@ function PluginCard({
             onToggle();
           }}
           disabled={isBad}
-          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none ${
-            item.enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-          } ${isBad ? 'cursor-not-allowed opacity-50' : ''}`}
+          className="settings-switch"
           title={item.enabled ? t('plugins.card.hideTitle') : t('plugins.card.showTitle')}
         >
-          <span
-            className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm ring-0 transition-transform ${
-              item.enabled ? 'translate-x-4' : 'translate-x-0.5'
-            }`}
-          />
+          <span aria-hidden="true" />
         </button>
       </div>
       {/* Description — min-h reserves 2-line height like SkillCard so grid rows align. */}

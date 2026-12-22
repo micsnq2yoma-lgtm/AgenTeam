@@ -24,15 +24,9 @@ export function ToggleSwitch({
       aria-checked={enabled}
       disabled={disabled}
       onClick={() => onChange(!enabled)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-        enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-      } ${disabled ? '' : 'cursor-pointer'}`}
+      className="settings-switch"
     >
-      <span
-        className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm transition-transform ${
-          enabled ? 'translate-x-4' : 'translate-x-0.5'
-        }`}
-      />
+      <span aria-hidden="true" />
     </button>
   );
 }
