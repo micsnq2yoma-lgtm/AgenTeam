@@ -175,15 +175,19 @@ function parseSingleLeadingSystemReminder(raw: string | null | undefined): Parse
 const CHANNEL_OPEN = '<CHANNEL_CONTEXT version="1">';
 export const QUOTE_REPLY_INSTRUCTION = 'The user is replying directly to the quoted earlier message above in this conversation. Address their follow-up in the context of that quoted message.';
 
-function isDesktopChannel(body: string): boolean {
+export function channelConnection(body: string): { source?: string; platform?: string } | undefined {
   const facts = /^<CHANNEL_CONTEXT version="1">\s*<facts>([^<]+)<\/facts>/.exec(body);
   if (!facts || !body.endsWith('</CHANNEL_CONTEXT>') ||
       body.indexOf('<facts>', facts[0].length) !== -1 ||
-      body.indexOf(CHANNEL_OPEN, CHANNEL_OPEN.length) !== -1) return false;
+      body.indexOf(CHANNEL_OPEN, CHANNEL_OPEN.length) !== -1) return undefined;
   try {
-    return JSON.parse(facts[1])?.connection?.source === 'desktop';
+    const connection = JSON.parse(facts[1])?.connection;
+    return {
+      source: typeof connection?.source === 'string' ? connection.source : undefined,
+      platform: typeof connection?.platform === 'string' ? connection.platform : undefined,
+    };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -204,7 +208,7 @@ export function* leadingSystemReminders(raw: string): Generator<ParsedLeadingSys
     yield parsed;
     cursor = parsed.visibleText;
     if (parsed.body.includes(CHANNEL_OPEN)) {
-      if (depth < 7 && isDesktopChannel(parsed.body)) {
+      if (depth < 7 && channelConnection(parsed.body)?.source === 'desktop') {
         const quote = parseSingleLeadingSystemReminder(cursor);
         if (isCompleteQuote(quote)) yield quote;
       }
