@@ -929,10 +929,9 @@ impl DocumentProcessingManager {
             let running = state.running.take();
             (pending, running, interrupted)
         };
-        let mut persistence_error = None;
         for job in interrupted {
-            if let Err(error) = persist_job(&self.root, &job) {
-                persistence_error.get_or_insert(error);
+            if persist_job(&self.root, &job).is_err() {
+                crate::ulog_warn!("[document] shutdown stage=persist_job reason=metadata_write_failed");
             }
             log_document_job("terminal", &job);
         }
@@ -941,12 +940,17 @@ impl DocumentProcessingManager {
         }
         if let Some(running) = running {
             let _ = send_cancel(&running.stdin, &running.job_id, running.generation);
-            let _ = process_cmd::settle_tree(&running.child, WORKER_SHUTDOWN_GRACE);
+            if let Err(error) = process_cmd::settle_tree(&running.child, WORKER_SHUTDOWN_GRACE) {
+                crate::ulog_warn!("[document] shutdown stage=worker_exit reason={:?}", error.kind());
+                // Retain the handle so another shutdown attempt must verify exit again.
+                self.state
+                    .lock()
+                    .map_err(|_| "document manager lock poisoned".to_string())?
+                    .running = Some(running);
+                return Err("DOCUMENT_WORKER_EXIT_UNCONFIRMED".into());
+            }
         }
-        match persistence_error {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     fn is_running_generation(&self, job_id: &str, generation: u64) -> bool {
@@ -3829,6 +3833,22 @@ mod tests {
             }),
             wake: Notify::new(),
         })
+    }
+
+    #[test]
+    fn update_quiesce_document_metadata_failure_without_child_is_nonblocking() {
+        let data = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let id = "20260815_7f3a91c2b6d4";
+        let job = test_job(id, output.path(), DocumentJobState::Running);
+        let manager = test_manager(data.path(), job.clone(), 1);
+        fs::rename(data.path().join("jobs"), data.path().join("backup")).unwrap();
+        fs::write(data.path().join("jobs"), b"not a directory").unwrap();
+        assert!(persist_job(data.path(), &job).is_err());
+        assert_eq!(manager.shutdown(), Ok(()));
+        let state = manager.state.lock().unwrap();
+        assert!(!state.accepting);
+        assert_eq!(state.jobs[id].state, DocumentJobState::Interrupted);
     }
 
     #[test]

@@ -300,3 +300,37 @@ fn managed_original_is_filtered_before_conversion_and_preserves_distinct_inputs(
     }
     manager.shutdown().unwrap();
 }
+
+fn unavailable_store(data: &TempDir) -> KnowledgeIngestManager {
+    fs::write(data.path().join("knowledge"), b"not a directory").unwrap();
+    let store = Arc::new(KnowledgeStore::new(data.path().into()));
+    assert_eq!(store.interrupt_ingests(), Err(KnowledgeErrorCode::KbStoreUnavailable));
+    assert_eq!(store.reclaim_ingest_staging(), Err(KnowledgeErrorCode::KbStoreUnavailable));
+    KnowledgeIngestManager::new(store, None)
+}
+
+#[test]
+fn update_quiesce_unavailable_store_still_closes_queue() {
+    let data = tempdir().unwrap();
+    let manager = unavailable_store(&data);
+    manager.queue().unwrap().pending.push_back("queued".into());
+    assert_eq!(manager.shutdown(), Ok(()));
+    let queue = manager.queue().unwrap();
+    assert!(queue.closed && queue.pending.is_empty());
+}
+
+#[test]
+fn update_quiesce_unavailable_store_cannot_bypass_active_worker() {
+    let data = tempdir().unwrap();
+    let manager = unavailable_store(&data);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    manager.queue().unwrap().active = Some(("active".into(), Arc::clone(&cancelled)));
+    assert_eq!(
+        manager.shutdown_with_timeout(Duration::ZERO),
+        Err(KnowledgeErrorCode::KbStoreUnavailable)
+    );
+    assert!(cancelled.load(Ordering::Acquire));
+    assert!(manager.queue().unwrap().closed);
+    manager.queue().unwrap().active = None;
+    assert_eq!(manager.shutdown(), Ok(()));
+}

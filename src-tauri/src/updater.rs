@@ -514,6 +514,41 @@ pub async fn check_update_on_startup(app: AppHandle) {
 // Platform install handoff
 // ---------------------------------------------------------------------------
 
+// Shutdown errors can include process lists, local paths and command arguments.
+// Only log known codes, never an arbitrary prefix or a formatted error chain.
+#[cfg(any(target_os = "windows", test))]
+fn shutdown_failure_reason(error: &str) -> &'static str {
+    match error.split(':').next().unwrap_or_default() {
+        "UPDATE_SHUTDOWN_ALREADY_IN_PROGRESS" => "already_in_progress",
+        "UPDATE_SHUTDOWN_GATE_POISONED" | "poisoned lock" => "gate_poisoned",
+        "UPDATE_PROCESSES_STILL_RUNNING" => "processes_still_running",
+        "UPDATE_FILES_STILL_LOCKED" => "files_still_locked",
+        "UPDATE_LOCK_PROBE_UNAVAILABLE" => "lock_probe_unavailable",
+        "knowledge ingestion shutdown" => "ingest_exit_unconfirmed",
+        "document manager lock poisoned" => "document_lock_poisoned",
+        "DOCUMENT_WORKER_EXIT_UNCONFIRMED" => "document_exit_unconfirmed",
+        "stop_pending" => "stop_pending",
+        "component_contract" => "component_contract",
+        _ => "unclassified",
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn installer_failure_reason(error: &tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error;
+    match error {
+        Error::Io(io) => format!("io kind={:?} os_code={:?}", io.kind(), io.raw_os_error()),
+        Error::InvalidUpdaterFormat => "invalid_format".into(),
+        Error::FailedToDetermineExtractPath => "extract_path_unavailable".into(),
+        Error::BinaryNotFoundInArchive => "binary_missing".into(),
+        Error::TempDirNotFound => "temp_dir_missing".into(),
+        Error::TempDirNotOnSameMountPoint => "temp_dir_wrong_volume".into(),
+        Error::AuthenticationFailed => "authentication_failed".into(),
+        Error::PackageInstallFailed => "package_install_failed".into(),
+        _ => "unclassified".into(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn perform_platform_install(
     app: &AppHandle,
@@ -541,6 +576,10 @@ async fn perform_platform_install(
                 Ok(())
             }
             Err(error) => {
+                crate::ulog_warn!(
+                    "[updater] install failed stage=macos_install reason={}",
+                    installer_failure_reason(&error)
+                );
                 prepared.fail_with(UpdaterErrorCode::ServerError);
                 Err(format!("Installation failed: {}", error))
             }
@@ -554,6 +593,10 @@ async fn perform_platform_install(
         let _update_shutdown_guard = match crate::sidecar::begin_update_shutdown() {
             Ok(guard) => guard,
             Err(error) => {
+                crate::ulog_warn!(
+                    "[updater] install failed stage=begin_update_shutdown reason={}",
+                    shutdown_failure_reason(&error)
+                );
                 prepared.fail_with(UpdaterErrorCode::ServerError);
                 return Err(error);
             }
@@ -562,6 +605,10 @@ async fn perform_platform_install(
         crate::im::shutdown_all_channels_for_update(im_state, agent_state, state).await;
         let terminal_report = crate::terminal::close_all_terminals(terminal_state).await;
         if !terminal_report.residual.is_empty() {
+            crate::ulog_warn!(
+                "[updater] install failed stage=terminals reason=still_running count={}",
+                terminal_report.residual.len()
+            );
             prepared.fail_with(UpdaterErrorCode::ServerError);
             return Err(format!(
                 "UPDATE_TERMINALS_STILL_RUNNING: {}",
@@ -570,10 +617,18 @@ async fn perform_platform_install(
         }
         crate::browser::close_all_browsers(browser_state, app).await;
         if let Err(error) = crate::cliproxy::quiesce_for_update().await {
+            crate::ulog_warn!(
+                "[updater] install failed stage=cliproxy_quiesce reason={}",
+                shutdown_failure_reason(&error.code)
+            );
             prepared.fail_with(UpdaterErrorCode::ServerError);
             return Err(error.message);
         }
         if let Err(error) = crate::sidecar::shutdown_for_update_verified(app, state) {
+            crate::ulog_warn!(
+                "[updater] install failed stage=sidecar_shutdown reason={}",
+                shutdown_failure_reason(&error)
+            );
             prepared.fail_with(UpdaterErrorCode::ServerError);
             return Err(error);
         }
@@ -591,6 +646,10 @@ async fn perform_platform_install(
                 Ok(())
             }
             Err(error) => {
+                crate::ulog_warn!(
+                    "[updater] install failed stage=nsis_install reason={}",
+                    installer_failure_reason(&error)
+                );
                 prepared.fail_with(UpdaterErrorCode::ServerError);
                 Err(format!("Installation failed: {}", error))
             }
@@ -654,6 +713,20 @@ fn resolve_diagnostic_endpoint_url(raw_url: &str, target: &str, current_version:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_quiesce_diagnostics_never_include_free_form_error_details() {
+        assert_eq!(
+            shutdown_failure_reason("UPDATE_FILES_STILL_LOCKED: /private/token=secret"),
+            "files_still_locked"
+        );
+        assert_eq!(shutdown_failure_reason("secret: value"), "unclassified");
+        let error = tauri_plugin_updater::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "/private/token=secret",
+        ));
+        assert_eq!(installer_failure_reason(&error), "io kind=PermissionDenied os_code=None");
+    }
 
     #[test]
     fn updates_require_a_supported_release_package() {

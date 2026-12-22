@@ -419,7 +419,11 @@ impl KnowledgeIngestManager {
         if let Some((_, cancelled)) = &queue.active {
             cancelled.store(true, Ordering::Release);
         }
-        self.interrupt_unfinished()?;
+        // Store repair can wait for startup. Only worker settlement proves
+        // that native resources can safely be replaced.
+        if let Err(code) = self.interrupt_unfinished() {
+            crate::ulog_warn!("[knowledge] shutdown stage=interrupt_ingests reason={code:?}");
+        }
         queue.pending.clear();
         // The converter may still own its staging directory and AnyDoc job.
         // Wait for it to relinquish both before reclaiming interrupted work.
@@ -428,8 +432,12 @@ impl KnowledgeIngestManager {
             .wait_timeout_while(queue, timeout, |state| state.active.is_some())
             .map_err(|_| KnowledgeErrorCode::KbStoreUnavailable)?;
         if queue.active.is_some() {
+            crate::ulog_warn!("[knowledge] shutdown stage=worker_exit reason=timeout");
             return Err(KnowledgeErrorCode::KbStoreUnavailable);
         }
-        self.store.reclaim_ingest_staging()
+        if let Err(code) = self.store.reclaim_ingest_staging() {
+            crate::ulog_warn!("[knowledge] shutdown stage=reclaim_ingest_staging reason={code:?}");
+        }
+        Ok(())
     }
 }
