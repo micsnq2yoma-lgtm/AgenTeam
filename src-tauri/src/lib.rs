@@ -1128,6 +1128,7 @@ pub fn run() {
             thought::cmd_thought_set_archived,
             // Task Center — Task commands (v0.1.69)
             matter::ipc::cmd_matter_list,
+            matter::ipc::cmd_matter_plan_source,
             matter::ipc::capsules::cmd_employee_capsules,
             matter::ipc::cmd_matter_get,
             matter::ipc::cmd_matter_create,

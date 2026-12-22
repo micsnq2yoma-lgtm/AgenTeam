@@ -1,3 +1,8 @@
+import { normalizeWorkspacePathIdentity } from '../../../shared/workspacePath';
+import { AUTO_TITLE_MIN_ROUNDS } from '../../../shared/sessionTitle';
+import { getSessionGoal } from '@/api/sessionGoalClient';
+import { cleanTitle, desktopAnchor, desktopRows, isLive, projectTitle, safeDesktop, type Draft } from './conversationRows';
+import { useLivePlans } from './livePlans';
 import { useWaitingInbox, decisionKey, snooze } from './waitingInbox';
 import { subscribeMatterFocus } from './matterFocus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -101,12 +106,14 @@ export default function ProjectManagementPage({
   const [selectedMatterId, setSelectedMatterId] = useState<string | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
+  const [draft,setDraft]=useState<Draft>();
+  const plans=useLivePlans();
   const [createOpen, setCreateOpen] = useState(false);
   const [recoverOpen, setRecoverOpen] = useState(false);
   const [decisionInputs, setDecisionInputs] = useState<Record<string, string>>({});
   const [undoBanner, setUndoBanner] = useState<UndoToastState | null>(null);
   const [watcherTasks, setWatcherTasks] = useState<Task[]>([]);
-  const [legacyManualItems, setLegacyManualItems] = useState<ProjectItem[]>([]);
+  const [legacyItems, setLegacyManualItems] = useState<ProjectItem[]>([]);
 
   const teamNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -197,9 +204,30 @@ export default function ProjectManagementPage({
     return [...seen.entries()];
   }, [matters, teamNameById, visibleProjects]);
 
+  const titles = useMemo(() => {
+    const roots = new Map<string, number>();
+    for (const m of matters) {
+      const id = m.sourceAnchor.sessionId;
+      roots.set(id, (roots.get(id) ?? 0) + 1);
+    }
+    for (const p of plans) {
+      if (
+        !matters.some((m) => m.sourceAnchor.sessionId === p.sessionId && m.sourceAnchor.turnId === p.turnId)
+      )
+        roots.set(p.sessionId, (roots.get(p.sessionId) ?? 0) + 1);
+    }
+    return matters.map((m) => ({
+      ...m,
+      title: projectTitle(
+        m,
+        roots.get(m.sourceAnchor.sessionId) ?? 1,
+        (teamNameById.get(m.teamId) ?? '') + ' · ' + t('matter.collaborating'),
+      ),
+    }));
+  }, [matters, plans, teamNameById, t]);
   const filteredMatters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return matters.filter((m) => {
+    return titles.filter((m) => {
       if (selectedTeamId !== 'all' && m.teamId !== selectedTeamId && m.workspaceId !== selectedTeamId) {
         return false;
       }
@@ -216,18 +244,40 @@ export default function ProjectManagementPage({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [employeeNameById, matters, searchQuery, selectedTeamId, teamNameById]);
+  }, [employeeNameById, titles, searchQuery, selectedTeamId, teamNameById]);
 
   const confirmedMatters = useMemo(
     () => filteredMatters.filter((m) => m.confidenceTier === 'confirmed'),
     [filteredMatters],
   );
   const candidateMatters = useMemo(
-    () => filteredMatters.filter((m) => m.confidenceTier === 'candidate' && m.status !== 'archived'),
+    () => filteredMatters.filter((m) => m.confidenceTier === 'candidate' && m.status !== 'archived' && !isLive(m)),
     [filteredMatters],
   );
 
-  const inbox = useWaitingInbox(confirmedMatters);
+  const allInbox = useWaitingInbox(matters);
+  const teamForPath = (path: string) => {
+    if (!path) return undefined;
+    const matches = visibleProjects.filter(
+      (p) => normalizeWorkspacePathIdentity(p.path) === normalizeWorkspacePathIdentity(path),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const matchesView = (team: string, text: string) =>
+    (selectedTeamId === 'all' || selectedTeamId === team) &&
+    text.toLowerCase().includes(searchQuery.trim().toLowerCase());
+  const visibleRow = (row: (typeof allInbox.active)[number]) => {
+    if ('matter' in row) return confirmedMatters.some((m) => m.id === row.matter.id);
+    if (selectedTeamId === 'all' && !searchQuery.trim()) return true;
+    const session = sessions.find((s) => s.id === row.block.sessionId);
+    const team = session && teamForPath(session.agentDir);
+    return !!team && matchesView(team.agentId || team.id, session?.title ?? '');
+  };
+  const inbox = {
+    active: allInbox.active.filter(visibleRow),
+    later: allInbox.later.filter(visibleRow),
+    other: allInbox.other.filter((row) => confirmedMatters.some((m) => m.id === row.matter.id)),
+  };
   const defer = async (row: typeof inbox.active[number], restore=false) => {
     try {
       await snooze(row,restore);
@@ -248,8 +298,8 @@ export default function ProjectManagementPage({
   );
 
   const selectedMatter = useMemo(
-    () => matters.find((m) => m.id === selectedMatterId) ?? null,
-    [matters, selectedMatterId],
+    () => titles.find((m) => m.id === selectedMatterId) ?? null,
+    [titles, selectedMatterId],
   );
 
   // User-triggered 14-day desktop session candidates (excludes group chats & already-tracked sessions).
@@ -261,18 +311,18 @@ export default function ProjectManagementPage({
     setRecoverOpen(true);
     const trackedSessionIds = new Set(matters.map((m) => m.sourceAnchor.sessionId));
     const cutoffMs = Date.now() - FOURTEEN_DAYS_MS;
-    const projectByPath = new Map(visibleProjects.map((p) => [p.path.toLowerCase(), p]));
+
     const results: RecentSessionBackfillCandidate[] = [];
 
     for (const session of sessions) {
       if (trackedSessionIds.has(session.id)) continue;
-      if (excludedHistory(session)) continue;
+      if (!safeDesktop(session) || excludedHistory(session)) continue;
       const updatedMs = session.lastActiveAt ? Date.parse(session.lastActiveAt) : 0;
       if (!Number.isFinite(updatedMs) || updatedMs < cutoffMs) continue;
-      const title = session.title?.trim();
+      const title = cleanTitle(session.title);
       if (!title) continue;
       const matchedProject = session.agentDir
-        ? projectByPath.get(session.agentDir.toLowerCase())
+        ? teamForPath(session.agentDir)
         : undefined;
       if (!matchedProject) continue;
       const teamId = matchedProject.agentId ?? matchedProject.id;
@@ -281,14 +331,15 @@ export default function ProjectManagementPage({
       if (!details || details.id !== session.id || details.agentDir !== session.agentDir) continue;
       const anchor = recoveryAnchor(details);
       if (!anchor) continue;
-      const ownerEmp = employees.find(e => e.teamAgentId === teamId && e.id === details.employeeId)
-        ?? employees.find(e => e.teamAgentId === teamId);
+      const owners=employees.filter(e=>e.teamAgentId===teamId && (!details.employeeId||e.id===details.employeeId));
+      if(owners.length!==1)continue;
+      const ownerEmp=owners[0]!;
       results.push({
         session,
         teamId,
         workspaceId: matchedProject.id,
         teamName: matchedProject.displayName || matchedProject.name,
-        ownerEmployeeId: ownerEmp?.id ?? 'owner',
+        ownerEmployeeId: ownerEmp.id,
         title,
         ...anchor,
       });
@@ -309,6 +360,11 @@ export default function ProjectManagementPage({
       setBusy(true);
       try {
         const created = await matterCreate(input);
+        if(created.confidenceTier==='candidate'){
+          await matterConfirmCandidate({id:created.id,expectedRevision:created.revision});
+          await loadAll();
+          return;
+        }
         setSelectedMatterId(created.id);
         setUndoBanner({
           matterId: created.id,
@@ -363,47 +419,29 @@ export default function ProjectManagementPage({
     [loadAll, t, toast],
   );
 
-  const handleMigrateLegacyItem = useCallback(
-    async (legacy: ProjectItem) => {
-      setBusy(true);
-      try {
-        const matchedProject =
-          visibleProjects.find((p) => p.id === legacy.teamId || p.agentId === legacy.teamId)
-          ?? visibleProjects[0];
-        const created = await matterCreate({
-          expectedRevision: 0,
-          title: legacy.title,
-          progressSummary: legacy.blockerNote || '',
-          teamId: matchedProject?.agentId ?? matchedProject?.id ?? legacy.teamId ?? 'default',
-          workspaceId: matchedProject?.id ?? legacy.teamId ?? 'default',
-          ownerEmployeeId: employees[0]?.id ?? 'owner',
-          participantEmployeeIds: [],
-          initiativeId: null,
-          requireHumanAcceptance: false,
-          sourceAnchor: {
-            sessionId: legacy.targetSessionId || `legacy-${legacy.id}`,
-            messageId: `legacy-${legacy.id}`,
-            turnId: `legacy-${legacy.id}`,
-            quote: legacy.title,
-            channelKind: 'desktop',
-          },
-        });
-        setSelectedMatterId(created.id);
-        setUndoBanner({
-          matterId: created.id,
-          matterTitle: created.title,
-          revision: created.revision,
-          targetRevision: 1,
-        });
-        await loadAll();
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [employees, loadAll, toast, visibleProjects],
-  );
+  const handleMigrateLegacyItem = (legacy: ProjectItem) => {
+    const matches = visibleProjects.filter(
+      (p) =>
+        (legacy.teamId ? p.id === legacy.teamId || p.agentId === legacy.teamId : true) &&
+        (!legacy.teamAgentId || legacy.teamAgentId === p.agentId) &&
+        (!legacy.workspacePath || teamForPath(legacy.workspacePath) === p),
+    );
+    const team = matches.length === 1 ? matches[0] : undefined;
+    const owners = employees.filter(
+      (e) =>
+        legacy.targetSessionId &&
+        e.activeSessionId === legacy.targetSessionId &&
+        e.teamAgentId === (team?.agentId || team?.id),
+    );
+    setDraft({
+      title: legacy.title,
+      progress: legacy.blockerNote,
+      workspaceId: team?.id ?? '',
+      owner: owners.length === 1 ? owners[0]?.id : undefined,
+      anchor: desktopAnchor({ sourceKind: 'legacy_migration', legacyId: legacy.id }),
+    });
+    setCreateOpen(true);
+  };
 
   const handleDecisionReply = useCallback(
     async (matter: MatterRecord, decision: MatterDecision, answer: string) => {
@@ -564,7 +602,138 @@ export default function ProjectManagementPage({
     [loadAll, selectedMatterId, toast],
   );
 
-  const isEmptyAll = !loading && matters.length === 0 && !inbox.active.length && !inbox.later.length;
+  const migrated = new Set(matters.map((m) => m.sourceAnchor.legacyId));
+  const legacyManualItems = legacyItems.filter((item) => !migrated.has(item.id));
+  const live = filteredMatters.filter(isLive);
+  const assigned = new Set(matters.map((m) => m.sourceAnchor.sessionId));
+  const planRows = plans.flatMap((p, i) => {
+    const session = sessions.find((s) => s.id === p.sessionId);
+    const team = visibleProjects.find((t) => (t.agentId || t.id) === p.teamId);
+    if (
+      !session ||
+      !team ||
+      !safeDesktop(session) ||
+      teamForPath(session.agentDir) !== team ||
+      plans.findIndex((x) => x.sessionId === p.sessionId) !== i ||
+      matters.some((m) => m.sourceAnchor.sessionId === p.sessionId && m.sourceAnchor.turnId === p.turnId)
+    )
+      return [];
+    const mature =
+      session.titleSource === 'auto' &&
+      (session.runtime === 'antigravity' || (session.stats?.turnCount ?? 0) >= AUTO_TITLE_MIN_ROUNDS);
+    const name =
+      cleanTitle(!assigned.has(session.id) && mature ? session.title : p.excerpt) ||
+      (team.displayName || team.name) + ' · ' + t('matter.collaborating');
+    return matchesView(p.teamId, name) ? [{ ...p, name, session }] : [];
+  });
+  const recent = desktopRows(
+    sessions.filter((s) => {
+      if (!s.agentDir || !safeDesktop(s)) return false;
+      const team = teamForPath(s.agentDir);
+      return (
+        team &&
+        matchesView(team.agentId || team.id, cleanTitle(s.title)) &&
+        !assigned.has(s.id) &&
+        !plans.some((p) => p.sessionId === s.id)
+      );
+    }),
+  );
+  const addSession = async (session: (typeof sessions)[number], title: string, turn?: string) => {
+    const team = teamForPath(session.agentDir);
+    if (!team) return;
+    const teamId = team.agentId || team.id;
+    const owners = employees.filter(
+      (e) =>
+        e.teamAgentId === teamId &&
+        e.activeSessionId === session.id &&
+        (!session.employeeId || session.employeeId === e.id),
+    );
+    const owner = owners.length === 1 ? owners[0]?.id : undefined;
+    let anchor = desktopAnchor({ sourceKind: 'manual', sessionId: owner ? session.id : '' });
+    if (turn) {
+      try {
+        const data = await getSessionDetails(session.id);
+        const root = data?.messages.find((m) => m.role === 'user' && (m.turnId ?? m.id) === turn);
+        if (
+          !data ||
+          data.id !== session.id ||
+          data.agentDir !== session.agentDir ||
+          !root ||
+          excludedHistory(data)
+        )
+          throw Error();
+        const source = recoveryAnchor({ ...data, messages: [root] });
+        if (!source) throw Error();
+        anchor = { sourceKind: 'chat', sessionId: session.id, channelKind: 'desktop', ...source };
+      } catch {
+        toast.error(t('matter.decisionSessionUnavailable'));
+        return;
+      }
+    }
+    if (!owner) {
+      setDraft({ title, workspaceId: team.id, anchor });
+      setCreateOpen(true);
+      return;
+    }
+    await handleCreateMatter({
+      expectedRevision: 0,
+      title,
+      teamId,
+      workspaceId: team.id,
+      ownerEmployeeId: owner,
+      sourceAnchor: anchor,
+      progressSummary: '',
+      participantEmployeeIds: [],
+      initiativeId: null,
+      requireHumanAcceptance: false,
+    });
+  };
+  const addCandidate = async (m: MatterRecord) => {
+    const { sessionId, goalId } = m.sourceAnchor;
+    if (!goalId || !m.hostAutoTitle || !m.hostGoalActive) return handleConfirmCandidate(m);
+    try {
+      const goal = await getSessionGoal(sessionId);
+      if (goal?.id !== goalId || goal.sessionId !== sessionId) throw Error();
+      await handleCreateMatter({
+        expectedRevision: 0,
+        title: cleanTitle(goal.objective) || m.title,
+        teamId: m.teamId,
+        workspaceId: m.workspaceId,
+        ownerEmployeeId: m.ownerEmployeeId,
+        sourceAnchor: desktopAnchor({ sourceKind: 'goal', goalId, sessionId }),
+        progressSummary: '',
+        participantEmployeeIds: [],
+        initiativeId: null,
+        requireHumanAcceptance: false,
+      });
+    } catch {
+      toast.error(t('matter.decisionSessionUnavailable'));
+    }
+  };
+  const chatRow = (id: string, session: string, label: string, add: () => void, ignore?: () => void) => (
+    <div key={id} className="flex items-center gap-3 px-4 py-2 text-xs text-[var(--ink-secondary)]">
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <button type="button" onClick={() => handleJumpToSource(session)}>
+        {t('matter.backChat')}
+      </button>
+      <button type="button" disabled={busy} onClick={add}>
+        {t('matter.addChat')}
+      </button>
+      {ignore && (
+        <button type="button" disabled={busy} onClick={ignore}>
+          {t('matter.ignoreCandidate')}
+        </button>
+      )}
+    </div>
+  );
+  const running = inProgressMatters.length + live.length + planRows.length;
+  const isEmptyAll =
+    !loading &&
+    !legacyManualItems.length &&
+    !running &&
+    !matters.some((m) => m.status !== 'archived' || m.confidenceTier === 'confirmed') &&
+    !inbox.active.length &&
+    !inbox.later.length;
 
   return (
     <div data-matter-page className="flex h-full min-h-0 flex-1 bg-[var(--paper)] text-[var(--ink)]">
@@ -637,7 +806,7 @@ export default function ProjectManagementPage({
 
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
+              onClick={() => {setDraft(undefined);setCreateOpen(true);}}
               className="inline-flex h-8 items-center gap-1 rounded-xl bg-[var(--button-primary-bg)] px-3 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95"
             >
               <PlusIcon className="h-3.5 w-3.5" />
@@ -682,6 +851,11 @@ export default function ProjectManagementPage({
 
         {/* Content body */}
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          {!!recent.length && viewMode!=='deliverables' && !loading &&
+            <details className="mx-auto mb-4 max-w-4xl" open={!allInbox.active.length&&!plans.length&&!matters.some(m=>m.status==='needs_me'||m.status==='in_progress')}>
+              <summary className="cursor-pointer text-xs text-[var(--ink-muted)]">{t('matter.recentChats')}</summary>
+              {recent.map(s=>chatRow(s.id,s.id,cleanTitle(s.title),()=>void addSession(s,cleanTitle(s.title))))}
+            </details>}
           {isEmptyAll ? (
             <div
               data-matter-empty-state
@@ -691,7 +865,7 @@ export default function ProjectManagementPage({
               <div className="mt-5 flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setCreateOpen(true)}
+                  onClick={() => {setDraft(undefined);setCreateOpen(true);}}
                   className="inline-flex items-center gap-1 rounded-xl bg-[var(--button-primary-bg)] px-4 py-2 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95"
                 >
                   <PlusIcon className="h-3.5 w-3.5" />
@@ -951,9 +1125,11 @@ export default function ProjectManagementPage({
               {/* 2. In Progress */}
               <section data-matter-section="in_progress" className="space-y-2.5">
                 <h2 className="text-xs font-semibold text-[var(--ink-secondary)]">
-                  {t('matter.status.in_progress')} ({inProgressMatters.length})
+                  {t('matter.status.in_progress')} ({running})
                 </h2>
-                {inProgressMatters.length === 0 ? (
+                {live.map(m=>chatRow(m.id,m.sourceAnchor.sessionId,m.title+' · '+t('matter.collaborating'),()=>void addCandidate(m),()=>void handleArchive(m)))}
+                {planRows.map(p=>chatRow(p.sessionId,p.sessionId,p.name+' · '+p.progress,()=>void addSession(p.session,p.name,p.turnId)))}
+                {running === 0 ? (
                   <p className="rounded-2xl border border-dashed border-[var(--line)] px-4 py-6 text-center text-xs text-[var(--ink-muted)]">
                     {t('matter.noInProgress')}
                   </p>
@@ -998,7 +1174,7 @@ export default function ProjectManagementPage({
                     <h2 className="text-xs font-semibold text-[var(--ink-muted)]">
                       {t('matter.candidateTitle')} ({candidateMatters.length})
                     </h2>
-                    <span className="text-xs text-[var(--ink-muted)]">{t('matter.candidateHint')}</span>
+
                   </div>
                   <div className="space-y-2">
                     {candidateMatters.map((matter) => (
@@ -1016,14 +1192,14 @@ export default function ProjectManagementPage({
                             {matter.title}
                           </div>
                           <div className="truncate text-xs text-[var(--ink-muted)]">
-                            {matter.sourceAnchor.quote}
+                            {matter.hostBlocked ? t('matter.blockedChat') : cleanTitle(matter.sourceAnchor.quote)}
                           </div>
                         </button>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => void handleConfirmCandidate(matter)}
+                            onClick={() => void addCandidate(matter)}
                             className="rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] disabled:opacity-50"
                           >
                             {t('matter.confirmCandidate')}
@@ -1031,7 +1207,7 @@ export default function ProjectManagementPage({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => void handleUndo(matter, 1)}
+                            onClick={() => void handleArchive(matter)}
                             className="rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] disabled:opacity-50"
                           >
                             {t('matter.ignoreCandidate')}
@@ -1218,6 +1394,8 @@ export default function ProjectManagementPage({
 
       {/* Modals */}
       <CreateMatterModal
+        key={String(createOpen)}
+        draft={draft}
         open={createOpen}
         projects={visibleProjects}
         employees={employees}

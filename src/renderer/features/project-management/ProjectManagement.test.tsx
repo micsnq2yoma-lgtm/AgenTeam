@@ -1,6 +1,10 @@
 /**
  * @vitest-environment jsdom
  */
+import {usePublishPlan} from './livePlans';
+import {getSessionGoal} from '@/api/sessionGoalClient';
+import {listProjectManagementItems} from '@/api/projectManagement';
+import {getSessionDetails} from '@/api/sessionClient';
 import * as browserMock from '@/utils/browserMock';
 import { invoke } from '@tauri-apps/api/core';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -42,6 +46,7 @@ vi.mock('@/api/matterClient', async (importOriginal) => {
   };
 });
 
+vi.mock('@/api/sessionGoalClient',()=>({getSessionGoal:vi.fn()}));
 vi.mock('@/api/projectManagement', () => ({
   listProjectManagementItems: vi.fn().mockResolvedValue({ items: [] }),
 }));
@@ -67,16 +72,16 @@ vi.mock('@/hooks/useEmployees', () => ({
 }));
 
 vi.mock('@/api/sessionClient', () => ({
-  getSessionDetails: async (id: string) => ({
+  getSessionDetails: vi.fn(async (id: string) => ({
     id, agentDir: 'C:/work/team1', messages: [{ id: 'u1', turnId: 't1', role: 'user', content: '真实原话' }],
-  }),
+  })),
 }));
 
 vi.mock('@/hooks/useTaskCenterData', () => ({
   usePassiveWorkspaceSessions: () => ({
     sessions: [
       {
-        id: 'sess-recent-1',
+        id: 'sess-recent-1', origin: {kind:'desktop', surface:'agent_card'},
         title: '整理季度发版复盘',
         agentDir: 'C:/work/team1',
         lastActiveAt: new Date().toISOString(),
@@ -300,6 +305,7 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     expect(screen.getByText(/等 1 个子任务/)).toBeVisible();
     // Candidate section indicates no red badge
     const candSection = document.querySelector('[data-matter-section="candidate"]') as HTMLElement;
+    expect(screen.queryByText(/不计入红点/)).toBeNull();
     expect(candSection).not.toBeNull();
     expect(within(candSection).getByText('中置信候选事项')).toBeVisible();
 
@@ -324,6 +330,93 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     expect(onOpenSession).toHaveBeenCalledWith('sess-1', 'msg-1');
   });
 
+  it('keeps legacy items reachable on an empty store', async () => {
+    mockMatterApi.matterList.mockResolvedValue([]);
+    vi.mocked(listProjectManagementItems).mockResolvedValueOnce({
+      items: [{ id: 'old', source: 'manual', title: '旧项', teamId: 'team-1' }],
+    } as never);
+    render(
+      <ToastProvider>
+        <ProjectManagementPage />
+      </ToastProvider>,
+    );
+    await waitFor(() => expect(document.querySelector('[data-matter-section="legacy"]')).not.toBeNull());
+    const legacy = within(document.querySelector<HTMLElement>('[data-matter-section="legacy"]')!);
+    await userEvent.click(legacy.getByRole('button'));
+    await userEvent.click(legacy.getAllByRole('button')[1]!);
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '创建' }));
+    expect(mockMatterApi.matterCreate.mock.calls[0]?.[0].sourceAnchor).toMatchObject({
+      sourceKind: 'legacy_migration',
+      legacyId: 'old',
+      quote: '',
+      messageId: '',
+    });
+  });
+
+  it('joins a verified goal without fabricating a chat quote and confirms its existing root', async () => {
+    const goal = makeRecord({
+      confidenceTier: 'candidate',
+      hostGoalActive: true,
+      hostAutoTitle: true,
+      sourceAnchor: { ...makeRecord({}).sourceAnchor, goalId: 'g' },
+    });
+    mockMatterApi.matterList.mockResolvedValue([goal]);
+    mockMatterApi.matterCreate.mockResolvedValue(goal);
+    vi.mocked(getSessionGoal).mockResolvedValue({
+      id: 'g',
+      sessionId: 'sess-1',
+      objective: '整理季度目标',
+    } as never);
+    const jump = vi.fn();
+    render(
+      <ToastProvider>
+        <ProjectManagementPage onOpenSession={jump} />
+      </ToastProvider>,
+    );
+    const section = within((await screen.findByText(/默认事项 · 协作中/)).closest('section')!);
+    await userEvent.click(section.getByText('回到对话'));
+    expect(jump).toHaveBeenCalledWith('sess-1', undefined);
+    expect(mockMatterApi.matterCreate).not.toHaveBeenCalled();
+    await userEvent.click(section.getByText('加入事项'));
+    expect(mockMatterApi.matterCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '整理季度目标',
+        sourceAnchor: expect.objectContaining({
+          sourceKind: 'goal',
+          goalId: 'g',
+          quote: '',
+          turnId: '',
+          messageId: '',
+        }),
+      }),
+    );
+    expect(mockMatterApi.matterConfirmCandidate).toHaveBeenCalledWith({ id: goal.id, expectedRevision: 1 });
+  });
+
+  it('displays only a running verified plan and removes it when execution stops', async () => {
+    const steps = [{ status: 'in_progress' }, { status: 'pending' }];
+    function Tab({ running }: { running: boolean }) {
+      usePublishPlan('sess-recent-1', running, steps, '请帮我整理周报');
+      return null;
+    }
+    mockMatterApi.matterList.mockResolvedValue([]);
+    vi.mocked(invoke).mockImplementation(async (cmd) =>
+      cmd === 'cmd_matter_plan_source' ? { turnId: 't', teamId: 'team-1' } : [],
+    );
+    const tab = render(<Tab running />);
+    render(
+      <ToastProvider>
+        <ProjectManagementPage />
+      </ToastProvider>,
+    );
+    expect(await screen.findByText('整理周报 · 1/2')).toBeVisible();
+    tab.rerender(<Tab running={false} />);
+    await waitFor(() => expect(screen.queryByText('整理周报 · 1/2')).toBeNull());
+    expect(getSessionDetails).not.toHaveBeenCalled();
+    expect(mockMatterApi.matterCreate).not.toHaveBeenCalled();
+    vi.mocked(invoke).mockReset();
+  });
+
   it('shows minimal cold-start empty state and unchecked-by-default recent recovery preview (excluding group chats)', async () => {
     const user = userEvent.setup();
     mockMatterApi.matterList.mockResolvedValue([]);
@@ -338,6 +431,9 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     );
 
     await screen.findByText('暂无项目事项');
+    expect(screen.getByText('整理季度发版复盘')).toBeVisible();
+    expect(getSessionDetails).not.toHaveBeenCalled();
+    expect(mockMatterApi.matterCreate).not.toHaveBeenCalled();
     await user.click(screen.getAllByRole('button', { name: '找回近期成果' })[0]!);
 
     const dialog = await screen.findByRole('dialog', { name: /找回近期成果/ });
@@ -405,6 +501,7 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     await user.type(within(dialog).getByPlaceholderText('简述目标与交付结果'), '临时新建事项');
     await user.click(within(dialog).getByRole('button', { name: '创建' }));
 
+    expect(mockMatterApi.matterCreate.mock.calls[0]?.[0].sourceAnchor).toMatchObject({sourceKind:'manual',quote:'',turnId:'',messageId:''});
     const undoBanner = await waitFor(() => {
       const el = document.querySelector('[data-matter-undo-banner]');
       expect(el).not.toBeNull();

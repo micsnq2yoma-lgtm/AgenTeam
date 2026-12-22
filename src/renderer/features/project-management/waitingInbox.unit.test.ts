@@ -58,3 +58,24 @@ it('withholds both votes only before the deadline and never counts other waits',
   expect(buildInbox([delayed], [permission], until, 10).alertCount).toBe(2);
   expect(buildInbox([{ ...matter, decisions: [], status: 'in_progress' }], [], until, 10).alertCount).toBe(0);
 });
+
+it('absorbs deferred requests before filtering without delaying another decision', () => {
+  const single = { ...matter, decisions: matter.decisions.slice(0, 1) };
+  const delays = new Map([[requestKey(ask), 10]]);
+  const result = buildInbox([single, { ...single, id: 'other' }], [ask], delays, 1);
+  expect(result.active).toHaveLength(0);
+  expect(result.later).toHaveLength(1);
+  expect(result.alertCount).toBe(0);
+  expect(buildInbox([matter], [ask], delays, 1).alertCount).toBe(1);
+  expect(
+    buildInbox(
+      [
+        { ...matter, confidenceTier: 'candidate' },
+        { ...matter, decisions: [] },
+      ],
+      [],
+      new Map(),
+      0,
+    ).alertCount,
+  ).toBe(0);
+});

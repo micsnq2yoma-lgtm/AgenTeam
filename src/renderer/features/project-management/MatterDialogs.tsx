@@ -4,19 +4,14 @@ import { useTranslation } from 'react-i18next';
 import CustomSelect from '@/components/CustomSelect';
 import { CloseIcon } from '@/components/icons';
 
-function createManualMatterId(): string {
-  const token =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : Math.random().toString(36).slice(2, 10);
-  return `manual-${token}`;
-}
+import { desktopAnchor, type Draft } from './conversationRows';
 import type { Project } from '@/config/types';
 import type { EmployeeRecord } from '../../../shared/types/employee';
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { MatterCreate } from '../../../shared/types/matter';
 
 export interface CreateMatterModalProps {
+  draft?: Draft;
   open: boolean;
   projects: readonly Project[];
   employees: readonly EmployeeRecord[];
@@ -26,6 +21,7 @@ export interface CreateMatterModalProps {
 }
 
 export function CreateMatterModal({
+  draft,
   open,
   projects,
   employees,
@@ -35,45 +31,37 @@ export function CreateMatterModal({
 }: CreateMatterModalProps) {
   const { t } = useTranslation('task');
   const visibleProjects = projects.filter((p) => !p.hidden && !p.internal);
-  const [title, setTitle] = useState('');
-  const [progressSummary, setProgressSummary] = useState('');
-  const [workspaceId, setWorkspaceId] = useState(visibleProjects[0]?.id ?? '');
-  const [ownerEmployeeId, setOwnerEmployeeId] = useState(employees[0]?.id ?? 'owner');
-  const [quote, setQuote] = useState('');
+  const [title, setTitle] = useState(draft?.title ?? '');
+  const [progressSummary, setProgressSummary] = useState(draft?.progress ?? '');
+  const [workspaceId, setWorkspaceId] = useState(
+    draft?.workspaceId ?? (visibleProjects.length === 1 ? visibleProjects[0]?.id : '') ?? '',
+  );
+  const [owner, setOwner] = useState(draft?.owner ?? '');
   const [requireHumanAcceptance, setRequireHumanAcceptance] = useState(false);
-
   if (!open) return null;
-
-  const selectedProject = visibleProjects.find((p) => p.id === workspaceId) ?? visibleProjects[0];
-
+  const project = visibleProjects.find((p) => p.id === workspaceId);
+  const team = project?.agentId || project?.id;
+  const eligible = employees.filter((e) => team && e.teamAgentId === team);
+  const ownerEmployeeId =
+    eligible.find((e) => e.id === owner)?.id || (eligible.length === 1 ? eligible[0]?.id : '') || '';
   const handleSubmit = async () => {
     const trimmedTitle = title.trim();
-    if (!trimmedTitle) return;
-    const effectiveWorkspaceId = selectedProject?.id ?? 'default';
-    const effectiveTeamId = selectedProject?.agentId ?? effectiveWorkspaceId;
-    const effectiveOwner = ownerEmployeeId.trim() || 'owner';
-    const nowId = createManualMatterId();
+    if (!trimmedTitle || !team || !project || !ownerEmployeeId) return;
     await onSubmit({
       expectedRevision: 0,
       title: trimmedTitle,
       progressSummary: progressSummary.trim(),
-      teamId: effectiveTeamId,
-      workspaceId: effectiveWorkspaceId,
-      ownerEmployeeId: effectiveOwner,
+      teamId: team,
+      workspaceId: workspaceId,
+      ownerEmployeeId: ownerEmployeeId,
       participantEmployeeIds: [],
       initiativeId: null,
       requireHumanAcceptance,
-      sourceAnchor: {
-        sessionId: nowId,
-        messageId: `${nowId}-msg`,
-        turnId: `${nowId}-turn`,
-        quote: quote.trim() || trimmedTitle,
-        channelKind: 'desktop',
-      },
+      sourceAnchor: draft?.anchor ?? desktopAnchor({ sourceKind: 'manual' }),
     });
     setTitle('');
     setProgressSummary('');
-    setQuote('');
+
     setRequireHumanAcceptance(false);
     onClose();
   };
@@ -110,7 +98,9 @@ export function CreateMatterModal({
           </label>
 
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-[var(--ink-secondary)]">{t('matter.fieldProgress')}</span>
+            <span className="text-xs font-medium text-[var(--ink-secondary)]">
+              {t('matter.fieldProgress')}
+            </span>
             <input
               type="text"
               value={progressSummary}
@@ -126,7 +116,11 @@ export function CreateMatterModal({
               <CustomSelect
                 size="sm"
                 value={workspaceId}
-                onChange={setWorkspaceId}
+                placeholder={t('matter.chooseTeam')}
+                onChange={(id) => {
+                  setWorkspaceId(id);
+                  setOwner('');
+                }}
                 options={visibleProjects.map((project) => ({
                   value: project.id,
                   label: project.displayName || project.name,
@@ -135,30 +129,18 @@ export function CreateMatterModal({
             </div>
 
             <div className="space-y-1">
-              <span className="text-xs font-medium text-[var(--ink-secondary)]">{t('matter.fieldOwner')}</span>
+              <span className="text-xs font-medium text-[var(--ink-secondary)]">
+                {t('matter.fieldOwner')}
+              </span>
               <CustomSelect
                 size="sm"
                 value={ownerEmployeeId}
-                onChange={setOwnerEmployeeId}
-                options={
-                  employees.length === 0
-                    ? [{ value: 'owner', label: t('matter.defaultOwner') }]
-                    : employees.map((emp) => ({ value: emp.id, label: emp.name }))
-                }
+                placeholder={t('matter.chooseOwner')}
+                onChange={setOwner}
+                options={eligible.map((emp) => ({ value: emp.id, label: emp.name }))}
               />
             </div>
           </div>
-
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-[var(--ink-secondary)]">{t('matter.fieldQuote')}</span>
-            <textarea
-              rows={2}
-              value={quote}
-              onChange={(e) => setQuote(e.target.value)}
-              placeholder={t('matter.fieldQuotePlaceholder')}
-              className="w-full resize-none rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs text-[var(--ink)]"
-            />
-          </label>
 
           <label className="flex items-center gap-2 text-xs text-[var(--ink-secondary)]">
             <input
@@ -181,7 +163,7 @@ export function CreateMatterModal({
           </button>
           <button
             type="button"
-            disabled={busy || !title.trim()}
+            disabled={busy || !title.trim() || !ownerEmployeeId}
             onClick={() => void handleSubmit()}
             className="rounded-xl bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] hover:opacity-95 disabled:opacity-50"
           >

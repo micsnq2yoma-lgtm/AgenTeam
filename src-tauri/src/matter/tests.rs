@@ -846,6 +846,8 @@ fn wave1_host_lifecycle() {
     let row = store.host_start(input.clone(), "goal:goal-1", "s").unwrap();
     assert_eq!(row["confidenceTier"], "candidate");
     assert!(row["expiresAtMs"].is_null());
+    assert_eq!(row["hostGoalActive"], true);
+    assert_eq!(row["hostAutoTitle"], true);
     drop(store);
     let store = MatterStore::open(dir.path()).unwrap();
     let end = now();
@@ -856,6 +858,7 @@ fn wave1_host_lifecycle() {
     let saved = store.execute("get", json!({"id":row["id"]}), None).unwrap();
     assert_eq!(saved["expiresAtMs"], end + 7 * 86_400_000i64);
     assert_eq!(saved["hostBlocked"], true);
+    assert_eq!(saved["hostGoalActive"], false);
     store
         .execute(
             "archive",

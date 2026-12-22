@@ -5,6 +5,9 @@ export const MATTER_COMMANDS = [
 export type MatterCommand = typeof MATTER_COMMANDS[number];
 export type MatterStatus = 'needs_me' | 'in_progress' | 'delivered' | 'archived';
 export interface MatterSourceAnchor {
+  sourceKind?: 'chat' | 'manual' | 'goal' | 'legacy_migration';
+  goalId?: string | null;
+  legacyId?: string | null;
   sessionId: string;
   messageId: string;
   turnId: string;
@@ -90,6 +93,10 @@ export type MatterWaitClear = MatterMutation & { waitKey: string } & (
 );
 
 export interface MatterRecord extends MatterFields {
+  hostAutoTitle?: boolean;
+  hostGoalActive?: boolean;
+  hostBlocked?: boolean;
+  pendingDelegations?: number;
   reviewGate?: { enabled: boolean };
   revisionOfMatterId?: string | null;
   externalWaits?: ExternalWait[];
