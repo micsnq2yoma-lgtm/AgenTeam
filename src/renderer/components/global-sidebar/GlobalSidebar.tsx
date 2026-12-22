@@ -3929,7 +3929,6 @@ function SessionRow({
           data-global-sidebar-session-date
           title={statusLabel}
         >
-          {activity === 'running' && <LoaderIcon data-session-spinner aria-hidden="true" className="size-3 motion-safe:animate-spin" />}
           {waiting ? (
             <span className="rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
               {t('globalSidebar.activity.waitingLabel')}

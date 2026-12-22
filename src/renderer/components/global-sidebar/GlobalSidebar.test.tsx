@@ -2307,6 +2307,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(runningBgBadge).toHaveAttribute('data-session-tag', 'background');
     expect(runningBgBadge).toHaveAttribute('data-session-tag-status', 'running');
     expect(runningBgBadge.querySelector('svg.app-icon-background-progress')).toHaveClass('animate-spin');
+    expect(secondSession.closest('[data-global-sidebar-session-row]')?.querySelector('[data-session-spinner]')).toBeNull();
     const firstSessionRow = firstSession.closest('[data-global-sidebar-session-row]');
     expect(firstSessionRow).toHaveClass('h-8', 'pl-2', 'gap-1.5');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-status-slot]')).toBeNull();
@@ -2604,7 +2605,9 @@ describe('GlobalSidebar rail flyout', () => {
     const rowByActivity = (name: string) =>
       view.container.querySelector(`[data-global-sidebar-session-row][data-session-activity="${name}"]`)!;
 
-    expect(rowByActivity('running').querySelector('[data-session-spinner]')).toBeInTheDocument();
+    const runningRow = rowByActivity('running');
+    expect(runningRow.querySelector('[data-session-spinner]')).toBeNull();
+    expect(runningRow.querySelector('[data-global-sidebar-session-date] svg')).toBeNull();
     const waitRow = rowByActivity('waiting_for_user');
 
     expect(within(waitRow as HTMLElement).getByText(String(i18n.t('app:globalSidebar.activity.waitingLabel')))).toBeInTheDocument();
