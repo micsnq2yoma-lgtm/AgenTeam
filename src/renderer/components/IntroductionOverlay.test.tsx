@@ -42,16 +42,25 @@ describe('IntroductionOverlay', () => {
     expect(container.querySelector('.agenteam-brand-eye-right')).not.toBeNull();
 
     expect(screen.getByTestId('welcome-hero-kicker')).toHaveTextContent('项目执行团队 · 项目负责人');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('嗨，今天推进点什么？');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('嗨，今天推进哪件事？');
     expect(screen.getByText(zhChat.welcome.projectExecution.subtitle)).toBeInTheDocument();
+  });
 
-    const firstStarter = screen.getByRole('button', { name: zhChat.welcome.projectExecution.starter1 });
-    fireEvent.click(firstStarter);
-    expect(onSelectPrompt).toHaveBeenCalledWith(zhChat.welcome.projectExecution.starter1);
-
-    const secondStarter = screen.getByRole('button', { name: zhChat.welcome.projectExecution.starter2 });
-    fireEvent.click(secondStarter);
-    expect(onSelectPrompt).toHaveBeenCalledWith(zhChat.welcome.projectExecution.starter2);
+  it.each([
+    [undefined, zhChat.welcome.general],
+    ['project-execution', zhChat.welcome.projectExecution],
+    ['advisory-team', zhChat.welcome.advisory],
+  ] as const)('renders three ordered prompts and forwards the full text for %s', (templateId, copy) => {
+    const onSelectPrompt = vi.fn();
+    render(<IntroductionOverlay templateId={templateId} onSelectPrompt={onSelectPrompt} />);
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(3);
+    [copy.starter1, copy.starter2, copy.starter3].forEach((prompt, index) => {
+      expect(buttons[index]).toHaveAccessibleName(prompt);
+      fireEvent.click(buttons[index]);
+      expect(onSelectPrompt).toHaveBeenNthCalledWith(index + 1, prompt);
+    });
+    expect(onSelectPrompt).toHaveBeenCalledTimes(3);
   });
 
   it('matches advisory and general scenarios and omits duplicate employee label', () => {

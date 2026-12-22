@@ -1364,22 +1364,25 @@
   },
   "welcome": {
     "projectExecution": {
-      "greeting": "Hi, what are we shipping today?",
-      "subtitle": "Drop your goals here — I'll break down, dispatch, and track delivery. Mention @ to bring other teams in.",
-      "starter1": "Break these requirements into parallel tasks",
-      "starter2": "Map out the local repository structure first"
+      "greeting": "Hi, what are we moving forward today?",
+      "subtitle": "Give me the goal — I'll break it down, dispatch to the team, and track delivery.",
+      "starter1": "Draft 3 page layout options for my approval before the team starts",
+      "starter2": "Check competitor updates in the browser and turn findings into team tasks",
+      "starter3": "Create a dedicated agent to track progress and review deliverables"
     },
     "advisory": {
-      "greeting": "Hi, what shall we think through today?",
+      "greeting": "Hi, what decision shall we pressure-test today?",
       "subtitle": "Share the context or proposal — we'll challenge assumptions, spot risks, and converge on a decision.",
-      "starter1": "Review this architecture plan for risks and trade-offs",
-      "starter2": "Compare the pros and cons of these candidate approaches"
+      "starter1": "Review this proposal for blind spots and risks, and give clear options",
+      "starter2": "Draft 3 candidate options with trade-offs so I can decide quickly",
+      "starter3": "Verify industry benchmarks in the browser to back up this decision"
     },
     "general": {
-      "greeting": "Hi, where shall we start today?",
-      "subtitle": "Tell me your goal, or type @ anytime to collaborate with agents from other teams.",
-      "starter1": "Draft a clear, actionable work plan",
-      "starter2": "Run /BOOTSTRAP to personalize my user profile"
+      "greeting": "Hi, what can we handle today?",
+      "subtitle": "Drop your goal here, or type @ to bring other teams in.",
+      "starter1": "Research the latest industry trends in the browser and compile a brief",
+      "starter2": "Create a dedicated agent for weekly summaries and reminders",
+      "starter3": "Draft 3 page design options for this idea so I can pick one"
     }
   },
   "popout": {

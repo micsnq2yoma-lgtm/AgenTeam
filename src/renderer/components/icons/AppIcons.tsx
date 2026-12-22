@@ -8,7 +8,10 @@ import {
   Globe as LucideGlobe,
   GraduationCap as LucideGraduationCap,
   Hospital as LucideHospital,
+  Layers as LucideLayers,
   Shield as LucideShield,
+  ShieldCheck as LucideShieldCheck,
+  UserPlus as LucideUserPlus,
   Sparkles as LucideSparkles,
   Stethoscope as LucideStethoscope,
   type IconNode as LucideIconNode,
@@ -1083,6 +1086,12 @@ export const ORG_PRESET_GLYPHS = {
   cpu: createOfficialLucideGlyph('org-cpu', LucideCpu),
   stethoscope: createOfficialLucideGlyph('org-stethoscope', LucideStethoscope),
   sparkles: createOfficialLucideGlyph('org-sparkles', LucideSparkles),
+} as const;
+export const WELCOME_GLYPHS = {
+  globe: ORG_PRESET_GLYPHS.globe,
+  layers: createOfficialLucideGlyph('welcome-layers', LucideLayers),
+  shieldCheck: createOfficialLucideGlyph('welcome-shield-check', LucideShieldCheck),
+  userPlus: createOfficialLucideGlyph('welcome-user-plus', LucideUserPlus),
 } as const;
 export const LocateIcon = createAppIcon('locate', (
   <>

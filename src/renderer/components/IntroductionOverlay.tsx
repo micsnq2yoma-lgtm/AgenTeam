@@ -4,7 +4,7 @@
  * When a workspace has no custom INTRODUCTION.md (or still carries the legacy
  * "小 T" / bundled default placeholder), renders the centered animated official
  * AgenTeam brand mark, warm team/agent identity kicker, scenario-aware greeting,
- * single-line subtitle, and two borderless quick-start prompts that fill and
+ * single-line subtitle, and three borderless quick-start prompts that fill and
  * focus the chat composer on click.
  *
  * When the user has explicitly customized INTRODUCTION.md in Team Settings,
@@ -17,12 +17,7 @@ import { useTranslation } from 'react-i18next';
 import AnimatedBrandMark from '@/components/AnimatedBrandMark';
 import {
   ArrowUpRightIcon,
-  ClipboardListIcon,
-  FolderIcon,
-  LayersIcon,
-  ListChecksIcon,
-  ShieldCheckIcon,
-  UserCheckIcon,
+  WELCOME_GLYPHS,
   type AppIconComponent,
 } from '@/components/icons';
 import Markdown from '@/components/Markdown';
@@ -46,18 +41,21 @@ interface StarterSpec {
   key: string;
 }
 
-const SCENARIO_STARTERS: Record<WelcomeScenario, readonly [StarterSpec, StarterSpec]> = {
+const SCENARIO_STARTERS: Record<WelcomeScenario, readonly [StarterSpec, StarterSpec, StarterSpec]> = {
   'project-execution': [
-    { icon: ListChecksIcon, tone: 'warm', key: 'welcome.projectExecution.starter1' },
-    { icon: FolderIcon, tone: 'neutral', key: 'welcome.projectExecution.starter2' },
+    { icon: WELCOME_GLYPHS.layers, tone: 'warm', key: 'welcome.projectExecution.starter1' },
+    { icon: WELCOME_GLYPHS.globe, tone: 'neutral', key: 'welcome.projectExecution.starter2' },
+    { icon: WELCOME_GLYPHS.userPlus, tone: 'neutral', key: 'welcome.projectExecution.starter3' },
   ],
   advisory: [
-    { icon: ShieldCheckIcon, tone: 'warm', key: 'welcome.advisory.starter1' },
-    { icon: LayersIcon, tone: 'neutral', key: 'welcome.advisory.starter2' },
+    { icon: WELCOME_GLYPHS.shieldCheck, tone: 'warm', key: 'welcome.advisory.starter1' },
+    { icon: WELCOME_GLYPHS.layers, tone: 'neutral', key: 'welcome.advisory.starter2' },
+    { icon: WELCOME_GLYPHS.globe, tone: 'neutral', key: 'welcome.advisory.starter3' },
   ],
   general: [
-    { icon: ClipboardListIcon, tone: 'warm', key: 'welcome.general.starter1' },
-    { icon: UserCheckIcon, tone: 'neutral', key: 'welcome.general.starter2' },
+    { icon: WELCOME_GLYPHS.globe, tone: 'warm', key: 'welcome.general.starter1' },
+    { icon: WELCOME_GLYPHS.userPlus, tone: 'neutral', key: 'welcome.general.starter2' },
+    { icon: WELCOME_GLYPHS.layers, tone: 'neutral', key: 'welcome.general.starter3' },
   ],
 };
 
