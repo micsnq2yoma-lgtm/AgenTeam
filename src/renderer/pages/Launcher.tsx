@@ -154,7 +154,6 @@ export default function Launcher({
   chatModeNonce,
   onChatModeIntentConsumed,
   initialMode,
-  onModeChange,
   knowledgeModeNonce,
   onKnowledgeModeIntentConsumed,
   onOpenNewAgentPanel,
@@ -189,14 +188,15 @@ export default function Launcher({
     [projects],
   );
 
-  const [launcherMode, setLauncherMode] = useState<LauncherMode>(initialMode ?? 'chat');
+  const launcherMode: LauncherMode = knowledgeModeNonce !== undefined
+    ? 'knowledge'
+    : chatModeNonce !== undefined ? 'chat' : initialMode ?? 'chat';
   const onChatModeIntentConsumedRef = useRef(onChatModeIntentConsumed);
   useEffect(() => {
     onChatModeIntentConsumedRef.current = onChatModeIntentConsumed;
   }, [onChatModeIntentConsumed]);
   useEffect(() => {
     if (chatModeNonce === undefined) return;
-    setLauncherMode('chat');
     onChatModeIntentConsumedRef.current?.(chatModeNonce);
   }, [chatModeNonce]);
   const onKnowledgeModeIntentConsumedRef = useRef(onKnowledgeModeIntentConsumed);
@@ -205,7 +205,6 @@ export default function Launcher({
   }, [onKnowledgeModeIntentConsumed]);
   useEffect(() => {
     if (knowledgeModeNonce === undefined) return;
-    setLauncherMode('knowledge');
     onKnowledgeModeIntentConsumedRef.current?.(knowledgeModeNonce);
   }, [knowledgeModeNonce]);
   const [launchingProjectId, setLaunchingProjectId] = useState<string | null>(
@@ -1475,15 +1474,6 @@ export default function Launcher({
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]">
-      <div className="mx-auto my-2 flex gap-1 rounded-xl bg-[var(--hover-bg)] p-1">
-        {(['chat','knowledge'] as const).map(mode => (
-          <button key={mode} type="button" data-testid={`mode-${mode}`}
-            onClick={() => { setLauncherMode(mode); onModeChange?.(mode); }} aria-pressed={launcherMode === mode}
-            className="rounded-lg px-4 py-1 text-sm text-[var(--ink-muted)] aria-pressed:bg-[var(--paper)] aria-pressed:text-[var(--ink)]">
-            {t(mode==='chat'?'memory.chat':'memory.title')}
-          </button>
-        ))}
-      </div>
       {/* The chat side stays mounted (a hidden main) so a draft survives a trip to the knowledge page. */}
       <main className={`min-h-0 flex-1 overflow-hidden ${launcherMode === 'chat' ? 'flex' : 'hidden'}`}>
         <BrandSection
