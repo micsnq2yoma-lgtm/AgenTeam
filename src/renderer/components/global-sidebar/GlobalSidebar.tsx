@@ -258,6 +258,29 @@ export interface WorkspaceSessionPartition {
   earlier: SessionMetadata[];
 }
 
+function isLiveSidebarSession(
+  activity: SessionActivity | undefined,
+  tags: readonly SessionTag[] = EMPTY_TAGS,
+  capsule?: Capsule,
+): boolean {
+  return activity === 'running' || activity === 'waiting_for_user'
+    || capsule?.status === 'working' || capsule?.status === 'needs_you'
+    || resolveSessionTagsWithActivity(tags, activity).some(tag => tag.type === 'background');
+}
+
+function visibleRecentSessions(
+  sessions: SessionMetadata[],
+  liveIds: ReadonlySet<string>,
+  limit: number,
+): SessionMetadata[] {
+  if (sessions.length <= limit) return sessions;
+  // Reserve live slots before taking idle rows, preserving the existing sort order.
+  const liveCount = sessions.reduce((count, session) => count + Number(liveIds.has(session.id)), 0);
+  const idleLimit = Math.max(0, limit - liveCount);
+  let idleCount = 0;
+  return sessions.filter(session => liveIds.has(session.id) || ++idleCount <= idleLimit);
+}
+
 export function isHistoricalSidebarSession(
   session: SessionMetadata,
   nowMs: number,
@@ -273,7 +296,7 @@ export function isHistoricalSidebarSession(
   if (options?.hasActiveTabAttention) return false;
   if ((options?.unreadNotificationCount ?? 0) > 0) return false;
   const status = options?.activity?.get(session.id);
-  if (status === 'running' || status === 'waiting_for_user') return false;
+  if (isLiveSidebarSession(status)) return false;
   const lastActiveMs = session.lastActiveAt ? Date.parse(session.lastActiveAt) : Number.NaN;
   if (!Number.isFinite(lastActiveMs)) return false;
   return nowMs - lastActiveMs > SIDEBAR_HISTORY_FOLD_AGE_MS;
@@ -1115,11 +1138,11 @@ export default memo(function GlobalSidebar({
     else flyoutTriggerRef.current?.focus();
   }, []);
 
-  const handleLoadMore = useCallback((project: Project, total: number) => {
+  const handleLoadMore = useCallback((project: Project, total: number, visible: number) => {
     const key = normalizeWorkspacePathIdentity(project.path);
     setSessionLimits((current) => ({
       ...current,
-      [key]: Math.min((current[key] ?? SESSION_PAGE_SIZE) + SESSION_PAGE_SIZE, total),
+      [key]: Math.min(visible + SESSION_PAGE_SIZE, total),
     }));
   }, []);
 
@@ -2450,7 +2473,7 @@ interface WorkspaceTreeProps {
   sessionNotificationBadgeCounts?: ReadonlyMap<string, number>;
   onToggleWorkspace: (project: Project) => void;
   onRetryProjects: () => void;
-  onLoadMore: (project: Project, total: number) => void;
+  onLoadMore: (project: Project, total: number, visible: number) => void;
   onToggleEarlier: (project: Project) => void;
   onLoadMoreEarlier: (project: Project, total: number) => void;
   onToggleArchived: () => void;
@@ -2744,15 +2767,24 @@ function WorkspaceTree({
     : null;
   const capsules = useEmployeeCapsules(employees);
   const activeSessionId = activeTab?.view === 'chat' ? activeTab.sessionId : null;
-  const attentionSessionIds = useMemo(() => {
-    const ids = new Set<string>();
+  const { attentionSessionIds, liveIds } = useMemo(() => {
+    const liveIds = new Set<string>();
+    for (const session of ownedSessions) {
+      if (isLiveSidebarSession(
+        activity.get(session.id),
+        taskCenterData.sessionTagsMap.get(session.id),
+        employeesByActiveSessionId.has(session.id) ? capsules[session.id] : undefined,
+      )) liveIds.add(session.id);
+    }
+    const ids = new Set(liveIds);
     for (const tab of tabs) {
       if (tab.view === 'chat' && tab.sessionId && (tab.isGenerating || tab.hasUnread)) {
         ids.add(tab.sessionId);
+        if (tab.isGenerating) liveIds.add(tab.sessionId);
       }
     }
-    return ids;
-  }, [tabs]);
+    return { attentionSessionIds: ids, liveIds };
+  }, [activity, capsules, employeesByActiveSessionId, ownedSessions, tabs, taskCenterData.sessionTagsMap]);
 
   useEffect(() => {
     if (!activeWorkspaceKey) return;
@@ -2805,6 +2837,8 @@ function WorkspaceTree({
         const memberRecent = leaderSessions.length > 0
           ? recent.filter((session) => !isLeaderSession(session))
           : recent;
+        const visibleRecent = visibleRecentSessions(memberRecent, liveIds, limit);
+        const hiddenRecentCount = memberRecent.length - visibleRecent.length;
         const memberEarlier = leaderSessions.length > 0
           ? earlier.filter((session) => !isLeaderSession(session))
           : earlier;
@@ -2976,17 +3010,17 @@ function WorkspaceTree({
                     </p>
                   ) : (
                     <>
-                      {memberRecent.slice(0, limit).map((session) => renderSessionRow(session))}
-                      {limit < memberRecent.length && (
+                      {visibleRecent.map((session) => renderSessionRow(session))}
+                      {hiddenRecentCount > 0 && (
                         <button
                           type="button"
-                          onClick={() => onLoadMore(project, memberRecent.length)}
+                          onClick={() => onLoadMore(project, memberRecent.length, visibleRecent.length)}
                           className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                           data-global-sidebar-load-more
                         >
                           <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
                           <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                            <span>{t('globalSidebar.earlierCount', { count: memberRecent.length - limit })}</span>
+                            <span>{t('globalSidebar.earlierCount', { count: hiddenRecentCount })}</span>
                             <ChevronDownIcon className="h-3 w-3 shrink-0" />
                           </span>
                         </button>
