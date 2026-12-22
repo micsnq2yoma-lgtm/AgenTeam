@@ -1,3 +1,4 @@
+import { parser as markdownParser } from '@lezer/markdown';
 import {
   SYSTEM_REMINDER_CLOSE,
   SYSTEM_REMINDER_OPEN,
@@ -37,9 +38,37 @@ function decodeXmlEntities(value: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** Keep link labels and image alt text, including when destinations contain parentheses. */
+function quotedPlainText(text: string): string {
+  if (!/[*!_[`#>]/.test(text)) return text;
+  // Older envelopes may already end partway through a destination.
+  if (text.endsWith('…')) {
+    text = text.replace(/!?\[([^[\]\n]*)\]\((?:file|https?):\/\/[^)\n]*$/i, '$1');
+  }
+  let result = '';
+  let offset = 0;
+  markdownParser.parse(text).iterate({
+    enter(node) {
+      if (node.from < offset) return false;
+      let end = node.to;
+      if (node.name === 'LinkMark') {
+        const link = node.node.parent;
+        // A standalone [label] is ordinary text, e.g. an IM attachment marker.
+        if (!link || link.getChildren('LinkMark').length < 3) return;
+        if (text[node.from] === ']') end = link.to;
+      } else if (!['EmphasisMark', 'CodeMark', 'HeaderMark', 'QuoteMark'].includes(node.name)) {
+        return;
+      }
+      result += text.slice(offset, node.from);
+      offset = end;
+    },
+  });
+  return result + text.slice(offset);
+}
+
 /** Collapse consecutive whitespace/newlines into single spaces and trim to maxLength. */
 export function normalizeQuotedPreview(text: string, maxLength = MAX_QUOTED_PREVIEW_CHARS): string {
-  const collapsed = text.replace(/\s+/g, ' ').trim();
+  const collapsed = quotedPlainText(text).replace(/\s+/g, ' ').trim();
   if (collapsed.length <= maxLength) return collapsed;
   return `${collapsed.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }

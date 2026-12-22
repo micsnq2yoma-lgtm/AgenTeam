@@ -125,6 +125,20 @@ describe('Message quote reply', () => {
     expect(container).toHaveTextContent('The user is replying directly');
   });
 
+  it('uses a transparent quote with a neutral two-pixel rule and a two-line excerpt', () => {
+    const preview = 'Long excerpt '.repeat(12).trim();
+    const content = buildQuotedMessageEnvelope({ messageId: 'source', role: 'assistant', preview }, 'reply');
+    const { container, getByText } = render(<Message message={makeUserMessage('reply', content)} />);
+    const button = container.querySelector('[data-quoted-message-block]')!;
+    expect.soft(button).toHaveClass('bg-transparent', 'gap-2.5');
+    expect.soft(button.className).not.toContain('user-bubble-surface');
+    const rule = button.querySelector('[aria-hidden="true"]')!;
+    expect.soft(rule).toHaveClass('w-0.5', 'my-0.75', 'bg-[var(--quote-rule)]');
+    expect.soft(rule.className).not.toContain('user-bubble-link');
+    expect(getByText(preview)).toHaveClass('line-clamp-2');
+    expect(getByText(preview)).not.toHaveClass('block');
+  });
+
   it.each(['', channelPrefix()])('renders a clickable quote and jumps to source %#', prefix => {
     const onJumpToMessage = vi.fn();
     const rawContent = prefix + buildQuotedMessageEnvelope(
