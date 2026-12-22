@@ -337,6 +337,7 @@
     "turnDuration": "This turn took {{duration}}",
     "turnCompletedAt": "Completed at {{time}}",
     "duration": "Took {{duration}}",
+    "silentRun": "Handled silently · {{turns}} turns · {{ops}} actions",
     "silentProcess": "Silent processing · {{count}}",
     "widgetUnclosed": "This widget did not close. Its original text is shown below.",
     "replyFileName": "{{date}}_reply.md",

@@ -1,5 +1,9 @@
 import type { Message } from '@/types/chat';
-import { parseBackgroundTaskNotificationMessage } from '@/utils/backgroundTaskStatus';
+import { parseLeadingSystemReminder, parseSessionSendRequestDisplay } from '../../shared/systemReminder';
+import { parseQuotedMessageReminder } from '../../shared/quotedMessage';
+import { hasRunningSubagentCall } from '@/components/tools/subagentActivity';
+import { isToolContentBlock } from './contentBlockDisplay';
+import { parseBackgroundTaskNotificationContent, parseBackgroundTaskNotificationMessage } from '@/utils/backgroundTaskStatus';
 import {
   isSilentAssistantReplyPrefix,
   isSilentAssistantReplyText,
@@ -75,37 +79,114 @@ export function silentReplyDisplay(message: Message, streaming = false): 'hidden
   return retain ? 'retained' : 'hidden';
 }
 
-/**
- * Persisted background-task notifications and pure `<NO_REPLY>` assistant
- * sentinels are transport/session control, not visual chat rows.
- */
+/** Shared with Message so control envelopes never leave empty virtual rows. */
+export function userTimelineDisplay(message: Message) {
+  const rawUserContent = typeof message.content === 'string' ? message.content : '';
+
+  const reminder = parseLeadingSystemReminder(rawUserContent);
+  const sessionSendRequest = parseSessionSendRequestDisplay(reminder);
+  const quotedMessage = parseQuotedMessageReminder(rawUserContent);
+
+  const hasAttachments = Boolean(message.attachments?.length);
+
+  // Pure hidden reminders are transport/control messages, not user chat.
+  // If a visible tail exists, render only that tail plus a small badge.
+  if (reminder.hasReminder && !reminder.visibleText.trim() && !sessionSendRequest && !hasAttachments && !quotedMessage) {
+    return null;
+  }
+
+  // Strip system injection tags that wrap delivered content. These HTML-like tags trigger
+  // Markdown's HTML block mode, breaking \n rendering and Markdown syntax.
+  const displaySource = reminder.hasReminder
+    ? (reminder.visibleText || sessionSendRequest?.payload || '')
+    : rawUserContent;
+  const userContent = reminder.body.includes('<CHANNEL_CONTEXT version="1">') ? displaySource : displaySource
+    .replace(/<\/?system-reminder>/g, '')
+    .replace(/<\/?HEARTBEAT>/g, '')
+    .replace(/<\/?MEMORY_UPDATE>/g, '')
+    .replace(/<\/?CRON_TASK>/g, '')
+    .replace(/<\/?TASK_COMMENT>/g, '')
+    .replace(/<\/?FLOATING_BALL_CONTEXT>/g, '')
+    .replace(/<\/?GOAL_CONTINUATION>/g, '')
+    .replace(/<\/?GOAL_CONTEXT>/g, '')
+    .replace(/<\/?MEETING_CONTEXT>/g, '')
+    .replace(/<\/?(?:agenteam|myagents)-space-issue>/g, '')
+    .trim();
+  // Check if this is a background task notification
+  if (parseBackgroundTaskNotificationContent(userContent)) return null;
+
+  return { reminder, sessionSendRequest, quotedMessage, hasAttachments, userContent };
+}
+
 export function isVisibleChatTimelineRow(message: Message, streaming = false): boolean {
-  if (parseBackgroundTaskNotificationMessage(message) !== null) return false;
-  if (silentReplyDisplay(message, streaming) === 'hidden') return false;
-  return true;
+  if (message.role === 'user') return userTimelineDisplay(message) !== null;
+  return parseBackgroundTaskNotificationMessage(message) === null && silentReplyDisplay(message, streaming) !== 'hidden';
+}
+
+// A symbol keeps this projection local to the renderer, even if serialized.
+const runKey = Symbol('silentRun');
+type TimelineRow = Message & { [runKey]?: { turns: Message[]; ops: number } };
+
+export function silentRun(row: TimelineRow) {
+  return row[runKey];
+}
+
+function foldableOperations(message: Message): number {
+  if (message.role !== 'assistant' || silentRun(message) || message.attachments?.length || message.streamingTextActive ||
+      (message.transcriptState && message.transcriptState !== 'complete') ||
+      typeof message.content === 'string' || silentReplyDisplay(message) !== 'retained') return 0;
+  let ops = 0;
+  for (const block of message.content) {
+    if (block.asyncQuestions || block.tool?.isLoading || hasRunningSubagentCall(block.tool) || block.tool?.name === 'ExitPlanMode' ||
+        block.tool?.attachments?.some(file => file.presentation !== 'process')) return 0;
+    if (isToolContentBlock(block)) ops++;
+  }
+  return ops;
 }
 
 export function projectVisibleChatTimelineRows(
   historyMessages: readonly Message[],
   streamingMessage: Message | null = null,
 ): Message[] {
-  const messages = streamingMessage
-    ? [...historyMessages, streamingMessage]
-    : historyMessages;
-  return messages.filter(message => isVisibleChatTimelineRow(message, message === streamingMessage));
+  const rows: TimelineRow[] = [];
+  let previousOps = 0;
+  for (const message of historyMessages) {
+    if (!isVisibleChatTimelineRow(message)) continue;
+    const ops = foldableOperations(message);
+    if (ops && previousOps) {
+      const previous = rows[rows.length - 1];
+      const run = silentRun(previous);
+      if (run) {
+        run.turns.push(message);
+        run.ops += ops;
+      } else {
+        rows[rows.length - 1] = {
+          ...previous,
+          [runKey]: { turns: [previous, message], ops: previousOps + ops },
+        };
+      }
+    } else {
+      rows.push(message);
+    }
+    previousOps = ops;
+  }
+  if (streamingMessage && isVisibleChatTimelineRow(streamingMessage, true)) rows.push(streamingMessage);
+  return rows;
 }
 
-export function countVisibleChatTimelineRows(messages: readonly Message[]): number {
-  let count = 0;
-  for (const message of messages) {
-    if (isVisibleChatTimelineRow(message)) count += 1;
-  }
-  return count;
+export function countVisibleChatTimelineRows(messages: readonly Message[], existing: readonly Message[] = []): number {
+  // Project one visible anchor with the new page. A joined run consumes
+  // the existing anchor's slot, even when both halves are already groups.
+  const first = existing.find(message => isVisibleChatTimelineRow(message));
+  return first
+    ? projectVisibleChatTimelineRows([...messages, first]).length - 1
+    : projectVisibleChatTimelineRows(messages).length;
 }
 
 export function shiftFirstItemIndexForVisiblePrepend(
   firstItemIndex: number,
   prependedMessages: readonly Message[],
+  existing: readonly Message[] = [],
 ): number {
-  return firstItemIndex - countVisibleChatTimelineRows(prependedMessages);
+  return firstItemIndex - countVisibleChatTimelineRows(prependedMessages, existing);
 }

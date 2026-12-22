@@ -7,7 +7,7 @@ import {
   estimateMessageRowHeight,
   type RowLayoutContract,
 } from '@/utils/chatRowLayout';
-import { isVisibleChatTimelineRow, silentReplyDisplay, projectVisibleChatTimelineRows } from '@/utils/chatTimelineRows';
+import { isVisibleChatTimelineRow, silentRun, silentReplyDisplay, projectVisibleChatTimelineRows } from '@/utils/chatTimelineRows';
 
 export interface ChatScrollModel {
   data: readonly MessageType[];
@@ -131,7 +131,7 @@ export function useChatScrollModel({
     ? (isVisibleChatTimelineRow(streamingMessage, true) ? streamingMessage : null)
     : (hidePlaceholder ? null : placeholderTail);
   const data = useMemo(() => tail ? [...visibleHistory, tail] : visibleHistory, [visibleHistory, tail]);
-  const historyKeys = useMemo(() => JSON.stringify(visibleHistory.map(row => row.id)), [visibleHistory]);
+  const historyKeys = useMemo(() => JSON.stringify(visibleHistory.map(row => silentRun(row)?.turns.map(turn => turn.id) ?? row.id)), [visibleHistory]);
   const tailId = tail?.id;
   const orderedIdsKey = useMemo(() => {
     if (tailId === undefined) return historyKeys;
@@ -141,7 +141,10 @@ export function useChatScrollModel({
   const selectIndices = useMemo(() => lastValueForKey<ReadonlyMap<string, number>>(), []);
   const messageIndices = useMemo(() => selectIndices(orderedIdsKey, () => {
     const map = new Map<string, number>();
-    visibleHistory.forEach((message, index) => map.set(message.id, index));
+    visibleHistory.forEach((message, index) => {
+      map.set(message.id, index);
+      silentRun(message)?.turns.forEach(turn => map.set(turn.id, index));
+    });
     if (tailId !== undefined) map.set(tailId, visibleHistory.length);
     return map;
   }), [selectIndices, orderedIdsKey, visibleHistory, tailId]);

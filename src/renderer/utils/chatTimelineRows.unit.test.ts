@@ -58,7 +58,7 @@ describe('chatTimelineRows', () => {
     },
   );
 
-  it('retains similarly named or tagged messages that are not valid persisted records', () => {
+  it('preserves malformed notices but skips valid payloads hidden by Message even without a task ID prefix', () => {
     const prefixOnly = message('task-notification-user-text', 'ordinary user content');
     const malformedPayload = message(
       'task-notification-malformed',
@@ -72,7 +72,6 @@ describe('chatTimelineRows', () => {
     expect(projectVisibleChatTimelineRows([prefixOnly, malformedPayload, tagOnly])).toEqual([
       prefixOnly,
       malformedPayload,
-      tagOnly,
     ]);
   });
 

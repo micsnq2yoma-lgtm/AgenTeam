@@ -33,9 +33,8 @@ import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
 import { buildReplyMarkdown, downloadMarkdown, localDateStr } from '@/utils/markdownExport';
 import { formatDuration, formatTokens } from '@/utils/formatTokens';
-import { silentReplyDisplay, visibleAssistantBlocks } from '@/utils/chatTimelineRows';
+import { userTimelineDisplay, silentRun, silentReplyDisplay, visibleAssistantBlocks } from '@/utils/chatTimelineRows';
 import { groupContentBlocksForDisplay, isToolContentBlock } from '@/utils/contentBlockDisplay';
-import { parseBackgroundTaskNotificationContent } from '@/utils/backgroundTaskStatus';
 import { copyPlainText } from '@/utils/clipboard';
 import { useImagePreview } from '@/context/ImagePreviewContext';
 import type { ContentBlock, Message as MessageType } from '@/types/chat';
@@ -48,12 +47,9 @@ import {
   SESSION_EVENT_TAG,
   SPACE_ISSUE_CONTEXT_TAG,
   TASK_COMMENT_TAG,
-  parseLeadingSystemReminder,
-  parseSessionSendRequestDisplay,
 } from '../../shared/systemReminder';
 import {
   QUOTED_MESSAGE_TAG,
-  parseQuotedMessageReminder,
 } from '../../shared/quotedMessage';
 
 interface MessageProps {
@@ -378,7 +374,7 @@ function attachmentItems(message: MessageType) {
   })) ?? [];
 }
 
-function SilentProcess({ count, children }: { count: number; children: ReactNode }) {
+function SilentProcess({ count, turns, children }: { count: number; turns?: number; children: ReactNode }) {
   const { t } = useTranslation('app');
   const [expanded, setExpanded] = useState(false);
   const notify = useNotifyRowLayoutChanged();
@@ -393,7 +389,7 @@ function SilentProcess({ count, children }: { count: number; children: ReactNode
           setExpanded(!expanded);
         }}
       >
-        {t('message.silentProcess', { count })}
+        {turns ? t('message.silentRun', { turns, ops: count }) : t('message.silentProcess', { count })}
         <ChevronDownIcon className={expanded ? 'h-3 w-3 rotate-180' : 'h-3 w-3'} />
       </button>
       {expanded && children}
@@ -465,11 +461,9 @@ const Message = memo(function Message({
   );
 
   if (message.role === 'user') {
-    const rawUserContent = typeof message.content === 'string' ? message.content : '';
-
-    const reminder = parseLeadingSystemReminder(rawUserContent);
-    const sessionSendRequest = parseSessionSendRequestDisplay(reminder);
-    const quotedMessage = parseQuotedMessageReminder(rawUserContent);
+    const display = userTimelineDisplay(message);
+    if (!display) return null;
+    const { reminder, sessionSendRequest, quotedMessage, hasAttachments, userContent } = display;
 
     // Detect system injection type from <system-reminder><TAG> wrapper (whitelist)
     let systemTag: string | null = null;
@@ -477,37 +471,6 @@ const Message = memo(function Message({
     if (reminder.kind === SESSION_EVENT_TAG && sessionSendRequest) {
       const sourceSuffix = sessionSendRequest.sourceLabel ? ` · ${sessionSendRequest.sourceLabel}` : '';
       systemTag = `${t('message.systemTags.sessionRequest')}${sourceSuffix}`;
-    }
-
-    const hasAttachments = Boolean(message.attachments?.length);
-
-    // Pure hidden reminders are transport/control messages, not user chat.
-    // If a visible tail exists, render only that tail plus a small badge.
-    if (reminder.hasReminder && !reminder.visibleText.trim() && !sessionSendRequest && !hasAttachments && !quotedMessage) {
-      return null;
-    }
-
-    // Strip system injection tags that wrap delivered content. These HTML-like tags trigger
-    // Markdown's HTML block mode, breaking \n rendering and Markdown syntax.
-    const displaySource = reminder.hasReminder
-      ? (reminder.visibleText || sessionSendRequest?.payload || '')
-      : rawUserContent;
-    const userContent = reminder.body.includes('<CHANNEL_CONTEXT version="1">') ? displaySource : displaySource
-      .replace(/<\/?system-reminder>/g, '')
-      .replace(/<\/?HEARTBEAT>/g, '')
-      .replace(/<\/?MEMORY_UPDATE>/g, '')
-      .replace(/<\/?CRON_TASK>/g, '')
-      .replace(/<\/?TASK_COMMENT>/g, '')
-      .replace(/<\/?FLOATING_BALL_CONTEXT>/g, '')
-      .replace(/<\/?GOAL_CONTINUATION>/g, '')
-      .replace(/<\/?GOAL_CONTEXT>/g, '')
-      .replace(/<\/?MEETING_CONTEXT>/g, '')
-      .replace(/<\/?(?:agenteam|myagents)-space-issue>/g, '')
-      .trim();
-    // Check if this is a background task notification
-    const taskNotif = parseBackgroundTaskNotificationContent(userContent);
-    if (taskNotif) {
-      return null;
     }
 
     // Check if this is a local command output (like /cost, /context)
@@ -730,6 +693,17 @@ const Message = memo(function Message({
   }
 
   // Keep the canonical transcript intact for replay and subsequent streaming deltas.
+  const run = silentRun(message);
+  if (run) {
+    return (
+      <SilentProcess count={run.ops} turns={run.turns.length}>
+        {run.turns.map(turn => (
+          <Message key={turn.id} message={turn} citationSources={citationSources} />
+        ))}
+      </SilentProcess>
+    );
+  }
+
   const silent = silentReplyDisplay(message, isLoading);
   if (silent === 'hidden') return null;
   const attachments = message.attachments?.length

@@ -6,9 +6,12 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import type { Message as MessageType } from '@/types/chat';
 import {
   isVisibleChatTimelineRow,
+  shiftFirstItemIndexForVisiblePrepend,
   projectVisibleChatTimelineRows,
 } from '@/utils/chatTimelineRows';
 import { useChatScrollModel } from '@/hooks/useChatScrollModel';
+import { i18n } from '@/i18n';
+import { ChatRowLayoutProvider } from '@/context/ChatRowLayoutContext';
 import Message from './Message';
 import { estimateMessageRowHeight } from '@/utils/chatRowLayout';
 import { StreamingMessageRow } from './MessageList';
@@ -183,6 +186,95 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
     ])} />);
     expect(container).toHaveTextContent(report);
     expect(container.textContent?.match(/NO_REPLY/g)).toHaveLength(1);
+  });
+
+  const turn = (id: string) => ({ ...withTool('<NO_REPLY>'), id });
+  const user = (content: string) => makeAssistantMessage('control', content, { role: 'user' });
+  const hidden = user('<system-reminder><agenteam-session-event type="send.result">callback</agenteam-session-event></system-reminder>');
+
+  it('folds eight turns across hidden callbacks and keeps nested controls and layout events', async () => {
+    const turns = Array.from({ length: 8 }, (_, i) => makeAssistantMessage(String(i), [
+      tool(String(i)), tool(i + '-b'), ...(i ? [] : [tool('extra')]), marker,
+    ]));
+    const notice = { ...user('<task-notification>{"taskId":"bg","status":"completed"}</task-notification>'), id: 'task-notification-bg' };
+    const history = [turns[0], hidden, notice, user('<system-reminder>hidden</system-reminder>'), ...turns.slice(1)];
+    const rows = projectVisibleChatTimelineRows(history);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe('0');
+    expect(history).toHaveLength(11);
+    const notify = vi.fn();
+    const view = (row: MessageType) => <ChatRowLayoutProvider messageId={row.id} onRowLayoutChanged={notify}>
+      <Message message={row} />
+    </ChatRowLayoutProvider>;
+    const { rerender } = render(view(rows[0]));
+    const group = screen.getByRole('button', { expanded: false });
+    expect(group).toHaveTextContent('静默处理 · 8 轮 · 17 项操作');
+    fireEvent.click(group);
+    const children = screen.getAllByRole('button', { expanded: false });
+    expect(children).toHaveLength(8);
+    expect(children[0]).toHaveTextContent('3 项操作');
+    fireEvent.click(children[0]);
+    expect(screen.getAllByText('Read')).toHaveLength(3);
+    rerender(view(projectVisibleChatTimelineRows([...history, turn('more')])[0]));
+    expect(group).toHaveTextContent('9 轮');
+    expect(group).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(group);
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(notify).toHaveBeenCalledWith('0', 'process-row-expand');
+    expect(notify).toHaveBeenLastCalledWith('0', 'process-row-collapse');
+    await act(() => i18n.changeLanguage('en-US').then(() => undefined));
+    expect(group).toHaveTextContent('Handled silently · 9 turns · 18 actions');
+  });
+
+  it('accounts for joined pages, member indices and the independent live tail', () => {
+    const history = [turn('a'), hidden, turn('b')];
+    expect(shiftFirstItemIndexForVisiblePrepend(100, [turn('older'), turn('early'), hidden], history)).toBe(100);
+    expect(shiftFirstItemIndexForVisiblePrepend(100, [turn('early'), user('break')], history)).toBe(98);
+    expect(shiftFirstItemIndexForVisiblePrepend(100, [user('hello'), turn('early')], history)).toBe(99);
+    const { result } = renderHook(() => useChatScrollModel({
+      historyMessages: history, streamingMessage: turn('live'), firstItemIndex: 100, sessionId: 's',
+    }));
+    expect(result.current.data.map(m => m.id)).toEqual(['a', 'live']);
+    expect(result.current.messageIndices.get('b')).toBe(0);
+    expect(result.current.heightEstimateSeed).toHaveLength(2);
+    expect(result.current.heightEstimateSeed[0]).toBe(48);
+  });
+
+  it('keeps visible controls, artifacts, questions and unfinished work independent', () => {
+    const special = (block: object) => makeAssistantMessage('mid', [block, marker] as MessageType['content']);
+    for (const mid of [
+      user('hello'), user('<local-command-stdout>cost</local-command-stdout>'),
+      user('<system-reminder><agenteam-session-event type="send.request"><payload>visible</payload></agenteam-session-event></system-reminder>'),
+      makeAssistantMessage('mid', 'visible'),
+      { ...turn('mid'), attachments: [{}] } as MessageType,
+      special({ ...tool('q'), asyncQuestions: {} }),
+      special({ type: 'tool_use', tool: { name: 'ExitPlanMode' } }),
+      special({ type: 'tool_use', tool: { name: 'Read', attachments: [{}] } }),
+      special({ type: 'tool_use', tool: { name: 'Read', isLoading: true } }),
+      turn('mid-streaming'),
+    ]) {
+      if (mid.id === 'mid-streaming') mid.transcriptState = 'streaming';
+      expect(projectVisibleChatTimelineRows([turn('a'), mid, turn('b')])).toHaveLength(3);
+    }
+    expect(projectVisibleChatTimelineRows([turn('a'), hidden, turn('b')])).toHaveLength(1);
+    expect(projectVisibleChatTimelineRows([turn('a')], turn('live'))).toHaveLength(2);
+  });
+
+  it('keeps the source turns intact and exposes process-only tool details in order', () => {
+    const first = turn('first');
+    const second = makeAssistantMessage('second', [
+      { type: 'server_tool_use', tool: { ...tool('provider').tool, result: 'done' } }, marker,
+    ]);
+    const original = JSON.stringify([first, second]);
+    expect(projectVisibleChatTimelineRows([first])[0]).toBe(first);
+    const rows = projectVisibleChatTimelineRows([first, second]);
+    expect(rows).toHaveLength(1);
+    render(<Message message={rows[0]} />);
+    fireEvent.click(screen.getByText('静默处理 · 2 轮 · 2 项操作'));
+    fireEvent.click(screen.getAllByText('静默处理 · 1 项操作')[0]);
+    fireEvent.click(screen.getByText('Read'));
+    expect(screen.getByText(/report\.md/)).toBeInTheDocument();
+    expect(JSON.stringify([first, second])).toBe(original);
   });
 
   function withTool(text: string) {
