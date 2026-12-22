@@ -7,7 +7,6 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use chrono::Utc;
-use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::Emitter;
@@ -505,59 +504,41 @@ async fn download_artifact(
     progress_state: &str,
     progress_floor: u8,
 ) -> Result<(), String> {
-    let response = client
-        .get(artifact.url)
-        .send()
-        .await
-        .map_err(|error| format!("[browser-resource] Artifact download failed: {error}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "[browser-resource] Artifact download failed: HTTP {}",
-            response.status()
-        ));
-    }
-    validate_download_url(response.url().as_str(), artifact)?;
-    if let Some(length) = response.content_length() {
-        if length != artifact.archive_size_bytes || length > MAX_ARCHIVE_BYTES {
-            return Err("[browser-resource] Artifact Content-Length mismatch".to_string());
-        }
-    }
-    let mut file = File::create(archive_path).map_err(|error| {
-        format!("[browser-resource] Failed to create archive staging file: {error}")
-    })?;
-    let mut stream = response.bytes_stream();
-    let mut downloaded = 0u64;
     let mut last_percent = progress_floor;
-    while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|error| format!("[browser-resource] Artifact stream failed: {error}"))?;
-        downloaded = downloaded
-            .checked_add(chunk.len() as u64)
-            .ok_or_else(|| "[browser-resource] Artifact size overflow".to_string())?;
-        if downloaded > artifact.archive_size_bytes || downloaded > MAX_ARCHIVE_BYTES {
-            return Err("[browser-resource] Artifact exceeded declared size".to_string());
-        }
-        file.write_all(&chunk)
-            .map_err(|error| format!("[browser-resource] Failed to write artifact: {error}"))?;
-        if let Some(percent) =
-            advanced_download_percent(downloaded, artifact.archive_size_bytes, last_percent)
-        {
-            last_percent = percent;
-            transition(
-                progress_state,
-                Some(operation_id),
-                Some(downloaded),
-                Some(artifact.archive_size_bytes),
-                Some(percent),
-                None,
-            );
-        }
-    }
-    file.sync_all()
-        .map_err(|error| format!("[browser-resource] Failed to flush artifact: {error}"))?;
-    if downloaded != artifact.archive_size_bytes {
-        return Err("[browser-resource] Artifact size mismatch".to_string());
-    }
+    crate::resource_download::download_to_file_with_hash(
+        client,
+        crate::resource_download::Artifact {
+            url: artifact.url, path: archive_path,
+            resume_dir: archive_path.parent().ok_or("Missing browser runtime root")?,
+            max_bytes: artifact.archive_size_bytes.min(MAX_ARCHIVE_BYTES),
+            size: Some(artifact.archive_size_bytes), sha256: artifact.sha256,
+        },
+        DOWNLOAD_REQUEST_TIMEOUT,
+        |url| validate_download_url(url, artifact),
+        |downloaded, _| {
+            if let Some(percent) =
+                advanced_download_percent(downloaded, artifact.archive_size_bytes, last_percent)
+            {
+                last_percent = percent;
+                transition(
+                    progress_state,
+                    Some(operation_id),
+                    Some(downloaded),
+                    Some(artifact.archive_size_bytes),
+                    Some(percent),
+                    None,
+                );
+            }
+        },
+    )
+    .await
+    .map_err(|error| match error {
+        crate::resource_download::DownloadError::Transport(reason) =>
+            format!("[browser-resource] Artifact download failed: {reason}"),
+        crate::resource_download::DownloadError::Http(status) =>
+            format!("[browser-resource] Artifact download failed: HTTP {status}"),
+        other => format!("[browser-resource] Artifact validation or storage failed: {other}"),
+    })?;
     Ok(())
 }
 

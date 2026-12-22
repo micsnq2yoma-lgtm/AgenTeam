@@ -725,21 +725,6 @@ async fn fetch_limited_bytes(
         .await.map_err(|error| error.to_string())
 }
 
-async fn download_to_file_with_hash(
-    client: &reqwest::Client,
-    url: &str,
-    path: &Path,
-    max_bytes: u64,
-    progress_total_bytes: Option<u64>,
-    attempt_timeout: Duration,
-    on_progress: impl FnMut(u64, Option<u64>),
-) -> Result<(u64, String), String> {
-    validate_download_url(url)?;
-    crate::resource_download::download_to_file_with_hash(
-        client, url, path, max_bytes, progress_total_bytes, attempt_timeout, on_progress,
-    ).await.map_err(|error| error.to_string())
-}
-
 fn validate_downloaded_artifact_digest(
     artifact: &ManagedCodexArtifact,
     downloaded_bytes: u64,
@@ -770,16 +755,18 @@ async fn download_and_verify_artifact_attempt(
     attempt_timeout: Duration,
     on_progress: &mut impl FnMut(u64, Option<u64>),
 ) -> Result<(u64, String), String> {
-    let (downloaded_bytes, actual_sha) = download_to_file_with_hash(
+    validate_download_url(&artifact.url)?;
+    let resume_dir = path.parent().and_then(Path::parent).ok_or("Missing Codex runtime root")?;
+    let (downloaded_bytes, actual_sha) = crate::resource_download::download_to_file_with_hash(
         client,
-        &artifact.url,
-        path,
-        artifact.archive_size_bytes.unwrap_or(MAX_ARCHIVE_BYTES),
-        artifact.archive_size_bytes,
-        attempt_timeout,
-        on_progress,
-    )
-    .await?;
+        crate::resource_download::Artifact {
+            url: &artifact.url, path, resume_dir,
+            max_bytes: artifact.archive_size_bytes.unwrap_or(MAX_ARCHIVE_BYTES),
+            size: artifact.archive_size_bytes,
+            sha256: &normalize_sha256_hex(&artifact.sha256)?,
+        },
+        attempt_timeout, validate_download_url, on_progress,
+    ).await.map_err(|error| error.to_string())?;
     validate_downloaded_artifact_digest(artifact, downloaded_bytes, &actual_sha)?;
     crate::resource_signature::verify_minisign_file(path, &artifact.signature)
         .map_err(|error| format!("[managed-codex] {error}"))?;

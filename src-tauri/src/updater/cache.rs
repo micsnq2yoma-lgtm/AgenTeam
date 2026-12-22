@@ -767,7 +767,7 @@ pub struct StagedDownload {
     staged_notes: Option<String>,
     temp_dir: PathBuf,
     package_file: Option<File>,
-    hasher: Sha256,
+    partial: Option<crate::resource_download::Partial>,
     bytes_written: u64,
     expected_size: Option<u64>,
     dynamic_identity: bool,
@@ -811,7 +811,7 @@ impl StagedDownload {
             staged_notes: None,
             temp_dir,
             package_file: Some(file),
-            hasher: Sha256::new(),
+            partial: None,
             bytes_written: 0,
             expected_size: Some(expected),
             dynamic_identity: false,
@@ -862,7 +862,7 @@ impl StagedDownload {
             staged_notes: None,
             temp_dir,
             package_file: Some(file),
-            hasher: Sha256::new(),
+            partial: None,
             bytes_written: 0,
             expected_size: None,
             dynamic_identity: true,
@@ -870,19 +870,49 @@ impl StagedDownload {
         })
     }
 
+    pub(super) fn resume(&mut self, url: &str) -> Result<(), String> {
+        let dir = self.temp_dir.parent().ok_or("missing cache parent")?;
+        self.partial = Some(crate::resource_download::Partial::open(
+            dir, "update", url, self.expected_size.unwrap_or(MAX_DYNAMIC_PACKAGE_BYTES), self.expected_size,
+        ).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+
+    pub(super) fn partial(&mut self) -> &mut crate::resource_download::Partial {
+        self.partial.as_mut().expect("resume opens the partial before sending")
+    }
+
+    pub(super) fn adopt_partial(&mut self, range_end: bool, key: Option<&str>) -> Result<bool, String> {
+        let mut part = self.partial.take().ok_or("missing partial")?;
+        let digest = part.digest().map_err(|e| e.to_string())?;
+        if (!self.dynamic_identity && digest != self.meta.sha256)
+            || (range_end && !part.verify_cached(|bytes| key.is_some_and(|k|
+                super::verify::verify_with_key(bytes, &self.meta.signature, k, "Desktop update").is_ok())))
+        {
+            part.reset();
+            self.partial = Some(part);
+            return Ok(false);
+        }
+        self.package_file.take();
+        part.publish(&self.temp_dir.join(PACKAGE_FILE_NAME)).map_err(|e| e.to_string())?;
+        self.bytes_written = part.written;
+        Ok(true)
+    }
+
     pub fn set_notes(&mut self, notes: Option<&str>) {
         self.staged_notes = sanitize_release_notes(notes);
     }
 
-    pub fn expected_size(&self) -> Option<u64> {
-        self.expected_size
-    }
-
+    #[cfg(test)]
     pub fn bytes_written(&self) -> u64 {
-        self.bytes_written
+        self.partial.as_ref().map_or(self.bytes_written, |p| p.written)
     }
 
     pub fn write_chunk(&mut self, chunk: &[u8]) -> Result<u64, String> {
+        if let Some(part) = &mut self.partial {
+            part.write(chunk).map_err(|e| e.to_string())?;
+            return Ok(part.written);
+        }
         let next = self
             .bytes_written
             .checked_add(chunk.len() as u64)
@@ -897,7 +927,6 @@ impl StagedDownload {
         } else {
             return Err("staged update already finalized".into());
         }
-        self.hasher.update(chunk);
         self.bytes_written = next;
         Ok(self.bytes_written)
     }
@@ -917,13 +946,15 @@ impl StagedDownload {
             file.sync_all()
                 .map_err(|_| "failed to sync update package".to_string())?;
         }
-        let digest: String = self
-            .hasher
-            .clone()
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let package_path = self.temp_dir.join(PACKAGE_FILE_NAME);
+        let mut bytes = Vec::with_capacity(self.bytes_written as usize);
+        File::open(&package_path)
+            .and_then(|mut file| file.read_to_end(&mut bytes))
+            .map_err(|_| "failed to re-read staged update package".to_string())?;
+        if bytes.len() as u64 != self.bytes_written {
+            return Err("update package size mismatch".into());
+        }
+        let digest = format!("{:x}", Sha256::digest(&bytes));
         if self.dynamic_identity {
             self.meta.size_bytes = self.bytes_written;
             self.meta.sha256 = digest.clone();
@@ -932,14 +963,6 @@ impl StagedDownload {
             self.meta.validate()?;
         } else if digest != self.meta.sha256 {
             return Err("update package sha256 mismatch".into());
-        }
-        let package_path = self.temp_dir.join(PACKAGE_FILE_NAME);
-        let mut bytes = Vec::with_capacity(self.meta.size_bytes as usize);
-        File::open(&package_path)
-            .and_then(|mut file| file.read_to_end(&mut bytes))
-            .map_err(|_| "failed to re-read staged update package".to_string())?;
-        if bytes.len() as u64 != self.meta.size_bytes {
-            return Err("update package size mismatch".into());
         }
         verify_signature(&bytes, &self.meta.signature)?;
 
@@ -1202,6 +1225,38 @@ mod tests {
                 .unwrap();
         assert_eq!(verified_meta, meta);
         assert_eq!(bytes, payload);
+    }
+
+    #[test]
+    fn restarted_stage_reuses_prefix_but_still_requires_signature() {
+        use crate::resource_download::Action;
+        let temp = tempfile::tempdir().unwrap();
+        let updates = updates_dir_from_data_dir(temp.path());
+        let hash = crate::updater::pop::body_sha256_hex(b"hello");
+        let meta = beta_meta("rel_01j9z3k4m5n6p7q8r9s0t1u2v3", &hash, 5, 1);
+        let begin = || {
+            let mut stage = StagedDownload::begin(&updates, &meta.scope, &meta.target, meta.clone()).unwrap();
+            stage.resume("https://download.agenteamhub.com/test").unwrap();
+            stage
+        };
+        let mut first = begin();
+        let response = tauri::http::Response::builder().header("etag", "\"v1\"")
+            .header("content-length", "5").body("hello").unwrap().into();
+        first.partial().accept(&response, Some(5)).unwrap();
+        first.write_chunk(b"he").unwrap();
+        drop(first);
+        let mut second = begin();
+        assert_eq!(second.partial().written, 2);
+        let response = tauri::http::Response::builder().status(206)
+            .header("content-range", "bytes 2-4/5").body("llo").unwrap().into();
+        assert_eq!(second.partial().accept(&response, Some(5)).unwrap().0, Action::Stream);
+        second.write_chunk(b"llo").unwrap();
+        assert!(second.adopt_partial(false, None).unwrap());
+        assert!(second.finish_with_verifier(&|bytes, _| {
+            assert_eq!(bytes, b"hello");
+            Err("signature rejected".into())
+        }).is_err());
+        assert!(read_active(&updates, &meta.scope, &meta.target).unwrap().is_none());
     }
 
     #[test]

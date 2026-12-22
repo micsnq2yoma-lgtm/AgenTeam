@@ -34,7 +34,7 @@ use crate::ulog_warn;
 use crate::updater_commands::CheckMode;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use futures_util::StreamExt;
-use reqwest::header::{HeaderName, HeaderValue, CONTENT_LENGTH, LOCATION};
+use reqwest::header::{HeaderName, HeaderValue, LOCATION};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -2464,6 +2464,11 @@ async fn stream_download(
         Ok(url) if is_allowed_download_url(url.as_str()) => url,
         _ => return StreamOutcome::Integrity,
     };
+    use crate::resource_download::Action;
+    if stage.resume(spec.url).is_err() {
+        return StreamOutcome::Integrity;
+    }
+    let mut restarted = false;
     let mut redirects = 0usize;
     loop {
         if spec.cancel.load(Ordering::SeqCst) {
@@ -2481,6 +2486,7 @@ async fn stream_download(
         let request = client
             .get(current_url.clone())
             .header(reqwest::header::ACCEPT, "application/octet-stream");
+        let request = stage.partial().request(request);
         let response = match await_with_gate(request.send(), spec.cancel, &mut rx).await {
             Ok(Ok(response)) => response,
             Ok(Err(error)) => return StreamOutcome::Network(classify_reqwest_error(&error)),
@@ -2508,26 +2514,26 @@ async fn stream_download(
             current_url = next_url;
             continue;
         }
-        if status != 200 {
+        if !matches!(status, 200 | 206 | 416) {
             return StreamOutcome::HttpStatus(status);
         }
-        let content_length = response
-            .headers()
-            .get(CONTENT_LENGTH)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.trim().parse::<u64>().ok());
-        if let Err(outcome) = check_download_length(spec.expected_size, content_length) {
-            return outcome;
+        let (action, total) = match stage.partial().accept(&response, spec.expected_size) {
+            Ok(info) => info,
+            Err(_) => return StreamOutcome::Integrity,
+        };
+        if action == Action::Restart {
+            if restarted { return StreamOutcome::Integrity; }
+            restarted = true;
+            continue;
         }
-        let total = spec
-            .expected_size
-            .or(content_length)
-            .or_else(|| stage.expected_size());
         let mut stream = Box::pin(response.bytes_stream());
         let mut last_emit_bytes = 0u64;
         let mut last_emit_at = Instant::now();
         let mut deadline = tokio::time::Instant::now() + DOWNLOAD_IDLE_TIMEOUT;
         loop {
+            if action == Action::Complete {
+                break; // 416 response bodies never belong to the artifact.
+            }
             let next = match next_download_chunk(stream.next(), spec.cancel, &mut rx, deadline).await {
                 Ok(next) => next,
                 Err(outcome) => return outcome,
@@ -2581,9 +2587,19 @@ async fn stream_download(
         if !egress_restriction::is_allowed() {
             return StreamOutcome::Gate(GateError::Blocked);
         }
-        let written = stage.bytes_written();
-        if let Err(outcome) = check_download_eof(spec.expected_size, written) {
+        let written = stage.partial().written;
+        if let Err(outcome) = check_download_eof(total, written) {
             return outcome;
+        }
+        let complete = action == Action::Complete;
+        let key = if complete { updater_pubkey(app) } else { None };
+        match stage.adopt_partial(complete, key.as_deref()) {
+            Ok(true) => {}
+            Ok(false) if complete && !restarted => {
+                restarted = true;
+                continue;
+            }
+            _ => return StreamOutcome::Integrity,
         }
         {
             let mut state = lock_runtime();
