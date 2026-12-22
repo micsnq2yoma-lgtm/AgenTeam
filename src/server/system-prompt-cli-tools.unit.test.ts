@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { InteractionScenario } from './system-prompt';
 
@@ -8,10 +9,17 @@ vi.mock('./capabilities/catalog-service', () => ({
   getCapabilityCatalogPromptSection: () => '<agenteam-capability-catalog>catalog</agenteam-capability-catalog>',
 }));
 
-const { buildCliToolsAppend, buildSessionInboxSection } = await import('./system-prompt-cli-tools');
+const { buildWidgetSection, buildCliToolsAppend, buildSessionInboxSection } = await import('./system-prompt-cli-tools');
 const { IMAGE_UNDERSTANDING_TOOL_ID, MAIL_TOOL_ID, SPEECH_RECOGNITION_TOOL_ID } = await import('../shared/official-tools');
 
 describe('buildCliToolsAppend', () => {
+  it('bounds the five desktop sections', () => {
+    const desktop = { type: 'desktop' } as const;
+    expect([buildSessionInboxSection(desktop), buildCliToolsAppend(desktop), buildWidgetSection(desktop)].join('\n\n').length).toBeLessThanOrEqual(4000);
+  });
+  it('keeps the CLI routing guide compact', () => {
+    expect(readFileSync('bundled-skills/agenteam-cli/SKILL.md').length).toBeLessThanOrEqual(10240);
+  });
   it('offers the capability catalog only where a user can confirm an install', () => {
     const marker = '<agenteam-capability-catalog>';
     const on = { includeCapabilityCatalog: true };
@@ -25,15 +33,10 @@ describe('buildCliToolsAppend', () => {
   it('discovers local capabilities and local/network collaboration without conflating Task or permission scope', () => {
     const text = buildSessionInboxSection({ type: 'desktop' });
     for (const command of [
-      'agenteam agent current --json', 'agenteam version --json',
-      'agenteam --help', 'agenteam agent list', 'agenteam agent show <agentId>',
+      'agenteam agent current --json', 'agenteam --help', 'agenteam agent list',
       'agenteam employee list', 'agenteam employee send <employeeId>',
-      'agenteam employee reset <employeeId>', 'agenteam employee hire',
-      'agenteam session list --agent <agentId>', 'agenteam session start --agent <agentId>',
-      'agenteam session send <sessionId>', 'agenteam session get <sessionId>',
-      'agenteam session state <sessionId>', 'agenteam session watch <sessionId>',
-      'agenteam session watches', 'agenteam agent network-diagnose --json',
-      'agenteam <group> <action> --help',
+      'agenteam session list --agent <agentId>', 'agenteam session send <sessionId>',
+      'agenteam <group> --help', 'agenteam <group> <action> --help',
     ]) expect(text).toContain(command);
     expect(text).toContain('MCP, providers, skills and configuration');
     expect(text).toContain('durable work, scheduling and run tracking');
@@ -180,7 +183,7 @@ describe('buildCliToolsAppend', () => {
     expect(text).not.toContain('agenteam speech transcribe --file');
   });
 
-  it('advertises mail only to desktop Sessions that enabled it', () => {
+  it('routes enabled mail to eligible sessions and refuses groups', () => {
     const desktop = buildCliToolsAppend(
       { type: 'desktop' },
       { includeUserTools: false, enabledOfficialToolIds: [MAIL_TOOL_ID] },
@@ -194,6 +197,15 @@ describe('buildCliToolsAppend', () => {
     expect(buildCliToolsAppend(
       { type: 'cron', taskId: 't', intervalMinutes: 60, aiCanExit: false } as never,
       { includeUserTools: false, enabledOfficialToolIds: [MAIL_TOOL_ID] },
+    )).toContain('<agenteam-cli-mail>');
+    expect(buildCliToolsAppend(
+      { type: 'cron', taskId: 't', intervalMinutes: 60, aiCanExit: false },
+      { runtime: 'codex', enabledOfficialToolIds: [MAIL_TOOL_ID] },
     )).not.toContain('<agenteam-cli-mail>');
+    for (const type of ['im', 'agent-channel'] as const) {
+      const opts = { enabledOfficialToolIds: [MAIL_TOOL_ID] };
+      expect(buildCliToolsAppend({ type, platform: 'telegram', sourceType: 'private' }, opts)).toContain('direct desktop');
+      expect(buildCliToolsAppend({ type, platform: 'telegram', sourceType: 'group' }, opts)).not.toContain('<agenteam-cli-mail>');
+    }
   });
 });

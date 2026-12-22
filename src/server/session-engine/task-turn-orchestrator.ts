@@ -117,8 +117,12 @@ export function createTaskDispatchGuard(
   return guard;
 }
 
-function requiredTaskSystemSkill(managedKind: string | undefined): RequiredSystemSkill | undefined {
+function requiredTaskSystemSkill(managedKind: string | undefined, prompt: string): RequiredSystemSkill | undefined {
   switch (managedKind) {
+    // The profile wizard creates an ordinary Task with an explicit standalone
+    // instruction. Never infer this requirement from topic words or events.
+    case undefined: return /^\s*Use the agenteam-user-profile skill[.!]?\s*$/im.test(prompt)
+      ? 'agenteam-user-profile' : undefined;
     case 'memory_auto_update_batch': return 'agenteam-memory-update';
     case 'memory_gardener': return 'agenteam-memory-gardener';
     case 'memory_molt': return 'agenteam-memory-molt';
@@ -299,7 +303,7 @@ export function createTaskTurnOrchestrator() {
               permissionMode: payload.permissionMode ?? (payload.executionCwd ? payload.runtimeConfig?.permissionMode ?? projectMode : undefined),
               runtimeConfig: payload.runtimeConfig,
               mcpEnabledServers: payload.mcpEnabledServers,
-              requiredSystemSkill: requiredTaskSystemSkill(payload.managedKind),
+              requiredSystemSkill: requiredTaskSystemSkill(payload.managedKind, payload.prompt),
               beforeDispatch: dispatchGuard,
             },
           });

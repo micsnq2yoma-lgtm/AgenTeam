@@ -58,7 +58,7 @@
     "tauri:dev": "node scripts/prepare-cliproxy.mjs && npm run prepare:native-inference && tauri dev",
     "tauri:build": "tauri build",
     "tauri:build:prepared": "tauri build",
-    "pretypecheck": "node scripts/verify-agent-network-protocol.mjs && node scripts/patch-codemirror-view.mjs --check && node scripts/patch-react-virtuoso.mjs --check && node scripts/patch-tauri-events.mjs --check",
+    "pretypecheck": "node scripts/verify-capability-manifest.mjs && node --test scripts/verify-capability-manifest.test.mjs && node scripts/verify-agent-network-protocol.mjs && node scripts/patch-codemirror-view.mjs --check && node scripts/patch-react-virtuoso.mjs --check && node scripts/patch-tauri-events.mjs --check",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --cache --cache-location .eslintcache --max-warnings=0 && npm run lint:deps && npm run verify:agent-docs && npm run verify:no-myagents",
     "lint:deps": "depcruise --config .dependency-cruiser.cjs src",
