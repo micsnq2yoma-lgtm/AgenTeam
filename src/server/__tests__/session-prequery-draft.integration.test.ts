@@ -11,7 +11,6 @@ type SessionStoreModule = typeof import('../SessionStore');
 type SessionMetadata = import('../types/session').SessionMetadata;
 
 let home: string;
-let originalHome: string | undefined;
 let store: SessionStoreModule;
 
 const sessionsDir = () => join(home, '.agenteam', 'sessions');
@@ -49,14 +48,16 @@ function managedCodexMeta(id: string, patch: Partial<SessionMetadata> = {}): Ses
 
 beforeAll(async () => {
     home = mkdtempSync(join(tmpdir(), 'agenteam-prequery-'));
-    originalHome = process.env.HOME;
-    process.env.HOME = home;
+    // Windows os.homedir() ignores HOME. Verify isolation before the first write.
+    vi.stubEnv('AGENTEAM_DATA_DIR', join(home, '.agenteam'));
     vi.resetModules();
+    const { resolveAgenteamDataDir } = await import('../utils/data-root');
+    expect(resolveAgenteamDataDir()).toBe(join(home, '.agenteam'));
     store = await import('../SessionStore');
 });
 
 afterAll(() => {
-    process.env.HOME = originalHome;
+    vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
 });
 

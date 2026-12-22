@@ -14,9 +14,7 @@ import { createLegacySession } from './fixtures/session-store';
  * has no sessions.json entry. Appends to an EXISTING unindexed file stay allowed
  * (legacy orphans keep accumulating their data rather than losing it).
  *
- * HOME is redirected to a temp dir BEFORE a fresh (vi.resetModules) dynamic
- * import of SessionStore, so the module-level ~/.myagents paths bind to the
- * sandbox. A guard test asserts the binding before anything destructive runs.
+ * The data root is verified in beforeAll before SessionStore can write.
  */
 
 import { mkdtempSync, rmSync, existsSync, linkSync, readFileSync, writeFileSync, mkdirSync, readdirSync, utimesSync } from 'node:fs';
@@ -29,7 +27,6 @@ type SessionMetadata = import('../types/session').SessionMetadata;
 
 let home: string;
 let store: SessionStoreModule;
-let originalHome: string | undefined;
 
 const sessionsDir = () => join(home, '.agenteam', 'sessions');
 const sessionsJson = () => join(home, '.agenteam', 'sessions.json');
@@ -68,14 +65,16 @@ async function appendAll(sessionId: string, messages: ReturnType<typeof msg>[]) 
 
 beforeAll(async () => {
     home = mkdtempSync(join(tmpdir(), 'agenteam-336-'));
-    originalHome = process.env.HOME;
-    process.env.HOME = home;
+    // Windows os.homedir() ignores HOME. Verify isolation before the first write.
+    vi.stubEnv('AGENTEAM_DATA_DIR', join(home, '.agenteam'));
     vi.resetModules();
+    const { resolveAgenteamDataDir } = await import('../utils/data-root');
+    expect(resolveAgenteamDataDir()).toBe(join(home, '.agenteam'));
     store = await import('../SessionStore');
 });
 
 afterAll(() => {
-    process.env.HOME = originalHome;
+    vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
 });
 
