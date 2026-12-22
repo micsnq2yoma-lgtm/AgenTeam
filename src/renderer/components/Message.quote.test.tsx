@@ -159,7 +159,7 @@ describe('Message quote reply', () => {
     fireEvent.click(quoteBlock);
     expect(onJumpToMessage).toHaveBeenCalledWith('a-source-1');
     quoteBlock.remove();
-    expect(container).not.toHaveTextContent('????????????');
+    expect(container).not.toHaveTextContent('这里可以改用单层白卡片。');
   });
 
   it('shows [图片] placeholder when quoting an image-only message', () => {
