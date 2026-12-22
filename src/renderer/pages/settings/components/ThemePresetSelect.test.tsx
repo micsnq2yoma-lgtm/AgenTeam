@@ -21,7 +21,10 @@ describe('ThemePresetSelect', () => {
     const defaultBlackOption = screen.getAllByRole('button', { name: 'AgenTeam Classic2' })
       .find(candidate => candidate !== trigger);
     expect(defaultBlackOption).toBeDefined();
-    expect(screen.getByRole('button', { name: 'AgenTeam Light' })).toBeInTheDocument();
+    const lightOption = screen.getByRole('button', { name: 'AgenTeam Light' });
+    const swatches = lightOption.querySelector('span[aria-hidden="true"]');
+    expect(swatches?.children[0]).toHaveStyle({ backgroundColor: '#191919' });
+    expect(swatches?.children[1]).toHaveStyle({ backgroundColor: '#ba5b3c' });
     expect(screen.getByRole('button', { name: 'AgenTeam Classic' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sage' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Claude' })).toBeInTheDocument();

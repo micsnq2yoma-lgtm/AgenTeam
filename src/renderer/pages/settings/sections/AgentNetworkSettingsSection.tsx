@@ -37,9 +37,9 @@ export function AgentNetworkSettingsSection({ isActive }: { isActive?: boolean }
           aria-label={t('agentNetwork.enableTitle')}
           disabled={saving}
           onClick={() => void toggle()}
-          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 ${enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'}`}
+          className="settings-switch"
         >
-          <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${enabled ? 'translate-x-5' : 'translate-x-0'}`} />
+          <span aria-hidden="true" />
         </button>
       </div>
       <AgentNetwork mode="settings" isActive={isActive} />

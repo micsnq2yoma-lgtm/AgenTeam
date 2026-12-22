@@ -1,3 +1,4 @@
+import { REQUIRED_THEME_CSS_TOKENS } from './registry-contract';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -146,42 +147,40 @@ describe('Theme architecture guardrails', () => {
     }
   });
 
-  it('keeps AgenTeam Light equal to Claude except its light primary button pair', () => {
-    const claudeStylesheet = parseThemeStylesheet(
-      source('src/renderer/theme/themes/absolutely.css'),
-    );
-    const lightStylesheet = parseThemeStylesheet(
-      source('src/renderer/theme/themes/agenteam-light.css'),
-    );
-    const claudeRoot = "html[data-theme-id='absolutely']";
-    const lightRoot = "html[data-theme-id='agenteam-light']";
-    const collect = (
-      stylesheet: ReturnType<typeof parseThemeStylesheet>,
-      selector: string,
-    ) => collectDeclaredTokens(collectContractBlocks(
-      stylesheet.topLevelBlocks,
-      selector,
-      [[selector]],
-      `AgenTeam Light equality selector ${selector}`,
+  it('provides the complete default palette and motion scale in both schemes', () => {
+    const sheet = parseThemeStylesheet(source('src/renderer/theme/themes/agenteam-light.css'));
+    const rootSelector = "html[data-theme-id='agenteam-light']";
+    const collect = (selector: string) => collectDeclaredTokens(collectContractBlocks(
+      sheet.topLevelBlocks, selector, [[selector]], selector,
     ));
-
-    expect(collect(lightStylesheet, lightRoot)).toEqual(collect(claudeStylesheet, claudeRoot));
-
-    for (const scheme of ['light', 'dark'] as const) {
-      const claudeTokens = collect(
-        claudeStylesheet,
-        `${claudeRoot}[data-color-scheme='${scheme}']`,
-      );
-      const lightTokens = collect(
-        lightStylesheet,
-        `${lightRoot}[data-color-scheme='${scheme}']`,
-      );
-
-      if (scheme === 'light') {
-        claudeTokens.set('--button-primary-bg', '#111111');
-        claudeTokens.set('--button-primary-bg-hover', '#2b2b2b');
-      }
-      expect(lightTokens).toEqual(claudeTokens);
+    const base = collect(rootSelector);
+    expect(Object.fromEntries(base)).toMatchObject({
+      '--radius-control': '8px', '--radius-card': '12px', '--radius-popover': '14px', '--radius-panel': '16px',
+      '--duration-instant': '60ms', '--duration-fast': '120ms', '--duration-normal': '200ms',
+      '--ease-switch': 'cubic-bezier(0.34, 1.3, 0.64, 1)',
+      '--ease-spatial': 'cubic-bezier(0.165, 0.84, 0.44, 1)',
+    });
+    for (const scheme of ['light', 'dark']) {
+      const dark = scheme === 'dark';
+      const tokens = new Map([...base, ...collect(rootSelector + "[data-color-scheme='" + scheme + "']")]);
+      expect(REQUIRED_THEME_CSS_TOKENS.filter(key => !tokens.get(key))).toEqual([]);
+      expect(Object.fromEntries(tokens)).toMatchObject({
+        '--paper': dark ? '#191919' : '#ffffff',
+        '--paper-elevated': dark ? '#303030' : '#ffffff',
+        '--paper-inset': dark ? '#0b0b0b' : '#f4f4f4',
+        '--global-sidebar-bg': dark ? '#1f1f1f' : '#fafafa',
+        '--ink': dark ? '#ffffffed' : '#191919',
+        '--ink-secondary': dark ? '#ffffff91' : '#3d3d3d',
+        '--hover-bg': dark ? 'rgb(255 255 255 / 0.075)' : 'rgb(0 0 0 / 0.05)',
+        '--selected-bg': dark ? 'rgb(255 255 255 / 0.15)' : 'rgb(0 0 0 / 0.10)',
+        '--line': dark ? 'rgb(255 255 255 / 0.12)' : 'rgb(0 0 0 / 0.12)',
+        '--line-subtle': dark ? 'rgb(255 255 255 / 0.10)' : 'rgb(0 0 0 / 0.10)',
+        '--toggle-off-bg': dark ? 'rgb(255 255 255 / 0.20)' : 'rgb(0 0 0 / 0.20)',
+        '--toggle-thumb': '#ffffff',
+        '--send-cta-bg': '#c6613f', '--send-cta-hover': '#d97757', '--brand-fill': '#ba5b3c',
+        '--control-accent': '#257de0', '--control-accent-hover': '#2370cd',
+        '--text-accent': dark ? '#6aabf1' : '#1757ac',
+      });
     }
   });
 

@@ -92,7 +92,7 @@ export default function CustomProviderDialog({ form, onChange, onSubmit, onCance
                           authType: 'auth_token',
                         }))
                       }
-                      className="accent-[var(--ink)]"
+                      className="accent-[var(--control-accent,var(--ink))]"
                     />
                     <span className="text-sm text-[var(--ink)]">
                       {t('providers.custom.anthropicProtocol')}
@@ -111,7 +111,7 @@ export default function CustomProviderDialog({ form, onChange, onSubmit, onCance
                           authType: 'api_key',
                         }))
                       }
-                      className="accent-[var(--ink)]"
+                      className="accent-[var(--control-accent,var(--ink))]"
                     />
                     <span className="text-sm text-[var(--ink)]">
                       {t('providers.custom.openaiProtocol')}
@@ -161,7 +161,7 @@ export default function CustomProviderDialog({ form, onChange, onSubmit, onCance
                               upstreamFormat: 'chat_completions',
                             }))
                           }
-                          className="accent-[var(--ink)]"
+                          className="accent-[var(--control-accent,var(--ink))]"
                         />
                         <span className="text-sm text-[var(--ink)]">
                           Chat Completions
@@ -179,7 +179,7 @@ export default function CustomProviderDialog({ form, onChange, onSubmit, onCance
                               upstreamFormat: 'responses',
                             }))
                           }
-                          className="accent-[var(--ink)]"
+                          className="accent-[var(--control-accent,var(--ink))]"
                         />
                         <span className="text-sm text-[var(--ink)]">
                           Responses API
@@ -212,7 +212,7 @@ export default function CustomProviderDialog({ form, onChange, onSubmit, onCance
                             authType: 'auth_token',
                           }))
                         }
-                        className="accent-[var(--ink)]"
+                        className="accent-[var(--control-accent,var(--ink))]"
                       />
                       <span className="text-sm text-[var(--ink)]">
                         AUTH_TOKEN
@@ -227,7 +227,7 @@ export default function CustomProviderDialog({ form, onChange, onSubmit, onCance
                         onChange={() =>
                           onChange((p) => ({ ...p, authType: 'api_key' }))
                         }
-                        className="accent-[var(--ink)]"
+                        className="accent-[var(--control-accent,var(--ink))]"
                       />
                       <span className="text-sm text-[var(--ink)]">API_KEY</span>
                     </label>

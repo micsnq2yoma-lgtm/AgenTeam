@@ -4,6 +4,6 @@ import type { PresetThemeManifest } from './preset-theme';
 export const agenTeamLightThemeManifest = {
   id: 'agenteam-light',
   displayName: 'AgenTeam Light',
-  description: 'Claude-inspired surfaces with neutral-black primary buttons',
+  description: 'Neutral surfaces with terracotta actions and blue controls',
   stylesheetText,
 } satisfies PresetThemeManifest;

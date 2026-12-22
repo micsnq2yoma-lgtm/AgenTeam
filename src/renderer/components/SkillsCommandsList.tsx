@@ -638,15 +638,9 @@ export function SkillCard({ skill, onClick, onToggleEnabled, saving = false }: {
                                 e.stopPropagation();
                                 onToggleEnabled(skill.capabilityId ?? skill.folderName, isDisabled);
                             }}
-                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 disabled:cursor-wait ${
-                                !isDisabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-                            }`}
+                            className="settings-switch"
                         >
-                            <span
-                                className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm ring-0 transition-transform ${
-                                    !isDisabled ? 'translate-x-4' : 'translate-x-0.5'
-                                }`}
-                            />
+                            <span aria-hidden="true" />
                         </button>
                     )}
                 </div>
@@ -707,15 +701,9 @@ export function CommandCard({ command, onClick, onToggleEnabled, saving = false 
                                 event.stopPropagation();
                                 onToggleEnabled(command.capabilityId ?? command.fileName, isDisabled);
                             }}
-                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 disabled:cursor-wait ${
-                                !isDisabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-                            }`}
+                            className="settings-switch"
                         >
-                            <span
-                                className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm transition-transform ${
-                                    !isDisabled ? 'translate-x-4' : 'translate-x-0.5'
-                                }`}
-                            />
+                            <span aria-hidden="true" />
                         </button>
                     )}
                 </div>

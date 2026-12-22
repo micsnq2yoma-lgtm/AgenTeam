@@ -52,6 +52,17 @@ function requiredHex(tokens: TokenMap, token: string, context: string): string {
   return value;
 }
 
+// Native editor palettes require opaque RGB even when the DOM uses translucent ink.
+function opaqueInk(tokens: TokenMap, token: string, context: string, paper: string): string {
+  const value = requiredToken(tokens, token, context);
+  if (!/^#[0-9a-f]{8}$/i.test(value)) return requiredHex(tokens, token, context);
+  const alpha = Number.parseInt(value.slice(7), 16) / 255;
+  return '#' + [1, 3, 5].map(i => Math.round(
+    Number.parseInt(value.slice(i, i + 2), 16) * alpha
+    + Number.parseInt(paper.slice(i, i + 2), 16) * (1 - alpha),
+  ).toString(16).padStart(2, '0')).join('');
+}
+
 function monacoHex(value: string): string {
   return value.slice(1);
 }
@@ -73,11 +84,11 @@ function createScheme(
 ): ThemeSchemeDefinition {
   const tokens = new Map([...globalTokens, ...schemeTokens]);
   const context = `${id}.${scheme}`;
-  const text = requiredHex(tokens, '--ink', context);
-  const textSecondary = requiredHex(tokens, '--ink-secondary', context);
+  const paper = requiredHex(tokens, '--paper', context);
+  const text = opaqueInk(tokens, '--ink', context, paper);
+  const textSecondary = opaqueInk(tokens, '--ink-secondary', context, paper);
   const muted = requiredHex(tokens, '--ink-muted', context);
   const subtle = requiredHex(tokens, '--ink-subtle', context);
-  const paper = requiredHex(tokens, '--paper', context);
   const surface = requiredHex(tokens, '--paper-elevated', context);
   const inset = requiredHex(tokens, '--paper-inset', context);
   const accent = requiredHex(tokens, '--accent-warm', context);

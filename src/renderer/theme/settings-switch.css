@@ -1,0 +1,53 @@
+.settings-switch {
+  position: relative;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 36px;
+  height: 20px;
+  border: 0;
+  padding: 0;
+  border-radius: 9999px;
+  background-color: var(--toggle-off-bg);
+  cursor: pointer;
+  transition: background-color var(--duration-switch) ease-out;
+}
+
+.settings-switch > span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: inherit;
+  background-color: var(--toggle-thumb);
+  box-shadow: var(--theme-shadow-xs);
+  pointer-events: none;
+  transition: transform var(--duration-switch) var(--ease-switch);
+}
+
+.settings-switch:is([aria-checked='true'], [aria-pressed='true']) {
+  background-color: var(--control-accent, var(--accent));
+}
+
+.settings-switch:is([aria-checked='true'], [aria-pressed='true']) > span {
+  transform: translateX(16px);
+}
+
+.settings-switch:is([aria-checked='true'], [aria-pressed='true']):enabled:hover {
+  background-color: var(--control-accent-hover, var(--accent));
+}
+
+.settings-switch:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 2px;
+}
+
+.settings-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.settings-switch[aria-busy='true'] {
+  cursor: wait;
+  background-color: var(--info);
+}
