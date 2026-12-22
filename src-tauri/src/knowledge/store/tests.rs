@@ -459,7 +459,7 @@ fn knowledge_recovers_both_sides_of_the_library_deletion_commit() {
     assert!(live.exists());
 
     rename_directory_noreplace(&live, &removed).unwrap();
-    write_workspace_file_no_follow(data.path(), "knowledge/kbs.json", b"[]").unwrap();
+    crate::workspace_files::path_safety::write_workspace_file_no_follow(data.path(), "knowledge/kbs.json", b"[]").unwrap();
     assert!(KnowledgeStore::new(data.path().into())
         .list()
         .unwrap()

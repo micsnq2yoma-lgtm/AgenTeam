@@ -103,7 +103,7 @@ impl KnowledgeStore {
         let expected = source.facts.content_hash.as_deref().ok_or(KbStoreCorrupt)?;
         let relative = format!("knowledge/{kb}/sources/{}/content.md", source.id);
         let (_, bytes) =
-            read_workspace_file_no_follow(&self.app_data_dir, &relative, MAX_OUTPUT_BYTES)
+            read_app_data_file_no_follow(&self.app_data_dir, &relative, MAX_OUTPUT_BYTES)
                 .map_err(|_| KbStoreUnavailable)?;
         if format!("{:x}", Sha256::digest(&bytes)) != expected {
             return Err(KbStoreCorrupt);

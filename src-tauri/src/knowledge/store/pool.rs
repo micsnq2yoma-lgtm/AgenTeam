@@ -173,7 +173,7 @@ impl StoreFiles {
     }
 
     fn source_mtime_ms(&self, kb: &str, source_id: &str) -> i64 {
-        fs::metadata(self.root.join(source_path(kb, source_id)))
+        fs::metadata(storage_join(&self.root, &source_path(kb, source_id)))
             .and_then(|meta| meta.modified())
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
@@ -839,4 +839,49 @@ fn gateway_conflict_stale_and_pause() {
     store.set_feed_enabled(RECORD_FEED, false).unwrap();
     store.remove_projected_source(&first.id).unwrap();
     assert!(store.projected_entries("record").unwrap().is_empty());
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn verbatim_store_keys_preserve_source_wiki_and_profile_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().canonicalize().unwrap();
+    let store = KnowledgeStore::new(app.clone());
+    let kb = store
+        .create(KnowledgeBasePatch {
+            name: Some("Verbatim".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let write = |text: &str| {
+        store
+            .write_wiki_page(&kb.id, "topics/test.md", text, |_| Ok(()))
+            .unwrap()
+    };
+    let source = write("first");
+    assert_eq!(write("updated").id, source.id);
+    store
+        .locked(|files, _| {
+            assert!(files.source_mtime_ms(&kb.id, &source.id) > 0);
+            Ok(())
+        })
+        .unwrap();
+
+    store.review_profiles(Default::default()).unwrap();
+    let profiles = app.join("knowledge").join("memory").join("profiles");
+    let path = fs::read_dir(profiles)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    store.review_profiles(Default::default()).unwrap();
+    assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), stamp);
 }

@@ -296,7 +296,9 @@ fn reject_profile_mutation(
                 key == "profile/user.md"
                     || ((key.starts_with("projects/") || key.starts_with("teams/"))
                         && key.ends_with("/.claude/rules/03-user.md"))
-                    || key.starts_with("knowledge/memory/profile")
+                    || matches!(key.as_str(), "knowledge" | "records")
+                    || key.starts_with("knowledge/")
+                    || key.starts_with("records/")
             })
     };
     if protected(&target)
@@ -662,6 +664,107 @@ fn open_regular_file_no_follow_platform(
     fs::File::open(path).map_err(|e| RegularFileError::io(format!("Failed to open {label}"), e))
 }
 
+/// Store-only entry points. Never pass a user-selected source or linked folder.
+/// Anchor nested store roots at the app directory so every component below it
+/// (including knowledge itself) is walked with the existing no-follow handles.
+fn storage_target(root: &Path, request: &str) -> WfResult<(PathBuf, PathBuf)> {
+    let anchor = root
+        .ancestors()
+        .find(|p| p.ends_with(".agenteam"))
+        .unwrap_or(root);
+    if metadata_is_link_like(&fs::symlink_metadata(anchor).map_err(|e| e.to_string())?) {
+        return Err("Storage root cannot be a link".into());
+    }
+    let base = fs::canonicalize(anchor).map_err(|e| e.to_string())?;
+    let mut target = base.clone();
+    let suffix = root
+        .strip_prefix(anchor)
+        .map_err(|_| "Invalid storage root")?;
+    if request.is_empty() {
+        return Err("Empty storage path".into());
+    }
+    for component in suffix.components().chain(Path::new(request).components()) {
+        let Component::Normal(part) = component else {
+            return Err("Invalid storage component".into());
+        };
+        validate_item_name(part.to_str().ok_or("Invalid storage name")?)?;
+        target.push(part);
+    }
+    if !target.starts_with(&base) {
+        return Err("Storage path escapes root".into());
+    }
+    crate::commands::validate_store_path(&target)?;
+    Ok((base, target))
+}
+
+pub(crate) fn ensure_app_data_directory_no_follow(
+    root: &Path,
+    relative: &str,
+) -> WfResult<(PathBuf, fs::File)> {
+    let (base, target) = storage_target(root, relative)?;
+    ensure_relative_directory(base, target)
+}
+
+pub(crate) fn open_app_data_regular_file_no_follow_classified(
+    root: &Path,
+    relative: &str,
+    label: &str,
+) -> Result<(PathBuf, fs::File), RegularFileError> {
+    let (base, target) = storage_target(root, relative)?;
+    let meta = fs::symlink_metadata(&target)
+        .map_err(|e| RegularFileError::io("Storage file unavailable", e))?;
+    if metadata_is_link_like(&meta) || !meta.is_file() {
+        return Err("Expected a regular storage file".to_string().into());
+    }
+    let relative = target
+        .strip_prefix(&base)
+        .map_err(|_| "Invalid storage path".to_string())?;
+    let file = open_workspace_relative_regular_file(
+        &base,
+        relative,
+        label,
+        #[cfg(windows)]
+        WORKSPACE_READ_SHARE,
+    )?;
+    Ok((target, file))
+}
+
+pub(crate) fn read_app_data_file_no_follow_classified(
+    root: &Path,
+    relative: &str,
+    limit: u64,
+) -> Result<(PathBuf, Vec<u8>), RegularFileError> {
+    let (path, file) = open_app_data_regular_file_no_follow_classified(root, relative, "storage")?;
+    Ok((path, read_opened_workspace_file(file, limit)?))
+}
+
+pub(crate) fn read_app_data_file_no_follow(
+    root: &Path,
+    relative: &str,
+    limit: u64,
+) -> WfResult<(PathBuf, Vec<u8>)> {
+    read_app_data_file_no_follow_classified(root, relative, limit)
+        .map_err(RegularFileError::message)
+}
+
+pub(crate) fn write_app_data_file_no_follow(
+    root: &Path,
+    relative: &str,
+    bytes: &[u8],
+) -> WfResult<PathBuf> {
+    let (base, target) = storage_target(root, relative)?;
+    publish_relative(base, target, bytes, true)
+}
+
+pub(crate) fn create_app_data_file_no_follow(
+    root: &Path,
+    relative: &str,
+    bytes: &[u8],
+) -> WfResult<PathBuf> {
+    let (base, target) = storage_target(root, relative)?;
+    publish_relative(base, target, bytes, false)
+}
+
 /// Read a regular file beneath `workspace_root` without following any path
 /// component while it is opened. The returned bytes are bounded during the
 /// read, so a file that grows after inspection cannot exhaust memory or cross
@@ -737,6 +840,7 @@ pub(crate) fn open_workspace_regular_file_no_follow_classified(
     let canonical_root = fs::canonicalize(workspace_root)
         .map_err(|e| format!("Failed to resolve workspace path: {}", e))?;
     let lexical = if Path::new(requested).is_absolute() {
+        system_blacklist_check(requested)?;
         PathBuf::from(requested)
     } else {
         resolve_inside_workspace(&canonical_root, requested)?
@@ -858,6 +962,7 @@ pub fn ensure_workspace_directory_no_follow(
         .map_err(|e| format!("Failed to resolve workspace path: {}", e))?;
     let requested_path = Path::new(requested);
     let lexical = if requested_path.is_absolute() {
+        system_blacklist_check(requested)?;
         // Windows canonicalization adds a verbatim prefix, while the CLI and
         // validate_workspace_root use ordinary absolute paths. Compare like
         // forms, then walk the original canonical root with directory handles.
@@ -876,6 +981,10 @@ pub fn ensure_workspace_directory_no_follow(
     } else {
         resolve_inside_workspace(&canonical_root, requested)?
     };
+    ensure_relative_directory(canonical_root, lexical)
+}
+
+fn ensure_relative_directory(canonical_root: PathBuf, lexical: PathBuf) -> WfResult<(PathBuf, fs::File)> {
     let relative = lexical
         .strip_prefix(&canonical_root)
         .map_err(|_| "Output path escapes the current workspace".to_string())?;
@@ -991,6 +1100,10 @@ fn write_workspace_file_no_follow_mode(
     let canonical_root = fs::canonicalize(workspace_root)
         .map_err(|e| format!("Failed to resolve workspace path: {}", e))?;
     let target = resolve_inside_workspace(&canonical_root, relative)?;
+    publish_relative(canonical_root, target, bytes, replace)
+}
+
+fn publish_relative(canonical_root: PathBuf, target: PathBuf, bytes: &[u8], replace: bool) -> WfResult<PathBuf> {
     let relative_path = target
         .strip_prefix(&canonical_root)
         .map_err(|_| "Path escapes workspace root".to_string())?;
@@ -2105,6 +2218,27 @@ mod tests {
     }
 
     #[test]
+    fn storage_handles_reject_redirected_subdirectories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join(".agenteam");
+        let root = app.join("knowledge");
+        let dest = root.join("real");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("item"), "private").unwrap();
+        let alias = root.join("alias");
+        #[cfg(windows)]
+        junction::create(&dest, &alias).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&dest, &alias).unwrap();
+        assert!(read_app_data_file_no_follow(&alias, "item", 100).is_err());
+        assert!(write_app_data_file_no_follow(&alias, "item", b"bad").is_err());
+        assert!(ensure_app_data_directory_no_follow(&root, "alias/child").is_err());
+        assert_eq!(fs::read(dest.join("item")).unwrap(), b"private");
+        #[cfg(windows)]
+        junction::delete(&alias).unwrap();
+    }
+
+    #[test]
     fn validate_item_name_allows_unicode() {
         assert!(validate_item_name("说明.md").is_ok());
         assert!(validate_item_name("file_1-2.txt").is_ok());
@@ -2695,6 +2829,8 @@ mod tests {
             "profile/USER.md",
             "projects/team/.claude/rules/03-USER.md",
             "teams/team/.claude/rules/03-USER.md",
+            "knowledge/kbs.json",
+            "records/item.json",
             "knowledge/memory/profile-receipts/id.json",
             "knowledge/memory/profiles/id.json",
             "knowledge/memory/profile-backups/id.json",

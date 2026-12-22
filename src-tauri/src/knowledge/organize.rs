@@ -38,9 +38,9 @@ use crate::workspace_files::crud::{
     strict_mkdir, strict_move_or_rename, validate_strict_relative_path, StrictFsError,
 };
 use crate::workspace_files::path_safety::{
-    ensure_workspace_directory_no_follow, metadata_is_link_like,
-    open_workspace_regular_file_no_follow_classified, read_workspace_file_no_follow,
-    resolve_inside_workspace, write_workspace_file_no_follow,
+    ensure_app_data_directory_no_follow, metadata_is_link_like,
+    open_workspace_regular_file_no_follow_classified, read_workspace_file_no_follow, read_app_data_file_no_follow,
+    resolve_inside_workspace, write_app_data_file_no_follow,
 };
 use crate::ulog_warn;
 use KnowledgeErrorCode::{KbAccessDenied, KbInvalidInput, KbLimitExceeded, KbNotFound, KbStoreUnavailable};
@@ -524,7 +524,7 @@ impl KnowledgeOrganizeManager {
             return Ok(());
         }
         let rel = Self::feedback_rel_path(kb_id);
-        let existing_text = match read_workspace_file_no_follow(
+        let existing_text = match read_app_data_file_no_follow(
             &self.knowledge_root,
             &rel,
             MAX_FEEDBACK_BYTES,
@@ -550,7 +550,7 @@ impl KnowledgeOrganizeManager {
         if !out.is_empty() {
             out.push('\n');
         }
-        write_workspace_file_no_follow(&self.knowledge_root, &rel, out.as_bytes())
+        write_app_data_file_no_follow(&self.knowledge_root, &rel, out.as_bytes())
             .map_err(|_| KbStoreUnavailable)?;
         Ok(())
     }
@@ -572,7 +572,7 @@ impl KnowledgeOrganizeManager {
         if !is_knowledge_base_id(kb_id) {
             return Err(KbInvalidInput);
         }
-        let _ = ensure_workspace_directory_no_follow(
+        let _ = ensure_app_data_directory_no_follow(
             &self.knowledge_root,
             &format!("{kb_id}/organize/plans"),
         )
@@ -590,7 +590,7 @@ impl KnowledgeOrganizeManager {
         if bytes.len() as u64 > MAX_PLAN_JSON_BYTES {
             return Err(KbLimitExceeded);
         }
-        write_workspace_file_no_follow(
+        write_app_data_file_no_follow(
             &self.knowledge_root,
             &Self::plan_rel_json(&plan.kb_id, &plan.id),
             &bytes,
@@ -603,7 +603,7 @@ impl KnowledgeOrganizeManager {
         if !is_knowledge_base_id(kb_id) || !is_knowledge_plan_id(plan_id) {
             return Err(KbInvalidInput);
         }
-        let (_, bytes) = read_workspace_file_no_follow(
+        let (_, bytes) = read_app_data_file_no_follow(
             &self.knowledge_root,
             &Self::plan_rel_json(kb_id, plan_id),
             MAX_PLAN_JSON_BYTES,
@@ -886,7 +886,7 @@ impl KnowledgeOrganizeManager {
         let max_items = limit.unwrap_or(DEFAULT_FEEDBACK_LIMIT);
         self.with_kb_organize_lock(kb_id, || {
             let rel = Self::feedback_rel_path(kb_id);
-            let bytes = match read_workspace_file_no_follow(
+            let bytes = match read_app_data_file_no_follow(
                 &self.knowledge_root,
                 &rel,
                 MAX_FEEDBACK_BYTES,

@@ -154,6 +154,15 @@ fn check_space(parent: &Path, needed: u64) -> StoreResult<()> {
     }
 }
 
+fn checked_artifact(path: &Path, limit: u64) -> StoreResult<(fs::File, fs::Metadata)> {
+    let parent = path.parent().ok_or(KbInvalidInput)?;
+    let name = path.file_name().and_then(|s| s.to_str()).ok_or(KbInvalidInput)?;
+    let (_, file) = crate::workspace_files::path_safety::open_app_data_regular_file_no_follow_classified(
+        parent, name, "knowledge artifact",
+    ).map_err(|_| KbInvalidInput)?;
+    checked_metadata(file, limit)
+}
+
 fn checked_input(
     path: &Path,
     limit: u64,
@@ -183,6 +192,10 @@ fn checked_input(
             KbInvalidInput
         }
     })?;
+    checked_metadata(file, limit)
+}
+
+fn checked_metadata(file: fs::File, limit: u64) -> StoreResult<(fs::File, fs::Metadata)> {
     let meta = file.metadata().map_err(|_| KbInvalidInput)?;
     if meta.len() > limit {
         return Err(KbLimitExceeded);
@@ -207,7 +220,7 @@ impl StoreFiles {
     pub(super) fn prepare_import(&self, kb: &str, bytes: u64) -> StoreResult<TempDir> {
         self.read_kb(kb)?;
         let (sources, _handle) =
-            ensure_workspace_directory_no_follow(&self.root, &format!("{kb}/sources"))
+            ensure_app_data_directory_no_follow(&self.root, &format!("{kb}/sources"))
                 .map_err(|_| KbStoreUnavailable)?;
         check_space(&sources, bytes)?;
         tempfile::Builder::new()
@@ -520,7 +533,7 @@ impl KnowledgeStore {
         let assets = stage.join("assets");
         if StoreFiles::is_plain_directory(&assets)? {
             let (destination, _handle) =
-                ensure_workspace_directory_no_follow(output.path(), "assets")
+                ensure_app_data_directory_no_follow(output.path(), "assets")
                     .map_err(|_| KbStoreUnavailable)?;
             for entry in fs::read_dir(&assets).map_err(|_| KbStoreUnavailable)? {
                 let entry = entry.map_err(|_| KbStoreUnavailable)?;
@@ -531,10 +544,9 @@ impl KnowledgeStore {
             }
             sync_directory(&destination).map_err(|_| KbStoreUnavailable)?;
         }
-        let (mut file, original_metadata) = checked_input(
+        let (mut file, original_metadata) = checked_artifact(
             &original,
             source_limit(&original).map_err(|_| KbStoreCorrupt)?,
-            None,
         )?;
         let original_name = original.file_name().ok_or(KbStoreCorrupt)?;
         let new_original = output.path().join(original_name);
@@ -609,7 +621,7 @@ impl KnowledgeStore {
             } else if !crate::privacy::safe_bytes(&bytes) { return Err(KbInvalidInput); }
         } else if !crate::privacy::safe_bytes(&bytes) { return Err(KbInvalidInput); }
         let hash = format!("{:x}", sha2::Sha256::digest(&bytes));
-        crate::workspace_files::path_safety::create_workspace_file_no_follow(
+        crate::workspace_files::path_safety::create_app_data_file_no_follow(
             stage.path(), &format!("original.{extension}"), &bytes
         ).map_err(|_| KbStoreUnavailable)?;
         self.locked_kb(kb, None, |files, registry| {
@@ -839,7 +851,7 @@ fn valid_work_suffix(name: &str) -> bool {
 }
 
 fn copy_artifact(source: &Path, dest: &Path, used: &mut u64) -> StoreResult<String> {
-    let (mut file, metadata) = checked_input(source, MAX_OUTPUT_BYTES.saturating_sub(*used), None)?;
+    let (mut file, metadata) = checked_artifact(source, MAX_OUTPUT_BYTES.saturating_sub(*used))?;
     check_space(dest.parent().ok_or(KbInvalidInput)?, metadata.len())?;
     let hash = copy_checked(&mut file, dest, metadata.len())?;
     *used += metadata.len();

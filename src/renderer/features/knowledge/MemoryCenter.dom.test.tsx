@@ -127,3 +127,30 @@ it('shows shared team semantics and updates access', async () => {
     }),
   );
 });
+
+it('separates retry from the failure and logs only the approved error code', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    invoke.mockRejectedValueOnce({ code: 'KB_STORE_UNAVAILABLE', message: 'private-path' });
+    render(<MemoryCenter />);
+    const alert = await screen.findByRole('alert');
+    expect(warn).toHaveBeenCalledWith('[MemoryCenter]', 'KB_STORE_UNAVAILABLE');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private-path');
+    expect(alert.className).toContain('gap-3');
+    const retry = screen.getByRole('button', { name: '重试' });
+    expect(retry.className).toContain('border');
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('uses the same localized Agent Memory name for navigation and library setup', () => {
+  for (const [lng, title] of [['zh-CN', '智能体记忆'], ['en-US', 'Agent Memory']]) {
+    expect(i18n.t('settings:agentSettings.knowledge.empty', { lng })).toContain(title + ' →');
+    for (const key of ['app:globalSidebar.knowledge', 'launcher:memory.title'] as const) {
+      expect(i18n.t(key, { lng })).toBe(title);
+    }
+  }
+});

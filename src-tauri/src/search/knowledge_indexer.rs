@@ -26,8 +26,8 @@ use crate::knowledge::types::{
 };
 use crate::utils::file_lock::{with_file_lock_blocking, FileLockOptions};
 use crate::workspace_files::path_safety::{
-    ensure_workspace_directory_no_follow, read_workspace_file_no_follow_classified,
-    write_workspace_file_no_follow, RegularFileError,
+    ensure_app_data_directory_no_follow, read_app_data_file_no_follow_classified,
+    write_app_data_file_no_follow, RegularFileError,
 };
 
 use super::schema::{knowledge_schema, KnowledgeFields, KNOWLEDGE_SCHEMA_VERSION};
@@ -356,7 +356,7 @@ impl KnowledgeIndex {
 
     fn open_index(&self, force_reset: bool) -> SearchResult<IndexState> {
         let (parent, _) =
-            ensure_workspace_directory_no_follow(&self.data_dir, "search_index/knowledge")
+            ensure_app_data_directory_no_follow(&self.data_dir, "search_index/knowledge")
                 .map_err(unavailable)?;
         with_file_lock_blocking(
             &parent.join(".open.lock"),
@@ -368,14 +368,14 @@ impl KnowledgeIndex {
 
     fn open_index_locked(&self, force_reset: bool) -> SearchResult<IndexState> {
         let version = KNOWLEDGE_SCHEMA_VERSION.to_string();
-        let seen = match read_workspace_file_no_follow_classified(&self.data_dir, VERSION_FILE, 32)
+        let seen = match read_app_data_file_no_follow_classified(&self.data_dir, VERSION_FILE, 32)
         {
             Ok((_, bytes)) => Some(bytes),
             Err(RegularFileError::Io(_, error)) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(unavailable(error)),
         };
         let ensure = || {
-            ensure_workspace_directory_no_follow(&self.data_dir, "search_index/knowledge/bm25")
+            ensure_app_data_directory_no_follow(&self.data_dir, "search_index/knowledge/bm25")
                 .map(|(path, _)| path)
                 .map_err(unavailable)
         };
@@ -394,7 +394,7 @@ impl KnowledgeIndex {
             }
             Err(error) => return Err(unavailable(error)),
         };
-        write_workspace_file_no_follow(&self.data_dir, VERSION_FILE, version.as_bytes())
+        write_app_data_file_no_follow(&self.data_dir, VERSION_FILE, version.as_bytes())
             .map_err(unavailable)?;
         Ok(state)
     }

@@ -372,7 +372,7 @@ impl KnowledgeStore {
         })?;
         if matches!(action, "forget" | "dismiss") {
             self.unpin_everywhere(id)?;
-            if self.app_data_dir.join("knowledge/memory/profiles").exists() {
+            if self.app_data_dir.join("knowledge").join("memory").join("profiles").exists() {
                 self.review_profiles(Default::default())?;
             }
         }

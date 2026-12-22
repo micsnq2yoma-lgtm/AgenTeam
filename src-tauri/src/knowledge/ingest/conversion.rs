@@ -13,8 +13,8 @@ use crate::document_processing::{
 use crate::durable_fs::rename_directory_noreplace;
 use crate::knowledge::types::KnowledgeErrorCode;
 use crate::workspace_files::path_safety::{
-    create_workspace_file_no_follow, read_workspace_file_no_follow,
-    read_workspace_file_no_follow_classified,
+    create_app_data_file_no_follow, read_app_data_file_no_follow,
+    read_app_data_file_no_follow_classified,
 };
 
 use KnowledgeErrorCode::{
@@ -98,7 +98,7 @@ pub(crate) fn convert(
             return Err(Failed(KbLimitExceeded, "checkImportLimits"));
         }
         let (_, bytes) =
-            read_workspace_file_no_follow_classified(parent, name, limit).map_err(|error| {
+            read_app_data_file_no_follow_classified(parent, name, limit).map_err(|error| {
                 if error.is_in_use() {
                     SOURCE_IN_USE
                 } else {
@@ -107,7 +107,7 @@ pub(crate) fn convert(
             })?;
         let text = decode_text(bytes)?;
         check_cancelled(cancelled)?;
-        create_workspace_file_no_follow(stage, "content.md", text.as_bytes())
+        create_app_data_file_no_follow(stage, "content.md", text.as_bytes())
             .map_err(|_| STORAGE_ERROR)?;
         return check_cancelled(cancelled);
     }
@@ -241,7 +241,7 @@ fn adopt_artifacts(stage: &Path, job: &DocumentJob) -> Result<(), ConversionErro
     // path can never expose a document whose assets are already being adopted.
     let adopted = stage.join(".converted");
     rename_directory_noreplace(&published, &adopted).map_err(|_| STORAGE_ERROR)?;
-    let (_, markdown) = read_workspace_file_no_follow(&adopted, "document.md", MAX_OUTPUT_BYTES)
+    let (_, markdown) = read_app_data_file_no_follow(&adopted, "document.md", MAX_OUTPUT_BYTES)
         .map_err(|_| STORAGE_ERROR)?;
     if job.output.assets_directory.is_some() {
         let assets = adopted.join("assets");
@@ -252,7 +252,7 @@ fn adopt_artifacts(stage: &Path, job: &DocumentJob) -> Result<(), ConversionErro
         rename_directory_noreplace(&assets, &stage.join("assets")).map_err(|_| STORAGE_ERROR)?;
     }
     let markdown = crate::privacy::project(std::str::from_utf8(&markdown).map_err(|_| INVALID_TEXT)?);
-    create_workspace_file_no_follow(stage, "content.md", markdown.as_bytes()).map_err(|_| STORAGE_ERROR)?;
+    create_app_data_file_no_follow(stage, "content.md", markdown.as_bytes()).map_err(|_| STORAGE_ERROR)?;
     Ok(())
 }
 
