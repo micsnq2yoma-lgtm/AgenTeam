@@ -140,3 +140,9 @@ test('the memory skills describe the same chapter ownership as the profile skill
   // The profile skill leaves exactly the chapters the other two skills own.
   assert.match(profile, /\*\*近期观察\*\*[^\n]*不是你负责的章节/);
 });
+
+test('records a successful gardener pass in the requested workspace', t => {
+  const repo = workspace(t);
+  run('gardener', repo, '--mark-run');
+  assert.ok(Date.parse(JSON.parse(readFileSync(join(repo, 'memory/gardener/state.json'), 'utf8')).last_run));
+});
