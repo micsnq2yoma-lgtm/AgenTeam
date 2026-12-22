@@ -52,6 +52,7 @@ pub fn read_disabled_list(agenteam_root: &Path) -> Vec<String> {
 /// AgenTeam surface. Keep in sync with `src/shared/systemSkills.ts`.
 pub const REQUIRED_SYSTEM_SKILLS: &[&str] = &[
     "agenteam-task-alignment",
+    "agenteam-memory",
     "agenteam-memory-update",
     "agenteam-memory-gardener",
     "agenteam-memory-molt",
@@ -96,7 +97,7 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         fs::write(
             root.path().join("skills-config.json"),
-            r#"{"disabled":["agenteam-task-alignment","agenteam-memory-update","agenteam-memory-gardener","agenteam-memory-molt","agenteam-cli","agenteam-anydoc","agenteam-speech-recognition","agenteam-mail","agenteam-task-automation","agenteam-docs","agenteam-knowledge","agenteam-knowledge-curator","agenteam-user-profile","agenteam-proactive","ordinary-skill"]}"#,
+            r#"{"disabled":["agenteam-task-alignment","agenteam-memory","agenteam-memory-update","agenteam-memory-gardener","agenteam-memory-molt","agenteam-cli","agenteam-anydoc","agenteam-speech-recognition","agenteam-mail","agenteam-task-automation","agenteam-docs","agenteam-knowledge","agenteam-knowledge-curator","agenteam-user-profile","agenteam-proactive","ordinary-skill"]}"#,
         )
         .expect("write skills config");
 

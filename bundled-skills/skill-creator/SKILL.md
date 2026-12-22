@@ -5,6 +5,13 @@ description: Create new skills, modify and improve existing skills, and measure 
 
 # Skill Creator
 
+On AgenTeam, use bundled Node.js 24 for the local draft check:
+node "<skill-creator-path>/scripts/check_draft.mjs" "<skill-folder>"
+If Node is unavailable or validation fails, stop. Python-based benchmarks,
+reviewers and packaging below are optional advanced workflows only. Never
+assume an external interpreter or install one. Skip those workflows unless
+the user requests them and the interpreter and dependencies are verified.
+
 A skill for creating new skills and iteratively improving them.
 
 At a high level, the process of creating a skill goes like this:

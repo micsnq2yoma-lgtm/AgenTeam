@@ -1,4 +1,5 @@
-import { cpSync, existsSync, lstatSync, readdirSync, unlinkSync } from 'fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, cpSync, existsSync, lstatSync, readdirSync, unlinkSync } from 'fs';
 import { join } from 'path';
 
 import {
@@ -60,10 +61,14 @@ export function seedBundledSkillsAt(params: SeedBundledSkillsParams): SeedBundle
     result.changed = true;
   }
 
+  // download-anything is Rust-owned and was never individually seeded.
+  const upgrading = config.seeded.length > 0 || config.disabled.length > 0 || config.generation > 0;
   for (const name of params.defaultDisabledSkills ?? []) {
     if (config.seeded.includes(name)) continue;
     config.seeded.push(name);
-    if (!config.disabled.includes(name)) config.disabled.push(name);
+    const preserve = (name === 'download-anything' || name === 'officecli')
+      && (upgrading || (name === 'officecli' && existsSync(join(userSkillsDir, name))));
+    if (!preserve && !config.disabled.includes(name)) config.disabled.push(name);
     result.changed = true;
   }
 
@@ -121,6 +126,22 @@ export function seedBundledSkillsAt(params: SeedBundledSkillsParams): SeedBundle
     }
 
     // Re-seed if marked as seeded but directory was deleted (or was a broken symlink we just cleared)
+    if (folder === 'officecli' && dstLstat?.isDirectory() && seededSet.has(folder)) {
+      const file = join(dst, 'SKILL.md');
+      const tmp = join(dst, randomUUID() + '.tmp');
+      try {
+        // Only replace the exact pre-102 instructions, never user edits or links.
+        if (lstatSync(file).isFile() && createHash('sha256')
+          .update(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex')
+          === 'c950d285ce60021712b4753fb2d9f592308d5622bab776229061dfecb1ce55d4') {
+          cpSync(join(bundledDir, folder, 'SKILL.md'), tmp);
+          renameSync(tmp, file);
+        }
+      } catch (err) {
+        if (existsSync(tmp)) unlinkSync(tmp);
+        console.warn('[seed] Could not refresh Office instructions', err);
+      }
+    }
     if (seededSet.has(folder) && dstExists) continue;
 
     const src = join(bundledDir, folder);

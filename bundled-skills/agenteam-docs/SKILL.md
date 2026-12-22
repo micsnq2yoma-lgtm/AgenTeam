@@ -39,7 +39,7 @@ metadata:
 | 团队、智能体、IM 渠道（Telegram/钉钉/飞书/微信）、heartbeat、长期记忆与小助理 | `references/agents-channels.md` |
 | 自建跨设备组网（AgentNet）、本机/远端智能体协作、`@` 智能体、会话读取/观察与结果回传 | `references/agent-network.md` |
 | Record、Task、定时/Cron、Goal Mode、状态与执行关系 | `references/automation.md` |
-| 实验室门控、生效时机、本地数据、安全、语言、更新与功能可用性 | `references/settings-safety.md` |
+| 功能开关、生效时机、本地数据、安全、语言、更新与功能可用性 | `references/settings-safety.md` |
 
 ## 四组最容易混淆的概念
 
@@ -47,7 +47,7 @@ metadata:
 |---|---|
 | 团队 / 智能体 / Session / Tab | 团队是顶层工作容器（管理目录、团队灵魂/记忆、默认配置与渠道）；智能体是团队下的持久成员（拥有独立 `IDENTITY.md` 与固定主对话窗，支持「开启新轮次」归档）；Session 是智能体当前或历史的一次执行上下文；Tab 是桌面上承载对话的视图 |
 | Provider / Model / Runtime | Provider 提供模型与认证；Model 是具体模型；Runtime 是实际驱动 Agent 回合的执行引擎 |
-| Record / Task / Cron / Goal | Record 保存文字或音频记录；Task 承载可追踪工作；Cron 是定时 Task 的兼容操作面；Goal 让当前 Session 围绕一个目标持续推进 |
+| Matter / Record / Memory / Task / Goal | Matter 管理事项和交付；Memory 保存受控记忆；Record 保存文字或音频记录；Task 承载可追踪工作；Cron 是定时 Task 的兼容操作面；Goal 让当前 Session 围绕一个目标持续推进 |
 | MCP / Skill / Plugin / CLI Tool | MCP 接入可调用工具；Skill 教 Agent 怎样完成流程；Plugin 扩展成组能力；CLI Tool 是可执行命令能力 |
 
 ## 回答产品问题的方法

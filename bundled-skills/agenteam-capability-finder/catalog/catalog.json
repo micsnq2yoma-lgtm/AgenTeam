@@ -34,7 +34,7 @@
       "intents": ["用 Freefall", "语音控制电脑", "屏幕操作演练", "语音和屏幕助手"],
       "notFor": ["只做语音转写", "普通网页检索", "无人值守执行敏感操作"],
       "askFirst": true,
-      "risk": "normal",
+      "risk": "sensitive",
       "license": "MIT",
       "source": {"repository": "https://github.com/walidboulanouar/freefall", "version": "0.2.0", "commit": "e92774592e0f7502c630040acdf3fe2df6da1872"},
       "requires": [

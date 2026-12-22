@@ -104,3 +104,7 @@ AgenTeam 自身的 Provider 请求、插件安装、远程 MCP 与外部 Runtime
 - “Codex 订阅等于用户自己的 Codex CLI”：不是，两者的 runtimeSource、运行资源和登录状态由不同路径管理。
 - “Provider 验证超时就是 API Key 错”：超时也可能是网络；应结合真实状态与日志判断。
 - “所有 Runtime 都能使用同一套 MCP/Plugin”：不同 Runtime 各自支持和管理不同的工具能力。
+
+## 组织模型网关
+
+登录 Hub 后，每个获授权机构独立投影为 org:<slug>（org:*）。切换前核对组织、模型授权和预算。目录由服务端管理，不要求粘贴上游密钥。失去成员资格或需要重新登录时不可继续调用。

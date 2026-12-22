@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { RETIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
+import { execFileSync } from 'node:child_process';
+import { AGENTEAM_CORE_FEATURE_SPECS, AGENTEAM_OPTIONAL_FEATURE_SPECS, OFFICIAL_PLUGIN_SPECS } from '../../shared/unifiedPlugin';
+import { REQUIRED_SYSTEM_SKILLS, RETIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
 import { seedBundledSkillsAt, type SeedSkillsConfig } from './skill-seeding';
 
 const tempDirs: string[] = [];
@@ -156,4 +158,55 @@ describe('seedBundledSkillsAt', () => {
     expect(run().changed).toBe(false);
     expect(state.disabled).toEqual([]);
   });
+});
+
+it('opts fresh installations out without reverting legacy choices', () => {
+  const defaults = OFFICIAL_PLUGIN_SPECS.filter(s => s.seedSkillsDisabled).flatMap(s => s.skills);
+  for (const seeded of [[], ['officecli']]) {
+    const config = { seeded: [...seeded], disabled: [] as string[], generation: 0 };
+    const run = () => seedBundledSkillsAt({ bundledDir: null, userSkillsDir: makeTempDir('skills-'),
+      readConfig: () => config, writeConfig: () => {}, isSystemSkill: () => false, defaultDisabledSkills: defaults });
+    run();
+    for (const name of ['officecli', 'download-anything']) expect(config.disabled.includes(name)).toBe(!seeded.length);
+    config.disabled = ['officecli'];
+    run();
+    expect(config.disabled).toEqual(['officecli']);
+  }
+});
+
+it('keeps controlled memory required and extension authors optional', () => {
+  expect(REQUIRED_SYSTEM_SKILLS).toContain('agenteam-memory');
+  const locked = AGENTEAM_CORE_FEATURE_SPECS.flatMap(s => s.skills);
+  for (const name of ['skill-creator', 'prompt-writer', 'tool-creator']) expect(locked).not.toContain(name);
+  expect(AGENTEAM_CORE_FEATURE_SPECS.find(s => s.id === 'core-anydoc')?.description).not.toContain('网页');
+  expect(AGENTEAM_OPTIONAL_FEATURE_SPECS.find(s => s.id === 'speech')?.description).toContain('上传');
+  expect(execFileSync(process.execPath, ['bundled-skills/skill-creator/scripts/check_draft.mjs',
+    'bundled-skills/skill-creator'], { encoding: 'utf8' })).toContain('draftChecked');
+  expect(readFileSync('bundled-skills/officecli/SKILL.md', 'utf8')).not.toMatch(/install\.ps1|install\.sh/);
+});
+
+it('runs maintenance with Node and refuses corrupt proactive state', () => {
+  const dir = makeTempDir('skills-中文-');
+  const run = (skill: string, script: string, ...args: string[]) => execFileSync(process.execPath,
+    [join('bundled-skills', 'agenteam-' + skill, 'scripts', script + '.mjs'), ...args], { encoding: 'utf8', stdio: 'pipe' });
+  mkdirSync(join(dir, 'memory'));
+  mkdirSync(join(dir, '.claude/rules'), { recursive: true });
+  const rules = join(dir, 'memory/PROACTIVE_RULES.md');
+  writeFileSync(rules, '---\nenabled: true\ndailyCap: 1\n---\n## Rules\n');
+  const state = (...args: string[]) => JSON.parse(run('proactive', 'proactive_state', '--workspace', dir, ...args));
+  expect(state('status').remaining).toBe(1);
+  expect(state('sent').remaining).toBe(0);
+  expect(state('status').remaining).toBe(0);
+  writeFileSync(join(dir, 'memory/proactive-state.json'), '{');
+  expect(() => state('status')).toThrow();
+  const edit = (...args: string[]) => run('proactive', 'section_edit', '--file', rules, ...args);
+  const { sha256 } = JSON.parse(edit('--show'));
+  const edits = join(dir, 'changes.json');
+  writeFileSync(edits, JSON.stringify([{ op: 'append', heading: 'Rules', content: '- 新规则' }]));
+  edit('--edits', edits, '--base-sha', sha256);
+  expect(() => edit('--edits', edits, '--base-sha', sha256)).toThrow();
+  expect(readFileSync(rules, 'utf8').match(/新规则/g)).toHaveLength(1);
+  run('memory-gardener', 'memory_lint', '--repo', dir, '--mark-run');
+  expect(existsSync(join(dir, 'memory/gardener/state.json'))).toBe(true);
+  run('memory-molt', 'prepare_molt', '--repo', dir, '--init-progress');
 });

@@ -1239,7 +1239,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "101";
+const SYSTEM_SKILLS_VERSION: &str = "102";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1829,7 +1829,7 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "101");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "102");
         assert!(SYSTEM_SKILLS.contains(&"agenteam-industry-brief"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-industry-brief"));
         assert!(!SYSTEM_SKILLS.contains(&"agenteam-plaud"));
@@ -1916,7 +1916,15 @@ mod system_skills_tests {
         assert!(memory_update.contains("明确限定为“本次/这次/单次”"));
         assert!(memory_update.contains("不从已有 topic 名称或工作区结构猜测事件归属"));
         assert!(memory_update.contains("不要落盘“未升级偏好”"));
-        assert!(memory_update.contains("commit 后 push 当前分支"));
+        assert!(!memory_update.contains("commit 后 push 当前分支"));
+        assert!(memory_update.contains("用户明确授权同步"));
+        assert!(REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-memory"));
+        for name in ["skill-creator", "prompt-writer", "tool-creator"] {
+            assert!(!REQUIRED_SYSTEM_SKILLS.contains(&name));
+        }
+        let molt = include_str!("../../bundled-skills/agenteam-memory-molt/SKILL.md");
+        assert!(molt.contains("agenteam memory propose"));
+        assert!(!molt.contains("不能空手而归"));
         assert!(SYSTEM_SKILLS.contains(&"agenteam-memory-update"));
 
         let gardener = include_str!("../../bundled-skills/agenteam-memory-gardener/SKILL.md");
@@ -1930,7 +1938,7 @@ mod system_skills_tests {
         assert!(product_docs.contains("它面向软件使用而非源码开发"));
         assert!(product_docs.contains("随后加载 `/agenteam-cli`"));
         assert!(product_docs.contains("在内置小助理里加载 `/support`"));
-        assert!(product_docs.contains("Record / Task / Cron / Goal"));
+        assert!(product_docs.contains("Matter / Record / Memory / Task / Goal"));
         assert!(SYSTEM_SKILLS.contains(&"agenteam-docs"));
 
         for content in [

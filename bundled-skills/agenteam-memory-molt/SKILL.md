@@ -7,10 +7,12 @@ metadata:
   author: AgenTeam
 ---
 
+仅用随包 Node.js 24 执行辅助脚本，<skill> 为当前技能目录，路径加引号。解释器不可用、状态无法核验或脚本异常时立即停止，不读取来源、不写回、不报告成功。
+
 # AgenTeam Memory Molt
 
 Molt 是长期记忆机制的第三层：它不是把文件整理得更整齐，而是让工作区的长期记忆发生真实进化。
-如果结束后没有任何旧判断被反对、没有任何新原则被接受、没有任何元层文件被改动，这次就是无效反思。
+证据不足时记录复核结果即可，允许不修改任何原则。
 
 ## 工作区结构
 
@@ -31,28 +33,28 @@ Molt 是长期记忆机制的第三层：它不是把文件整理得更整齐，
 
 ## 硬规则
 
-1. **不能空手而归。** 至少产出一个新接受的信念、一个新拒绝的旧信念、一个升级到 SOUL/USER/MEMORY 的模式。
+1. 证据不足可无变更，不强求产出。
 2. **找不舒服的信号。** 优先处理矛盾、反复纠正、长期拖延、和当前叙事不一致的证据。
 3. **外部事实核验是硬要求。** 对会随时间衰减的事实判断，必须搜索验证；无法验证时显式标 `unverified`。
 4. **用第一人称写内省。** 不写面向用户的汇报体。
-5. **自审，不等用户审批。** 在权限允许范围内直接落地，事后通过 git history 留痕。
+5. **自审，画像须待桌面审批。** 在权限允许范围内直接落地，事后通过 git history 留痕。
 6. **识别迎合。** 标出哪些判断只是用户透传、哪些是自己独立验证后接受。
 7. **承认不知道。** 证据不足时保留待验证状态，不硬下判断。
 
 ## 工作流程
 
-1. 在目标工作区运行 `python3 <skill>/scripts/prepare_molt.py --repo <workspace>`，采集范围清单。
-2. 运行 `python3 <skill>/scripts/prepare_molt.py --repo <workspace> --init-progress`，生成 `memory/molts/YYYY-MM-DD-molt-NNN.progress.md`。
+1. 在目标工作区运行 `node "<skill>/scripts/prepare_molt.mjs" --repo "<workspace>"`，采集范围清单。
+2. 运行 `node "<skill>/scripts/prepare_molt.mjs" --repo "<workspace>" --init-progress`，生成 `memory/molts/YYYY-MM-DD-molt-NNN.progress.md`。
 3. 创建并撰写 `memory/molts/YYYY-MM-DD-molt-NNN.md`。结构参考 [references/landing_template.md](references/landing_template.md)。
 4. 按顺序完成五个认知动作：模式挖掘、信念审计、外部核验、身份一致性、综合落地。
 5. 同步更新 progress 文件。所有 checkbox 必须变成 `[x]` 或 `[defer] + 理由`。
-6. 直接落地修改 `SOUL` / `USER` / `MEMORY` 中需要变化的部分；不要把结果只写在 molt 文档里。
+6. 仅在授权范围调整 SOUL、MEMORY。画像只读，仅经 agenteam memory propose 提议，无权限时将脱敏候选交桌面复核，禁止直写 USER 或投影。
 7. 如存在 `agenteam-memory-gardener` 的 lint 脚本，落地后跑一遍，避免自动装载层膨胀。
 8. 如果是 git 仓库，只提交本次记忆进化改动；**不要 push**。如果不是 git 仓库，跳过提交。
 
 ## 允许修改范围
 
-- 当前工作区承载身份原则、用户协作和长期记忆的文件；按其现有职责与路径维护，必要时补建
+- 当前工作区承载身份原则和长期记忆（不含 USER 及画像投影）的文件；按其现有职责与路径维护，必要时补建
 - `memory/molts/`
 - `memory/gardener/flags-for-molt.md`
 

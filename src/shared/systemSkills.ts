@@ -1,5 +1,5 @@
 /** Version shared with Rust's SYSTEM_SKILLS_VERSION contract. */
-export const SYSTEM_SKILLS_VERSION = '101';
+export const SYSTEM_SKILLS_VERSION = '102';
 
 /**
  * Canonical Skill names that are part of AgenTeam's always-available runtime
@@ -12,6 +12,7 @@ export const SYSTEM_SKILLS_VERSION = '101';
  */
 export const REQUIRED_SYSTEM_SKILLS = [
   'agenteam-task-alignment',
+  'agenteam-memory',
   'agenteam-memory-update',
   'agenteam-memory-gardener',
   'agenteam-memory-molt',

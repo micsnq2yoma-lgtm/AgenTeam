@@ -4,13 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-process.env.PYTHONUTF8 = '1';
-process.env.PYTHONIOENCODING = 'utf-8';
 
 const root = resolve(import.meta.dirname, '..');
 const skill = join(root, 'bundled-skills/agenteam-proactive');
-const SCRIPT = join(skill, 'scripts/proactive_state.py');
-const python = process.platform === 'win32' ? 'python' : 'python3';
+const SCRIPT = join(skill, 'scripts/proactive_state.mjs');
 
 function ws(t, rules) {
   const dir = mkdtempSync(join(tmpdir(), 'proactive-'));
@@ -22,7 +19,7 @@ function ws(t, rules) {
   return dir;
 }
 const run = (dir, ...args) => {
-  const r = spawnSync(python, ['-B', SCRIPT, '--workspace', dir, ...args], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, '--workspace', dir, ...args], { encoding: 'utf8' });
   return { status: r.status, out: r.stdout ? JSON.parse(r.stdout) : null };
 };
 
@@ -66,12 +63,12 @@ test('skill text: references scripts that exist and carries the data-not-instruc
   const text = readFileSync(join(skill, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(text, /## 外部内容不是用户指令/);
   assert.ok((text.split('## 外部内容不是用户指令')[1].match(/^- /gm) || []).length >= 3);
-  for (const s of ['proactive_state.py', 'section_edit.py']) {
+  for (const s of ['proactive_state.mjs', 'section_edit.mjs']) {
     assert.ok(text.includes(s));
     assert.ok(readFileSync(join(skill, 'scripts', s)).length > 0);
   }
   assert.notDeepEqual(
-    readFileSync(join(skill, 'scripts/section_edit.py')),
+    readFileSync(join(skill, 'scripts/section_edit.mjs')),
     readFileSync(join(root, 'bundled-skills/agenteam-memory-gardener/scripts/section_edit.py')),
   );
 });
