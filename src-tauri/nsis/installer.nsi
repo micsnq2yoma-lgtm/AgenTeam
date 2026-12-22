@@ -674,8 +674,13 @@ Section GitForWindows
   git_done:
 SectionEnd
 
+AllowSkipFiles off
 Section Install
+  !insertmacro AgenTeamTrees Validate
   SetOutPath $INSTDIR
+  IfErrors 0 +3
+    SetErrorLevel 2
+    Abort "Cannot create installation directory."
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
@@ -683,6 +688,8 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  !insertmacro AgenTeamTrees Prepare
+  ClearErrors
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
@@ -698,6 +705,11 @@ Section Install
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
+
+  IfErrors 0 extraction_complete
+    SetErrorLevel 2
+    Abort "Unable to extract AgenTeam files."
+  extraction_complete:
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -715,7 +727,11 @@ Section Install
   {{/each}}
 
   ; Create uninstaller
+  ClearErrors
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  IfErrors 0 +3
+    SetErrorLevel 2
+    Abort "Unable to write AgenTeam uninstaller."
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -773,11 +789,19 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
+  !insertmacro AgenTeamTrees Commit
+
   ; Auto close this page for passive mode
   ${If} $PassiveMode = 1
     SetAutoClose true
   ${EndIf}
 SectionEnd
+
+Function .onInstFailed
+  IfFileExists "$PLUGINSDIR\trees.journal" 0 done_rollback
+    !insertmacro AgenTeamTrees Rollback
+  done_rollback:
+FunctionEnd
 
 Function .onInstSuccess
   ; Check for `/R` flag only in silent and passive installers because
@@ -813,6 +837,7 @@ Function un.onInit
 FunctionEnd
 
 Section Uninstall
+  !insertmacro AgenTeamTrees Validate
 
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_PREUNINSTALL
@@ -820,6 +845,7 @@ Section Uninstall
 
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  !insertmacro AgenTeamTrees Uninstall
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
