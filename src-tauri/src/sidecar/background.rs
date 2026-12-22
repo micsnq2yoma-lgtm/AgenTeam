@@ -17,7 +17,7 @@ const BG_POLL_INTERVAL_SECS: u64 = 2;
 /// from `SessionActivityRegistry`; this long fallback bounds missed events or
 /// legacy sidecars without burning 2s HTTP polls.
 const BG_FALLBACK_POLL_INTERVAL_SECS: u64 = 30;
-/// Background completion safety budget (60 minutes of *active* work).
+/// Stop after 60 active minutes without progress or 180 active minutes overall.
 ///
 /// Time spent blocked on a human response (permission prompt,
 /// AskUserQuestion, plan approval) does not count: releasing the owner then
@@ -25,6 +25,7 @@ const BG_FALLBACK_POLL_INTERVAL_SECS: u64 = 30;
 /// steps away would come back to a task that can no longer be approved. The
 /// budget still bounds a runaway turn that keeps working without end.
 const BG_MAX_DURATION_SECS: u64 = 3600;
+const BG_HARD_LIMIT: Duration = Duration::from_secs(180 * 60);
 
 /// Per-session event wake registry so background completion threads sleep on a
 /// `Condvar` instead of polling `/api/session-state` every 2 seconds.
@@ -139,6 +140,10 @@ impl BackgroundCompletionResult {
 struct SidecarSessionSnapshot {
     session_state: String,
     #[serde(default)]
+    turn_id: Option<String>,
+    #[serde(default)]
+    progress_version: u64,
+    #[serde(default)]
     is_busy: bool,
     #[serde(default)]
     completion_terminal: Option<crate::notification::SessionCompletionTerminal>,
@@ -175,6 +180,32 @@ fn advance_active_budget(
         spent
     } else {
         spent.saturating_add(step)
+    }
+}
+
+#[derive(Default)]
+struct Budget {
+    total: Duration,
+    stalled: Duration,
+    turn: Option<String>,
+    progress: u64,
+    waiting: bool,
+}
+
+impl Budget {
+    fn expired(&mut self, step: Duration, waiting: bool, turn: Option<&str>, progress: u64) -> bool {
+        let active = advance_active_budget(Duration::ZERO, step, self.waiting, waiting);
+        self.waiting = waiting;
+        self.total = self.total.saturating_add(active);
+        let new_turn = turn.is_some() && self.turn.as_deref() != turn;
+        if self.turn.is_some() && new_turn || progress > self.progress {
+            self.stalled = Duration::ZERO;
+        } else {
+            self.stalled = self.stalled.saturating_add(active);
+        }
+        if new_turn { self.turn = turn.map(str::to_owned); }
+        self.progress = progress;
+        !waiting && (self.total >= BG_HARD_LIMIT || self.stalled >= Duration::from_secs(BG_MAX_DURATION_SECS))
     }
 }
 
@@ -395,7 +426,7 @@ fn poll_background_completion<R: Runtime>(
         session_id,
         initial_generation
     );
-    let max_duration = Duration::from_secs(BG_MAX_DURATION_SECS);
+
     let fast_interval = Duration::from_secs(BG_POLL_INTERVAL_SECS);
     let fallback_interval = Duration::from_secs(BG_FALLBACK_POLL_INTERVAL_SECS);
     let bg_owner = SidecarOwner::BackgroundCompletion(session_id.to_string());
@@ -405,8 +436,7 @@ fn poll_background_completion<R: Runtime>(
     let mut expected_generation = initial_generation;
     // Count intervals observed active on the current generation. Keep spent
     // time across a replacement, but never carry its predecessor's wait state.
-    let mut active_spent = Duration::ZERO;
-    let mut waiting_for_user = false;
+    let mut budget = Budget::default();
     const MAX_HTTP_FAILURES: u32 = 3;
 
     loop {
@@ -446,7 +476,7 @@ fn poll_background_completion<R: Runtime>(
             );
             expected_generation = Some(binding.generation);
             consecutive_http_failures = 0;
-            waiting_for_user = false;
+            budget = Budget { total: budget.total, ..Budget::default() };
         }
 
         // Check session state via HTTP (lock released, no contention), then
@@ -472,19 +502,14 @@ fn poll_background_completion<R: Runtime>(
                 consecutive_http_failures = 0;
                 // A permission prompt may have started during this exact
                 // interval. Inspect the new snapshot before deciding to stop.
-                active_spent = advance_active_budget(
-                    active_spent,
-                    step_elapsed,
-                    waiting_for_user,
-                    snapshot.waiting_for_user,
-                );
-                waiting_for_user = snapshot.waiting_for_user;
-                if waiting_for_user {
+                let expired = budget.expired(step_elapsed, snapshot.waiting_for_user,
+                    snapshot.turn_id.as_deref(), snapshot.progress_version);
+                if snapshot.waiting_for_user {
                     for id in &snapshot.desktop_request_ids {
                         crate::notification::notify_background_request(app_handle, id);
                     }
                 }
-                if waiting_for_user || active_spent <= max_duration {
+                if !expired {
                     next_wait = fallback_interval;
                     ulog_debug!(
                         "[bg-completion] Session {} still active (state: {}), waiting for completion event",
@@ -538,7 +563,20 @@ fn poll_background_completion<R: Runtime>(
             }
             Some(BackgroundOwnerRelease::Gone) | None => return,
         };
-        if let Err(error) = finish_session_owner_release(
+        let failure = match &end {
+            BackgroundCompletionEnd::ActiveTimeout => Some("background_timeout"),
+            BackgroundCompletionEnd::Unreachable => Some("sidecar_unreachable"),
+            BackgroundCompletionEnd::Idle(_) => None,
+        };
+        if let Some(code) = failure.filter(|_| sidecar_stopped) {
+            crate::inbox::retirement::retire_before_stop(session_id, binding.generation, code);
+        }
+        let finish = if failure.is_some() {
+            super::session_lifecycle::finish_session_owner_release_no_linger
+        } else {
+            finish_session_owner_release
+        };
+        if let Err(error) = finish(
             manager,
             SessionOwnerRelease {
                 removed: true,
@@ -567,10 +605,10 @@ fn poll_background_completion<R: Runtime>(
                 }
             }
             BackgroundCompletionEnd::ActiveTimeout => ulog_warn!(
-                "[bg-completion] Session {} generation {} hit safety timeout ({} min of active work)",
+                "[bg-completion] Session {} generation {} hit safety timeout ({} active seconds, {} stalled seconds)",
                 session_id,
                 binding.generation,
-                BG_MAX_DURATION_SECS / 60
+                budget.total.as_secs(), budget.stalled.as_secs()
             ),
             BackgroundCompletionEnd::Unreachable => ulog_warn!(
                 "[bg-completion] Session {} generation {} HTTP unreachable {} consecutive times, giving up",
@@ -666,6 +704,18 @@ mod tests {
         }))
         .expect("deserialize legacy snapshot without pendingDeliveries");
         assert!(!legacy.is_busy());
+    }
+
+    #[test]
+    fn progress_and_new_turn_get_a_fresh_stall_window_with_a_hard_limit() {
+        let mut budget = super::Budget::default();
+        let step = Duration::from_secs(3500);
+        assert!(!budget.expired(step, false, Some("turn1"), 0));
+        assert!(!budget.expired(step, false, Some("turn1"), 1));
+        assert!(!budget.expired(step, false, Some("turn2"), 1));
+        assert!(budget.expired(Duration::from_secs(300), false, Some("turn3"), 2));
+        let mut stuck = super::Budget::default();
+        assert!(stuck.expired(Duration::from_secs(3601), false, Some("same"), 0));
     }
 
     #[test]

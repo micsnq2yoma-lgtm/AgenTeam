@@ -199,10 +199,17 @@ pub(crate) async fn return_event(
         .connection_id
         .as_deref()
         .ok_or_else(|| NetworkError::new("NETWORK_SCOPE_MISMATCH"))?;
-    owner
+    let request_id = input.event["requestEventId"].as_str().map(str::to_owned);
+    let settlement = owner
         .connection(connection_id)?
-        .return_event(source.product_session_id, input.reference, input.event)
-        .await
+        .return_event(source.product_session_id.clone(), input.reference.clone(), input.event)
+        .await?;
+    if let Some(id) = request_id {
+        crate::inbox::retirement::network_replied(
+            &source.product_session_id, generation, &id, &input.reference,
+        );
+    }
+    Ok(settlement)
 }
 
 #[derive(Deserialize)]

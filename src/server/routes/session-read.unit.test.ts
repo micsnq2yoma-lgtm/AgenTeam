@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   engine: {
     getExecutionTurnId: vi.fn(() => 'turn-1'),
     getRuntimeIdentity: vi.fn(() => ({ kind: 'builtin', runtime: 'builtin', sessionId: 'sid' })),
-    getLiveSessionState: vi.fn<() => { sessionState: string; isBusy: boolean; waitingForUser?: boolean }>(() => ({ sessionState: 'idle', isBusy: false })),
+    getLiveSessionState: vi.fn<() => { sessionState: string; isBusy: boolean; hasBackgroundWork?: boolean; waitingForUser?: boolean }>(() => ({ sessionState: 'idle', isBusy: false })),
     getSessionCompletionTerminal: vi.fn<() => Record<string, unknown> | null>(() => null),
     getLatestAssistantResult: vi.fn(() => ({ sessionId: 'sid', latestResult: 'latest answer' })),
     getLiveSessionOverlay: vi.fn<() => Record<string, unknown>>(() => ({ isActive: false })),
@@ -63,7 +63,7 @@ describe('handleSessionReadRoute', () => {
   });
 
   it('reads live session state and latest result from the active engine', async () => {
-    mocks.engine.getLiveSessionState.mockReturnValue({ sessionState: 'idle', isBusy: true });
+    mocks.engine.getLiveSessionState.mockReturnValue({ sessionState: 'idle', isBusy: false, hasBackgroundWork: true });
     mocks.engine.getSessionCompletionTerminal.mockReturnValue({
       sessionId: 'sid',
       workspacePath: '/tmp/workspace',
@@ -84,6 +84,8 @@ describe('handleSessionReadRoute', () => {
 
     expect(await readJson(stateResponse as Response)).toEqual({
       sessionId: 'sid',
+      turnId: 'turn-1',
+      progressVersion: expect.any(Number),
       sessionState: 'idle',
       isBusy: true,
       waitingForUser: false,

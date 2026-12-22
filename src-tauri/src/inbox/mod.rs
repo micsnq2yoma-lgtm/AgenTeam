@@ -19,6 +19,7 @@
 
 pub mod archive_guard;
 pub mod deliver;
+pub(crate) mod retirement;
 pub mod types;
 pub mod watch;
 
