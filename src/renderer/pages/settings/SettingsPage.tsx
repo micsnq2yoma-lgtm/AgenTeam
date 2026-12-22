@@ -123,6 +123,8 @@ import {
 } from '@/config/configService';
 import { useConfig } from '@/hooks/useConfig';
 import { SubscriptionProviderInfo } from './components/SubscriptionProviderInfo';
+import { ProviderCardGrid } from './components/ProviderCardGrid';
+import { useProviderOrder } from './components/useProviderOrder';
 import { AntigravityCliProviderCard } from './components/AntigravityCliProviderCard';
 import { AntigravityCliSettingsDialog } from './components/AntigravityCliSettingsDialog';
 import { OrgLlmProviderCard } from './components/OrgLlmProviderCard';
@@ -2915,8 +2917,21 @@ export default function Settings({
     onRedetect: runtimeDetection.retry,
   });
   const showCliProxy = shouldShowCliProxyProvider(cliProxy.status);
-  const allProviders = useMemo(() => providers.filter(provider =>
-    provider.id !== ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID || showCliProxy), [providers, showCliProxy]);
+  const persistProviderOrder = useCallback(async (patch: Partial<AppConfig>) => {
+    await updateConfig(patch);
+    // The dialog refreshes this projection itself after changing enablement.
+    if (!('disabledProviderIds' in patch)) {
+      // A failed cache refresh must not roll back an already committed order.
+      await rebuildAndPersistAvailableProviders().catch(() => {
+        toast.error(tSettings('providers.toast.providerOrderSaveFailed'));
+      });
+    }
+  }, [updateConfig, toast, tSettings]);
+  const { ordered, move, saveOrder } = useProviderOrder(providers, persistProviderOrder, () => {
+    toast.error(tSettings('providers.toast.providerOrderSaveFailed'));
+  });
+  const allProviders = useMemo(() => ordered.filter(provider =>
+    provider.id !== ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID || showCliProxy), [ordered, showCliProxy]);
   const managedCodexProviderGateEnabled =
     !linuxDesktop && isManagedCodexProviderGateEnabled(config);
   // Runtime-backed vision models are discovered only while the dialog is open.
@@ -3410,7 +3425,7 @@ export default function Settings({
     }
 
     try {
-      await updateConfig(updates);
+      await saveOrder(updates);
       await rebuildAndPersistAvailableProviders();
       setShowProviderOrderDialog(false);
       toast.success(tSettings('providers.toast.providerOrderSaved'));
@@ -3428,7 +3443,7 @@ export default function Settings({
     providerOrderDraft,
     tSettings,
     toast,
-    updateConfig,
+    saveOrder,
   ]);
 
   // Refs for API Key expiry check (P2 fix - avoid stale closures)
@@ -4753,7 +4768,16 @@ export default function Settings({
                       {1 + subscriptionProviders.length}
                     </span>
                   </div>
-                  <div className={PROVIDER_CARD_GRID_CLASS}>
+                  <ProviderCardGrid
+                    className={PROVIDER_CARD_GRID_CLASS}
+                    providers={subscriptionProviders}
+                    onMove={move}
+                    renderCard={(provider) =>
+                      provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
+                        ? renderManagedCodexProviderCard(provider)
+                        : renderStandardMicroCard(provider)
+                    }
+                  >
                     <AntigravityCliProviderCard
                       catalog={{
                         readiness: antigravityCliCatalog.readiness,
@@ -4765,12 +4789,7 @@ export default function Settings({
                       onRefresh={antigravityCliCatalog.refresh}
                       onOpenSettings={() => setAntigravitySettingsOpen(true)}
                     />
-                    {subscriptionProviders.map((provider) =>
-                      provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
-                        ? renderManagedCodexProviderCard(provider)
-                        : renderStandardMicroCard(provider),
-                    )}
-                  </div>
+                  </ProviderCardGrid>
                 </section>
 
                 {/* Group 2: Organization Models (only rendered when joined) */}
@@ -4785,14 +4804,12 @@ export default function Settings({
                         {orgProviders.length}
                       </span>
                     </div>
-                    <div className={PROVIDER_CARD_GRID_CLASS}>
-                      {orgProviders.map((provider) => (
-                        <OrgLlmProviderCard
-                          key={provider.id}
-                          provider={provider}
-                        />
-                      ))}
-                    </div>
+                    <ProviderCardGrid
+                      className={PROVIDER_CARD_GRID_CLASS}
+                      providers={orgProviders}
+                      onMove={move}
+                      renderCard={(provider) => <OrgLlmProviderCard provider={provider} />}
+                    />
                   </section>
                 )}
 
@@ -4807,11 +4824,12 @@ export default function Settings({
                     </span>
                   </div>
                   {apiProviders.length > 0 ? (
-                    <div className={PROVIDER_CARD_GRID_CLASS}>
-                      {apiProviders.map((provider) =>
-                        renderStandardMicroCard(provider),
-                      )}
-                    </div>
+                    <ProviderCardGrid
+                      className={PROVIDER_CARD_GRID_CLASS}
+                      providers={apiProviders}
+                      onMove={move}
+                      renderCard={renderStandardMicroCard}
+                    />
                   ) : (
                     <div className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-elevated)] p-6 text-center">
                       <p className="text-sm font-medium text-[var(--ink)]">
