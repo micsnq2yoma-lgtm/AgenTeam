@@ -140,7 +140,7 @@ impl StoreFiles {
     }
 
     fn check_wiki_page_capacity(&self, kb: &str, target: &str) -> StoreResult<()> {
-        if self.root.join(target).is_file() {
+        if storage_join(&self.root, target).is_file() {
             return Ok(());
         }
         let relative = format!("{kb}/wiki");

@@ -389,7 +389,7 @@ pub(super) fn sync(f: &StoreFiles, policy: &Policy, request: &Review) -> StoreRe
             doc.sha256 = doc.pending.take().ok_or(KbStoreCorrupt)?;
         }
         if before != serde_json::to_vec(&doc).map_err(|_| KbStoreCorrupt)?
-            || !f.root.join(&key).exists()
+            || !storage_join(&f.root, &key).exists()
         {
             f.write_json(&key, &doc)?;
         }
