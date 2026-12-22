@@ -9,7 +9,7 @@ import { workspacePathsEqual } from '../../shared/workspacePath';
 import { createHash } from 'node:crypto';
 import { coerceReasoningEffortSettingForRuntime, reasoningEffortAfterModelChange, reasoningEffortChoices, type ModelReasoningCapabilities } from '../../shared/reasoningEffort';
 import { antigravityFamiliesToRuntimeModels, foldAntigravityModels, splitAntigravityModelSlug } from '../../shared/antigravityModels';
-import { ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_CLI_PROVIDER_ID, SYSTEM_CODEX_PROVIDER_ID, executionTargetFromLegacyMetadata, legacyMetadataFromExecutionTarget, nativeThreadMapFromLegacyMetadata, type ExecutionTarget } from '../../shared/executionTarget';
+import { ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_CLI_PROVIDER_ID, SYSTEM_CODEX_PROVIDER_ID, executionTargetFromLegacyMetadata, legacyMetadataFromExecutionTarget, type ExecutionTarget } from '../../shared/executionTarget';
 import type { RuntimeModelInfo, RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import { getSessionEngine, queryRuntimeModels, updateSessionActiveTargetAtSelector } from '../session-engine';
 import { getSessionMetadata, updateSessionMetadata } from '../SessionStore';
@@ -362,10 +362,6 @@ export async function handleImModelRoute(path: string, request: Request): Promis
       if (isCrossExecutor) {
         // Cross-executor in-place hot switch: keep ProductSession identity, sidecar port,
         // IM SessionRouter binding and existing native thread cursors intact.
-        const preservedNativeSessions = {
-          ...nativeThreadMapFromLegacyMetadata(metadata),
-          ...(metadata.nativeSessions ?? {}),
-        };
         const nowIso = new Date().toISOString();
         const extraPatch: Partial<SessionMetadata> = nextTarget.executor === 'claude-sdk'
           ? {
@@ -393,7 +389,6 @@ export async function handleImModelRoute(path: string, request: Request): Promis
         const targetResult = await updateSessionActiveTargetAtSelector({
           sessionId: metadata.id,
           target: nextTarget,
-          nativeSessions: preservedNativeSessions,
           ...(metadata.turnSeq !== undefined ? { turnSeq: metadata.turnSeq } : {}),
           extraPatch,
           predicate: current => engine.getCurrentSessionContext().sessionId === body.sessionId
@@ -407,7 +402,7 @@ export async function handleImModelRoute(path: string, request: Request): Promis
           }, targetResult.httpStatus === 404 ? 409 : targetResult.httpStatus);
         }
         broadcast('chat:session-config-changed', { sessionId: metadata.id });
-        const legacyProjection = legacyMetadataFromExecutionTarget(nextTarget, preservedNativeSessions);
+        const legacyProjection = legacyMetadataFromExecutionTarget(nextTarget, targetResult.body.nativeSessions);
         if (sessionOnly) {
           return json({
             success: true,

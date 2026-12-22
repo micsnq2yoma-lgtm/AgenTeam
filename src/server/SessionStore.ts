@@ -52,6 +52,7 @@ import { workspacePathsEqual } from '../shared/workspacePath';
 import { ensureDirSync } from './utils/fs-utils';
 import { withFileLock } from './utils/file-lock';
 import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
+import { nativeBindingPatch } from './utils/native-session-bindings';
 import { normalizeSessionRuntimeIdentity, resolveBuiltinSdkSessionId } from './utils/session-runtime-identity';
 import { resolveLastVisibleTurnPreview } from './utils/session-message-preview';
 import { assertNotRealUserDataDir, resolveAgenteamDataDir } from './utils/data-root';
@@ -1524,6 +1525,9 @@ export function getPersistedSessionOrigin(sessionId: string): SessionOrigin | un
  */
 export async function saveSessionMetadata(session: SessionMetadata): Promise<void> {
     normalizeMcpSelectionField(session);
+    Object.assign(session, nativeBindingPatch(session, {
+        runtimeSessionId: session.runtimeSessionId, sdkSessionId: session.sdkSessionId,
+    }));
     if (session.transcriptFormat === 2) {
         let active = activeTranscripts.get(session.id);
         if (!active) {
@@ -1957,7 +1961,7 @@ export async function migratePendingSessionIdentity(
                 const sourceMetadata = all[sourceIndex];
                 const metadata: SessionMetadata = {
                     ...sourceMetadata,
-                    ...patch,
+                    ...nativeBindingPatch(sourceMetadata, patch),
                     id: targetSessionId,
                     // Keep provenance durable until source-name cleanup has
                     // completed. Prepared sessions already use the same marker
@@ -2198,6 +2202,7 @@ function finalizeCodexRewindMetadata(
     const { preview } = resolveLastVisibleTurnPreview(messages);
     return {
         ...current,
+        ...nativeBindingPatch(current, { runtimeSessionId: intent.replacementRuntimeSessionId ?? '' }),
         runtimeSessionId: intent.replacementRuntimeSessionId ?? undefined,
         pendingConversationMutation: undefined,
         runtimeUsageTotals: undefined,
@@ -2215,7 +2220,7 @@ function finalizeBuiltinRewindMetadata(
     const { preview } = resolveLastVisibleTurnPreview(messages);
     return {
         ...current,
-        sdkSessionId: intent.replacementSdkSessionId,
+        ...nativeBindingPatch(current, { sdkSessionId: intent.replacementSdkSessionId }),
         sdkResumeSessionAt: intent.resumeSessionAt,
         unifiedSession: false,
         forkFrom: intent.resumeSessionAt ? current.forkFrom : undefined,
@@ -3019,7 +3024,7 @@ export async function updateSessionMetadata(
         const current = active.metadata;
         const { pinned: _pinned, ...patch } = updates;
         if (patch.lastActiveAt !== undefined) patch.lastActiveAt = monotonicLastActiveAt(current.lastActiveAt, patch.lastActiveAt);
-        return active.patchMetadata(patch);
+        return active.patchMetadata(nativeBindingPatch(active.metadata, patch));
     }
     // Explicit CAS edits wait only for their own bounded publication. Ordinary
     // AI/birth lifecycle uses the active binding entrypoint below.
@@ -3067,7 +3072,7 @@ export async function updateSessionMetadata(
         if (patch.lastActiveAt !== undefined) {
             patch.lastActiveAt = monotonicLastActiveAt(current.lastActiveAt, patch.lastActiveAt);
         }
-        const updated: SessionMetadata = { ...current, ...patch };
+        const updated: SessionMetadata = { ...current, ...nativeBindingPatch(current, patch) };
         normalizeMcpSelectionField(updated);
         all[idx] = updated;
         try {
@@ -3092,7 +3097,7 @@ export async function updateSessionMetadataForBinding(
     if (!active) return updateSessionMetadata(sessionId, updates, precondition);
     if (!precondition(active.metadata)) return null;
     const { pinned: _pinned, ...patch } = updates;
-    return active.patchMetadata(patch);
+    return active.patchMetadata(nativeBindingPatch(active.metadata, patch));
 }
 
 export async function commitPreparedSessionForFirstUserTurn(
@@ -3111,7 +3116,7 @@ export async function commitPreparedSessionForFirstUserTurn(
         if (active.isRevoked) return null;
         const current = active.metadata;
         const title = params.title ?? generateSessionTitle(params.messageText ?? '');
-        return active.patchMetadata({
+        return active.patchMetadata(nativeBindingPatch(current, {
             ...(current.title === 'New Chat' && current.titleSource !== 'user' && title ? { title, titleSource: 'default' } : {}),
             ...(!current.origin && params.origin ? { origin: params.origin } : {}),
             ...(params.runtimeSessionId ? { runtimeSessionId: params.runtimeSessionId } : {}),
@@ -3120,7 +3125,7 @@ export async function commitPreparedSessionForFirstUserTurn(
                 lastMessagePreview: params.lastMessagePreview,
                 ...(params.lastActiveAt ? { lastActiveAt: monotonicLastActiveAt(current.lastActiveAt, params.lastActiveAt) } : {}),
             } : {}),
-        });
+        }));
     }
     ensureStorageDir();
     const title = params.title ?? generateSessionTitle(params.messageText ?? '');
@@ -3159,7 +3164,7 @@ export async function commitPreparedSessionForFirstUserTurn(
             return;
         }
 
-        const updated: SessionMetadata = { ...current, ...patch };
+        const updated: SessionMetadata = { ...current, ...nativeBindingPatch(current, patch) };
         all[idx] = updated;
         atomicWriteSessionsFile(JSON.stringify(all, null, 2));
         result = updated;

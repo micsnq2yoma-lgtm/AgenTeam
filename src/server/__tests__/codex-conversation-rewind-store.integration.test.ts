@@ -100,6 +100,7 @@ describe('Codex conversation rewind SessionStore transaction', () => {
     const persisted = (await store.getSessionData(session.id));
     expect(persisted).toMatchObject({
       runtimeSessionId: 'replacement-thread',
+      nativeSessions: { 'system-codex': { nativeSessionId: 'replacement-thread' } },
       messages: source.slice(0, 2),
     });
     expect(persisted?.pendingConversationMutation).toBeUndefined();
@@ -141,6 +142,7 @@ describe('Codex conversation rewind SessionStore transaction', () => {
 
     await expect(store.resolvePendingConversationMutation(completed.id)).resolves.toMatchObject({ success: true });
     expect(store.getSessionMetadata(completed.id)?.runtimeSessionId).toBeUndefined();
+    expect(store.getSessionMetadata(completed.id)?.nativeSessions?.['system-codex']).toBeUndefined();
 
     const inconsistent = await createCodexSession();
     await seedTranscript(inconsistent.id, source.slice(0, 3));

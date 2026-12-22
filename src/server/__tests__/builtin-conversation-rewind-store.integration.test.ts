@@ -95,6 +95,7 @@ describe('builtin conversation rewind SessionStore transaction', () => {
     expect(persisted).toMatchObject({
       id: session.id,
       sdkSessionId: replacementSdkSessionId,
+      nativeSessions: { 'claude-sdk': { nativeSessionId: replacementSdkSessionId } },
       unifiedSession: false,
       messages: source.slice(0, 2),
     });

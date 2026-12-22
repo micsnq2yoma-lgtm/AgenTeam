@@ -428,25 +428,23 @@ export async function updateSessionActiveTargetAtSelector(options: {
     };
   }
 
-  const mergedNativeSessions: NativeThreadMap = options.nativeSessions
-    ? { ...options.nativeSessions }
-    : { ...(existing.nativeSessions ?? {}) };
-  const legacyProjection = legacyMetadataFromExecutionTarget(options.target, mergedNativeSessions);
+  if (existing.runtimeBindingCompatibility) {
+    return { httpStatus: 409, body: { success: false, error: 'Incompatible session runtime' } };
+  }
+  const legacyProjection = legacyMetadataFromExecutionTarget(options.target);
 
   const updated = await updateSessionMetadata(
     sessionId,
     {
       ...(options.extraPatch ?? {}),
       activeTarget: { ...options.target },
-      nativeSessions: mergedNativeSessions,
+      nativeSessions: options.nativeSessions ?? {},
       ...(options.turnSeq !== undefined ? { turnSeq: options.turnSeq } : {}),
       runtime: legacyProjection.runtime,
       runtimeSource: legacyProjection.runtimeSource,
       providerId: legacyProjection.providerId,
       model: legacyProjection.model,
       reasoningEffort: legacyProjection.reasoningEffort,
-      sdkSessionId: legacyProjection.sdkSessionId,
-      runtimeSessionId: legacyProjection.runtimeSessionId,
     },
     options.predicate,
   );
@@ -464,7 +462,7 @@ export async function updateSessionActiveTargetAtSelector(options: {
       success: true,
       sessionId,
       activeTarget: { ...options.target },
-      nativeSessions: mergedNativeSessions,
+      nativeSessions: updated.nativeSessions ?? {},
       ...(options.turnSeq !== undefined ? { turnSeq: options.turnSeq } : {}),
     },
   };
