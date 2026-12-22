@@ -243,11 +243,25 @@ $configFile = Join-Path $profileDir 'config.json'
 $configJson = @{ upgradeQaMarker = $configMarker } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText($configFile, $configJson, [System.Text.UTF8Encoding]::new($false))
 
+# Check real /UPDATE overlays, including retired paths outside the candidate file table.
+$obsolete = @('integrated-runtimes/dsh', 'speech-inference', 'myagents-document-worker.exe')
+foreach ($tree in 'shared','cli','document-processing','node_modules/@playwright/mcp','node_modules/playwright','node_modules/playwright-core') {
+    $folder = Join-Path $target $tree
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $folder 'obsolete-upgrade-probe.txt') -Value 'obsolete'
+    $obsolete += "$tree/obsolete-upgrade-probe.txt"
+}
+
 # Simulate the in-app updater silent /UPDATE branch (no uninstall, preserves user data).
 Install-AndCheckVersion $candidate.FullName $version @('/S', '/UPDATE', "/D=$target") 'in-app-update'
 Assert-UserDataIntact 'post-upgrade' $fixture $fixtureHash $configFile $configMarker
 
-foreach ($resource in 'server-dist.js','nodejs/node.exe','cli/agenteam.cjs','document-processing','claude-agent-sdk/claude.exe','legal') {
+foreach ($relative in $obsolete) {
+    if (Test-Path -LiteralPath (Join-Path $target $relative)) { throw "Stale resource: $relative" }
+}
+if (Get-ChildItem -LiteralPath $target -Force -Filter '.agenteam_bak_*') { throw 'Uncommitted installation backup' }
+
+foreach ($resource in 'cliproxy/artifact.zip','server-dist.js','nodejs/node.exe','cli/agenteam.cjs','document-processing','claude-agent-sdk/claude.exe','legal') {
     if (!(Test-Path -LiteralPath (Join-Path $target $resource))) { throw "Missing installed resource $resource" }
 }
 

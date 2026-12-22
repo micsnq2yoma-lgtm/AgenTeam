@@ -6,10 +6,10 @@
  */
 
 import qqbotIcon from './assets/qqbot.png';
-import qqbotStep1Img from './assets/qqbot_step1_index.png';
-import qqbotStep2Img from './assets/qqbot_step2_credentials.png';
+import qqbotStep1Img from './assets/qqbot_step1_index.webp';
+import qqbotStep2Img from './assets/qqbot_step2_credentials.webp';
 import feishuIcon from './assets/feishu.jpeg';
-import feishuStep1Img from './assets/feishu_step1.png';
+import feishuStep1Img from './assets/feishu_step1.webp';
 import weixinIcon from './assets/weixin.png';
 import wecomIcon from './assets/wecom.jpeg';
 import type { CredentialQrProvider } from '../../../shared/types/im';

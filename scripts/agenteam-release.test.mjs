@@ -127,9 +127,11 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
   );
   assert.match(releaseWorkflow, /gh release create "\$GITHUB_REF_NAME" "\$\{files\[@\]\}"/);
   assert.doesNotMatch(releaseWorkflow, /gh release create[^\n]*candidate\/\*/);
-  assert.equal(tauriConf.bundle.windows.nsis.compression, 'zlib');
+  assert.equal(tauriConf.bundle.windows.nsis.compression, 'lzma');
 
   const cargoToml = await readFile(join(repoRoot, 'src-tauri/Cargo.toml'), 'utf8');
+  assert.doesNotMatch(cargoToml, /^tauri\s*=.*"devtools"|^\s*panic\s*=\s*"abort"/m);
+  assert.match(await readFile(join(repoRoot, 'src-tauri/nsis/installer.nsi'), 'utf8'), /SetCompressor \/SOLID "{{compression}}"/);
   assert.match(cargoToml, /\[profile\.release\][\s\S]*opt-level\s*=\s*3[\s\S]*lto\s*=\s*"thin"[\s\S]*codegen-units\s*=\s*16[\s\S]*strip\s*=\s*true/);
 });
 
@@ -425,4 +427,22 @@ test('upgrade rejects a forced QA baseline on tag dispatch before selecting a hi
 test('Windows updater gate rejects nonzero, missing evidence and hung probes', { skip: process.platform !== 'win32' }, () => {
   execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
     resolve(import.meta.dirname, '../qa/test-release-updater-check.ps1')], { stdio: 'inherit' });
+});
+
+test('IM tutorial imports resolve to WebP assets allowed by the packaged CSP', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const components = join(repoRoot, 'src/renderer/components');
+  const tutorials = new Set();
+  for (const file of ['ImSettings/promotedPlugins.ts', 'AgentSettings/channels/ChannelWizard.tsx']) {
+    const source = await readFile(join(components, file), 'utf8');
+    for (const [, name] of source.matchAll(/assets\/([^/'"]+(?:step|setp|bot_add)[^/'"]*)'/g)) {
+      assert.match(name, /\.webp$/);
+      const image = await readFile(join(components, 'ImSettings/assets', name));
+      assert.equal(image.toString('ascii', 8, 12), 'WEBP');
+      tutorials.add(name);
+    }
+  }
+  assert.equal(tutorials.size, 13);
+  const config = JSON.parse(await readFile(join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8'));
+  assert.match(config.app.security.csp, /img-src 'self'/);
 });

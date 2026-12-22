@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { realpathSync, readdirSync, symlinkSync, unlinkSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -20,7 +20,10 @@ function put(path, source) {
   writeFileSync(path, source);
 }
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'agenteam-node-install-'));
+  // Windows TEMP can be a protected system directory or an 8.3 alias.
+  // Use the same canonical runner sandbox as candidate upgrade QA.
+  const base = realpathSync.native(process.env.RUNNER_TEMP || tmpdir());
+  const root = mkdtempSync(join(base, 'agenteam-node-install-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
@@ -56,6 +59,9 @@ function compileFixture(t) {
   put(script, `
 Unicode true
 Name "Node runtime replacement fixture"
+VIProductVersion "1.0.0.0"
+VIAddVersionKey /LANG=1033 "ProductName" "AgenTeam"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.0.0.0"
 OutFile "${nsisQuote(installer)}"
 InstallDir "${nsisQuote(join(root, 'default-install'))}"
 RequestExecutionLevel user
@@ -84,7 +90,7 @@ SectionEnd
 }
 
 test('NSIS install and uninstall clean the complete app-owned Node tree after quiescence', () => {
-  for (const name of ['NSIS_HOOK_PREINSTALL', 'NSIS_HOOK_PREUNINSTALL']) {
+  for (const name of ['NSIS_HOOK_PREUNINSTALL']) {
     const body = hooks.match(new RegExp(`!macro ${name}\\n([\\s\\S]*?)!macroend`))?.[1];
     assert.ok(body);
     assert.ok(body.includes(`!insertmacro ${cleanupMacro}`), `${name} must remove obsolete runtime dependencies`);
@@ -111,7 +117,7 @@ test('runtime cleanup stops on deletion failure and cannot defer deletion until 
 
 test('NSIS install and uninstall also clean bundled resource trees safely before extraction', () => {
   const macroName = '_AGENTEAM_REMOVE_BUNDLED_RESOURCES';
-  for (const name of ['NSIS_HOOK_PREINSTALL', 'NSIS_HOOK_PREUNINSTALL']) {
+  for (const name of ['NSIS_HOOK_PREUNINSTALL']) {
     const body = hooks.match(new RegExp(`!macro ${name}\\n([\\s\\S]*?)!macroend`))?.[1];
     assert.ok(body);
     assert.ok(body.includes(`!insertmacro ${macroName}`), `${name} must purge obsolete bundled resource dirs`);
@@ -183,4 +189,121 @@ test('Windows NSIS refuses to copy resources when the old runtime cannot be remo
   assert.equal(result.status, 2);
   assert.equal(existsSync(join(target, 'installed.marker')), false);
   assert.equal(readFileSync(join(target, 'nodejs'), 'utf8'), 'cannot remove as a directory');
+});
+
+test('upgrade stages only validated trees, commits after extraction and rolls back on failure', () => {
+  assert.match(hooks, /upgrade-trees\.ps1/);
+  assert.match(template, /Section Install[\s\S]*?Prepare[\s\S]*?; Copy resources[\s\S]*?IfErrors[\s\S]*?Commit/);
+  assert.match(template, /Function \.onInstFailed[\s\S]*?Rollback/);
+  assert.match(template, /Section Uninstall[\s\S]*?Validate[\s\S]*?NSIS_HOOK_PREUNINSTALL/);
+});
+
+test('Windows upgrade transaction rejects junctions, restores old trees and removes only retired payloads',
+  { skip: process.platform !== 'win32' || !hasCompiler }, t => {
+    const root = fixture(t);
+    const target = join(root, 'app');
+    const helper = join(repo, 'src-tauri/nsis/upgrade-trees.ps1');
+    const run = (action, expected = 0) => {
+      const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper,
+        action, target, join(root, 'journal')], { encoding: 'utf8' });
+      assert.equal(result.status, expected, `${action} in ${target}: ${result.stdout}${result.stderr}`);
+    };
+    put(join(target, 'shared/old'), 'original');
+    run('Prepare', 1);
+    for (const name of ['AgenTeam.exe', 'uninstall.exe', 'myagents-document-worker.exe', 'integrated-runtimes/dsh/old',
+      'node_modules/@playwright/mcp/old', 'speech-inference/old', 'cliproxy/keep']) put(join(target, name), 'keep');
+    for (const name of ['nodejs', 'bundled-skills', 'bundled-agents', 'bundled-workspaces']) {
+      put(join(target, name, 'obsolete'), 'original');
+    }
+    run('Prepare', 1); // matching names without the product metadata are insufficient
+    cpSync(compileFixture(t).installer, join(target, 'AgenTeam.exe'));
+    const outside = join(root, 'outside');
+    put(join(outside, 'sentinel'), 'safe');
+    for (const name of ['cli', 'shared/nested', 'node_modules/playwright']) {
+      const link = join(target, name);
+      symlinkSync(outside, link, 'junction');
+      try { run('Prepare', 1); } finally { unlinkSync(link); }
+      assert.equal(readFileSync(join(outside, 'sentinel'), 'utf8'), 'safe');
+    }
+    const collision = join(target, '.agenteam_bak_shared');
+    put(collision, 'existing');
+    run('Prepare', 1);
+    assert.equal(readFileSync(collision, 'utf8'), 'existing');
+    unlinkSync(collision);
+    run('Prepare');
+    assert.ok(!existsSync(join(target, 'shared/old')));
+    put(join(target, 'shared/partial'), 'partial');
+    run('Rollback');
+    assert.equal(readFileSync(join(target, 'shared/old'), 'utf8'), 'original');
+    assert.ok(!existsSync(join(target, 'shared/partial')));
+    run('Prepare');
+    put(join(target, 'shared/new'), 'new');
+    run('Commit');
+    for (const name of ['shared/old', 'speech-inference', 'integrated-runtimes/dsh', 'myagents-document-worker.exe',
+      'node_modules/@playwright/mcp/old']) assert.ok(!existsSync(join(target, name)), name);
+    assert.ok(existsSync(join(target, 'cliproxy/keep')));
+    assert.ok(existsSync(join(target, 'shared/new')));
+    for (const name of ['nodejs', 'bundled-skills', 'bundled-agents', 'bundled-workspaces']) {
+      assert.ok(!existsSync(join(target, name, 'obsolete')));
+    }
+    run('Uninstall');
+    assert.ok(!existsSync(join(target, 'shared')));
+    assert.ok(existsSync(join(target, 'cliproxy/keep')));
+    assert.ok(!readdirSync(target).some(name => name.startsWith('.agenteam_bak_')));
+  });
+
+test('compiled installer rolls back an interrupted overlay and commits a subsequent install', { skip: !hasCompiler }, t => {
+  const root = fixture(t);
+  const target = join(root, 'installation with spaces');
+  const script = join(root, 'overlay.nsi');
+  const exe = join(root, 'overlay.exe');
+  const failure = template.match(/Function \.onInstFailed[\s\S]*?FunctionEnd/)?.[0];
+  put(script, `
+Unicode true
+Name "Overlay fixture"
+AllowSkipFiles off
+VIProductVersion "1.0.0.0"
+VIAddVersionKey /LANG=1033 "ProductName" "AgenTeam"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.0.0.0"
+OutFile "${nsisQuote(exe)}"
+RequestExecutionLevel user
+SilentInstall silent
+!include "${nsisQuote(hooksPath)}"
+Section Install
+  !insertmacro AgenTeamTrees Validate
+  SetOutPath $INSTDIR
+  !insertmacro AgenTeamTrees Prepare
+  CreateDirectory "$INSTDIR\\shared"
+  FileOpen $0 "$INSTDIR\\shared\\new" w
+  FileClose $0
+  IfFileExists "$INSTDIR\\fail" 0 +3
+    SetErrorLevel 2
+    Abort
+  !insertmacro AgenTeamTrees Commit
+  WriteUninstaller "$INSTDIR\\uninstall.exe"
+SectionEnd
+${failure}
+Section Uninstall
+  !insertmacro AgenTeamTrees Validate
+  !insertmacro AgenTeamTrees Uninstall
+SectionEnd
+`);
+  const built = spawnSync(compiler, [process.platform === 'win32' ? '/V2' : '-V2', script], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stdout + built.stderr);
+  if (process.platform !== 'win32') return;
+  put(join(target, 'shared/old'), 'original');
+  cpSync(exe, join(target, 'AgenTeam.exe'));
+  put(join(target, 'uninstall.exe'), 'fixture');
+  put(join(target, 'fail'), 'simulate extraction failure');
+  const install = () => runNsis(exe, ['/S', '/D=' + target]);
+  const blocked = join(root, '.agenteam', 'new');
+  assert.equal(runNsis(exe, ['/S', '/D=' + blocked]).status, 2);
+  assert.ok(!existsSync(blocked));
+  assert.equal(install().status, 2);
+  assert.equal(readFileSync(join(target, 'shared/old'), 'utf8'), 'original');
+  assert.ok(!existsSync(join(target, 'shared/new')));
+  unlinkSync(join(target, 'fail'));
+  assert.equal(install().status, 0);
+  assert.ok(existsSync(join(target, 'shared/new')));
+  assert.ok(!existsSync(join(target, 'shared/old')));
 });
