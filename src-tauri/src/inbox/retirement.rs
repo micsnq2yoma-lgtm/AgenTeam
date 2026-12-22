@@ -1,8 +1,10 @@
 //! Bind each reply obligation to the process that accepted it, including
 //! queued admissions that have no turn identity or persisted turn meta yet.
 use super::{InboxMessageKind, PendingInboxMessage};
+use crate::agent_network::NetworkError;
 use crate::sidecar::ManagedSidecarManager;
 use crate::work_ledger::{global_work_ledger, WorkLedger};
+use agenteam_agent_network_protocol::ReturnSettlement;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -29,6 +31,7 @@ fn key(msg: &PendingInboxMessage) -> Key {
 #[derive(Default)]
 struct Registry {
     pending: HashMap<Key, Pending>,
+    sending: HashMap<Key, Option<String>>,
     retired: std::collections::VecDeque<Key>,
 }
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
@@ -211,63 +214,69 @@ fn failure_reply(request: &PendingInboxMessage, code: &str) -> Option<PendingInb
     Some(reply)
 }
 
-pub(crate) fn network_replied(
+// Hold the claim across the network await, never the registry mutex. Drop also
+// handles cancelled callbacks and hands a racing retirement its obligation.
+struct NetworkClaim {
+    key: Key,
+    delivered: bool,
+}
+
+impl Drop for NetworkClaim {
+    fn drop(&mut self) {
+        let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        let deferred = reg.sending.remove(&self.key).flatten();
+        if self.delivered {
+            reg.pending.remove(&self.key);
+        } else if let Some(code) = deferred {
+            if let Some(pending) = reg.pending.remove(&self.key) {
+                drop(reg);
+                tauri::async_runtime::spawn_blocking(move || flush(vec![pending], &code));
+            }
+        }
+    }
+}
+
+pub(crate) async fn normal_return(
     session: &str,
     generation: u64,
     id: &str,
     route: &super::types::NetworkReturnReference,
-) {
+    send: impl std::future::Future<Output = Result<ReturnSettlement, NetworkError>>,
+) -> Result<ReturnSettlement, NetworkError> {
     let key = (
         session.to_owned(),
         id.to_owned(),
         Some(route.return_route_id),
     );
-    let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
-    if reg.pending.get(&key).is_some_and(|p| {
-        p.generation == generation && p.request.network_return.as_ref() == Some(route)
-    }) {
-        reg.pending.remove(&key);
+    let mut claim = {
+        let mut reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        if reg.retired.contains(&key) {
+            return Ok(ReturnSettlement::Dropped);
+        }
+        if reg.sending.contains_key(&key) {
+            return Ok(ReturnSettlement::Unconfirmed);
+        }
+        if let Some(p) = reg.pending.get(&key) {
+            if p.generation != generation || p.request.network_return.as_ref() != Some(route) {
+                return Ok(ReturnSettlement::Dropped);
+            }
+            reg.sending.insert(key.clone(), None);
+            Some(NetworkClaim {
+                key,
+                delivered: false,
+            })
+        } else {
+            None
+        }
+    };
+    let settlement = send.await?;
+    if let Some(claim) = &mut claim {
+        claim.delivered = matches!(settlement, ReturnSettlement::Delivered);
     }
+    Ok(settlement)
 }
 
-// The remote source owns its own registry. Never interpret a remote parent
-// ID as a local workspace or write a local Outbox for it.
-fn return_remote(request: PendingInboxMessage, code: &str) {
-    use crate::agent_network::actor::ManagedAgentNetwork;
-    let Some(event) = failure_reply(&request, code).and_then(|reply| reply.session_event) else {
-        return;
-    };
-    let Some(reference) = request.network_return else {
-        return;
-    };
-    let Some(app) = crate::logger::get_app_handle() else {
-        return;
-    };
-    tauri::async_runtime::spawn(async move {
-        let connection = app
-            .try_state::<ManagedAgentNetwork>()
-            .and_then(|owner| owner.connection(reference.connection_id.as_deref()?).ok());
-        let Some(connection) = connection else {
-            crate::ulog_warn!(
-                "[inbox] return connection unavailable for {}",
-                request.message_id
-            );
-            return;
-        };
-        let result = connection
-            .return_event(request.to_session_id, reference, event)
-            .await;
-        if !matches!(
-            result,
-            Ok(agenteam_agent_network_protocol::ReturnSettlement::Delivered)
-        ) {
-            crate::ulog_warn!(
-                "[inbox] remote retirement receipt not confirmed for {}",
-                request.message_id
-            );
-        }
-    });
-}
+pub(crate) mod remote;
 
 fn settle(
     root: &Path,
@@ -296,7 +305,7 @@ fn settle(
 }
 
 impl Registry {
-    fn take(&mut self, session: &str, generation: u64) -> Vec<Pending> {
+    fn take(&mut self, session: &str, generation: u64, code: &str) -> Vec<Pending> {
         let keys: Vec<_> = self
             .pending
             .iter()
@@ -305,12 +314,20 @@ impl Registry {
             .collect();
         keys.into_iter()
             .filter_map(|key| {
-                let pending = self.pending.remove(&key)?;
-                self.retired.push_back(key);
+                if let Some(deferred) = self.sending.get_mut(&key) {
+                    if deferred.is_some() {
+                        return None;
+                    }
+                    *deferred = Some(code.to_owned());
+                }
+                self.retired.push_back(key.clone());
                 if self.retired.len() > 4096 {
                     self.retired.pop_front();
                 }
-                Some(pending)
+                if self.sending.contains_key(&key) {
+                    return None;
+                }
+                self.pending.remove(&key)
             })
             .collect()
     }
@@ -329,7 +346,7 @@ pub(crate) fn retire_before_stop(session: &str, generation: u64, code: &str) {
     let batch = REGISTRY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take(session, generation);
+        .take(session, generation, code);
     if !batch.is_empty() {
         flush(batch, code);
     }
@@ -339,7 +356,7 @@ pub(crate) fn retire(session: &str, generation: u64, code: &'static str) {
     let batch = REGISTRY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take(session, generation);
+        .take(session, generation, code);
     if batch.is_empty() {
         return;
     }
@@ -350,11 +367,23 @@ pub(crate) fn retire(session: &str, generation: u64, code: &'static str) {
 
 fn flush(batch: Vec<Pending>, code: &str) {
     let Some(root) = crate::app_dirs::agenteam_data_dir() else {
+        crate::ulog_error!(
+            "[inbox] no data directory for {} retirement receipts",
+            batch.len()
+        );
         return;
     };
     for mut pending in batch {
         if pending.request.network_return.is_some() {
-            return_remote(pending.request, code);
+            let id = pending.request.message_id.clone();
+            match remote::persist(&root, pending.request, code) {
+                Ok(path) => remote::schedule(path),
+                Err(e) => crate::ulog_error!(
+                    "[inbox] remote retirement persist failed request={} error={}",
+                    id,
+                    e
+                ),
+            }
             continue;
         }
         // A sender can already be cold at admission (e.g. recovered work).
@@ -467,7 +496,10 @@ mod tests {
             replies.push(reply);
         }
         assert!(claim_reply(&replies[0]).unwrap().is_some());
-        let batch = REGISTRY.lock().unwrap().take(&session, 1);
+        let batch = REGISTRY
+            .lock()
+            .unwrap()
+            .take(&session, 1, "background_timeout");
         assert_eq!(batch.len(), 1);
         assert_eq!(
             batch[0].request.message_id,
@@ -478,8 +510,7 @@ mod tests {
         assert!(!has_pending(&session, 2));
     }
 
-    #[test]
-    fn remote_reply_requires_the_exact_route_and_cannot_claim_a_local_request() {
+    fn remote_request() -> PendingInboxMessage {
         let session = uuid::Uuid::new_v4().to_string();
         let mut request = PendingInboxMessage::new_request(
             "remote".into(),
@@ -493,7 +524,115 @@ mod tests {
             op_id: uuid::Uuid::new_v4(),
             return_route_id: uuid::Uuid::new_v4(),
         };
-        request.network_return = Some(route.clone());
+        request.network_return = Some(route);
+        request
+    }
+
+    fn pending_remote() -> (String, String, crate::inbox::types::NetworkReturnReference) {
+        let request = remote_request();
+        let route = request.network_return.clone().unwrap();
+        let session = request.to_session_id.clone();
+        let id = request.message_id.clone();
+        REGISTRY.lock().unwrap().pending.insert(
+            key(&request),
+            Pending {
+                generation: 9,
+                request,
+                workspace: None,
+            },
+        );
+        (session, id, route)
+    }
+
+    #[tokio::test]
+    async fn delivery_wins_when_retirement_races_an_inflight_return() {
+        let (session, id, route) = pending_remote();
+        normal_return(&session, 9, &id, &route, async {
+            assert!(REGISTRY
+                .lock()
+                .unwrap()
+                .take(&session, 9, "background_timeout")
+                .is_empty());
+            assert!(has_pending(&session, 9));
+            Ok(ReturnSettlement::Delivered)
+        })
+        .await
+        .unwrap();
+        assert!(!has_pending(&session, 9));
+    }
+
+    #[tokio::test]
+    async fn retirement_blocks_late_send() {
+        let (session, id, route) = pending_remote();
+        assert_eq!(
+            REGISTRY
+                .lock()
+                .unwrap()
+                .take(&session, 9, "background_timeout")
+                .len(),
+            1
+        );
+        normal_return(&session, 9, &id, &route, async { panic!("late send") })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn remote_unconfirmed_remains_pending() {
+        let (session, id, route) = pending_remote();
+        normal_return(&session, 9, &id, &route, async {
+            Ok(ReturnSettlement::Unconfirmed)
+        })
+        .await
+        .unwrap();
+        assert!(has_pending(&session, 9));
+        assert_eq!(
+            REGISTRY
+                .lock()
+                .unwrap()
+                .take(&session, 9, "background_timeout")
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn remote_retirement_is_durable_without_connection() {
+        let root = tempfile::tempdir().unwrap();
+        let request = remote_request();
+        let reference = request.network_return.clone().unwrap();
+        let path = remote::persist(root.path(), request.clone(), "background_timeout").unwrap();
+        let original = std::fs::read(&path).unwrap();
+        remote::persist(root.path(), request, "sidecar_unreachable").unwrap();
+        let mut count = 0;
+        remote::drain(&path, |receipt| {
+            count += 1;
+            assert_eq!(receipt.reference, reference);
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            assert_eq!(
+                receipt.event,
+                serde_json::from_slice::<Value>(&original).unwrap()["event"]
+            );
+            assert_eq!(receipt.event["errorCode"], "background_timeout");
+            std::future::ready(match count {
+                1 => Err(NetworkError::new("NETWORK_UNAVAILABLE")),
+                2 => Ok(ReturnSettlement::Unconfirmed),
+                3 => Ok(ReturnSettlement::Dropped),
+                4 => Ok(ReturnSettlement::Delivered),
+                _ => panic!("retried after delivery"),
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(count, 4);
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn remote_reply_requires_the_exact_route_and_cannot_claim_a_local_request() {
+        let request = remote_request();
+        let session = request.to_session_id.clone();
+        let route = request.network_return.clone().unwrap();
         let id = request.message_id.clone();
         let reply = failure_reply(&request, "sidecar_unreachable").unwrap();
         REGISTRY.lock().unwrap().pending.insert(
@@ -507,9 +646,17 @@ mod tests {
         assert!(claim_reply(&reply).unwrap().is_none());
         let mut other = route.clone();
         other.op_id = uuid::Uuid::new_v4();
-        network_replied(&session, 9, &id, &other);
+        normal_return(&session, 9, &id, &other, async {
+            Ok(ReturnSettlement::Delivered)
+        })
+        .await
+        .unwrap();
         assert!(has_pending(&session, 9));
-        network_replied(&session, 9, &id, &route);
+        normal_return(&session, 9, &id, &route, async {
+            Ok(ReturnSettlement::Delivered)
+        })
+        .await
+        .unwrap();
         assert!(!has_pending(&session, 9));
     }
 
