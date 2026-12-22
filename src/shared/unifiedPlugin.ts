@@ -190,6 +190,14 @@ export const AGENTEAM_CORE_FEATURE_SPECS: readonly SystemFeatureSpec[] = [
 
 export const AGENTEAM_OPTIONAL_FEATURE_SPECS: readonly SystemFeatureSpec[] = [
   {
+    id: 'authoring',
+    name: '扩展创作',
+    description: '创建技能、编写提示词与注册命令行工具',
+    locked: false,
+    defaultEnabled: true,
+    skills: ['skill-creator', 'prompt-writer', 'tool-creator'],
+  },
+  {
     id: 'vision',
     name: '视觉理解',
     description: '图片内容解析、截图理解与视觉辅助分析',

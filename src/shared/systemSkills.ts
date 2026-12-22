@@ -47,7 +47,7 @@ export const TASK_ALIGNMENT_SKILL_REQUIREMENT: ProductSystemSkillRequirement = {
   name: 'agenteam-task-alignment',
   sourceLocalId: 'agenteam-task-alignment',
   systemSkillsVersion: SYSTEM_SKILLS_VERSION,
-  contentSha256: '68e61f3966ae04fd1c844c15263a450c9ae41f8f07d114505ed0c88d89f9815d',
+  contentSha256: '1177792977afc174bf16bd5302accdc59829c9693dcba397105dc0ac9dbd51ea',
 };
 
 export type SystemSkillAdmissionRequirement =

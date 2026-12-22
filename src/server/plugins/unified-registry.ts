@@ -269,7 +269,7 @@ export class UnifiedPluginRegistry {
         const override = resolveFeatureOverride(spec.id, overrides);
         const globalEnabled = spec.officialToolId
           ? enabledOfficialToolSet.has(spec.officialToolId) || (input.enabledOfficialToolIds === undefined && spec.defaultEnabled)
-          : spec.defaultEnabled;
+          : spec.defaultEnabled && spec.skills.every(name => !disabledSkillSet.has(name));
         const effectiveEnabled = override !== undefined ? override : globalEnabled;
         const featureKey = spec.id as 'vision' | 'speech' | 'knowledge' | 'mail';
         const configured = configuredFeatures[featureKey];

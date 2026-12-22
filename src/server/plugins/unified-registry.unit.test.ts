@@ -1,5 +1,5 @@
 import { createGlobalSkillInventorySnapshot } from '../global-skill-inventory';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,7 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     }
   });
 
-  it('pins protected AgenTeam system plugin with 5 locked core features and 3 optional features, and promotes mail to an official plugin', () => {
+  it('pins protected AgenTeam system plugin with locked core and optional features, and promotes mail to an official plugin', () => {
     const registry = new UnifiedPluginRegistry();
     const views = registry.build({
       platform: 'win32',
@@ -247,6 +247,29 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     expect(allowProjectOverride.success).toBe(true);
   });
 
+  it('persists the authoring module switch without touching other disabled skills', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'authoring-'));
+    tempDirs.push(home);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const dir = join(home, '.agenteam');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ agents: [] }));
+    const config = join(dir, 'skills-config.json');
+    writeFileSync(config, JSON.stringify({ disabled: ['officecli'], seeded: ['officecli'] }));
+    for (const enabled of [false, true]) {
+      expect(await mutateLiveUnifiedPlugin({
+        pluginId: AGENTEAM_SYSTEM_PLUGIN_ID, featureId: 'authoring', enabled, scope: 'global',
+      })).toMatchObject({ success: true });
+      const feature = listLiveUnifiedPlugins()[0].features?.find(f => f.id === 'authoring');
+      expect(feature).toMatchObject({ enabled, locked: false });
+      expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({
+        seeded: ['officecli'],
+        disabled: enabled ? ['officecli'] : ['officecli', 'prompt-writer', 'skill-creator', 'tool-creator'],
+      });
+    }
+  });
+
   it('revokes A across the registry and runtime inventory, then B on logout without losing public or community skills', () => {
     const home = join(tmpdir(), 'membership-' + crypto.randomUUID());
     tempDirs.push(home);
@@ -385,4 +408,19 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     expect(community?.developerMeta?.source).toBeUndefined();
     expect(community?.developerMeta?.hubVisibility).toBeUndefined();
   });
+});
+
+it('reflects global creator choices and project overrides without locking authoring', () => {
+  const registry = new UnifiedPluginRegistry();
+  const skills = ['skill-creator', 'prompt-writer', 'tool-creator'];
+  const view = (disabledGlobalSkills: string[], override?: boolean) => registry.build({
+    platform: 'win32',
+    disabledGlobalSkills,
+    agentOverrides: override === undefined ? undefined : { features: { 'agenteam.authoring': override } },
+  })[0].features?.find(f => f.id === 'authoring');
+  expect(view([])).toMatchObject({ locked: false, enabled: true, skills });
+  expect(view(['prompt-writer'])?.enabled).toBe(false);
+  expect(view(skills)?.enabled).toBe(false);
+  expect(view(skills, true)?.enabled).toBe(true);
+  expect(view([], false)?.enabled).toBe(false);
 });

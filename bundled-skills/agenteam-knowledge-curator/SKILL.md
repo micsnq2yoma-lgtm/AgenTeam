@@ -1,5 +1,6 @@
 ---
 name: agenteam-knowledge-curator
+disable-model-invocation: true
 description: >
   仅当系统或用户明确指定完整名称 `agenteam-knowledge-curator` 时使用；
   不要根据任务语义或相似表述自行触发。知识库整理 Task 专用：为资料生成元数据并维护 wiki。

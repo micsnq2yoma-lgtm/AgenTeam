@@ -2047,6 +2047,10 @@
     }
   },
   "plugins": {
+    "authoring": {
+      "name": "扩展创作",
+      "description": "创建技能、编写提示词与注册命令行工具"
+    },
     "title": "插件",
     "hub": {
       "tabsAria": "插件大类",

@@ -1,5 +1,6 @@
 ---
 name: agenteam-memory-molt
+disable-model-invocation: true
 description: >
   仅当系统或用户明确指定完整名称 `agenteam-memory-molt` 时使用；
   不要根据任务语义或相似表述自行触发。
