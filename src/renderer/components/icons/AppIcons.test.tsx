@@ -31,7 +31,7 @@ describe('AppIcons', () => {
       const Component = Icon as Icons.AppIconComponent;
       const { container, unmount } = render(<Component />);
       const svg = container.querySelector('svg')!;
-      const expectedViewBox = ['SettingsIcon', 'FastModeIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
+      const expectedViewBox = ['SettingsIcon', 'InfinityIcon', 'TablerBoltIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
       expect(svg, name).toHaveAttribute('viewBox', expectedViewBox);
       expect(svg.getAttribute('class'), name).toMatch(/^app-icon app-icon-[a-z0-9-]+$/);
       expect(svg.children.length, name).toBeGreaterThan(0);

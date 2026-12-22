@@ -4,7 +4,7 @@ import { findSessionMentions } from '../../../shared/sessionMentions';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
-  FastModeIcon,
+  TablerBoltIcon,
   AlertIcon,
   ArrowUpIcon,
   SlashCommandIcon,
@@ -2685,7 +2685,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   onClick={() => onCodexFastModeChange(!codexFastMode)}
                   className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--hover-bg)] ${codexFastMode ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}
                 >
-                  <FastModeIcon aria-hidden="true" className="h-4 w-4" />
+                  <TablerBoltIcon fill={codexFastMode ? 'currentColor' : 'none'} aria-hidden="true" className="h-4 w-4" />
                 </button>
               )}
 

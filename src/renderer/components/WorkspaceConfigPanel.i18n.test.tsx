@@ -209,7 +209,7 @@ describe('WorkspaceConfigPanel i18n', () => {
     expect(document.querySelector('.app-icon-clipboard-list')).toBeInTheDocument();
     expect(document.querySelector('.app-icon-hand')).toBeInTheDocument();
     expect(document.querySelector('.app-icon-shield-check')).toBeInTheDocument();
-    expect(document.querySelector('.app-icon-zap')).toBeInTheDocument();
+    expect(document.querySelector('.app-icon-infinity')).toBeInTheDocument();
     expect(screen.queryByText(/⚡|📋|🚀/u)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Plan.*Plan first, then execute/ })).toHaveAttribute('aria-current', 'true');
   });
