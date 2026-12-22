@@ -426,6 +426,27 @@ describe('reset gate: same-turn per-message settlement, restart and retention', 
     }
   }
 
+  it('releases reset after host retirement even with stale turn metadata and late admission', async () => {
+    const dir = makeDir();
+    seedThree(dir);
+    seedTurnMeta(dir, 'sB', [{
+      fromSessionId: 'sA', fromLabel: 'A', replyBack: true, originalMessageId: 'r1',
+      originalSnippet: 'working', createdAtMs: 1_100,
+    }]);
+    markInboxRequestSettled('r3', 'replied', { homeDir: dir, nowMs: 1_200 });
+    for (const id of ['r1', 'r2']) {
+      const row = readInboxRequestRecord(id, { homeDir: dir });
+      writeFileSync(join(dir, 'inbox-requests', id + '.json'), JSON.stringify({
+        ...row, state: 'failed', reason: 'background_timeout', settledAtMs: 1_300, updatedAtMs: 1_300,
+      }));
+      markInboxRequestDispatched(id, 'accepted', { homeDir: dir, nowMs: 1_400 });
+      expect(readInboxRequestRecord(id, { homeDir: dir })?.state).toBe('failed');
+    }
+    const gate = await acquireEmployeeResetLease('emp-b', { homeDir: dir, nowMs: 1_500 });
+    expect(gate.ok).toBe(true);
+    if (gate.ok) await gate.lease.release();
+  });
+
   it('blocks reset while partial, allows after last settles, and tolerates out-of-order duplicate settlement', async () => {
     const dir = makeDir();
     seedThree(dir);

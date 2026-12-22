@@ -1883,7 +1883,7 @@ pub(crate) fn finish_session_owner_release(
     finish_session_owner_release_with_policy(manager, release, !is_update_shutdown_in_progress())
 }
 
-fn finish_session_owner_release_no_linger(
+pub(super) fn finish_session_owner_release_no_linger(
     manager: &ManagedSidecarManager,
     release: SessionOwnerRelease,
 ) -> Result<(bool, bool), String> {

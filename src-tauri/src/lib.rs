@@ -1423,6 +1423,7 @@ pub fn run() {
                     app.state::<agent_network::actor::ManagedAgentNetwork>().inner().clone(),
                     network_sidecar_state.clone(),
                 );
+                inbox::retirement::remote::resume();
             }
             // ISS-022 Q-01: In QA sandbox mode, acquire the sandbox exclusive
             // lock BEFORE building or showing the main window (never kills PIDs;

@@ -2039,6 +2039,7 @@ impl SidecarManager {
         let gen = self.current_generation(session_id);
         let removed = self.sidecars.remove(session_id);
         if let Some(ref sidecar) = removed {
+            crate::inbox::retirement::retire(session_id, gen, "sidecar_unreachable");
             self.session_activity.retire(session_id, gen);
             DispatchGate::close(&sidecar.dispatch_gate);
             tauri::async_runtime::spawn(crate::cliproxy::reconcile_sidecar_deaths());
@@ -2645,6 +2646,7 @@ impl SidecarManager {
         };
         if active_matches {
             let can_linger = allow_linger
+                && !crate::inbox::retirement::has_pending(session_id, self.current_generation(session_id))
                 && self.linger_ttl > Duration::ZERO
                 && self.linger_capacity > 0
                 && !session_id.starts_with("pending-")

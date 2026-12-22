@@ -405,6 +405,7 @@ impl PreparedFreshSession {
     }
     async fn complete_admission(mut self, app_handle: &AppHandle) -> FreshSessionStartOutcome {
         let outcome = |status: &str, reason: Option<String>| self.outcome(status, reason);
+        super::retirement::register(&self.manager, self.process_generation, &self.message);
         let target = http_post_fresh_start(
             self.port,
             &self.request.agent_id,
@@ -457,6 +458,9 @@ impl PreparedFreshSession {
                 outcome("unconfirmed", Some(reason))
             }
         };
+        if result.status == "rejected" {
+            super::retirement::rejected(&self.message, self.process_generation);
+        }
         // The ordinary BackgroundCompletion owner now covers accepted work.
         if let Some(owner) = self.owner.take() {
             release_transient_owner(&self.manager, &self.session_id, &owner).await;
@@ -579,7 +583,14 @@ fn record_inbox_work_before_dispatch(
     message: &PendingInboxMessage,
     resume_workspace_path: Option<&std::path::PathBuf>,
 ) -> Option<(String, InboxMessageKind)> {
-    let ledger = crate::work_ledger::global_work_ledger()?;
+    record_with_ledger(crate::work_ledger::global_work_ledger()?, message, resume_workspace_path)
+}
+
+pub(super) fn record_with_ledger(
+    ledger: &crate::work_ledger::WorkLedger,
+    message: &PendingInboxMessage,
+    resume_workspace_path: Option<&std::path::PathBuf>,
+) -> Option<(String, InboxMessageKind)> {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let workspace_str = resume_workspace_path
         .map(|p| p.to_string_lossy().into_owned())
@@ -691,6 +702,10 @@ pub(crate) async fn deliver_with_resume_and_delegation(
     resume_workspace_path: Option<std::path::PathBuf>,
     delegation: Option<crate::session_activity::InboxAuthority>,
 ) -> DeliverOutcome {
+    let claimed = match super::retirement::claim_reply(&message) {
+        Ok(claimed) => claimed,
+        Err(()) => return DeliverOutcome::Delivered { message_id: message.message_id },
+    };
     let receipt = crate::session_goal::dependencies::Receipt::capture(&message);
     let tracked = record_inbox_work_before_dispatch(&message, resume_workspace_path.as_ref());
     let outcome = deliver_with_resume_policy(
@@ -704,6 +719,11 @@ pub(crate) async fn deliver_with_resume_and_delegation(
     )
     .await;
     reconcile_inbox_work_after_dispatch(tracked, &outcome);
+    if let Some(request) = claimed {
+        // Management API delivery is detached from the sender process. Even
+        // if it dies mid-push, the normal Outbox now owns retries.
+        super::retirement::finish_reply(&request, &outcome);
+    }
     if let Some(receipt) = receipt { receipt.settle(&outcome).await; }
     outcome
 }
@@ -856,7 +876,11 @@ impl PreparedDelivery {
             };
             let receipt = attached_delegation && !is_request;
             let mut merged = false;
+            super::retirement::register(&self.manager, self.process_generation, &self.message);
             let outcome=http_post_drain(self.port,&self.message,network_handoff,receipt,&mut merged).await;
+            if is_request && !should_start_headless_completion(&outcome) {
+                super::retirement::rejected(&self.message, self.process_generation);
+            }
             if attached_delegation && (merged || !should_start_headless_completion(&outcome)) {
                 if let Ok(mut state) = self.manager.lock() {
                     state.remove_session_delegation(&to_sid, self.process_generation, &message_id);

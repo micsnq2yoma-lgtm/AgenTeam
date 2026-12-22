@@ -329,7 +329,16 @@ export function beginSessionActivityRebind(
 const TURN_END_EVENTS = /^chat:message-(?:complete|stopped|error)$/;
 
 /** The adapters feed their existing lifecycle edges into one reporter. */
+let progressVersion = 0;
+export function getProgressVersion(): number {
+  return progressVersion;
+}
+
 export function notifySessionActivityTransition(event?: string, data?: unknown): void {
+  // Count output and tool progress only. Status refreshes and polling are not work.
+  if (event && /^chat:(?:message-chunk|thinking-chunk|(?:subagent-)?tool-(?:use(?:-start)?|input-delta|result-(?:start|delta|complete)))$/.test(event)) {
+    progressVersion++;
+  }
   if (getReportingEngine && !transitionInProgress
     && (event === 'ask-user-question:request' || event === 'permission:request')) {
     try { matterObserver?.(getReportingEngine, event, data); } catch { /* Never gate the live turn. */ }

@@ -1,3 +1,4 @@
+import { getProgressVersion } from '../session-engine/activity-reporter';
 import { pendingDesktopRequestIds } from '../../shared/desktopNotification';
 import { isInboxResultMode } from '../../shared/inboxResultMode';
 import { emitPerfTrace, nowMs, elapsedMs } from '../utils/perf-trace';
@@ -235,7 +236,9 @@ export async function handleSessionReadRoute(
       sessionId,
       desktopRequestIds,
       sessionState: liveState.sessionState,
-      isBusy: liveState.isBusy,
+      turnId: engine.getExecutionTurnId(),
+      progressVersion: getProgressVersion(),
+      isBusy: liveState.isBusy || liveState.hasBackgroundWork === true,
       // Rust BackgroundCompletion pauses its safety budget during a human wait.
       waitingForUser: liveState.waitingForUser === true,
       // Keep headless Sidecars alive until outbound send.result / watch.completed

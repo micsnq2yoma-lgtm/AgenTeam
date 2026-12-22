@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionCompletionTerminal } from '../../shared/sessionCompletion';
 import { UNKNOWN_SESSION_ORIGIN } from '../../shared/session-origin';
-import { createSessionActivityReporter } from './activity-reporter';
+import { createSessionActivityReporter, getProgressVersion, notifySessionActivityTransition } from './activity-reporter';
 import type { SessionEngine, SessionEngineLiveState } from './types';
 
 const management = vi.hoisted(() => vi.fn());
@@ -13,6 +13,17 @@ afterEach(() => {
 });
 
 describe('SessionEngine activity reporting', () => {
+  it('counts output and tool transitions but ignores status refreshes', () => {
+    const before = getProgressVersion();
+    notifySessionActivityTransition();
+    notifySessionActivityTransition('chat:status');
+    expect(getProgressVersion()).toBe(before);
+    for (const event of ['chat:tool-use-start', 'chat:subagent-tool-result-delta', 'chat:message-chunk']) {
+      notifySessionActivityTransition(event);
+    }
+    expect(getProgressVersion()).toBe(before + 3);
+  });
+
   it('pushes live and terminal adapter facts in order without polling', async () => {
     let live: SessionEngineLiveState = { isBusy: false, sessionState: 'idle' };
     let terminal: SessionCompletionTerminal | null = null;
