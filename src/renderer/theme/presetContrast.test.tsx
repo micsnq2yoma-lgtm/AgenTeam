@@ -152,17 +152,25 @@ describe('production Theme contrast', () => {
       }
     }
   });
-  it.each(['light', 'dark'] as const)('keeps default %s placeholders readable on input surfaces', scheme => {
+  it.each(['light', 'dark'] as const)('keeps default %s controls and placeholders legible on their surfaces', scheme => {
     const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-light')!;
     const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
     const root = "html[data-theme-id='agenteam-light']";
     const palette = collectDeclaredTokens(collectContractBlocks(
       parseThemeStylesheet(theme.stylesheetText).topLevelBlocks, root, [[root]], root,
     ));
+    const colors = new Map([...palette, ...tokens]);
+    const fill = resolvedColorToken(colors, '--control-accent');
+    const hover = resolvedColorToken(colors, '--control-accent-hover');
+    expect(fill).toBe(colors.get('--send-cta-bg'));
+    expect(hover).toBe(colors.get('--accent'));
     for (const control of ['--control-accent', '--control-accent-hover', '--send-cta-bg', '--send-cta-hover']) {
-      expect(contrast('#ffffff', palette.get(control)!), control).toBeGreaterThanOrEqual(3);
+      expect(contrast('#ffffff', resolvedColorToken(colors, control)), control).toBeGreaterThanOrEqual(3);
     }
     for (const surface of ['--paper', '--paper-elevated', '--global-sidebar-bg', '--paper-inset']) {
+      for (const color of [fill, hover]) {
+        expect(contrast(color, tokens.get(surface)!), color + ' on ' + surface).toBeGreaterThanOrEqual(3);
+      }
       for (const text of ['--ink', '--ink-secondary', '--ink-muted', '--ink-subtle', '--text-accent']) {
         expect(contrast(tokens.get(text)!, tokens.get(surface)!), text + ' on ' + surface).toBeGreaterThanOrEqual(4.5);
       }

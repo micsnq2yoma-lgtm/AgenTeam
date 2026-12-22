@@ -178,7 +178,8 @@ describe('Theme architecture guardrails', () => {
         '--toggle-off-bg': dark ? 'rgb(255 255 255 / 0.20)' : 'rgb(0 0 0 / 0.20)',
         '--toggle-thumb': '#ffffff',
         '--send-cta-bg': '#c6613f', '--send-cta-hover': '#d97757', '--brand-fill': '#ba5b3c',
-        '--control-accent': '#257de0', '--control-accent-hover': '#2370cd',
+        '--control-accent': 'var(--send-cta-bg)', '--control-accent-hover': 'var(--accent)',
+        '--on-control-accent': '#ffffff', '--focus-border': 'var(--control-accent)',
         '--text-accent': dark ? '#6aabf1' : '#1757ac',
       });
     }

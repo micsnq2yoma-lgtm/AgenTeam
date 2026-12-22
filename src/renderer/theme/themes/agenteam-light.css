@@ -1,4 +1,4 @@
-/* AgenTeam Light: neutral surfaces, warm brand actions and blue system controls. */
+/* AgenTeam Light: neutral surfaces, warm brand actions and controls. */
 html[data-theme-id='agenteam-light'] {
   --font-body: Inter, 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
   --font-display: Inter, 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
@@ -22,9 +22,9 @@ html[data-theme-id='agenteam-light'] {
   --brand-fill: #ba5b3c;
   --send-cta-bg: #c6613f;
   --send-cta-hover: #d97757;
-  --control-accent: #257de0;
+  --control-accent: var(--send-cta-bg);
   --on-control-accent: #ffffff;
-  --control-accent-hover: #2370cd;
+  --control-accent-hover: var(--accent);
   --duration-normal: 200ms;
   --duration-slow: 300ms;
 }
@@ -137,7 +137,7 @@ html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
   --tool-shadow-hover: 0 14px 30px -24px rgb(45 41 37 / 0.45);
   --expanded-block-line: rgb(113 110 103 / 0.25);
   --warning-border: rgb(138 85 12 / 0.30);
-  --focus-border: #257de0;
+  --focus-border: var(--control-accent);
   --toggle-thumb: #ffffff;
   --toggle-off-bg: rgb(0 0 0 / 0.20);
   --code-bg: #f7f7f7;
@@ -259,7 +259,7 @@ html[data-theme-id='agenteam-light'][data-color-scheme='dark'] {
   --tool-shadow-hover: 0 14px 30px -24px rgb(0 0 0 / 0.65);
   --expanded-block-line: rgb(170 166 158 / 0.25);
   --warning-border: rgb(217 163 71 / 0.30);
-  --focus-border: #257de0;
+  --focus-border: var(--control-accent);
   --toggle-thumb: #ffffff;
   --toggle-off-bg: rgb(255 255 255 / 0.20);
   --code-bg: #131313;
