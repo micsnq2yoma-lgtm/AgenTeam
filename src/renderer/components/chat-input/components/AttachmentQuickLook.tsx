@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { CloseIcon } from '@/components/icons';
@@ -18,7 +18,8 @@ export default function AttachmentQuickLook({ name, src, path, fileService, onCl
   const [image, setImage] = useState(src);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  // Close while the dialog is still connected so the browser restores focus.
+  useLayoutEffect(() => {
     const element = dialog.current!;
     if (typeof element.showModal !== 'function') {
       element.open = true;
@@ -57,28 +58,33 @@ export default function AttachmentQuickLook({ name, src, path, fileService, onCl
     };
   }, [fileService, path]);
 
+  function dismiss() {
+    dialog.current?.close?.();
+    onClose();
+  }
+
   return createPortal(
     <dialog
       ref={dialog}
       aria-label={name}
       className="m-auto max-h-[90dvh] max-w-[90vw] rounded-[var(--radius-panel)] bg-[var(--paper-elevated)] p-0 text-[var(--ink)] shadow-xl backdrop:bg-black/35"
-      onCancel={onClose}
+      onCancel={dismiss}
       onKeyDown={event => {
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          onClose();
+          dismiss();
         }
       }}
       onClick={event => {
         event.stopPropagation();
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) dismiss();
       }}
     >
       <div className="p-4">
         <header className="mb-3 flex items-center justify-between gap-3 text-sm">
           <span className="truncate">{name}</span>
-          <button type="button" className="shrink-0 rounded-full p-1 hover:bg-[var(--hover-bg)]" aria-label={t('common:actions.close')} onClick={onClose}>
+          <button type="button" className="shrink-0 rounded-full p-1 hover:bg-[var(--hover-bg)]" aria-label={t('common:actions.close')} onClick={dismiss}>
             <CloseIcon className="size-4" />
           </button>
         </header>

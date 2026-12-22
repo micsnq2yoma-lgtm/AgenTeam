@@ -119,6 +119,7 @@ describe('SimpleChatInput file & folder mention visual distinction', () => {
     expect(await screen.findByText('<b>plain</b>')).toHaveProperty('tagName', 'PRE');
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(note).toHaveFocus();
     fireEvent.click(cat);
     const modal = await screen.findByRole('dialog');
     expect(modal.querySelector('img')).toHaveAttribute('src', 'blob:cat');

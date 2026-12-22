@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import type { WorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import { imageAttachmentName } from '../attachmentNames';
 import type { ImageAttachment } from '../types';
@@ -116,6 +116,7 @@ function AttachmentChip({ name, title, path, folder, src, fileService, onRemove 
   onRemove: () => void;
 }) {
   const { t } = useTranslation('chat');
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const removeLabel = src ? t('input.deleteImage') : t('input.removeReference', { name });
   const Icon = folder ? FolderIcon : DocumentIcon;
@@ -127,6 +128,7 @@ function AttachmentChip({ name, title, path, folder, src, fileService, onRemove 
     >
       <button
         type="button"
+        ref={trigger}
         disabled={folder}
         aria-label={name}
         onClick={() => setOpen(true)}
@@ -153,7 +155,16 @@ function AttachmentChip({ name, title, path, folder, src, fileService, onRemove 
       </button>
       {open && (
         <Suspense fallback={null}>
-          <AttachmentQuickLook name={name} src={src} path={path} fileService={fileService} onClose={() => setOpen(false)} />
+          <AttachmentQuickLook
+            name={name}
+            src={src}
+            path={path}
+            fileService={fileService}
+            onClose={() => {
+              setOpen(false);
+              trigger.current?.focus({ preventScroll: true });
+            }}
+          />
         </Suspense>
       )}
     </span>
