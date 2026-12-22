@@ -2938,7 +2938,7 @@ const DirectoryPanel = memo(
       <div
         ref={panelRef}
         tabIndex={0}
-        className={`flex flex-col bg-[var(--paper-elevated)] outline-none overscroll-none ${
+        className={`flex flex-col overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--paper)] outline-none overscroll-none ${
           isNarrowMode && isCollapsed ? "h-12" : "h-full"
         }`}
       >
@@ -3103,7 +3103,7 @@ const DirectoryPanel = memo(
         {!(isNarrowMode && isCollapsed) && (
           <>
             {/* Inset divider: header → folder info */}
-            <div className="mx-4 border-b border-[var(--line-subtle)]" />
+            <div className="shrink-0 border-b border-[var(--line-subtle)]" />
 
             {/* Folder header OR Search Input */}
             {isSearchMode ? (

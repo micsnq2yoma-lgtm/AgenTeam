@@ -56,6 +56,18 @@ describe('DirectoryPanel without bottom Agent Capabilities footer', () => {
     });
   });
 
+  it('encloses the workspace card and joins the toolbar rule to both edges', async () => {
+    const { container } = render(<DirectoryPanel agentDir="/workspace" />);
+    await screen.findByRole('button', { name: 'report.html' });
+    const panel = container.firstElementChild!;
+    for (const token of ['border', 'border-[var(--line)]', 'rounded-[14px]', 'overflow-hidden', 'bg-[var(--paper)]']) {
+      expect(panel.classList.contains(token), token).toBe(true);
+    }
+    const rule = panel.firstElementChild!.nextElementSibling!;
+    expect(rule.classList.contains('border-b')).toBe(true);
+    expect(rule.className).not.toMatch(/\bmx-/);
+  });
+
   it('omits bottom Agent Capabilities section and divider while keeping file tree and top team settings button', async () => {
     const onOpenConfig = vi.fn();
     const { container } = render(

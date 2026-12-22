@@ -355,8 +355,8 @@ describe('App Shell chrome contract', () => {
     expect(chat).toContain('data-chat-workspace-motion=');
     expect(chat).toContain('data-chat-conversation');
     expect(chat).toMatch(/data-chat-workspace-panel-motion=\{\s*workspacePanelMotion \?\? undefined\s*\}/);
-    expect(chat).toContain('data-chat-workspace-divider');
-    expect(chat).toContain('absolute bottom-4 left-0 top-4 z-20 w-px');
+    expect(chat).not.toContain('data-chat-workspace-divider');
+    expect(chat).not.toContain('absolute bottom-4 left-0 top-4 z-20 w-px');
     expect(chat).not.toContain('flex-col border-l border-[var(--line-subtle)]');
     expect(chat).toContain('<OverlayBackdrop');
     expect(styles).toContain('@keyframes chat-workspace-panel-expand');
