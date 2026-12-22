@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '@/components/Toast';
 import { i18n } from '@/i18n';
 import type { MatterRecord } from '../../../shared/types/matter';
+import { MatterDetailDrawer } from './MatterDetailDrawer';
 import ProjectManagementPage from './ProjectManagementPage';
 
 vi.mock('@tauri-apps/api/core', async (original) => ({
@@ -130,6 +131,43 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     vi.clearAllMocks();
     mockMatterApi.matterStoreAvailable.mockReturnValue(true);
     await i18n.changeLanguage('zh-CN');
+  });
+
+  it('shows anchored history, reads a diff and submits an annotation and gate choice', async () => {
+    const user = userEvent.setup();
+    const sha256 = 'abcdef0123456789'.repeat(4);
+    const file = { id: 'd', kind: 'local_file' as const, pathOrUrl: 'C:/report.md', label: 'report',
+      required: true, version: 2, verifiedAtMs: 1, verifiedSizeBytes: 7, verificationStatus: 'verified' as const,
+      sha256, versions: [1, 2].map(version => ({ version, sha256, bytes: 7, hasText: true })) };
+    const row = makeRecord({ deliverables: [file] });
+    vi.mocked(invoke).mockImplementation(async (_, args) => {
+      const op = (args as {input?: {artifact?: {op?: string}}})?.input?.artifact?.op;
+      return op === 'diff' ? { diff: '-two\n+six' } : row;
+    });
+    const noop = vi.fn();
+    const drawer = (matter: MatterRecord) => <MatterDetailDrawer matter={matter} teamNameById={new Map()} employeeNameById={new Map()}
+      watcherTasksById={new Map()} busy={false} onClose={noop} onJumpToSource={noop} onAddDeliverable={noop}
+      onMarkDeliverableUnavailable={noop} onDeliver={noop} onAccept={noop} onArchive={noop} onUndo={noop} onNotify={noop} />;
+    const { rerender } = render(drawer(row));
+    expect(screen.getByText(/v2 · abcdef01/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '比较版本' }));
+    expect(await screen.findByText(/-two/)).toBeVisible();
+    await user.type(screen.getByPlaceholderText('引用片段'), 'six');
+    await user.type(screen.getByPlaceholderText('批注意见'), 'edit');
+    await user.click(screen.getByRole('button', { name: '添加批注' }));
+    await user.click(screen.getByRole('checkbox', { name: '交付前独立复核' }));
+    for (const artifact of [{ op: 'comment', version: 2, sha256, excerpt: 'six', body: 'edit' }, { op: 'gate', enabled: true }]) {
+      expect(invoke).toHaveBeenCalledWith('cmd_matter_update', { input: expect.objectContaining({ artifact: expect.objectContaining(artifact) }) });
+    }
+    rerender(drawer({ ...row, reviewGate: { enabled: true } }));
+    expect(screen.getByText('待复核')).toBeVisible();
+    vi.mocked(invoke).mockReset();
+  });
+
+  it('keeps the artifact labels bilingual', async () => {
+    const zh = await import('@/i18n/locales/zh-CN/task.json');
+    const en = await import('@/i18n/locales/en-US/task.json');
+    expect(Object.keys(zh.default.matter.artifact).sort()).toEqual(Object.keys(en.default.matter.artifact).sort());
   });
 
   it('routes all four live blockers to chat and restores a deferred request without answering', async () => {

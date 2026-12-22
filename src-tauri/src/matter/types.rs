@@ -101,6 +101,18 @@ pub(super) struct MatterDeliverable {
     pub verification_status: Verification,
     pub verified_at_ms: Option<i64>,
     pub verified_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub stale: bool,
+    #[serde(default)]
+    pub versions: Vec<Value>,
+    #[serde(default)]
+    pub comments: Vec<Value>,
+    #[serde(default)]
+    pub reviews: Vec<Value>,
+    #[serde(default)]
+    pub pending_review: Option<Value>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -142,6 +154,15 @@ pub(super) struct MatterRecord {
     pub confidence_tier: Confidence,
     pub expires_at_ms: Option<i64>,
     pub undo_history: Vec<UndoStep>,
+    #[serde(default)]
+    pub revision_of_matter_id: Option<String>,
+    #[serde(default)]
+    pub review_gate: ReviewGate,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct ReviewGate {
+    pub enabled: bool,
 }
 
 #[derive(Deserialize)]

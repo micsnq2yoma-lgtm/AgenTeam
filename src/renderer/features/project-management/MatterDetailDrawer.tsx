@@ -1,3 +1,4 @@
+import { ArtifactPanel } from './ArtifactPanel';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -30,6 +31,7 @@ export interface MatterDetailDrawerProps {
   employeeNameById: ReadonlyMap<string, string>;
   watcherTasksById: ReadonlyMap<string, Task>;
   busy: boolean;
+  onRevision?: (id: string) => void;
   onClose: () => void;
   onJumpToSource: (sessionId: string, messageId?: string) => void;
   onAddDeliverable: (matter: MatterRecord, deliverable: MatterDeliverableInput) => Promise<void>;
@@ -68,6 +70,7 @@ export function MatterDetailDrawer({
   employeeNameById,
   watcherTasksById,
   busy,
+  onRevision,
   onClose,
   onJumpToSource,
   onAddDeliverable,
@@ -93,7 +96,9 @@ export function MatterDetailDrawer({
     .filter((id) => id !== matter.ownerEmployeeId)
     .map((id) => employeeNameById.get(id) ?? id);
 
-  const canDeliver = matter.status === 'in_progress' && matter.deliverables.length > 0;
+  const canDeliver = matter.status === 'in_progress' && matter.deliverables.length > 0 &&
+    matter.deliverables.every(d => !d.stale && (!matter.reviewGate?.enabled ||
+      (!d.pendingReview && d.reviews?.at(-1)?.verdict === 'PASS' && !d.reviews.at(-1)?.stale)));
   const canAccept =
     matter.status === 'in_progress'
     && matter.requireHumanAcceptance
@@ -116,14 +121,14 @@ export function MatterDetailDrawer({
     const label = delivLabel.trim();
     const pathOrUrl = delivPath.trim();
     if (!label || !pathOrUrl) return;
-    const maxVersion = matter.deliverables.reduce((acc, item) => Math.max(acc, item.version), 0);
+    const previous = matter.deliverables.find(item => item.kind === delivKind && item.pathOrUrl === pathOrUrl);
     await onAddDeliverable(matter, {
-      id: `deliv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: previous?.id ?? `deliv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       kind: delivKind,
       label,
       pathOrUrl,
       required: true,
-      version: maxVersion + 1,
+      version: (previous?.version ?? 0) + 1,
     });
     setDelivLabel('');
     setDelivPath('');
@@ -298,7 +303,7 @@ export function MatterDetailDrawer({
                         <div className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
                           {isUnavailable
                             ? t('matter.deliverableUnavailableBadge')
-                            : item.verificationStatus === 'verified'
+                            : item.stale ? t('matter.artifact.stale') : item.verificationStatus === 'verified'
                               ? t('matter.deliverableVerified')
                               : t('matter.deliverableAttached')}
                           {item.verifiedAtMs ? ` · ${formatShortTime(item.verifiedAtMs)}` : ''}
@@ -338,6 +343,8 @@ export function MatterDetailDrawer({
             </div>
           )}
         </section>
+
+        <ArtifactPanel key={matter.id} matter={matter} onRevision={onRevision} />
 
         {/* Collapsible underlying process / internal_watcher records */}
         <section className="rounded-xl border border-[var(--line)] bg-[var(--paper)]">

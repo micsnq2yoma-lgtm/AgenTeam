@@ -599,3 +599,201 @@ fn interaction_outcomes_require_exact_identity_and_never_steal_claims() {
         );
     }
 }
+
+fn artifact_fixture() -> (tempfile::TempDir, MatterStore, Value) {
+    let (dir, store) = fixture();
+    let row = store.execute("create", create(), None).unwrap();
+    let path = dir.path().join("draft.md");
+    fs::write(&path, "one\ntwo").unwrap();
+    let saved=store.execute("add-deliverable",json!({"id":row["id"],"expectedRevision":1,"deliverable":{"id":"d","label":"draft","kind":"local_file","required":true,"version":1,"pathOrUrl":path}}),None).unwrap();
+    (dir, store, saved)
+}
+
+fn artifact(store: &MatterStore, row: &Value, mut data: Value) -> Result<Value, String> {
+    let item = &row["deliverables"][0];
+    data["deliverableId"] = json!("d");
+    data["version"] = item["version"].clone();
+    data["sha256"] = item["sha256"].clone();
+    store.execute(
+        "update",
+        json!({"id":row["id"],"expectedRevision":row["revision"],"artifact":data}),
+        None,
+    )
+}
+
+#[test]
+fn artifact_equal_length_edit_invalidates_acceptance_and_preserves_comments() {
+    let (dir, store, row) = artifact_fixture();
+    assert_eq!(
+        row["deliverables"][0]["sha256"].as_str().map(str::len),
+        Some(64)
+    );
+    let noted = artifact(
+        &store,
+        &row,
+        json!({"op":"comment","excerpt":"two","startLine":2,"endLine":2,"body":"change"}),
+    )
+    .unwrap();
+    let resolved = artifact(
+        &store,
+        &noted,
+        json!({"op":"resolve","commentId":noted["deliverables"][0]["comments"][0]["id"]}),
+    )
+    .unwrap();
+    let accepted = store
+        .execute(
+            "accept",
+            json!({"id":row["id"],"expectedRevision":resolved["revision"]}),
+            None,
+        )
+        .unwrap();
+    fs::write(dir.path().join("draft.md"), "one\nsix").unwrap();
+    assert!(store
+        .execute(
+            "deliver",
+            json!({"id":row["id"],"expectedRevision":accepted["revision"]}),
+            None
+        )
+        .is_err());
+    let stale = store.execute("get", json!({"id":row["id"]}), None).unwrap();
+    assert_eq!(stale["deliverables"][0]["stale"], true);
+    assert!(stale["acceptedAtMs"].is_null());
+    let new = artifact(&store, &stale, json!({"op":"refresh"})).unwrap();
+    assert!(artifact(&store, &stale, json!({"op":"refresh"})).is_err());
+    assert_eq!(new["deliverables"][0]["version"], 2);
+    assert_eq!(new["deliverables"][0]["comments"][0]["status"], "resolved");
+    let diff = artifact(&store, &new, json!({"op":"diff","from":1,"to":2})).unwrap();
+    assert_eq!(diff["diff"], " one\n-two\n+six");
+}
+
+#[test]
+fn artifact_sealed_revision_and_gate() {
+    let (_dir, store, row) = artifact_fixture();
+    let gated = artifact(&store, &row, json!({"op":"gate","enabled":true})).unwrap();
+    let deliver = |r: &Value| {
+        store.execute(
+            "deliver",
+            json!({"id":r["id"],"expectedRevision":r["revision"]}),
+            None,
+        )
+    };
+    assert!(deliver(&gated).is_err());
+    assert!(artifact(
+        &store,
+        &gated,
+        json!({"op":"collect","verdict":"PASS","isolationMode":"host_isolated_blind"})
+    )
+    .is_err());
+    let off = artifact(&store, &gated, json!({"op":"gate","enabled":false})).unwrap();
+    let sealed = deliver(&off).unwrap();
+    assert!(artifact(&store, &sealed, json!({"op":"refresh"})).is_err());
+    let draft = artifact(&store, &sealed, json!({"op":"revise"})).unwrap();
+    assert_eq!(draft["revisionOfMatterId"], sealed["id"]);
+    assert_eq!(draft["status"], "in_progress");
+    assert_eq!(
+        store.execute("get", json!({"id":row["id"]}), None).unwrap()["status"],
+        "delivered"
+    );
+}
+
+#[test]
+fn host_collects_one_matching_review_and_rejects_replays_and_swaps() {
+    for swap in [false, true] {
+        let (dir, store, row) = artifact_fixture();
+        let root = dir.path();
+        let gated = artifact(&store, &row, json!({"op":"gate","enabled":true})).unwrap();
+        let member = |team: &str, session: &str| {
+            fs::write(root.join("employees.json"),json!({"employees":[{"id":"checker","teamAgentId":team,"activeSessionId":session,"name":"Checker","createdAt":"a","updatedAt":"b"}]}).to_string()).unwrap()
+        };
+        let request = || {
+            artifact(
+                &store,
+                &gated,
+                json!({"op":"request","employeeId":"checker"}),
+            )
+        };
+        member("other", "checker-session");
+        assert!(request().is_err());
+        member("team", "s");
+        assert!(request().is_err());
+        member("team", "checker-session");
+        fs::write(
+            root.join("sessions.json"),
+            r#"[{"id":"checker-session","source":"group"}]"#,
+        )
+        .unwrap();
+        assert!(request().is_err());
+        fs::write(root.join("sessions.json"), "[]").unwrap();
+        let pending = request().unwrap();
+        let mut answer = pending["dispatch"]["payload"].clone();
+        let collect = json!({"op":"collect","requestId":answer["requestId"],"isolationMode":"host_isolated_blind"});
+        let save = |a: &Value| {
+            fs::write(root.join("sessions/checker-session.jsonl"),json!({"id":"r","role":"assistant","usage":{"modelUsage":{"m":{}}},"content":a.to_string()}).to_string()).unwrap()
+        };
+        answer["verdict"] = json!("PASS");
+        answer["summary"] = json!("checked");
+        let mut wrong = answer.clone();
+        wrong["sha256"] = json!("bad");
+        save(&wrong);
+        assert!(artifact(&store, &pending, collect.clone()).is_err());
+        save(&answer);
+        let set_time = |t: Value| {
+            store
+                .lock()
+                .unwrap()
+                .snapshot
+                .records
+                .get_mut(row["id"].as_str().unwrap())
+                .unwrap()
+                .deliverables[0]
+                .pending_review
+                .as_mut()
+                .unwrap()["requestedAt"] = t
+        };
+        set_time(json!(0));
+        assert!(artifact(&store, &pending, collect.clone()).is_err());
+        set_time(json!(now()));
+        let signed = artifact(&store, &pending, collect.clone()).unwrap();
+        let review = &signed["deliverables"][0]["reviews"][0];
+        assert_eq!(review["isolationMode"], "independent_review");
+        assert_eq!(review["reviewerModel"], "m");
+        assert!(artifact(&store, &signed, collect).is_err());
+        if swap {
+            fs::write(root.join("draft.md"), "one\nsix").unwrap();
+        }
+        let result = store.execute(
+            "deliver",
+            json!({"id":row["id"],"expectedRevision":signed["revision"]}),
+            None,
+        );
+        if swap {
+            assert!(result.is_err());
+            let stale = store.execute("get", json!({"id":row["id"]}), None).unwrap();
+            assert_eq!(stale["deliverables"][0]["reviews"][0]["stale"], true);
+        } else {
+            assert_eq!(result.unwrap()["status"], "delivered");
+        }
+    }
+}
+
+#[test]
+fn artifact_management_access_and_snapshot_limits() {
+    let (dir, store, row) = artifact_fixture();
+    let update = |c: &Caller| {
+        store.execute("update",json!({"id":row["id"],"expectedRevision":row["revision"],"artifact":{"op":"comment","deliverableId":"d","version":1,"sha256":row["deliverables"][0]["sha256"],"excerpt":"one","body":"change"}}),Some(c))
+    };
+    let mut wrong = agent();
+    wrong.team_id = "other".into();
+    assert_eq!(update(&wrong).unwrap_err(), "Matter not found");
+    let mut group = agent();
+    group.channel_kind = "im_group".into();
+    assert_eq!(update(&group).unwrap_err(), "Matter not found");
+    let noted = update(&agent()).unwrap();
+    assert_eq!(noted["deliverables"][0]["comments"][0]["author"], "s");
+    fs::write(dir.path().join("draft.md"), vec![b'a'; 65537]).unwrap();
+    let large = artifact(&store, &noted, json!({"op":"refresh"})).unwrap();
+    let version = &large["deliverables"][0]["versions"][1];
+    assert_eq!(version["bytes"], 65537);
+    assert_eq!(version["hasText"], false);
+    assert!(artifact(&store, &large, json!({"op":"diff","from":1,"to":2})).is_err());
+}

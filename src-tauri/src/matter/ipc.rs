@@ -66,7 +66,7 @@ pub(crate) async fn dispatch(
     let _control = CONTROL.lock().await;
     let before = store()?.lock()?.snapshot.sequence;
     let close = matches!(action.as_str(), "deliver" | "archive");
-    let mut result = tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let store = store()?;
         match action.as_str() {
             "update" if input.get("hostInteraction").is_some() => interaction::report(
@@ -90,7 +90,7 @@ pub(crate) async fn dispatch(
         }
     })
     .await
-    .map_err(err)??;
+    .map_err(err)?;
     if close {
         if let Err(e) = drain_retirements().await {
             crate::ulog_warn!("[matter] retirement remains in durable outbox: {}", e);
@@ -99,6 +99,7 @@ pub(crate) async fn dispatch(
     let after = store()?.lock()?.snapshot.sequence;
     drop(_control);
     notify_commit(before, after, broadcast);
+    let mut result = result?;
     waits::project(&mut result, &store()?.root).await;
     Ok(result)
 }
