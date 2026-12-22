@@ -1421,6 +1421,54 @@ where
     }
 }
 
+// Only fixed labels reach unified logs. reqwest errors and their sources may
+// contain signed URLs, proxy credentials or untrusted response text.
+fn transport_kind(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        return "timeout";
+    }
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            match io.kind() {
+                std::io::ErrorKind::ConnectionReset => return "reset",
+                std::io::ErrorKind::UnexpectedEof => return "eof",
+                _ => {}
+            }
+        }
+        if cause.is::<rustls::Error>() {
+            return "tls";
+        }
+        source = cause.source();
+    }
+    if error.is_connect() { "connect" }
+    else if error.is_body() { "body" }
+    else if error.is_decode() { "decode" }
+    else if error.is_request() { "request" }
+    else { "other" }
+}
+
+fn transfer_endpoint(raw: &str) -> String {
+    reqwest::Url::parse(raw)
+        .ok()
+        .and_then(|url| Some(format!("{}{}", url.host_str()?, url.path())))
+        .unwrap_or_else(|| "<invalid-url>".into())
+}
+
+fn log_transfer_failure(
+    stage: &'static str,
+    retry: u8,
+    raw: &str,
+    status: Option<u16>,
+    kind: &'static str,
+) {
+    let endpoint = transfer_endpoint(raw);
+    ulog_warn!(
+        "[updater] stage={} retry={} endpoint={} status={} kind={}",
+        stage, retry, endpoint, status.map_or_else(|| "-".into(), |s| s.to_string()), kind
+    );
+}
+
 fn classify_reqwest_error(error: &reqwest::Error) -> UpdaterErrorCode {
     if error.is_timeout() || error.is_connect() || error.is_request() {
         UpdaterErrorCode::Offline
@@ -1432,6 +1480,7 @@ fn classify_reqwest_error(error: &reqwest::Error) -> UpdaterErrorCode {
 fn build_external_client(running: &str, timeout: Duration) -> Result<reqwest::Client, ()> {
     #[allow(clippy::disallowed_methods)]
     let builder = reqwest::Client::builder()
+        .http1_only()
         .user_agent(format!("AgenTeam-Updater/{running}"))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
@@ -2023,6 +2072,8 @@ async fn read_capped_body(
     rx: &mut watch::Receiver<EgressRestrictionStatus>,
     limit: usize,
 ) -> Result<Vec<u8>, BodyReadError> {
+    let endpoint = response.url().clone();
+    let status = response.status().as_u16();
     let mut stream = Box::pin(response.bytes_stream());
     let mut buffer: Vec<u8> = Vec::new();
     loop {
@@ -2050,7 +2101,10 @@ async fn read_capped_body(
                 }
                 buffer.extend_from_slice(&chunk);
             }
-            Some(Err(error)) => return Err(BodyReadError::Network(classify_reqwest_error(&error))),
+            Some(Err(error)) => {
+                log_transfer_failure("manifest", 0, endpoint.as_str(), Some(status), transport_kind(&error));
+                return Err(BodyReadError::Network(classify_reqwest_error(&error)));
+            }
             None => return Ok(buffer),
         }
     }
@@ -2151,7 +2205,10 @@ async fn hub_signed_request(
     );
     let client = match build_external_client(running_version, HUB_REQUEST_TIMEOUT) {
         Ok(client) => client,
-        Err(()) => return fail(HubHttpOutcome::ServerError),
+        Err(()) => {
+            log_transfer_failure("manifest", 0, &url_string, None, "client");
+            return fail(HubHttpOutcome::ServerError);
+        }
     };
     let mut request = match reqwest::Url::parse(&url_string) {
         Ok(url) => client.request(method.clone(), url),
@@ -2177,6 +2234,7 @@ async fn hub_signed_request(
     let response = match await_with_gate(request.send(), cancel, &mut rx).await {
         Ok(Ok(response)) => response,
         Ok(Err(error)) => {
+            log_transfer_failure("manifest", 0, &url_string, error.status().map(|s| s.as_u16()), transport_kind(&error));
             let code = classify_reqwest_error(&error);
             return fail(if code == UpdaterErrorCode::Offline {
                 HubHttpOutcome::Offline
@@ -2187,6 +2245,9 @@ async fn hub_signed_request(
         Err(error) => return fail(HubHttpOutcome::Gate(error)),
     };
     let status = response.status().as_u16();
+    if !response.status().is_success() {
+        log_transfer_failure("manifest", 0, &url_string, Some(status), "http");
+    }
     let body = match read_capped_body(response, cancel, &mut rx, MAX_METADATA_BODY_BYTES).await {
         Ok(body) => body,
         Err(BodyReadError::Gate(GateError::Cancelled)) => return fail(HubHttpOutcome::Gate(GateError::Cancelled)),
@@ -2229,7 +2290,10 @@ async fn fetch_public_manifest(
     };
     let client = match build_external_client(running_version, MANIFEST_REQUEST_TIMEOUT) {
         Ok(client) => client,
-        Err(()) => return fail(PublicFetchOutcome::Network(UpdaterErrorCode::ServerError)),
+        Err(()) => {
+            log_transfer_failure("manifest", 0, initial_url, None, "client");
+            return fail(PublicFetchOutcome::Network(UpdaterErrorCode::ServerError));
+        }
     };
     let mut current_url = match reqwest::Url::parse(initial_url) {
         Ok(url) if is_allowed_download_url(url.as_str()) => url,
@@ -2253,6 +2317,7 @@ async fn fetch_public_manifest(
         let response = match await_with_gate(request.send(), cancel, &mut rx).await {
             Ok(Ok(response)) => response,
             Ok(Err(error)) => {
+                log_transfer_failure("manifest", 0, current_url.as_str(), error.status().map(|s| s.as_u16()), transport_kind(&error));
                 return fail(PublicFetchOutcome::Network(classify_reqwest_error(&error)));
             }
             Err(error) => return fail(PublicFetchOutcome::Gate(error)),
@@ -2279,6 +2344,7 @@ async fn fetch_public_manifest(
             continue;
         }
         if status != 200 {
+            log_transfer_failure("manifest", 0, current_url.as_str(), Some(status), "http");
             return fail(PublicFetchOutcome::HttpStatus(status));
         }
         match read_capped_body(response, cancel, &mut rx, MAX_METADATA_BODY_BYTES).await {
@@ -2447,6 +2513,27 @@ fn stage_download_chunk(
     stage.write_chunk(chunk).map(Some).map_err(|_| StreamOutcome::Integrity)
 }
 
+// One budget per artifact, shared across redirects and range corrections.
+async fn retry_transport(
+    retries: &mut u8,
+    failure: StreamOutcome,
+    cancel: &Arc<AtomicBool>,
+    rx: &mut watch::Receiver<EgressRestrictionStatus>,
+) -> Result<(), StreamOutcome> {
+    if *retries >= 3 {
+        return Err(failure);
+    }
+    let delay = Duration::from_secs(1 << *retries);
+    #[cfg(test)]
+    let delay = Duration::from_millis(delay.as_secs());
+    *retries += 1;
+    match await_with_gate(tokio::time::sleep(delay), cancel, rx).await {
+        Ok(()) => Ok(()),
+        Err(GateError::Cancelled) => Err(StreamOutcome::Cancelled),
+        Err(error) => Err(StreamOutcome::Gate(error)),
+    }
+}
+
 async fn stream_download(
     app: &AppHandle,
     stage: &mut StagedDownload,
@@ -2458,26 +2545,63 @@ async fn stream_download(
     };
     let client = match build_external_client(&running, DOWNLOAD_REQUEST_TIMEOUT) {
         Ok(client) => client,
-        Err(()) => return StreamOutcome::Network(UpdaterErrorCode::ServerError),
+        Err(()) => {
+            log_transfer_failure("artifact", 0, spec.url, None, "client");
+            return StreamOutcome::Network(UpdaterErrorCode::ServerError);
+        }
     };
-    let mut current_url = match reqwest::Url::parse(spec.url) {
-        Ok(url) if is_allowed_download_url(url.as_str()) => url,
+    stream_artifact(
+        &client, stage, spec.url, spec.expected_size, spec.cancel,
+        is_allowed_download_url, || updater_pubkey(app),
+        |written, total| {
+            let mut state = lock_runtime();
+            if !state.core.is_current(spec.ticket) {
+                return Err(StreamOutcome::Stale);
+            }
+            let changed = state.core.apply_progress(spec.ticket, written, total);
+            let snapshot = changed.then(|| state.core.snapshot());
+            drop(state);
+            if let Some(snapshot) = snapshot {
+                emit_snapshot(app, &snapshot);
+            }
+            if spec.legacy_stable {
+                emit_legacy_progress(app, written, total);
+            }
+            Ok(())
+        },
+    ).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_artifact(
+    client: &reqwest::Client,
+    stage: &mut StagedDownload,
+    url: &str,
+    expected_size: Option<u64>,
+    cancel: &Arc<AtomicBool>,
+    allowed: fn(&str) -> bool,
+    pubkey: impl Fn() -> Option<String>,
+    progress: impl Fn(u64, Option<u64>) -> Result<(), StreamOutcome>,
+) -> StreamOutcome {
+    let mut current_url = match reqwest::Url::parse(url) {
+        Ok(url) if allowed(url.as_str()) => url,
         _ => return StreamOutcome::Integrity,
     };
     use crate::resource_download::Action;
-    if stage.resume(spec.url).is_err() {
+    if stage.resume(url).is_err() {
         return StreamOutcome::Integrity;
     }
     let mut restarted = false;
     let mut redirects = 0usize;
-    loop {
-        if spec.cancel.load(Ordering::SeqCst) {
+    let mut retries = 0;
+    'request: loop {
+        if cancel.load(Ordering::SeqCst) {
             return StreamOutcome::Cancelled;
         }
-        if !is_allowed_download_url(current_url.as_str()) {
+        if !allowed(current_url.as_str()) {
             return StreamOutcome::Integrity;
         }
-        let mut rx = match admit_gate(spec.cancel).await {
+        let mut rx = match admit_gate(cancel).await {
             Ok(rx) => rx,
             Err(GateError::Cancelled) => return StreamOutcome::Cancelled,
             Err(error) => return StreamOutcome::Gate(error),
@@ -2487,9 +2611,19 @@ async fn stream_download(
             .get(current_url.clone())
             .header(reqwest::header::ACCEPT, "application/octet-stream");
         let request = stage.partial().request(request);
-        let response = match await_with_gate(request.send(), spec.cancel, &mut rx).await {
+        let response = match await_with_gate(request.send(), cancel, &mut rx).await {
             Ok(Ok(response)) => response,
-            Ok(Err(error)) => return StreamOutcome::Network(classify_reqwest_error(&error)),
+            Ok(Err(error)) => {
+                log_transfer_failure("artifact", retries, current_url.as_str(), error.status().map(|s| s.as_u16()), transport_kind(&error));
+                let failure = StreamOutcome::Network(classify_reqwest_error(&error));
+                if error.is_builder() || error.is_redirect() || error.status().is_some() {
+                    return failure;
+                }
+                if let Err(outcome) = retry_transport(&mut retries, failure, cancel, &mut rx).await {
+                    return outcome;
+                }
+                continue;
+            }
             Err(GateError::Cancelled) => return StreamOutcome::Cancelled,
             Err(error) => return StreamOutcome::Gate(error),
         };
@@ -2515,9 +2649,15 @@ async fn stream_download(
             continue;
         }
         if !matches!(status, 200 | 206 | 416) {
+            log_transfer_failure("artifact", retries, current_url.as_str(), Some(status), "http");
+            if status == 412 && !restarted && stage.partial().written > 0 {
+                stage.partial().reset();
+                restarted = true;
+                continue;
+            }
             return StreamOutcome::HttpStatus(status);
         }
-        let (action, total) = match stage.partial().accept(&response, spec.expected_size) {
+        let (action, total) = match stage.partial().accept(&response, expected_size) {
             Ok(info) => info,
             Err(_) => return StreamOutcome::Integrity,
         };
@@ -2534,13 +2674,9 @@ async fn stream_download(
             if action == Action::Complete {
                 break; // 416 response bodies never belong to the artifact.
             }
-            let next = match next_download_chunk(stream.next(), spec.cancel, &mut rx, deadline).await {
-                Ok(next) => next,
-                Err(outcome) => return outcome,
-            };
-            match next {
-                Some(Ok(chunk)) => {
-                    if spec.cancel.load(Ordering::SeqCst) {
+            let (failure, kind) = match next_download_chunk(stream.next(), cancel, &mut rx, deadline).await {
+                Ok(Some(Ok(chunk))) => {
+                    if cancel.load(Ordering::SeqCst) {
                         return StreamOutcome::Cancelled;
                     }
                     if !egress_restriction::is_allowed() {
@@ -2559,29 +2695,23 @@ async fn stream_download(
                     {
                         last_emit_bytes = written;
                         last_emit_at = now;
-                        let mut state = lock_runtime();
-                        if !state.core.is_current(spec.ticket) {
-                            return StreamOutcome::Stale;
-                        }
-                        let changed = state.core.apply_progress(spec.ticket, written, total);
-                        let snapshot = changed.then(|| state.core.snapshot());
-                        drop(state);
-                        if let Some(snapshot) = snapshot {
-                            emit_snapshot(app, &snapshot);
-                        }
-                        if spec.legacy_stable {
-                            // Byte progress remains meaningful without a known total.
-                            emit_legacy_progress(app, written, total);
-                        }
+                        if let Err(outcome) = progress(written, total) { return outcome; }
                     }
+                    continue;
                 }
-                Some(Err(error)) => {
-                    return StreamOutcome::Network(classify_reqwest_error(&error));
-                }
-                None => break,
+                Ok(Some(Err(error))) => (StreamOutcome::Network(classify_reqwest_error(&error)), transport_kind(&error)),
+                Ok(None) => break,
+                Err(outcome @ StreamOutcome::Network(_)) => (outcome, "timeout"),
+                Err(outcome) => return outcome,
+            };
+            drop(stream);
+            log_transfer_failure("artifact", retries, current_url.as_str(), Some(status), kind);
+            if let Err(outcome) = retry_transport(&mut retries, failure, cancel, &mut rx).await {
+                return outcome;
             }
+            continue 'request;
         }
-        if spec.cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst) {
             return StreamOutcome::Cancelled;
         }
         if !egress_restriction::is_allowed() {
@@ -2592,7 +2722,7 @@ async fn stream_download(
             return outcome;
         }
         let complete = action == Action::Complete;
-        let key = if complete { updater_pubkey(app) } else { None };
+        let key = if complete { pubkey() } else { None };
         match stage.adopt_partial(complete, key.as_deref()) {
             Ok(true) => {}
             Ok(false) if complete && !restarted => {
@@ -2601,22 +2731,10 @@ async fn stream_download(
             }
             _ => return StreamOutcome::Integrity,
         }
-        {
-            let mut state = lock_runtime();
-            if !state.core.is_current(spec.ticket) {
-                return StreamOutcome::Stale;
-            }
-            let changed = state.core.apply_progress(spec.ticket, written, total);
-            let snapshot = changed.then(|| state.core.snapshot());
-            drop(state);
-            if let Some(snapshot) = snapshot {
-                emit_snapshot(app, &snapshot);
-            }
-            if spec.legacy_stable {
-                emit_legacy_progress(app, written, total);
-            }
-        }
-        return StreamOutcome::Completed;
+        return match progress(written, total) {
+            Ok(()) => StreamOutcome::Completed,
+            Err(outcome) => outcome,
+        };
     }
 }
 
@@ -6910,6 +7028,123 @@ mod tests {
         assert!(!stable_ready(&state));
         assert!(!stable_runtime(&state));
         assert!(!desktop_channel_supported(UpdaterChannel::Beta));
+    }
+
+    #[test]
+    fn transfer_endpoint_discards_credentials_and_signed_query() {
+        assert_eq!(
+            transfer_endpoint("https://name:password@example.org:443/release.exe?token=secret#private"),
+            "example.org/release.exe",
+        );
+        assert_eq!(transfer_endpoint("invalid secret"), "<invalid-url>");
+    }
+
+    #[tokio::test]
+    async fn artifact_retry_cancel_interrupts_backoff() {
+        let mut rx = egress_restriction::subscribe_access();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let mut retries = 0;
+        let failure = StreamOutcome::Network(UpdaterErrorCode::Offline);
+        assert_eq!(
+            retry_transport(&mut retries, failure, &cancel, &mut rx).await,
+            Err(StreamOutcome::Cancelled),
+        );
+        retries = 3;
+        assert_eq!(
+            retry_transport(&mut retries, failure, &cancel, &mut rx).await,
+            Err(failure),
+        );
+    }
+
+    async fn interrupted_artifact(disconnects: usize, rejection: Option<u16>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/setup?signature=secret", listener.local_addr().unwrap());
+        let server = async move {
+            let mut offsets: Vec<_> = (0..=disconnects.min(3)).collect();
+            if rejection == Some(412) {
+                offsets.push(0);
+            }
+            for (attempt, offset) in offsets.into_iter().enumerate() {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut headers).await.unwrap() > 0);
+                }
+                let headers = headers.to_ascii_lowercase();
+                assert!(headers.contains("http/1.1"));
+                let status = if offset == 0 {
+                    assert!(!headers.contains("range:"));
+                    "200 OK".to_owned()
+                } else {
+                    assert!(headers.contains(&format!("range: bytes={offset}-\r\n")));
+                    assert!(headers.contains("if-range: \"v1\"\r\n"));
+                    format!("206 Partial Content\r\nContent-Range: bytes {offset}-4/5")
+                };
+                if let Some(code) = rejection.filter(|_| attempt == disconnects) {
+                    let reply = format!("HTTP/1.1 {code} Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    socket.write_all(reply.as_bytes()).await.unwrap();
+                    continue;
+                }
+                let end = if attempt < disconnects { offset + 1 } else { 5 };
+                let reply = format!("HTTP/1.1 {status}\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", 5 - offset, &"hello"[offset..end]);
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                socket.shutdown().await.unwrap();
+            }
+        };
+        let root = tempfile::tempdir().unwrap();
+        let meta = synthetic_stable_meta();
+        let begin = || StagedDownload::begin_dynamic(
+            root.path(), "stable", &meta.target, meta.clone(),
+        ).unwrap();
+        let mut stage = begin();
+        let client = crate::local_http::builder().timeout(Duration::from_secs(5)).build().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let download = stream_artifact(
+            &client, &mut stage, &url, None, &cancel,
+            |s| s.starts_with("http://127.0.0.1:"), || None, |_, _| Ok(()),
+        );
+        let (outcome, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(download, server)
+        }).await.expect("unexpected number of artifact requests");
+        if rejection == Some(403) {
+            assert_eq!(outcome, StreamOutcome::HttpStatus(403));
+        } else if disconnects <= 3 {
+            assert_eq!(outcome, StreamOutcome::Completed);
+            let saved = stage.finish_with_verifier(&|bytes, _| {
+                assert_eq!(bytes, b"hello");
+                Ok(())
+            }).unwrap();
+            assert_eq!(saved.sha256, crate::updater::pop::body_sha256_hex(b"hello"));
+        } else {
+            assert!(matches!(outcome, StreamOutcome::Network(_)));
+            drop(stage);
+            let mut reopened = begin();
+            reopened.resume(&url).unwrap();
+            assert_eq!(reopened.bytes_written(), 4);
+        }
+    }
+
+    #[tokio::test]
+    async fn artifact_retry_recovers_twice() {
+        interrupted_artifact(2, None).await;
+    }
+
+    #[tokio::test]
+    async fn artifact_retry_exhaustion_preserves_prefix() {
+        interrupted_artifact(4, None).await;
+    }
+
+    #[tokio::test]
+    async fn artifact_retry_does_not_repeat_forbidden() {
+        interrupted_artifact(0, Some(403)).await;
+    }
+
+    #[tokio::test]
+    async fn artifact_retry_precondition_failure_restarts_without_range() {
+        interrupted_artifact(1, Some(412)).await;
     }
 
     fn synthetic_stable_meta() -> CacheMeta {
