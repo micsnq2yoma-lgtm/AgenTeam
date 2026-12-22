@@ -8082,7 +8082,7 @@ export default function TabProvider({
             return;
           }
           options?.beforePrepend?.(
-            countVisibleChatTimelineRows(freshBeforeCommit),
+            countVisibleChatTimelineRows(freshBeforeCommit, historyMessagesRef.current),
           );
 
           // Prepend raw history in a single React commit, but decrement
@@ -8094,7 +8094,7 @@ export default function TabProvider({
             if (fresh.length === 0) return prev;
             for (const m of fresh) seenIdsRef.current.add(m.id);
             setFirstItemIndex((idx) =>
-              shiftFirstItemIndexForVisiblePrepend(idx, fresh),
+              shiftFirstItemIndexForVisiblePrepend(idx, fresh, prev),
             );
             return [...fresh, ...prev];
           });
