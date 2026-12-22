@@ -1,5 +1,6 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { TASK_ALIGNMENT_SKILL_REQUIREMENT } from '../shared/systemSkills';
 import { join } from 'node:path';
 import { afterAll, expect, it, vi } from 'vitest';
 import { formatAntigravitySkillsIndex } from './runtimes/workspace-instructions';
@@ -45,3 +46,10 @@ it.each(['agenteam-knowledge-curator', 'agenteam-memory-gardener', 'agenteam-mem
     expect(() => loadHostSystemSkill(name)).toThrow();
   },
 );
+
+it.each(['agenteam-knowledge-curator', 'agenteam-memory-gardener', 'agenteam-memory-molt', 'agenteam-memory-update', 'agenteam-proactive', 'agenteam-task-alignment', 'agenteam-user-profile'] as const)('admits shipped %s only through explicit host loading', name => {
+  vi.mocked(resolveBundledSkillsDir).mockReturnValue(join(process.cwd(), 'bundled-skills'));
+  expect(loadHostSystemSkill(name === 'agenteam-task-alignment' ? TASK_ALIGNMENT_SKILL_REQUIREMENT : name))
+    .toContain(`Use the bundled ${name} skill for this turn only`);
+  expect(loadHostSystemSkill()).toBeUndefined();
+});

@@ -28,7 +28,7 @@ Agent 运行环境选择已直接开放，不需要旧「更多 Agent Runtime」
 
 设置可选「大字号 / 标准字号」，同步聊天与文档预览，未保存过选择的用户默认标准字号。macOS/Windows 的桌面操作由内置 Cuse Skill 提供，可在插件中心/全局 Skills 启停。Linux 的托管订阅与桌面控制尚不能据其他平台经验承诺齐平，按当前构建与 readiness 判断。
 
-实验室开关强调用户知情。Agent 不应通过直接改 config 绕过人类可见门控。
+功能开关强调用户知情。Agent 不应通过直接改 config 绕过人类可见门控。
 
 ## 常见生效时机
 
@@ -52,7 +52,7 @@ AgenTeam 的用户数据主要位于 `~/.agenteam/`，包括配置、Session、T
 
 - 查询和修改优先使用产品 UI、脱敏 Admin API 或 `/agenteam-cli`。
 - 不直接编辑 `sessions.json`、`sessions/`、`projects.json`、Task store 或版本 gate 文件。
-- 不读取凭据存储来“帮用户看看 token”：包括 Provider secrets、Space session/registered-agent token、Grok OAuth、Claude/Codex credential home、系统 Keychain。
+- 不读取凭据存储来“帮用户看看 token”：包括 Provider secrets、设备组网凭据、Grok OAuth、Claude/Codex credential home、系统 Keychain。
 - 用户未主动提供 API Key 时，不追问明文；引导在设置页填写。
 - 日志与 Issue 中的 Key、Token、Secret、Webhook query、绝对 home 用户名都要脱敏。
 - 删除、覆盖、重置登录、移除 Channel/Plugin 前确认具体对象和影响。
@@ -61,7 +61,7 @@ AgenTeam 的用户数据主要位于 `~/.agenteam/`，包括配置、Session、T
 
 Permission mode 决定 Agent 在工具调用和文件修改时的自主程度，不同 Runtime 的枚举不同。桌面交互、无人值守 Task/Goal、IM Channel 可能有不同默认策略。
 
-更高权限不等于可以越过产品安全边界：路径保护、实验门控、凭据归属、Space identity 和用户确认仍由 AgenTeam 执行。
+更高权限不等于可以越过产品安全边界：路径保护、实验门控、凭据归属、成员身份 和用户确认仍由 AgenTeam 执行。
 
 ## 网络代理
 
@@ -81,7 +81,7 @@ AgenTeam 支持系统/自定义代理和按 Provider 范围应用。Provider 请
 属于使用指导：
 
 - 不知道功能入口或概念区别
-- 功能默认关闭，需要说明实验室开关
+- 功能默认关闭，需要说明功能开关
 - 配置刚改变，需要等待正常生效边界
 - 当前场景本来就不支持某项能力
 

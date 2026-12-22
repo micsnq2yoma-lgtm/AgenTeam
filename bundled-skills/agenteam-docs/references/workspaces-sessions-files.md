@@ -123,3 +123,9 @@ Agent 生成的图片、音频、PDF 等使用统一附件形式展示。用户�
 - `@` 合法工作区文件稳定失败
 - 文件已经生成并存在，但 Tool Attachment 不显示
 - 终端正常、同一命令在 Agent Runtime 环境却稳定失败
+
+## 记忆中心
+
+先用 agenteam memory --help 核对参数。search 搜索，timeline 按时间浏览，read 读取证据。note 和 remember 写入当前可信项目。propose 用已授权证据提交画像候选，等待桌面确认，禁止直接改 USER 投影。
+
+以下管理动作仅在受信桌面按用户指示执行。inbox 查看待收录，approve 收录，dismiss 忽略，forget 忘记，access 控制当前智能体读取用户级记忆。自动化仅允许已绑定的单库整理者在授权范围内查询和提议。

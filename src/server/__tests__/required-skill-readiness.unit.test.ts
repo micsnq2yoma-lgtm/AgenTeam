@@ -14,11 +14,11 @@ describe('required builtin Skill readiness', () => {
     const initialization = new Promise<void>(resolve => { finishInitialization = resolve; });
     const query = {
       initializationResult: vi.fn(() => initialization),
-      reloadSkills: vi.fn(async () => ({ skills: [{ name: 'agenteam-task-alignment' }] })),
+      reloadSkills: vi.fn(async () => ({ skills: [{ name: 'agenteam-docs' }] })),
     };
     setQuerySession(query as never);
 
-    const readiness = requireCurrentBuiltinSkill('agenteam-task-alignment');
+    const readiness = requireCurrentBuiltinSkill('agenteam-docs');
     await Promise.resolve();
     expect(query.reloadSkills).not.toHaveBeenCalled();
 
@@ -35,8 +35,8 @@ describe('required builtin Skill readiness', () => {
     setQuerySession(query as never);
     setSdkControlReady(true);
 
-    await expect(requireCurrentBuiltinSkill('agenteam-task-alignment')).rejects.toThrow(
-      'builtin Runtime did not load required system skill agenteam-task-alignment',
+    await expect(requireCurrentBuiltinSkill('agenteam-docs')).rejects.toThrow(
+      'builtin Runtime did not load required system skill agenteam-docs',
     );
   });
 
@@ -45,19 +45,19 @@ describe('required builtin Skill readiness', () => {
       initializationResult: vi.fn(async () => ({})),
       reloadSkills: vi.fn(async () => ({
         skills: [
-          { name: 'agenteam-runtime-projection:agenteam-task-alignment' },
-          { name: 'agenteam-runtime-projection:agenteam-memory-update' },
+          { name: 'agenteam-runtime-projection:agenteam-docs' },
+          { name: 'agenteam-runtime-projection:agenteam-anydoc' },
         ],
       })),
     };
     setQuerySession(query as never);
     setSdkControlReady(true);
 
-    await expect(requireCurrentBuiltinSkill('agenteam-task-alignment')).rejects.toThrow(
-      'builtin Runtime did not load required system skill agenteam-task-alignment',
+    await expect(requireCurrentBuiltinSkill('agenteam-docs')).rejects.toThrow(
+      'builtin Runtime did not load required system skill agenteam-docs',
     );
-    await expect(requireCurrentBuiltinSkill('agenteam-memory-update')).rejects.toThrow(
-      'builtin Runtime did not load required system skill agenteam-memory-update',
+    await expect(requireCurrentBuiltinSkill('agenteam-anydoc')).rejects.toThrow(
+      'builtin Runtime did not load required system skill agenteam-anydoc',
     );
   });
 
@@ -66,15 +66,15 @@ describe('required builtin Skill readiness', () => {
       initializationResult: vi.fn(async () => ({})),
       reloadSkills: vi.fn(async () => ({
         skills: [
-          { name: 'agenteam-task-alignment' },
-          { name: 'agenteam-memory-update' },
+          { name: 'agenteam-docs' },
+          { name: 'agenteam-anydoc' },
         ],
       })),
     };
     setQuerySession(query as never);
     setSdkControlReady(true);
 
-    await expect(requireCurrentBuiltinSkill('agenteam-task-alignment')).resolves.toBeUndefined();
-    await expect(requireCurrentBuiltinSkill('agenteam-memory-update')).resolves.toBeUndefined();
+    await expect(requireCurrentBuiltinSkill('agenteam-docs')).resolves.toBeUndefined();
+    await expect(requireCurrentBuiltinSkill('agenteam-anydoc')).resolves.toBeUndefined();
   });
 });

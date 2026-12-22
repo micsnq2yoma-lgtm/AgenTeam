@@ -2047,6 +2047,10 @@
     }
   },
   "plugins": {
+    "authoring": {
+      "name": "Extension authoring",
+      "description": "Create skills, write prompts and register CLI tools"
+    },
     "title": "Plugins",
     "hub": {
       "tabsAria": "Plugin categories",

@@ -2426,15 +2426,13 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
 
-  it('delivers a host-only skill on cold and warm Managed turns without leaking it to ordinary chat', async () => {
-    const name = 'agenteam-memory-update';
+  it.each(['agenteam-knowledge-curator', 'agenteam-memory-gardener', 'agenteam-memory-molt', 'agenteam-memory-update', 'agenteam-proactive', 'agenteam-task-alignment', 'agenteam-user-profile'] as const)('delivers shipped %s on cold and warm Managed turns without leaking it to ordinary chat', async name => {
+    const marker = `Use the bundled ${name} skill for this turn only`;
     const harness = await createHarness(
       Array.from({ length: 3 }, () => ({ kind: 'success' as const, text: 'done' })),
       { runtimeSource: 'managed-provider', omittedLoadedSkillNames: [name] },
     );
-    const bundle = join(harness.home, 'bundle');
-    mkdirSync(join(bundle, name), { recursive: true });
-    writeFileSync(join(bundle, name, 'SKILL.md'), `---\nname: ${name}\ndisable-model-invocation: true\n---\nHOST_ONLY_INSTRUCTION`);
+    const bundle = join(process.cwd(), 'bundled-skills');
     const resolver = vi.spyOn(await import('../utils/runtime'), 'resolveBundledSkillsDir').mockReturnValue(bundle);
     const sessionId = 'host-skill';
     const workspacePath = join(harness.home, 'workspace');
@@ -2454,8 +2452,8 @@ describe('external SessionEngine with fake runtime', () => {
         });
         expect(result).toMatchObject({ success: true });
       }
-      expect(harness.runtime.sentMessages.map(text => text.includes('HOST_ONLY_INSTRUCTION'))).toEqual([true, true, false]);
-      expect(JSON.stringify(await harness.sessionStore.getSessionData(sessionId))).not.toContain('HOST_ONLY_INSTRUCTION');
+      expect(harness.runtime.sentMessages.map(text => text.includes(marker))).toEqual([true, true, false]);
+      expect(JSON.stringify(await harness.sessionStore.getSessionData(sessionId))).not.toContain(marker);
     } finally {
       resolver.mockRestore();
     }
@@ -2466,7 +2464,7 @@ describe('external SessionEngine with fake runtime', () => {
       [{ kind: 'success', text: 'ordinary turn still works' }],
       {
         runtimeSource: 'managed-provider',
-        omittedLoadedSkillNames: ['agenteam-task-alignment'],
+        omittedLoadedSkillNames: ['agenteam-docs'],
       },
     );
     const sessionId = 'session-required-native-omission';
@@ -2506,14 +2504,14 @@ describe('external SessionEngine with fake runtime', () => {
         vi.fn(async () => ({ accepted: true })),
         { cancel: vi.fn() },
       ),
-      requiredSystemSkill: 'agenteam-task-alignment',
+      requiredSystemSkill: 'agenteam-docs',
     });
 
     expect(required).toMatchObject({
       success: false,
       enqueued: false,
       error: expect.stringContaining(
-        'did not admit required system skill agenteam-task-alignment',
+        'did not admit required system skill agenteam-docs',
       ),
     });
     expect(harness.runtime.sentMessages).toEqual([]);

@@ -491,6 +491,13 @@ export function PluginsHubPage({
         if (nextStatus !== plugin.status) next = { ...plugin, status: nextStatus };
       } else if (plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID && plugin.features) {
         const features = plugin.features.map((feature) => {
+          if (feature.id === 'authoring') {
+            return {
+              ...feature,
+              name: t('plugins.authoring.name'),
+              description: t('plugins.authoring.description'),
+            };
+          }
           if (feature.locked || !feature.officialToolId) return feature;
           const toolId = feature.officialToolId as OfficialToolId;
           const enabled = enabledOfficial.has(toolId);
@@ -523,6 +530,7 @@ export function PluginsHubPage({
     officialToolNeedsConfig,
     plugins,
     publicHubCatalogSkillNames,
+    t,
   ]);
 
   const marketplace = useMarketplaceCatalog({

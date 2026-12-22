@@ -47,13 +47,13 @@ Molt 文档写在 `memory/molts/YYYY-MM-DD-molt-NNN.md`。它是给未来会话�
 - 违反:
 - 结论: 不动 / 改写 / defer
 
-## 5. 综合与五件硬清单
+## 5. 综合与可选清单
 
 ### 新接受的信念
 
 ### 新拒绝的旧信念
 
-### 升级到 SOUL / USER / MEMORY 的模式
+### 升级到 SOUL / MEMORY 或提议给 USER 的模式
 
 ### 该停止、降级或休眠的方向
 

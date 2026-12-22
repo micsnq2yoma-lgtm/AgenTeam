@@ -14,7 +14,7 @@
 | MCP | 让模型在回合里调用结构化工具或访问外部服务 |
 | Skill | 教智能体稳定地执行一套方法、流程或领域任务 |
 | 官方 CLI Tool / 官方插件 | AgenTeam 内置、跨 Runtime 可调用的产品工具，例如图片理解、邮箱连接器、语音识别 |
-| 用户 CLI Tool | 用户封装的本地非交互命令，注册后进入智能体可发现能力（实验室） |
+| 用户 CLI Tool | 用户封装的本地非交互命令，注册后进入智能体可发现能力 |
 | Claude Plugin | 一包包含 Skills、Agents、MCP、Hooks 等 Claude 生态组件 |
 | OpenClaw 渠道驱动 | 给团队的 IM 渠道增加微信、QQ 等平台接入能力 |
 | Generative UI Widget | 让智能体按产品协议输出图表、仪表盘、交互卡或 SVG 视觉内容 |
@@ -80,7 +80,7 @@ AnyDoc 可离线转换本地文档和执行 OCR，使用 `/agenteam-anydoc`。�
 
 macOS/Windows 随应用提供 Cuse Skill 与桌面操作 CLI，可在全局 Skills 启停。是否启用、系统权限和当前平台支持需现场确认；普通用户不应为此寻找已移除的内置 Cuse MCP。
 
-### 用户 CLI Tool（实验室）
+### 用户 CLI Tool
 
 用户可以把符合 Agent-CLI 契约的非交互工具注册到 AgenTeam。启用后，新 Session 能看到工具描述并从 PATH 调用。该能力受「CLI 工具注册表」实验开关控制；关闭时不会自动发现或管理用户工具，但官方 `agenteam` CLI 不受影响。
 
@@ -117,3 +117,9 @@ macOS/Windows 随应用提供 Cuse Skill 与桌面操作 CLI，可在全局 Skil
 - “MCP 刚启用，当前正在生成的回复就能调用”：不会 retroactive 改变已经开始的回合。
 - “CLI 工具注册表关了，`agenteam` 也不能用”：官方 CLI 始终可用。
 - “媒体路径出现在文本里就算附件成功”：还要能在工具结果中打开或预览真实文件。
+
+## Plaud 原生连接器
+
+在插件中心连接 Plaud 后同步录音文本到记录。资料池默认将普通记录自动收录（record:auto），将 Plaud 来源送入待收录（plaud:inbox）。已同步 ≠ 已收录，请在记忆中心核对待收录项与授权范围。不要安装旧版 Plaud 技能或手动配置 MCP。
+
+Office 生成与媒体下载新装默认关闭，可在插件中心按需启用。读取本地 Office 文件用 AnyDoc 或提取纯文本，禁止把原始二进制作为模型媒体块。

@@ -4,14 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-process.env.PYTHONUTF8 = '1';
-process.env.PYTHONIOENCODING = 'utf-8';
 
 const root = resolve(import.meta.dirname, '..');
 const cases = JSON.parse(readFileSync(join(root, 'src/shared/__fixtures__/memory-rule-discovery.json'), 'utf8'));
 const scripts = {
-  gardener: join(root, 'bundled-skills/agenteam-memory-gardener/scripts/memory_lint.py'),
-  molt: join(root, 'bundled-skills/agenteam-memory-molt/scripts/prepare_molt.py'),
+  gardener: join(root, 'bundled-skills/agenteam-memory-gardener/scripts/memory_lint.mjs'),
+  molt: join(root, 'bundled-skills/agenteam-memory-molt/scripts/prepare_molt.mjs'),
 };
 function workspace(t) {
   const repo = mkdtempSync(join(tmpdir(), 'memory-architecture-'));
@@ -20,8 +18,8 @@ function workspace(t) {
   return repo;
 }
 function run(kind, repo, ...args) {
-  const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
-    ['-B', scripts[kind], '--repo', repo, ...args], { encoding: 'utf8', cwd: repo });
+  const result = spawnSync(process.execPath,
+    [scripts[kind], '--repo', repo, ...args], { encoding: 'utf8', cwd: repo });
   assert.equal(result.status, 0, result.error?.message || result.stderr);
   return result.stdout;
 }
@@ -128,7 +126,7 @@ test('the memory skills describe the same chapter ownership as the profile skill
   const update = read('agenteam-memory-update');
   const gardener = read('agenteam-memory-gardener');
   const profile = read('agenteam-user-profile');
-  assert.match(update, /只往"近期观察"追加/);
+  assert.match(update, /只向“近期观察”提议追加/);
   assert.match(update, /背景、沟通风格、工作方式、偏好、写作风格、来源概况由画像 Task/);
   assert.match(update, /没有"近期观察"章节的旧式 USER 文件，保留原文/);
   assert.match(gardener, /唯一整理主体章节的入口/);
@@ -141,4 +139,10 @@ test('the memory skills describe the same chapter ownership as the profile skill
   }
   // The profile skill leaves exactly the chapters the other two skills own.
   assert.match(profile, /\*\*近期观察\*\*[^\n]*不是你负责的章节/);
+});
+
+test('records a successful gardener pass in the requested workspace', t => {
+  const repo = workspace(t);
+  run('gardener', repo, '--mark-run');
+  assert.ok(Date.parse(JSON.parse(readFileSync(join(repo, 'memory/gardener/state.json'), 'utf8')).last_run));
 });

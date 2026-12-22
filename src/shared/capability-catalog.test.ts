@@ -44,7 +44,7 @@ describe('shipped capability catalog', () => {
   it('pins Freefall to the reviewed repository and ships attribution and a guide', () => {
     const entry = parseCapabilityCatalog(shippedCatalogJson()).entries.find(e => e.id === 'freefall');
     expect(entry).toMatchObject({
-      askFirst: true, license: 'MIT', handoff: 'freefall',
+      askFirst: true, risk: 'sensitive', license: 'MIT', handoff: 'freefall',
       source: { repository: 'https://github.com/walidboulanouar/freefall', version: '0.2.0', commit: 'e92774592e0f7502c630040acdf3fe2df6da1872' },
     });
     const payload = join(CATALOG_DIR, 'payloads/freefall');

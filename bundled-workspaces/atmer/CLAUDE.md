@@ -65,7 +65,7 @@ Memory makes you useful only if it stays true. When an answer draws on what you 
 
 - **Memory is limited** — write to files what you want to remember
 - "Keeping it in mind" is gone after session restart. Files persist.
-- Someone says "remember this" → update `memory/YYYY-MM-DD.md` or relevant file
+- “记一下”只写一次。保存笔记用 Record，明确要求长期记住用受控 agenteam memory note，意图不清先问。工作日志只记进度，不重复抄录正文。
 - Learned a lesson → update `04-MEMORY.md` or the relevant topic file
 - **Writing > Mental notes**
 

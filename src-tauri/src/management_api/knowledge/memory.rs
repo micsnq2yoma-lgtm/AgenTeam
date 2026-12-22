@@ -2,6 +2,10 @@ use super::*;
 use crate::knowledge::store::memory::controlled::{Audience, Principal};
 use crate::session_activity::TurnOriginKind;
 
+fn caller_audience(caller: &SessionProcessSource) -> StoreResult<Audience> {
+    audience(caller.active_turn_origin, caller.is_desktop_turn_attended())
+}
+
 fn audience(origin: Option<TurnOriginKind>, desktop: bool) -> StoreResult<Audience> {
     match origin {
         Some(TurnOriginKind::Desktop) if desktop => Ok(Audience::Desktop),
@@ -22,7 +26,7 @@ pub(super) async fn dispatch(
     data_dir: PathBuf,
     scope: Scope,
 ) -> StoreResult<Value> {
-    let mode = audience(caller.active_turn_origin, caller.attended_desktop)?;
+    let mode = caller_audience(&caller)?;
     let agent = crate::im::config_store::project_agent_for_workspace(&caller.workspace_path)
         .map_err(|_| KbAccessDenied)?
         .ok_or(KbAccessDenied)?;
@@ -73,7 +77,7 @@ pub(super) async fn dispatch(
             .ok_or(KbAccessDenied)?;
         if current.product_session_id != actor.session
             || current.workspace_path != caller.workspace_path
-            || audience(current.active_turn_origin, current.attended_desktop)? != mode
+            || caller_audience(&current)? != mode
         {
             return Err(KbAccessDenied);
         }
@@ -93,4 +97,26 @@ fn no_group_or_unknown_memory_audience() {
         assert!(audience(origin, true).is_err());
     }
     assert!(audience(Some(TurnOriginKind::Desktop), false).is_err());
+}
+
+#[test]
+fn desktop_completion_keeps_memory_access() {
+    let mut caller = SessionProcessSource {
+        product_session_id: "s-1".into(),
+        workspace_path: PathBuf::from("/ws"),
+        interactive: true,
+        attended_desktop: false,
+        background_desktop_completion: true,
+        active_turn_origin: Some(TurnOriginKind::Desktop),
+        active_delegation: None,
+        is_builtin_runtime: true,
+        active_task_id: None,
+        active_turn_id: None,
+    };
+    assert!(matches!(caller_audience(&caller), Ok(Audience::Desktop)));
+    caller.background_desktop_completion = false;
+    assert!(caller_audience(&caller).is_err());
+    caller.active_turn_origin = Some(TurnOriginKind::ImGroup);
+    caller.background_desktop_completion = true;
+    assert!(caller_audience(&caller).is_err());
 }

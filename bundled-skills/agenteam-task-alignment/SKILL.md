@@ -1,5 +1,6 @@
 ---
 name: agenteam-task-alignment
+disable-model-invocation: true
 description: >-
   AgenTeam 产品内“任务讨论/智能创建”的对齐工作流。只要首轮消息带有
   <TASK_DISCUSSION> 上下文，就使用本 Skill 与用户澄清需求、判断是否需要创建

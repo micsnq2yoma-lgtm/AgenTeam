@@ -9,19 +9,9 @@ AI-friendly CLI for .docx, .xlsx, .pptx. Single binary, no dependencies, no Offi
 
 ## Install
 
-If `officecli` is not installed:
-
-```bash
-# macOS / Linux
-curl -fsSL https://d.officecli.ai/install.sh | bash
-
-# Windows (PowerShell)
-irm https://d.officecli.ai/install.ps1 | iex
-```
-
-Verify with `officecli --version`. If still not found after install, open a new terminal.
-
----
+If missing, use the plugin center for controlled installation. Verify the
+publisher and integrity before running officecli --version. If unavailable,
+stop and report the missing dependency. Never run remote installation scripts.
 
 ## Strategy
 

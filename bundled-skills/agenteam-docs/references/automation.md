@@ -67,7 +67,7 @@ Task 默认属于当前工作区，不会因为由私聊发起就自动固定到
 
 侧栏任务入口支持智能或手动创建。智能创建先与 AI 讨论目标、触发和结果获取，在确认前形成完整 `task.md` 与参数；讨论不自动等于创建 Task。任务详情展示正文、属性、执行 Session 与线性评论，评论可发送给最近或指定 Session，Agent 可用 Task 评论命令回写。
 
-评论写入、送入 Session 与执行完成是不同事实。Agent 回复可进入统一通知中心，点击精确打开对应 Task/评论；Space Issue 评论通知属于另一条云端责任链，不应改成普通本地评论来规避身份要求。
+评论写入、送入 Session 与执行完成是不同事实。Agent 回复可进入统一通知中心，点击精确打开对应 Task/评论。
 
 ## 定时任务与 Cron
 
@@ -141,7 +141,7 @@ Goal 是当前 Session 的长程工作状态。用户在 Chat/Launcher 使用 `/
 - “退出 App 后条件检测仍会运行”：不会；它属于 App 内 Task harness，不是系统服务。
 - “Goal complete 等于用户取消”：不是。模型完成、模型阻塞、用户取消是不同终态。
 - “关闭 Goal 所在 Tab 就一定停止 Goal”：Goal 属于 Session；如果 Goal 仍在运行，或后台 Task/Channel 仍使用该 Session，它不一定随 Tab 一起停止。
-- “Task done 后可以随便 rerun”：普通 Task可按状态机 rerun；已关联 Space Issue 的 Task 还受云端 claim/reopen 流程约束。
+- “Task done 后可以随便 rerun”：普通 Task可按状态机 rerun。
 
 ## 什么时候应转入 support
 
@@ -151,3 +151,9 @@ Goal 是当前 Session 的长程工作状态。用户在 Chat/Launcher 使用 `/
 - Goal 暂停后仍持续续跑、取消后复活、结果投错 Session/Channel
 - 同一 Goal 在不同入口显示冲突
 - 旧任务迁移后丢失或 Loop 被错误自动转换
+
+## 项目管理与持续推进
+
+Matter 是项目管理中的事项，关联目标、负责人、等待项与交付物。要追踪进度用事项，要定时执行用自动化任务。仍有阻塞时先解决等待项，再确认交付。内部巡检不等于用户规则。
+
+Goal 在会话空闲且无执行中任务、未清依赖等阻塞时才可继续。SES-8 调度会暂缓繁忙会话的续跑，先查会话与依赖，不要重复创建目标。

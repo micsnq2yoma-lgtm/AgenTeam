@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { RETIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
+import { AGENTEAM_CORE_FEATURE_SPECS, AGENTEAM_OPTIONAL_FEATURE_SPECS, OFFICIAL_PLUGIN_SPECS } from '../../shared/unifiedPlugin';
+import { REQUIRED_SYSTEM_SKILLS, RETIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
 import { seedBundledSkillsAt, type SeedSkillsConfig } from './skill-seeding';
 
 const tempDirs: string[] = [];
@@ -156,4 +157,27 @@ describe('seedBundledSkillsAt', () => {
     expect(run().changed).toBe(false);
     expect(state.disabled).toEqual([]);
   });
+});
+
+it('opts fresh installations out without reverting legacy choices', () => {
+  const defaults = OFFICIAL_PLUGIN_SPECS.filter(s => s.seedSkillsDisabled).flatMap(s => s.skills);
+  for (const seeded of [[], ['officecli']]) {
+    const config = { seeded: [...seeded], disabled: [] as string[], generation: 0 };
+    const run = () => seedBundledSkillsAt({ bundledDir: null, userSkillsDir: makeTempDir('skills-'),
+      readConfig: () => config, writeConfig: () => {}, isSystemSkill: () => false, defaultDisabledSkills: defaults });
+    run();
+    for (const name of ['officecli', 'download-anything']) expect(config.disabled.includes(name)).toBe(!seeded.length);
+    config.disabled = ['officecli'];
+    run();
+    expect(config.disabled).toEqual(['officecli']);
+  }
+});
+
+it('keeps controlled memory required and extension authors optional', () => {
+  expect(REQUIRED_SYSTEM_SKILLS).toContain('agenteam-memory');
+  const locked = AGENTEAM_CORE_FEATURE_SPECS.flatMap(s => s.skills);
+  for (const name of ['skill-creator', 'prompt-writer', 'tool-creator']) expect(locked).not.toContain(name);
+  expect(AGENTEAM_CORE_FEATURE_SPECS.find(s => s.id === 'core-anydoc')?.description).not.toContain('网页');
+  expect(AGENTEAM_OPTIONAL_FEATURE_SPECS.find(s => s.id === 'speech')?.description).toContain('上传');
+  expect(readFileSync('bundled-skills/officecli/SKILL.md', 'utf8')).not.toMatch(/install\.ps1|install\.sh/);
 });

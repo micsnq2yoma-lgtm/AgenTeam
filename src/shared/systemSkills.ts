@@ -1,5 +1,5 @@
 /** Version shared with Rust's SYSTEM_SKILLS_VERSION contract. */
-export const SYSTEM_SKILLS_VERSION = '101';
+export const SYSTEM_SKILLS_VERSION = '102';
 
 /**
  * Canonical Skill names that are part of AgenTeam's always-available runtime
@@ -12,6 +12,7 @@ export const SYSTEM_SKILLS_VERSION = '101';
  */
 export const REQUIRED_SYSTEM_SKILLS = [
   'agenteam-task-alignment',
+  'agenteam-memory',
   'agenteam-memory-update',
   'agenteam-memory-gardener',
   'agenteam-memory-molt',
@@ -46,7 +47,7 @@ export const TASK_ALIGNMENT_SKILL_REQUIREMENT: ProductSystemSkillRequirement = {
   name: 'agenteam-task-alignment',
   sourceLocalId: 'agenteam-task-alignment',
   systemSkillsVersion: SYSTEM_SKILLS_VERSION,
-  contentSha256: '68e61f3966ae04fd1c844c15263a450c9ae41f8f07d114505ed0c88d89f9815d',
+  contentSha256: '1177792977afc174bf16bd5302accdc59829c9693dcba397105dc0ac9dbd51ea',
 };
 
 export type SystemSkillAdmissionRequirement =
