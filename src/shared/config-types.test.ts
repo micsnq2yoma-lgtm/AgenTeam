@@ -443,19 +443,19 @@ describe('Google Gemini preset models', () => {
 });
 
 describe('Anthropic preset models', () => {
-  it('lists current Anthropic models and defaults Sonnet to 5.5', () => {
-    const provider = PRESET_PROVIDERS.find(p => p.id === SUBSCRIPTION_PROVIDER_ID);
-    expect(provider?.primaryModel).toBe('claude-sonnet-5-5');
+  it.each([SUBSCRIPTION_PROVIDER_ID, 'anthropic-api'])('offers Claude 5.6 first and keeps pinned 5.5 models on %s', id => {
+    const provider = PRESET_PROVIDERS.find(p => p.id === id);
+    expect(provider?.primaryModel).toBe('claude-sonnet-5-6');
     expect(provider?.modelAliases).toEqual({
       fable: 'claude-fable-5',
-      opus: 'claude-opus-4-8',
-      sonnet: 'claude-sonnet-5-5',
+      opus: 'claude-opus-5-6',
+      sonnet: 'claude-sonnet-5-6',
       haiku: 'claude-haiku-4-5',
     });
 
     const models = new Map(provider?.models.map(model => [model.model, model]));
-    expect(provider?.models.slice(0, 4).map(model => model.model)).toEqual([
-      'claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5',
+    expect(provider?.models.slice(0, 6).map(model => model.model)).toEqual([
+      'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5',
     ]);
     expect(models.get('claude-fable-5-1')).toMatchObject({
       contextLength: 1_000_000,
@@ -491,10 +491,13 @@ describe('Anthropic preset models', () => {
       contextLength: 200_000,
       maxOutputTokens: 64_000,
     });
-    const apiProvider = PRESET_PROVIDERS.find(p => p.id === 'anthropic-api');
-    expect(apiProvider?.models).toEqual(provider?.models);
-    expect(apiProvider?.primaryModel).toBe('claude-sonnet-5-5');
-    expect(apiProvider?.modelAliases?.sonnet).toBe('claude-sonnet-5-5');
+    for (const family of ['Opus', 'Sonnet']) {
+      expect(models.get(`claude-${family.toLowerCase()}-5-6`)).toMatchObject({
+        modelName: `Claude ${family} 5.6`, modelSeries: 'claude',
+        contextLength: 1_000_000, maxOutputTokens: 128_000, supportsThinking: true,
+        inputModalities: ['text', 'image', 'pdf'], releaseDate: '2026-12-21',
+      });
+    }
   });
 });
 

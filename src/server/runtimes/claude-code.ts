@@ -276,6 +276,14 @@ class ClaudeCodeProcess implements RuntimeProcess {
   }
 }
 
+export function buildClaudeCodeModelArgs(model: string | undefined): string[] {
+  if (!model) return [];
+  // Older CLIs forward 5.6 but do not know its native context size.
+  // Keep the existing launch semantics for saved IDs and CLI-owned aliases.
+  const request1m = /^claude-(?:opus|sonnet)-5-6$/.test(model);
+  return ['--model', request1m ? `${model}[1m]` : model];
+}
+
 // ─── Model cache ───
 
 let modelCache: { models: RuntimeModelInfo[]; timestamp: number } | null = null;
@@ -476,9 +484,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     }
 
     // Model
-    if (options.model) {
-      args.push('--model', options.model);
-    }
+    args.push(...buildClaudeCodeModelArgs(options.model));
 
     // #324 — reasoning effort. CC's `--effort` vocabulary is exactly the SDK
     // EffortLevel set (low/medium/high/xhigh/max, per `claude --help`); gate
@@ -1123,7 +1129,10 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     events.push({
       kind: 'session_complete',
       result: (msg.result as string) || '',
-      subtype: this.mapResultSubtype(msg.subtype as string),
+      // CLI model/access failures can carry subtype "success" and is_error together.
+      subtype: msg.is_error === true && msg.subtype === 'success'
+        ? 'error'
+        : this.mapResultSubtype(msg.subtype as string),
     });
     return events.length === 1 ? events[0]! : events;
   }

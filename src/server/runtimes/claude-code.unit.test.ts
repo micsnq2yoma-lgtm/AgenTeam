@@ -1,7 +1,37 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { coerceModelForRuntime } from '../../shared/types/runtime';
 import type { UnifiedEvent } from './types';
-import { ClaudeCodeRuntime } from './claude-code';
+import { buildClaudeCodeModelArgs, ClaudeCodeRuntime } from './claude-code';
+
+describe('Claude Code model selection', () => {
+  it('offers exact 5.6 IDs and preserves saved choices', async () => {
+    const models = await new ClaudeCodeRuntime().queryModels();
+    for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
+      expect(models.some(m => m.value === id)).toBe(true);
+      expect(coerceModelForRuntime(id, 'claude-code')).toBe(id);
+      expect(coerceModelForRuntime(id, 'builtin')).toBe(id);
+    }
+  });
+
+  it('requests 1M for 5.6 without changing CLI aliases, defaults or pinned 5.5', () => {
+    for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+      expect(buildClaudeCodeModelArgs(id)).toEqual(['--model', `${id}[1m]`]);
+      expect(buildClaudeCodeModelArgs(`${id}[1m]`)).toEqual(['--model', `${id}[1m]`]);
+    }
+    for (const id of ['opus', 'sonnet', 'claude-opus-5-5']) {
+      expect(buildClaudeCodeModelArgs(id)).toEqual(['--model', id]);
+    }
+    expect(buildClaudeCodeModelArgs(undefined)).toEqual([]);
+  });
+
+  it('propagates a rejected model even on a success-subtype CLI result', () => {
+    const runtime = new ClaudeCodeRuntime() as unknown as { parseLine(line: string): UnifiedEvent | null };
+    const result = 'Model claude-opus-5-6 is not available';
+    expect(runtime.parseLine(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result })))
+      .toMatchObject({ kind: 'session_complete', subtype: 'error', result });
+  });
+});
 
 describe('Claude Code NDJSON log ownership', () => {
   it('preserves local retraction and child supersedes before replacement content', () => {

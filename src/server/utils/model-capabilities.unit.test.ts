@@ -54,6 +54,14 @@ describe('applyContextWindowSuffix — registry-independent guards', () => {
 });
 
 describe('applyContextWindowSuffix — threshold via preset registry', () => {
+  it.each(['anthropic-sub', 'anthropic-api'])('preserves Claude IDs and unlocks 1M and images on %s', provider => {
+    for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
+      expect(applyProviderContextWindowSuffix(id, provider)).toBe(`${id}[1m]`);
+      expect(modelSupportsModality(id, 'image', provider)).toBe(true);
+      expect(lookupProviderModelContextLength(`${id}[1m]`, provider)).toBe(1_000_000);
+    }
+  });
+
   it('tags default-1M preset models with [1m]', () => {
     expect(applyContextWindowSuffix('claude-sonnet-5-5')).toBe('claude-sonnet-5-5[1m]');
     expect(applyContextWindowSuffix('claude-opus-4-8')).toBe('claude-opus-4-8[1m]');

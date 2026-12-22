@@ -1376,10 +1376,33 @@ export interface ProjectSettings {
 
 // Preset providers with ModelEntity structure
 /** Anthropic 官方预设模型（订阅和 API 共用）
- *  contextLength / maxOutputTokens：来源 https://platform.claude.com/docs/en/models/overview (2026-09-29)
- *  inputModalities：Anthropic current Claude models all support text+image input.
+ *  Opus/Sonnet 5.6: https://models.dev/api.json (anthropic, 2026-12-21)
+ *  Earlier models: https://platform.claude.com/docs/en/models/overview (2026-09-29)
+ *  All support text and image input.
  *  contextLength > 200K 由 applyContextWindowSuffix 自动加 [1m] 走 SDK 1M 上下文路径。 */
 const ANTHROPIC_MODELS: ModelEntity[] = [
+  {
+    model: 'claude-opus-5-6',
+    modelName: 'Claude Opus 5.6',
+    modelSeries: 'claude',
+    releaseDate: '2026-12-21',
+    contextLength: 1_000_000,
+    maxOutputTokens: 128_000,
+    supportsThinking: true,
+    inputModalities: ['text', 'image', 'pdf'],
+    outputModalities: ['text'],
+  },
+  {
+    model: 'claude-sonnet-5-6',
+    modelName: 'Claude Sonnet 5.6',
+    modelSeries: 'claude',
+    releaseDate: '2026-12-21',
+    contextLength: 1_000_000,
+    maxOutputTokens: 128_000,
+    supportsThinking: true,
+    inputModalities: ['text', 'image', 'pdf'],
+    outputModalities: ['text'],
+  },
   {
     model: 'claude-fable-5-1',
     modelName: 'Claude Fable 5.1',
@@ -1482,8 +1505,8 @@ const ANTHROPIC_MODELS: ModelEntity[] = [
 /** Anthropic 默认别名显式 pin，避免未来 SDK 模型名录更新时悄悄改变默认模型。 */
 const ANTHROPIC_ALIASES = {
   fable: 'claude-fable-5',
-  opus: 'claude-opus-4-8',
-  sonnet: 'claude-sonnet-5-5',
+  opus: 'claude-opus-5-6',
+  sonnet: 'claude-sonnet-5-6',
   haiku: 'claude-haiku-4-5',
 } as const;
 
@@ -1830,7 +1853,7 @@ export const PRESET_PROVIDERS: Provider[] = [
     cloudProvider: '官方',
     type: 'subscription',
     subscriptionAuth: { kind: 'sdk-native' },
-    primaryModel: 'claude-sonnet-5-5',
+    primaryModel: ANTHROPIC_ALIASES.sonnet,
     isBuiltin: true,
     config: {},
     modelAliases: { ...ANTHROPIC_ALIASES },
@@ -1910,7 +1933,7 @@ export const PRESET_PROVIDERS: Provider[] = [
     vendor: 'Anthropic',
     cloudProvider: '官方',
     type: 'api',
-    primaryModel: 'claude-sonnet-5-5',
+    primaryModel: ANTHROPIC_ALIASES.sonnet,
     isBuiltin: true,
     authType: 'both',
     config: {

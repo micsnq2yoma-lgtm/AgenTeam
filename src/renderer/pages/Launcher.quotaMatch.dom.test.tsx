@@ -185,7 +185,7 @@ describe('Launcher quota panel matches the displayed provider', () => {
     // available Claude subscription. Both the displayed model and the quota
     // must reflect that actual provider.
     await waitFor(() => expect(modelTrigger.textContent).not.toContain('DeepSeek'));
-    expect(modelTrigger.textContent).toContain('Claude Sonnet 5.5');
+    expect(modelTrigger.textContent).toContain('Claude Sonnet 5.6');
     const ring = await screen.findByRole('button', { name: /Show all subscription limits/ });
     expect(ring.getAttribute('aria-label')).toContain('Claude');
     expect(ring.getAttribute('aria-label')).not.toContain('Codex');
@@ -211,6 +211,7 @@ describe('Launcher quota panel matches the displayed provider', () => {
     expect(claudeRing.getAttribute('aria-label')).toContain('Claude');
 
     const modelTrigger = await screen.findByTitle('Switch model');
+    expect(modelTrigger.textContent).toContain('Claude Sonnet 5.5');
     fireEvent.click(modelTrigger);
     fireEvent.click(await screen.findByRole('button', { name: 'DeepSeek' }));
     fireEvent.click(await screen.findByText('DeepSeek V4 Pro'));
