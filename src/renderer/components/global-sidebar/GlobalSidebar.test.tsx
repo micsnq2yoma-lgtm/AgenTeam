@@ -884,7 +884,7 @@ describe('GlobalSidebar rail flyout', () => {
     const knowledgeCard = within(cardsStream).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
     expect(knowledgeCard).toHaveClass('global-sidebar-nav-row');
     expect(knowledgeCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.knowledge')));
-    expect(knowledgeCard.querySelector('[data-global-sidebar-knowledge-badge]')?.textContent).toBe('24');
+    expect(knowledgeCard.querySelector('[data-global-sidebar-knowledge-badge]')).toBeNull();
     fireEvent.click(knowledgeCard);
     expect(onOpenKnowledge).toHaveBeenCalledTimes(1);
 

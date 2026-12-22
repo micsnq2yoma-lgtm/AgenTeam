@@ -1038,6 +1038,7 @@ pub fn run() {
             knowledge::commands::cmd_kb_reveal_source_original,
             knowledge::commands::cmd_kb_remove_source,
             knowledge::commands::cmd_kb_set_metadata,
+            knowledge::store::memory::controlled::center::memory_center,
             privacy::memory_placeholder_fields,
             privacy::memory_vault_lock,
             privacy::memory_vault_read,

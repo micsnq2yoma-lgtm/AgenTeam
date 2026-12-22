@@ -20,6 +20,7 @@ export interface LauncherRenderBinding {
   isStarting: (tabId: string) => boolean;
   startError: (tabId: string) => string | null;
   onWorkspaceSelectionChange: (tabId: string, workspacePath: string | null) => void;
+  onModeChange?: (tabId: string, mode: 'chat' | 'knowledge') => void;
   onNavigationConsumed?: (tabId: string, generation: number) => void;
   onLaunchProject: (
     project: Project,
@@ -73,6 +74,8 @@ const LauncherTabRenderer = memo(function LauncherTabRenderer({
         attachmentSessionId={createPendingSessionId(tab.id)}
         selectedWorkspacePath={tab.launcherWorkspacePath}
         onWorkspaceSelectionChange={(workspacePath) => binding.onWorkspaceSelectionChange(tab.id, workspacePath)}
+        initialMode={tab.launcherMode}
+        onModeChange={(mode) => binding.onModeChange?.(tab.id, mode)}
         chatModeNonce={chatModeNonce}
         onChatModeIntentConsumed={handleModeIntentConsumed}
         knowledgeModeNonce={knowledgeModeNonce}

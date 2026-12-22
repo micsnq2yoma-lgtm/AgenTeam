@@ -417,6 +417,10 @@ impl KnowledgeStore {
                 entry.watermark = Some(watermark.clone());
                 entry.pending = source.provenance.as_ref().is_some_and(|p| p.admission == Admission::Pending);
                 if let Some(scope) = checked.note_scope() { entry.set_note(scope); }
+                else if selected.is_none() {
+                    let rules: BTreeMap<String,i64> = files.read_json("memory/feed-retention.json")?.unwrap_or_default();
+                    entry.set_feed_expiry(rules.get(feed).copied().unwrap_or_default());
+                }
                 files.commit_memory(&catalog, memory::Projection {
                     kb: pool.clone(), id: source.id.clone(), value: Some((record, markdown.into())),
                 })?;

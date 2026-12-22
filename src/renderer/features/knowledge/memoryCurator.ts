@@ -44,6 +44,8 @@ export const memoryCurator = {
   configure: (policy: CuratorPolicy) => command<{ ok: true }>({ action: 'configure', policy }),
   run: () => command<MemoryRound>({ action: 'run' }),
   history: () => command<{
+    policy: CuratorPolicy;
+    used: number;
     rounds: MemoryRound[];
     receipts: Record<string, MemoryUndoReceipt>;
     archives: Record<string, { at: number; summary: string; revision: string; purged: boolean }>;

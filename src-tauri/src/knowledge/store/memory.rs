@@ -90,6 +90,11 @@ impl Entry {
         }
     }
 
+    pub(super) fn set_feed_expiry(&mut self, days:i64) {
+        if days>0 && self.kind==Kind::Episode {
+            self.effective_until=Some(Utc::now().timestamp_millis().saturating_add(days.saturating_mul(86400000)));
+        }
+    }
     pub(super) fn set_note(&mut self, scope:&str) {
         self.kind = Kind::AgentNote;
         self.scopes = BTreeSet::from([scope.to_owned()]);

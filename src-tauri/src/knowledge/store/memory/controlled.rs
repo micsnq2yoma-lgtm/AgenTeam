@@ -1,5 +1,6 @@
 use super::*;
 pub(crate) mod profile;
+pub(crate) mod center;
 use serde_json::{json, Value};
 use KnowledgeErrorCode::{KbAccessDenied, KbJobConflict};
 

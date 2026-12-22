@@ -25,10 +25,20 @@ static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(
     r"(?i)[0-9]{17}x|[0-9]{13,19}|(?:[0-9]{4}[ -]){3}[0-9]{1,7}"
 ).unwrap());
 
+static CREDENTIAL_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static VERIFIED_NUMBER_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) fn vault_status() -> (bool, bool, u64) {
+    use std::sync::atomic::Ordering;
+    let protected = keyring::Entry::new("com.agenteam.memory.v1", "raw")
+        .and_then(|e| e.get_secret()).map(|v| Zeroizing::new(v).len()!=32)
+        .unwrap_or_else(|e| !matches!(e,keyring::Error::NoEntry));
+    let locked = protected && SESSION.lock().map_or(true,|g| g.is_none());
+    (protected, locked, CREDENTIAL_HITS.load(Ordering::Relaxed).saturating_add(VERIFIED_NUMBER_HITS.load(Ordering::Relaxed)))
+}
+
 pub(crate) fn hard(input: &str) -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static CREDENTIAL_HITS: AtomicU64 = AtomicU64::new(0);
-    static VERIFIED_NUMBER_HITS: AtomicU64 = AtomicU64::new(0);
+    use std::sync::atomic::Ordering;
+
     let clean = HARD.replace_all(input, |_: &regex::Captures<'_>| {
         CREDENTIAL_HITS.fetch_add(1,Ordering::Relaxed);
         "[凭据]"

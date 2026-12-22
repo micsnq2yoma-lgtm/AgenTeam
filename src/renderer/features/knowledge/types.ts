@@ -132,7 +132,7 @@ export interface KnowledgeBaseRecord {
 }
 
 /** Feed ids a knowledge base scope can include. */
-export type KnowledgeScopeFeed = 'record';
+export type KnowledgeScopeFeed = 'record' | 'plaud';
 
 export interface KnowledgeScope {
   feeds?: KnowledgeScopeFeed[];
