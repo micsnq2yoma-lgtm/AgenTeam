@@ -2507,19 +2507,30 @@ export default function Chat({
     [],
   );
 
-  // Auto-send initial message from Launcher
-  const [pendingFastMode, setPendingFastMode] = useState<boolean>();
+  // A tab can reuse its pending ID after a conversation ends. Give each
+  // visit its own identity so even a late write cannot light up the next chat.
+  const fastModeScope = useMemo(() => ({ sessionId, agentDir }), [sessionId, agentDir]);
+  const [pendingFastMode, setPendingFastMode] = useState<{
+    scope: typeof fastModeScope;
+    enabled: boolean;
+  }>();
+  const codexFastMode = sessionMeta && sessionMeta.id === sessionId
+    ? sessionMeta.codexFastMode
+    : pendingFastMode?.scope === fastModeScope
+      ? pendingFastMode.enabled
+      : false;
   const speedWrite = useRef<Promise<void>>(Promise.resolve());
   const changeFastMode = useCallback((enabled: boolean) => {
     const write = speedWrite.current.then(async () => {
       await apiPost('/api/codex/fast-mode', { enabled, sessionId: sessionId && !isPendingSessionId(sessionId) ? sessionId : undefined });
-      setPendingFastMode(enabled);
+      setPendingFastMode({ scope: fastModeScope, enabled });
       setSessionMeta(meta => meta?.id === sessionId && meta ? { ...meta, codexFastMode: enabled } : meta);
     });
     speedWrite.current = write.catch(() => {});
     return write;
-  }, [apiPost, sessionId, setSessionMeta]);
+  }, [apiPost, sessionId, fastModeScope, setSessionMeta]);
 
+  // Auto-send initial message from Launcher
   const initialMessageConsumedRef = useRef(false);
   const currentLaunchMessageRef = useRef(initialMessage);
   useLayoutEffect(() => { currentLaunchMessageRef.current = initialMessage; }, [initialMessage]);
@@ -7868,7 +7879,7 @@ export default function Chat({
                   ? handleRuntimeModelChange
                   : handleModelChange
               }
-              codexFastMode={sessionMeta?.codexFastMode ?? (sessionMeta ? false : pendingFastMode)}
+              codexFastMode={codexFastMode}
               onCodexFastModeChange={enabled => {
                 void changeFastMode(enabled).catch(() => toastRef.current.error(t('shell.toasts.syncFailedRetry')));
               }}

@@ -346,6 +346,21 @@ beforeEach(() => {
 });
 
 describe("Chat execution selection (#685)", () => {
+  it("isolates pending fast mode when the same tab switches sessions", async () => {
+    const view = render(<Harness sessionId="pending-tab-first" />);
+    await act(async () => {
+      mocks.input?.onCodexFastModeChange?.(true);
+    });
+    await waitFor(() => expect(mocks.input?.codexFastMode).toBe(true));
+    view.rerender(<Harness sessionId="pending-tab-first" agentDir="/other-agent" />);
+    expect(mocks.input?.codexFastMode).toBeFalsy();
+    view.rerender(<Harness sessionId="pending-tab-second" />);
+    expect(mocks.input?.codexFastMode).toBeFalsy();
+    // New conversations in the same tab reuse its pending ID.
+    view.rerender(<Harness sessionId="pending-tab-first" />);
+    expect(mocks.input?.codexFastMode).toBeFalsy();
+  });
+
   it("opens the new-session confirmation dialog instead of polluting a Codex session snapshot when picking a builtin API model", async () => {
     mocks.realPicker = true;
     render(<Harness metadata={ownedMetadata()} sidecarConfigDisposition="push" />);

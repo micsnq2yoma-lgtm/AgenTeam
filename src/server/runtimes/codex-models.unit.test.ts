@@ -8,11 +8,14 @@ const models = [{ value: 'sol', displayName: 'Sol', isDefault: true, defaultReas
 describe('Codex model capabilities', () => {
   it('reads fast mode only from native service tiers', async () => {
     const result = await readCodexModels({ call: async () => ({ data: [
+      { id: 'gpt-6.3-astra', serviceTiers: [{ id: 'priority', name: 'Fast' }], additionalSpeedTiers: ['fast'] },
+      { id: 'priority-only', serviceTiers: [{ id: 'priority', name: 'Fast' }] },
+      { id: 'legacy-fast', additionalSpeedTiers: ['fast'] },
       { id: 'a', serviceTiers: [{ id: 'fast' }] },
       { id: 'b', serviceTiers: [{ id: 'default' }] },
       { id: 'legacy' },
     ] }) });
-    expect(result.map(m => Boolean(m.supportsFastMode))).toEqual([true, false, false]);
+    expect(result.map(m => Boolean(m.supportsFastMode))).toEqual([true, true, true, true, false, false]);
   });
 
   it('applies fast mode and resets sticky speed only on capable models', () => {
