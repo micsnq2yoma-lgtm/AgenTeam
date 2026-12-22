@@ -484,6 +484,29 @@ describe('production Theme contrast', () => {
       }
     }
   });
+
+  it('preserves exact calibrated court theme tokens in both schemes', () => {
+    const court = themeRegistry.getAcceptedDefinitions().find(
+      candidate => candidate.id === 'court',
+    )!;
+    const light = tokensFor(court.stylesheetText, 'court', 'light');
+    const dark = tokensFor(court.stylesheetText, 'court', 'dark');
+
+    expect(light.get('--paper')).toBe('#ffffff');
+    expect(light.get('--global-sidebar-bg')).toBe('#f3f5fb');
+    expect(light.get('--paper-elevated')).toBe('#eef1f7');
+    expect(light.get('--paper-inset')).toBe('#ebebeb');
+    expect(light.get('--accent')).toBe('#122b68');
+    expect(light.get('--button-primary-bg')).toBe('#122268');
+    expect(light.get('--line')).toBe('#e8e8e8');
+
+    expect(dark.get('--paper')).toBe('#1f1f1f');
+    expect(dark.get('--global-sidebar-bg')).toBe('#050505');
+    expect(dark.get('--paper-elevated')).toBe('#121212');
+    expect(dark.get('--button-primary-bg')).toBe('#002f9b');
+    expect(dark.get('--accent')).toBe('#6a8dd8');
+    expect(dark.get('--line')).toBe('#282828');
+  });
 });
 
 it('keeps the tray distinct and team, chevron, placeholder and toolbar readable', () => {

@@ -3945,3 +3945,98 @@ html[data-color-scheme='dark'] {
   --usage-track: #ffffff21;
   --usage-tint: #ffffff0e;
 }
+
+/* ==========================================================================
+   Court ('法庭') Theme — Exact User-Calibrated Chrome & High-Contrast Bubbles
+   Scoped strictly to html[data-theme-id='court']; zero impact on other themes.
+   ========================================================================== */
+html[data-theme-id='court'][data-color-scheme='light'] .user-message-bubble {
+  --user-bubble-bg: #000000;
+  --user-bubble-bg-a0: rgb(0 0 0 / 0);
+  --user-bubble-ink: #ffffff;
+  --user-bubble-ink-secondary: #e5e7eb;
+  --user-bubble-ink-muted: #b8bfce;
+  --user-bubble-line: rgb(255 255 255 / 0.18);
+  --user-bubble-line-strong: rgb(255 255 255 / 0.34);
+  --user-bubble-surface-subtle: rgb(255 255 255 / 0.10);
+  --user-bubble-surface-hover: rgb(255 255 255 / 0.16);
+  --user-bubble-link: #8fb0f0;
+  --user-bubble-link-hover: #ffffff;
+  --user-bubble-accent-bg: rgb(106 141 216 / 0.24);
+  --user-bubble-accent-ink: #dbe6fb;
+  --user-bubble-selection-bg: rgb(106 141 216 / 0.42);
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] .user-message-bubble {
+  --user-bubble-bg: #f2f2f2;
+  --user-bubble-bg-a0: rgb(242 242 242 / 0);
+  --user-bubble-ink: #0a0a0a;
+  --user-bubble-ink-secondary: #262626;
+  --user-bubble-ink-muted: #525252;
+  --user-bubble-line: rgb(10 10 10 / 0.16);
+  --user-bubble-line-strong: rgb(10 10 10 / 0.28);
+  --user-bubble-surface-subtle: rgb(10 10 10 / 0.06);
+  --user-bubble-surface-hover: rgb(10 10 10 / 0.12);
+  --user-bubble-link: #002f9b;
+  --user-bubble-link-hover: #001d71;
+  --user-bubble-accent-bg: rgb(0 47 155 / 0.12);
+  --user-bubble-accent-ink: #002f9b;
+  --user-bubble-selection-bg: rgb(0 47 155 / 0.22);
+  border-color: #d4d4d4;
+}
+
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-meeting-btn {
+  --sidebar-meeting-bg: #122268;
+  --sidebar-meeting-bg-hover: #0d1a52;
+  --sidebar-meeting-ink: #ffffff;
+  --sidebar-meeting-badge-bg: rgb(255 255 255 / 0.16);
+  --sidebar-meeting-badge-ink: #ffffff;
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-meeting-btn {
+  --sidebar-meeting-bg: #001d71;
+  --sidebar-meeting-bg-hover: #00278f;
+  --sidebar-meeting-ink: #ffffff;
+  --sidebar-meeting-badge-bg: rgb(255 255 255 / 0.16);
+  --sidebar-meeting-badge-ink: #ffffff;
+  border-color: #282828;
+}
+
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-mode-segmented {
+  background: #ebebeb;
+  border-color: #e8e8e8;
+}
+
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-mode-seg-slider {
+  background: #ffffff;
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-mode-segmented {
+  background: #262626;
+  border-color: #282828;
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
+  background: #121212;
+}
+
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-row[aria-current='page'],
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-nav-row[aria-current='page'],
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-leader-row[aria-current='page'],
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-resource-row[aria-current='page'],
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-team-card[aria-current='page'] {
+  background: #ffffff;
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-row[aria-current='page'],
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-nav-row[aria-current='page'],
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-leader-row[aria-current='page'],
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-resource-row[aria-current='page'],
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-team-card[aria-current='page'] {
+  background: #1f1f1f;
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] .custom-titlebar.global-titlebar,
+html[data-theme-id='court'][data-color-scheme='dark'] .custom-titlebar[data-global-sidebar-titlebar-spacer] {
+  background-color: #0a0a0a;
+}
