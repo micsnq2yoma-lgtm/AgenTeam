@@ -502,8 +502,11 @@ impl ComponentStore {
                 let client = external_client(crate::resource_download::RESOURCE_DOWNLOAD_TIMEOUT)?;
                 let downloaded = tokio::select! {
                     _ = cancelled.changed() => { self.clear_attempt(installed).await?; return Err(Error::cancelled()); },
-                    result = crate::resource_download::download_to_file_with_hash(&client, &artifact.url, &archive,
-                    artifact.size, Some(artifact.size), crate::resource_download::RESOURCE_DOWNLOAD_TIMEOUT, |done, total| {
+                    result = crate::resource_download::download_to_file_with_hash(&client,
+                    crate::resource_download::Artifact {
+                        url: &artifact.url, path: &archive, resume_dir: &self.root,
+                        max_bytes: artifact.size, size: Some(artifact.size), sha256: &artifact.sha256,
+                    }, crate::resource_download::RESOURCE_DOWNLOAD_TIMEOUT, |_| Ok(()), |done, total| {
                         if let Ok(mut update) = self.update.lock() { update.downloaded_bytes = Some(done); update.total_bytes = total; }
                     }) => result,
                 };
