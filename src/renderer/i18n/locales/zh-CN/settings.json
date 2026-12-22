@@ -1060,12 +1060,12 @@
     "reasoning": {
       "descriptions": {
         "default": "跟随服务商",
-        "minimal": "最浅",
-        "low": "较浅",
-        "medium": "均衡",
-        "high": "较深",
-        "xhigh": "深度",
-        "max": "最深"
+        "minimal": "Minimal",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "XHigh",
+        "max": "Max"
       }
     },
     "channels": {

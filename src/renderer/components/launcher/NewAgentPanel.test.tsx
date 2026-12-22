@@ -663,9 +663,9 @@ describe('NewAgentPanel AgenTeam templates', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
     fireEvent.click(await screen.findByRole('button', { name: /Gemini 3 Pro/ }));
     const effortGroup = await screen.findByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) });
-    fireEvent.click(within(effortGroup).getByRole('button', { name: /^高/ }));
+    fireEvent.click(within(effortGroup).getByRole('button', { name: /^High/ }));
     expect(document.querySelector('[data-template-member-model-trigger="project-lead"]')).toHaveTextContent('Gemini 3 Pro');
-    expect(document.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('高');
+    expect(document.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('High');
 
     // Every template member starts at full autonomy (完全自主).
     expect(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionAria', { name: '项目负责人' }) }))
@@ -870,7 +870,7 @@ describe('NewAgentPanel AgenTeam templates', () => {
     const neonOption = await screen.findByRole('button', { name: /Gemini 4 Neon/ });
     fireEvent.click(neonOption);
     const effortGroup = await screen.findByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) });
-    fireEvent.click(within(effortGroup).getByRole('button', { name: /^中/ }));
+    fireEvent.click(within(effortGroup).getByRole('button', { name: /^Medium/ }));
 
     expect(leadTrigger).toHaveTextContent('Gemini 4 Neon');
     expect(leadTrigger.querySelector('[data-vendor="gemini"]')).toBeInTheDocument();
@@ -988,7 +988,7 @@ describe('NewAgentPanel AgenTeam templates', () => {
       return el!;
     });
     expect(leadTrigger.querySelector('[data-template-member-effort-badge="project-lead"]'))
-      .toHaveTextContent('高');
+      .toHaveTextContent('High');
 
     fireEvent.click(createButton());
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));

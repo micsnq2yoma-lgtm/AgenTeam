@@ -40,14 +40,14 @@
     "reasoningDefault": "默认",
     "reasoningUnavailable": "不可调节",
     "reasoningEffortLevels": {
-      "none": "关闭",
-      "minimal": "极低",
-      "low": "低",
-      "medium": "中",
-      "high": "高",
-      "xhigh": "超高",
-      "max": "最高",
-      "persistent": "持久"
+      "none": "Off",
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "XHigh",
+      "max": "Max",
+      "persistent": "Persistent"
     },
     "modelPicker": {
       "showMore": "展开更多",

@@ -129,7 +129,7 @@ describe('Workspace basics menus', () => {
     expect(mocks.patch).not.toHaveBeenCalled();
     // Picking a reasoning-capable model stages it; clicking an effort tier commits atomically
     await user.click(await screen.findByRole('button', { name: 'Test Model 2' }));
-    await user.click(await screen.findByRole('button', { name: '高' }));
+    await user.click(await screen.findByRole('button', { name: 'High' }));
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
     expect(mocks.patch).toHaveBeenCalledWith('test-agent',
       { providerId: 'test-provider', model: 'test-model-2', reasoningEffort: 'high' }, 'test-project', expect.anything());
@@ -152,7 +152,7 @@ describe('Workspace basics menus', () => {
     }
     await user.click(screen.getByTitle('Antigravity CLI'));
     await user.click(await screen.findByRole('button', { name: /Gemini 4 Neon/ }));
-    await user.click(await screen.findByRole('button', { name: '高' }));
+    await user.click(await screen.findByRole('button', { name: 'High' }));
     await waitFor(() => expect(mocks.patchAgent).toHaveBeenCalledTimes(1));
     expect(mocks.patch).not.toHaveBeenCalled();
     const cli = { ...agent, ...resolveAgentConfigMutation(agent, mocks.patchAgent.mock.calls[0][1]) };
@@ -166,7 +166,7 @@ describe('Workspace basics menus', () => {
     await user.click(screen.getByRole('button', { name: /Antigravity CLI.*Gemini 4 Neon/ }));
     await user.click(await screen.findByTitle('Test Provider'));
     await user.click(await screen.findByRole('button', { name: 'Test Model 2' }));
-    await user.click(await screen.findByRole('button', { name: '低' }));
+    await user.click(await screen.findByRole('button', { name: 'Low' }));
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
     expect(resolveAgentConfigMutation(cli, mocks.patch.mock.calls[0][1])).toMatchObject({
       runtime: 'builtin', providerId: 'test-provider', model: 'test-model-2', reasoningEffort: 'low',
@@ -214,7 +214,7 @@ describe('Workspace basics menus', () => {
     render(<WorkspaceBasicsSection project={project} agent={external} agentDir={project.path} />);
     const trigger = screen.getByRole('button', { name: /saved-model/i });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    expect(trigger).toHaveTextContent('高');
+    expect(trigger).toHaveTextContent('High');
   });
 
   it('omits blocked and empty providers even if credentialed', async () => {
@@ -281,10 +281,10 @@ describe('Workspace basics menus', () => {
     };
     render(<WorkspaceBasicsSection project={project} agent={agyAgent} agentDir={project.path} />);
     const modelBtn = screen.getByRole('button', { name: /Gemini 4 Neon/ });
-    expect(modelBtn).toHaveTextContent('中');
+    expect(modelBtn).toHaveTextContent('Medium');
 
     await user.click(modelBtn);
-    const highBtn = await screen.findByRole('button', { name: '高' });
+    const highBtn = await screen.findByRole('button', { name: 'High' });
     await user.click(highBtn);
 
     await waitFor(() => expect(mocks.patchAgent).toHaveBeenCalledWith('agy-agent', {
@@ -300,10 +300,10 @@ describe('Workspace basics menus', () => {
     };
     render(<WorkspaceBasicsSection project={project} agent={agentWithHigh} agentDir={project.path} />);
     const modelBtn = screen.getByRole('button', { name: /Test Provider \/ Test Model/ });
-    expect(modelBtn).toHaveTextContent('高');
+    expect(modelBtn).toHaveTextContent('High');
 
     await user.click(modelBtn);
-    const lowBtn = await screen.findByRole('button', { name: '低' });
+    const lowBtn = await screen.findByRole('button', { name: 'Low' });
     await user.click(lowBtn);
 
     await waitFor(() => expect(mocks.patchAgent).toHaveBeenCalledWith('test-agent', {
@@ -330,6 +330,6 @@ describe('Workspace basics menus', () => {
     render(<WorkspaceBasicsSection project={project} agent={agyAgent} agentDir={project.path} />);
     await user.click(screen.getByRole('button', { name: /Antigravity Orchestrator/ }));
     expect(document.querySelector('[data-reasoning-column]')).toHaveAttribute('data-reasoning-state', 'unavailable');
-    expect(screen.queryByRole('button', { name: '高' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'High' })).not.toBeInTheDocument();
   });
 });

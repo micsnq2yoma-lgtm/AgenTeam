@@ -273,9 +273,9 @@ describe('TemplateConfigView reasoning effort choices parity', () => {
     expect(getEffortLevels()).toEqual(['default', 'low', 'medium', 'high', 'xhigh', 'max']);
 
     // Selecting 'max' persists 'max' and updates the trigger badge
-    fireEvent.click(screen.getByRole('button', { name: /最高/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Max/ }));
     expect(latestDraft!.members[0].reasoningEffort).toBe('max');
-    expect(container.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('最高');
+    expect(container.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('Max');
 
     // Selecting 'default' persists 'default' instead of coercing to 'medium'
     fireEvent.click(leadTrigger);
@@ -293,9 +293,9 @@ describe('TemplateConfigView reasoning effort choices parity', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Codex CLI' }));
     fireEvent.click(screen.getByRole('button', { name: /GPT-5\.3-Codex/ }));
     expect(getEffortLevels()).toEqual(['default', 'minimal', 'low', 'medium', 'high', 'xhigh']);
-    fireEvent.click(within(screen.getByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) })).getByRole('button', { name: /超高/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) })).getByRole('button', { name: /XHigh/ }));
     expect(latestDraft!.members[0].reasoningEffort).toBe('xhigh');
-    expect(container.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('超高');
+    expect(container.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('XHigh');
 
     // 4. Antigravity: Gemini 4 Neon exposes low..xhigh; Gemini 2 Flash Lite has no reasoning effort
     fireEvent.click(leadTrigger);

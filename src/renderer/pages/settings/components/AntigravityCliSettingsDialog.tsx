@@ -337,7 +337,7 @@ export function AntigravityCliSettingsDialog({
                       const label =
                         level === REASONING_EFFORT_DEFAULT
                           ? t('providers.defaults.effortDefault')
-                          : level.charAt(0).toUpperCase() + level.slice(1);
+                          : REASONING_EFFORT_DESCRIPTIONS[level] ?? level;
                       return (
                         <button
                           key={level}

@@ -418,9 +418,9 @@ describe('SimpleChatInput send paths', () => {
     renderInput({ runtime: 'builtin', provider, providers: [provider], selectedModel: 'sol', onReasoningEffortChange });
     fireEvent.click(screen.getByTitle('切换模型'));
     const choices = screen.getByRole('group', { name: '推理强度' });
-    expect(within(choices).getByRole('button', { name: /默认.*低/ })).toBeInTheDocument();
-    expect(within(choices).queryByText('极低')).not.toBeInTheDocument();
-    expect(within(choices).queryByText('最高')).not.toBeInTheDocument();
+    expect(within(choices).getByRole('button', { name: /默认.*Low/ })).toBeInTheDocument();
+    expect(within(choices).queryByText('Minimal')).not.toBeInTheDocument();
+    expect(within(choices).queryByText('Max')).not.toBeInTheDocument();
     fireEvent.click(within(choices).getByText('future-tier'));
     expect(onReasoningEffortChange).toHaveBeenCalledWith('future-tier');
   });
@@ -433,7 +433,7 @@ describe('SimpleChatInput send paths', () => {
     renderInput({ mode, runtime: 'builtin', provider, providers: [provider], selectedModel: 'sol', onReasoningEffortChange });
     await user.click(screen.getByTitle('切换模型'));
     const choices = screen.getByRole('group', { name: '推理强度' });
-    const option = within(choices).getByRole('button', { name: '高' });
+    const option = within(choices).getByRole('button', { name: 'High' });
     expect(option).toHaveAttribute('title', 'Deep thinking');
     const pickerPanel = document.querySelector('[data-model-picker-panel]')!;
     expect(pickerPanel.contains(option)).toBe(true);
@@ -451,7 +451,7 @@ describe('SimpleChatInput send paths', () => {
     const trigger = screen.getByTitle('切换模型');
     await user.click(trigger);
     const choices = screen.getByRole('group', { name: '推理强度' });
-    expect(within(choices).getByText('高')).toBeVisible();
+    expect(within(choices).getByText('High')).toBeVisible();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
@@ -477,11 +477,11 @@ describe('SimpleChatInput send paths', () => {
     const provider = { id: 'codex-sub', name: 'Codex', primaryModel: 'sol', models: [{ model: 'sol', modelName: 'Sol', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'new-only-tier' }] }] } as Provider;
     renderInput({ runtime: 'builtin', provider, providers: [provider], selectedModel: 'sol', reasoningEffort: 'high', managedReasoningModel: null, onReasoningEffortChange });
     // Trigger badge keeps showing the user's current non-default effort without borrowing global tiers.
-    expect(screen.getByTitle('切换模型')).toHaveTextContent('高');
+    expect(screen.getByTitle('切换模型')).toHaveTextContent('High');
     fireEvent.click(screen.getByTitle('切换模型'));
     const choices = screen.getByRole('group', { name: '推理强度' });
     expect(within(choices).queryByText('new-only-tier')).not.toBeInTheDocument();
-    expect(within(choices).queryByText('低')).not.toBeInTheDocument();
+    expect(within(choices).queryByText('Low')).not.toBeInTheDocument();
     expect(onReasoningEffortChange).not.toHaveBeenCalled();
   });
 
@@ -2186,10 +2186,10 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
     expect(screen.queryByTitle('Gemini 4 Neon (High)')).not.toBeInTheDocument();
     // 4-tier family shows reasoning effort right column directly with 4 real tiers
     const choices = await screen.findByRole('group', { name: '推理强度' });
-    await waitFor(() => expect(within(choices).getByText('低')).toBeVisible());
-    expect(within(choices).getByText('中')).toBeVisible();
-    expect(within(choices).getByText('高')).toBeVisible();
-    expect(within(choices).getByText('超高')).toBeVisible();
+    await waitFor(() => expect(within(choices).getByText('Low')).toBeVisible());
+    expect(within(choices).getByText('Medium')).toBeVisible();
+    expect(within(choices).getByText('High')).toBeVisible();
+    expect(within(choices).getByText('XHigh')).toBeVisible();
 
     // Switch to 0-tier Orchestrator family -> right column stays stable with silent unavailable state
     view.rerender(
@@ -2251,7 +2251,7 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
 
     // Step 2: click effort tier -> commits both model and effort, then closes
     const choices = screen.getByRole('group', { name: '推理强度' });
-    await user.click(within(choices).getByRole('button', { name: /^低/ }));
+    await user.click(within(choices).getByRole('button', { name: /^Low/ }));
     expect(onBuiltinModelSelect).toHaveBeenCalledWith({
       providerId: 'antigravity-cli',
       model: 'gemini-4-carbon',
