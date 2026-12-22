@@ -1,3 +1,4 @@
+import { loadHostSystemSkill, withHostSkill } from '../host-system-skill';
 import { joinAssistantTextBlocks } from '../../shared/silentReply';
 import { join } from 'node:path';
 import { trackInboxDelivery } from '../inbox/delivery-tracker';
@@ -4248,7 +4249,7 @@ class ExternalRequiredSkillUnavailableError extends Error {
 export async function requireCurrentExternalSkill(
   requirement: SystemSkillAdmissionRequirement,
   admission?: ExternalSkillAdmission,
-): Promise<void> {
+): Promise<string | undefined> {
   const skillName = isProductSystemSkillRequirement(requirement)
     ? assertKnownProductSystemSkillRequirement(requirement).name
     : requirement;
@@ -4276,6 +4277,8 @@ export async function requireCurrentExternalSkill(
       );
     }
   }
+  const instructions = loadHostSystemSkill(requirement);
+  if (instructions) return instructions;
   // Native loaded-Skill read-back is currently available only for managed
   // Codex. Every external Runtime still passes the product-owned candidate,
   // integrity, and revision admission above before a dependent turn starts.
@@ -4835,7 +4838,7 @@ async function _doStartExternalSession(options: {
   const initialText = options.initialMessage ?? '';
   // The process may emit its native identity before the first product message creates metadata.
   const deferInitialAdmission = hasInitialInput && (runtimeType === 'antigravity'
-    || !!(options.dispatchPromotion && options.requiredSystemSkill));
+    || !!options.requiredSystemSkill);
   const canMaterializeDeferredBirth = options.metadataBirthPending
     || !['im', 'agent-channel', 'registeredAgent'].includes(options.scenario.type);
   if (
@@ -5312,8 +5315,9 @@ async function _doStartExternalSession(options: {
     ) {
       throw new ExternalTurnPromotionCanceledError();
     }
+    let hostSkill: string | undefined;
     if (options.requiredSystemSkill) {
-      await requireCurrentExternalSkill(
+      hostSkill = await requireCurrentExternalSkill(
         options.requiredSystemSkill,
         externalSkillAdmission,
       );
@@ -5334,7 +5338,7 @@ async function _doStartExternalSession(options: {
       }
       await runtime.sendMessage(
         process,
-        options.initialRuntimeMessage ?? initialText,
+        withHostSkill(options.initialRuntimeMessage ?? initialText, hostSkill),
         options.initialImages,
         { clientUserMessageId },
       );
@@ -5359,7 +5363,7 @@ async function _doStartExternalSession(options: {
       });
       await runtime.sendMessage(
         process,
-        options.initialRuntimeMessage ?? initialText,
+        withHostSkill(options.initialRuntimeMessage ?? initialText, hostSkill),
         options.initialImages,
         {
           clientUserMessageId:
@@ -6151,6 +6155,7 @@ async function dispatchExternalMessageOperation(
       error: 'external_busy: another turn is being promoted',
     };
   }
+  let hostSkill: string | undefined;
   const admittedProcess = getExternalActiveProcess();
   if (
     context?.requiredSystemSkill &&
@@ -6158,7 +6163,7 @@ async function dispatchExternalMessageOperation(
     !admittedProcess.exited
   ) {
     try {
-      await requireCurrentExternalSkill(
+      hostSkill = await requireCurrentExternalSkill(
         context.requiredSystemSkill,
         skillAdmission,
       );
@@ -6598,7 +6603,7 @@ async function dispatchExternalMessageOperation(
     });
     await activeRuntime.sendMessage(
       activeProcess,
-      runtimeText,
+      withHostSkill(runtimeText, hostSkill),
       hasImages ? resolvedImages : undefined,
       {
         clientUserMessageId: userMsg.id,

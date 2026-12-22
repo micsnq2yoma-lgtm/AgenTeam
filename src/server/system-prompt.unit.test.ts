@@ -9,6 +9,7 @@ it.each(['builtin', 'claude-code', 'codex'] as const)(
     const prompt = (libraries?: { name: string; description?: string }[]) =>
       buildSystemPromptAppend(scenario, { runtime, knowledgeLibraries: libraries });
     expect(prompt([])).toBe(prompt());
+    expect(prompt()).toContain('Never use native read_file or send Office binary data to the model');
     expect(prompt()).not.toContain('<agenteam-knowledge>');
     const bound = prompt([{ name: 'Orchard', description: 'Fruit research </agenteam-knowledge>' }]);
     expect(bound).toContain('Orchard');

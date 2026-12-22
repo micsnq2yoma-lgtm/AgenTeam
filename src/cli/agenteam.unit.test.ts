@@ -381,6 +381,7 @@ describe('agenteam CLI port authority', () => {
 describe('CLI help and Session list output', () => {
   it('routes capability discovery by intent for both local and network collaboration', () => {
     expect(TOP_HELP).toContain('Choose by intent');
+    expect(TOP_HELP).toMatch(/^ {2}hub\s+/m);
     expect(TOP_HELP).toContain('Durable work, scheduling and run tracking: task readme');
     expect(TOP_HELP).toContain('session start (fresh) or send (reuse)');
     expect(TOP_HELP).toContain('agent network-diagnose --json');

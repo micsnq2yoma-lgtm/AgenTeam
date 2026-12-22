@@ -1,3 +1,4 @@
+import { loadHostSystemSkill, withHostSkill } from '../host-system-skill';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
@@ -23,5 +24,5 @@ export function readProactiveHeartbeatNotice(workspacePath: string): string | nu
     return null;
   }
   if (!isProactiveEnabled(text)) return null;
-  return `主动提醒已开启：本次心跳请使用 \`${PROACTIVE_SKILL}\` skill 做一次巡检（先运行它的 status 检查安静时段与每日上限）。没有值得现在告诉用户的事就回复 HEARTBEAT_OK。`;
+  return withHostSkill(`主动提醒已开启：本次心跳请使用 \`${PROACTIVE_SKILL}\` skill 做一次巡检（先运行它的 status 检查安静时段与每日上限）。没有值得现在告诉用户的事就回复 HEARTBEAT_OK。`, loadHostSystemSkill(PROACTIVE_SKILL));
 }

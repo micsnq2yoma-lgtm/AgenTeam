@@ -216,6 +216,18 @@ describe('Task turn orchestrator', () => {
     expect(prompt).not.toContain('</system-reminder><instruction>');
   });
 
+  it.each([
+    ['Use the agenteam-user-profile skill.', 'agenteam-user-profile'],
+    ['Summarize a mention of agenteam-user-profile', undefined],
+  ])('routes only an explicit profile task directive: %s', async (prompt, requiredSystemSkill) => {
+    mocks.metadata.set('session-1', { id: 'session-1' });
+    const { engine, prepareScheduledTurn } = fakeEngine();
+    await createTaskTurnOrchestrator().runScheduledTurn(engine, payload({ prompt }), '/workspace');
+    expect(prepareScheduledTurn).toHaveBeenCalledWith(expect.objectContaining({
+      operation: expect.objectContaining({ requiredSystemSkill }),
+    }));
+  });
+
   it('does not advertise ordinary local comments inside a managed maintenance turn', async () => {
     mocks.metadata.set('session-1', { id: 'session-1' });
     const { engine, prepareScheduledTurn, runInjectedTurn } = fakeEngine();

@@ -429,6 +429,7 @@ Commands:
   agent     Discover local/network Agents; manage local settings and channels
   team      Manage Teams (top-level workspaces with shared Team Soul and channels)
   employee  Manage persistent Agents under a Team (compatible CLI: list/show/hire/guardrails/send/reset/remove)
+  hub       Manage organization team bundles (team-bundle)
   runtime   Inspect Agent Runtimes (list installed + describe models/modes)
   skill     Manage skills (install from URL/local source, list, enable/disable, sync)
   cron      Legacy-compatible scheduled Task aliases

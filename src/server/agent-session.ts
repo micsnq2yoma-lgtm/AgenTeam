@@ -1,3 +1,4 @@
+import { loadHostSystemSkill, withHostSkill } from './host-system-skill';
 import { hubErrorMessage } from '../shared/terminalReason';
 import { joinAssistantTextBlocks } from '../shared/silentReply';
 import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
@@ -733,7 +734,7 @@ export function syncProjectUserConfig(
  */
 export async function requireCurrentBuiltinSkill(
   requirement: SystemSkillAdmissionRequirement,
-): Promise<void> {
+): Promise<string | undefined> {
   const skillName = isProductSystemSkillRequirement(requirement)
     ? assertKnownProductSystemSkillRequirement(requirement).name
     : requirement;
@@ -758,6 +759,8 @@ export async function requireCurrentBuiltinSkill(
     }
   }
 
+  const instructions = loadHostSystemSkill(requirement);
+  if (instructions) return instructions;
   const refreshed = await query.reloadSkills();
   if (!refreshed.skills.some(skill => skill.name === skillName)) {
     throw new Error(`builtin Runtime did not load required system skill ${skillName}`);
@@ -9635,6 +9638,7 @@ export async function enqueueUserMessage(
     beforeUserPersistence?: import('./session-core/turn-queue').DispatchGuard;
     beforeDispatch?: import('./session-core/turn-queue').DispatchGuard;
     channelDelivery: TurnChannelDelivery;
+    hostSkill?: () => string | undefined;
     channelPrimaryReminder?: boolean;
   },
 ): Promise<EnqueueResult> {
@@ -10390,6 +10394,7 @@ export async function enqueueUserMessage(
       turnOwner: options?.turnOwner,
       onTerminal: admissionCallbacks.onTerminal,
       beforeDispatch: options?.beforeDispatch,
+      hostSkill: options?.hostSkill,
       channelPrimaryReminder: options?.channelPrimaryReminder,
       mirrorImages: resolvedImagesToMirrorImages(resolvedImages),
       channelDelivery,
@@ -10595,6 +10600,7 @@ export async function enqueueUserMessage(
     turnOwner: options?.turnOwner,
     onTerminal: admissionCallbacks.onTerminal,
     beforeDispatch: options?.beforeDispatch,
+    hostSkill: options?.hostSkill,
     channelPrimaryReminder: options?.channelPrimaryReminder,
     mirrorImages: resolvedImagesToMirrorImages(resolvedImages),
     channelDelivery,
@@ -15780,7 +15786,14 @@ async function* messageGenerator(
     if (!item.wasQueued && !item.transientProviderRetry) setCurrentTurnInboxMeta(item.inboxMeta, getSessionId());
 
     // Modality re-check at dequeue (see prior comment in pre-fix file).
-    const yieldedMessage = stripUnsupportedModalityBlocks(item.message, configState.currentModel);
+    const hostSkill = item.hostSkill?.();
+    const message = stripUnsupportedModalityBlocks(item.message, configState.currentModel);
+    const yieldedMessage: SDKUserMessage['message'] = hostSkill ? {
+      ...message,
+      content: typeof message.content === 'string'
+        ? withHostSkill(message.content, hostSkill)
+        : [...message.content, { type: 'text', text: hostSkill }],
+    } : message;
 
     console.log(`[messageGenerator] Yielding message, wasQueued=${item.wasQueued}, queueId=${item.id}, requestId=${item.requestId ?? '-'} summary=${JSON.stringify(summarizeSensitiveSdkMessage({ type: 'user', message: yieldedMessage }))}`);
     if (rewindInputGate) rewoundTurnYielded = true;
