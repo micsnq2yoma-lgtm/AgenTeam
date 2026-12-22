@@ -88,3 +88,73 @@ fn locked_republish_preserves_existing_ciphertext_until_unlock() {
     publish(4);
     assert!(read_current_raw(&store, &kb, id, rev).is_none());
 }
+
+#[test]
+fn qa_memory_vault_roundtrip() {
+    // Sandbox config and the keyring builder are process-wide.
+    if std::env::var_os("AGENTEAM_VAULT_TEST_CHILD").is_none() {
+        let output = crate::process_cmd::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env("AGENTEAM_VAULT_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+        return;
+    }
+    struct Forbidden;
+    impl keyring::credential::CredentialBuilderApi for Forbidden {
+        fn build(
+            &self,
+            _: Option<&str>,
+            _: &str,
+            _: &str,
+        ) -> keyring::Result<Box<keyring::credential::Credential>> {
+            panic!("sandbox attempted system keyring access")
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    keyring::set_default_credential_builder(Box::new(Forbidden));
+    let root = tempfile::tempdir().unwrap();
+    let args = [
+        "qa".into(),
+        "--qa-sandbox".into(),
+        root.path().join("data").display().to_string(),
+    ];
+    let cfg = crate::qa_sandbox::init_from_args(&args).unwrap().unwrap();
+    assert!(!vault_status().0);
+    let key = device_key(None).unwrap();
+    let blob = seal(&key, "test", "1", b"qa record").unwrap();
+    assert!(cfg.vault_path.exists());
+    assert_eq!(
+        crate::qa_sandbox::vault_get_bytes(VAULT_SERVICE, VAULT_ACCOUNT)
+            .unwrap()
+            .unwrap()
+            .len(),
+        32
+    );
+    let pass = "sandbox-only";
+    assert!(set_vault_session(Some(pass.into())));
+    assert!(!vault_status().1);
+    assert!(set_vault_session(None));
+    assert!(vault_status().1);
+    assert!(device_key(None).is_none());
+    assert!(!set_vault_session(Some("wrong".into())));
+    assert!(set_vault_session(Some(pass.into())));
+    assert!(!vault_status().1);
+    assert!(set_vault_session(None));
+    let unlocked = device_key(Some(pass)).unwrap();
+    assert_eq!(
+        &**open(&unlocked, "test", "1", &blob).unwrap(),
+        b"qa record"
+    );
+    assert!(open(&unlocked, "test", "2", &blob).is_none());
+    std::fs::write(&cfg.vault_path, b"invalid").unwrap();
+    assert!(device_key(None).is_none());
+    assert!(vault_status().1);
+}

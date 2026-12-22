@@ -7083,6 +7083,7 @@ export default function Chat({
 
   // Channel discovery and idle/reset admission belong to Rust. A display
   // snapshot may lag migration or startup and cannot select a mutation path.
+  const awaitingSessionAttachment = !isConnected && !isSidecarHibernated && !isColdReadOnlyPreview;
   const handleNewSession = useCallback(
     () => resetSession({ onNewSidecar: onNewSession }),
     [onNewSession, resetSession],
@@ -7170,7 +7171,7 @@ export default function Chat({
     const draft = t('shell.sessionMenu.continueDraft', {
       token: sessionMentionToken(sourceSessionId),
     });
-    await handleNewSession();
+    if (!(await handleNewSession())) return;
     requestAnimationFrame(() => chatInputRef.current?.setValue(draft));
   }, [handleNewSession, t]);
 
@@ -7338,8 +7339,9 @@ export default function Chat({
               {/* New Session button - before History */}
               <button
                 type="button"
+                disabled={awaitingSessionAttachment}
                 onClick={handleNewSession}
-                className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50"
                 title={t('shell.header.newChat')}
               >
                 <ComposeIcon className="h-3.5 w-3.5 flex-shrink-0" />
