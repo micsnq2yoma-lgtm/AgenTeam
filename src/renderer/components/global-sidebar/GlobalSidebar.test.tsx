@@ -92,6 +92,7 @@ vi.mock('@/hooks/taskCenterStore', async (importOriginal) => {
     registerPassiveWorkspaceSessionDemand: vi.fn(() => () => undefined),
   };
 });
+vi.mock('@/utils/tauriListen', { spy: true });
 vi.mock('@/hooks/useSessionActivity', () => ({ useSessionActivity: () => mocks.activity }));
 
 vi.mock('@/hooks/useWorkspaceFileService', () => ({
@@ -2516,7 +2517,7 @@ describe('GlobalSidebar rail flyout', () => {
     const expectRunning = () => expect(workspaceRow.querySelector('[data-team-card-status]'))
       .toHaveAttribute('data-team-card-status', 'running');
     expect(document.querySelectorAll('[data-global-sidebar-session-row]')).toHaveLength(5);
-    expect(screen.queryByText('Session 5')).not.toBeInTheDocument();
+    expect(screen.getByText('Session 5')).toBeVisible();
     expectRunning();
 
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.workspaceViewOptions')) }));
@@ -3004,6 +3005,112 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByTestId('task-center-overlay')).toBeInTheDocument();
   });
 
+  describe('live session folding', () => {
+    function setup(count = 8, old = false) {
+      vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+      mocks.forcedRail = false;
+      const path = '/work/project-one';
+      mocks.projects.push({ id: 'project-1', name: 'Project one', path, agentId: 'project-1' });
+      window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+        version: 1, preferredMode: 'expanded', collapsedWorkspaceKeys: [],
+        showAutomationSessions: true, sessionView: 'all',
+      }));
+      for (let i = 1; i <= count; i++) {
+        const stamp = new Date(Date.now() - i * 60000).toISOString();
+        mocks.taskData.sessions.push({
+          id: 'row-' + i, title: 'Row ' + i, agentDir: path, createdAt: stamp,
+          lastActiveAt: old && i === count ? '2026-11-01T00:00:00Z' : stamp,
+          pinnedAt: i <= 5 ? stamp : undefined,
+        });
+      }
+      mocks.taskData.workspaceSessionStates.set(path, { isLoading: false, error: null });
+      const view = renderSidebar();
+      expandAllTeamCards();
+      return () => view.rerender(sidebar());
+    }
+
+    const rows = () => Array.from(document.querySelectorAll('[data-global-sidebar-session-row]'));
+    const more = () => document.querySelector('[data-global-sidebar-load-more]');
+    const remaining = (count: number) => expect(more()).toHaveTextContent(
+      String(i18n.t('app:globalSidebar.earlierCount', { count })),
+    );
+
+    it('reserves space beyond pins and restores the page on completion', () => {
+      const refresh = setup();
+      expect(screen.queryByText('Row 8')).toBeNull();
+      mocks.activity = new Map([['row-8', 'running'], ['row-7', 'waiting_for_user']]);
+      refresh();
+      expect(screen.getByText('Row 8')).toBeVisible();
+      expect(screen.getByText('Row 7')).toBeVisible();
+      expect(rows()).toHaveLength(5);
+      remaining(3);
+      mocks.activity = new Map([['row-8', 'completed']]);
+      refresh();
+      expect(screen.queryByText('Row 8')).toBeNull();
+      expect(rows()).toHaveLength(5);
+    });
+
+    it.each([7, 8, 13])('shows all seven running rows of %i with the correct final branch', (count) => {
+      mocks.activity = new Map(Array.from({ length: 7 }, (_, i) => ['row-' + (count - i), 'running']));
+      setup(count);
+      expect(rows()).toHaveLength(7);
+      expect(rows().every(row => row.getAttribute('data-session-activity') === 'running')).toBe(true);
+      expect(rows()[6].nextElementSibling?.matches('[data-global-sidebar-session-row]')).toBeFalsy();
+      if (count === 7) expect(more()).toBeNull();
+      else {
+        remaining(count - 7);
+        fireEvent.click(more()!);
+        expect(rows()).toHaveLength(Math.min(count, 12));
+      }
+    });
+
+    it('keeps a working employee outside earlier and reduces the hidden count on the sixth live row', async ({ onTestFinished }) => {
+      const events = await import('@/utils/tauriListen');
+      const listener = vi.mocked(events.listenWithCleanup).mockResolvedValue({
+        isRegistered: () => true, unlisten: () => undefined,
+      });
+      onTestFinished(() => { listener.mockReset(); });
+      mocks.isTauri = true;
+      const stamp = '2026-12-05T00:00:00Z';
+      mocks.taskData.sessions.push({
+        id: 'lead', agentDir: '/work/project-one', title: '项目负责人', createdAt: stamp, lastActiveAt: stamp,
+      });
+      mocks.invoke.mockImplementation((async (cmd: string) => {
+        if (cmd === 'cmd_employee_capsules') return { 'row-8': { status: 'working', count: 0, matterId: null } };
+        if (cmd === 'cmd_list_employees') return [{
+          id: 'emp-lead', teamAgentId: 'project-1', activeSessionId: 'lead',
+          name: '项目负责人', roleTitle: '负责人', archivedSessionIds: [], createdAt: stamp, updatedAt: stamp,
+        }, {
+          id: 'emp-eight', teamAgentId: 'project-1', activeSessionId: 'row-8',
+          name: 'Row 8', roleTitle: '执行智能体', archivedSessionIds: [],
+          createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z',
+        }];
+        return undefined;
+      }) as never);
+      mocks.activity = new Map(Array.from({ length: 4 }, (_, i) => ['row-' + (i + 1), 'running']));
+      const refresh = setup(8, true);
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText('Row 8')).toBeVisible();
+      remaining(3);
+      mocks.activity = new Map([...mocks.activity, ['row-5', 'running']]);
+      refresh();
+      expect(rows()).toHaveLength(7);
+      remaining(2);
+      expect(document.querySelectorAll('[data-global-sidebar-member-tree] [data-global-sidebar-session-row]')).toHaveLength(6);
+    });
+
+    it('promotes old background work until completion', () => {
+      mocks.taskData.sessionTagsMap.set('row-8', [{ type: 'background' }]);
+      const refresh = setup(8, true);
+      expect(screen.getByText('Row 8')).toBeVisible();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
+      mocks.activity = new Map([['row-8', 'completed']]);
+      refresh();
+      expect(screen.queryByText('Row 8')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeVisible();
+    });
+  });
+
   it('aligns the recent load-more row with Plan A typography and shows the remaining count', () => {
     vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
     mocks.forcedRail = false;
@@ -3120,6 +3227,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     // Clicking account opens the login dialog when signed out; clicking plugins/settings fires callbacks.
     fireEvent.click(accountBtn);
     expect(accountBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(accountBtn).toHaveAttribute('data-island-open', 'true');
 
     fireEvent.click(pluginsBtn);
     expect(onOpenCapabilities).toHaveBeenCalledTimes(1);
@@ -3129,7 +3237,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(onOpenSettings).toHaveBeenLastCalledWith();
   });
 
-  it('marks the footer plugins pill active on capabilities view and aligns warm-paper pill styling across all three footer buttons', () => {
+  it('marks the footer plugins pill active on capabilities view and keeps neutral gray hover/active styling across all three footer buttons in light and dark modes', () => {
+    mocks.forcedRail = false;
     window.localStorage.setItem('agenteam:global-sidebar-v2', JSON.stringify({
       manualMode: 'expanded',
       width: 260,
@@ -3152,14 +3261,52 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       expect(btn).toHaveClass('h-[34px]', 'rounded-full');
     }
 
-    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
-    const islandCssStart = indexCss.indexOf('.sidebar-dynamic-island {');
-    const islandCss = islandCssStart >= 0 ? indexCss.slice(islandCssStart) : '';
+    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');
+    const islandSectionStart = indexCss.indexOf('.global-sidebar,\n.sidebar-dynamic-island {');
+    const islandSectionEnd = indexCss.indexOf('.meeting-stage-shell {', islandSectionStart);
+    expect(islandSectionStart).toBeGreaterThanOrEqual(0);
+    expect(islandSectionEnd).toBeGreaterThan(islandSectionStart);
+
+    const islandCss = indexCss.slice(islandSectionStart, islandSectionEnd);
     expect(islandCss).toContain('--sidebar-footer-ctrl-bg:');
     expect(islandCss).toContain('--sidebar-footer-hover-bg:');
     expect(islandCss).toContain('--sidebar-footer-active-bg:');
     expect(islandCss).toContain("html[data-color-scheme='dark'] .sidebar-dynamic-island");
     expect(islandCss).not.toContain('--button-dark-bg');
+
+    const extractRuleBlock = (selector: string) => {
+      const idx = islandCss.indexOf(selector);
+      expect(idx).toBeGreaterThanOrEqual(0);
+      const open = islandCss.indexOf('{', idx);
+      const close = islandCss.indexOf('}', open);
+      expect(open).toBeGreaterThan(idx);
+      expect(close).toBeGreaterThan(open);
+      return islandCss.slice(open + 1, close);
+    };
+
+    const lightBlock = extractRuleBlock('.global-sidebar,\n.sidebar-dynamic-island {');
+    const darkBlock = extractRuleBlock(
+      "html[data-color-scheme='dark'] .global-sidebar,\nhtml[data-color-scheme='dark'] .sidebar-dynamic-island {",
+    );
+    const footerStateTokens = [
+      '--sidebar-footer-hover-bg',
+      '--sidebar-footer-hover-border',
+      '--sidebar-footer-hover-shadow',
+      '--sidebar-footer-active-bg',
+      '--sidebar-footer-active-border',
+      '--sidebar-footer-active-shadow',
+    ] as const;
+
+    for (const block of [lightBlock, darkBlock]) {
+      for (const token of footerStateTokens) {
+        const match = block.match(new RegExp(`${token}:\\s*([^;]+);`));
+        expect(match, `missing ${token}`).not.toBeNull();
+        expect(match![1], `${token} must use neutral gray instead of --accent`).not.toMatch(/var\(--accent/);
+      }
+    }
+
+    // Account avatar hover/open halo and all footer island active/hover rules must stay neutral gray.
+    expect(islandCss).not.toMatch(/var\(--accent/);
   });
 
   it('keeps rail footer buttons stacked vertically without expanded toolbar framing', () => {

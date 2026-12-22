@@ -1967,22 +1967,30 @@ pre code {
    添加 descendant 间距规则，否则会重新形成跨文件双 owner。 */
 
 .message-quote {
-  --quote-author: #3d3d3d;
-  --quote-excerpt: #5c5c5c;
+  --quote-author: var(--user-quote-author, #3d3d3d);
+  --quote-excerpt: var(--user-quote-excerpt, #5c5c5c);
   --quote-rule: #a3abb8;
   --quote-rule-hover: #64748b;
 }
 
 :is(.dark, html[data-color-scheme='dark']) .message-quote {
-  --quote-author: #d6d6d8;
-  --quote-excerpt: #a8a8a8;
+  --quote-author: var(--user-quote-author, #d6d6d8);
+  --quote-excerpt: var(--user-quote-excerpt, #a8a8a8);
   --quote-rule: #6f7886;
   --quote-rule-hover: #a5acb8;
 }
 
 /* Opaque composites keep the collapsed-text fade on the same surface. */
-.user-message-bubble {
+:where(html) {
   --user-bubble-bg: color-mix(in srgb, var(--ink) 5%, var(--paper));
+}
+
+:where(html.dark, html[data-color-scheme='dark']) {
+  --user-bubble-bg: color-mix(in srgb, white 6%, var(--paper));
+}
+
+.user-message-bubble {
+  border: var(--user-bubble-border, none);
   --user-bubble-bg-a0: color-mix(in srgb, var(--user-bubble-bg) 0%, transparent);
   --user-bubble-ink: var(--ink);
   --user-bubble-ink-secondary: var(--ink-secondary);
@@ -2000,9 +2008,27 @@ pre code {
   color: var(--user-bubble-ink);
 }
 
-:is(.dark, html[data-color-scheme='dark']) .user-message-bubble {
-  --user-bubble-bg: color-mix(in srgb, white 6%, var(--paper));
+.user-message-bubble .channel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: var(--channel-badge-bg, var(--user-bubble-accent-bg));
+  color: var(--channel-badge-text, var(--user-bubble-accent-ink));
+  box-shadow: inset 0 0 0 1px var(--channel-badge-border, transparent);
 }
+
+.user-message-bubble .channel-badge [data-platform] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--channel-badge-dot-other, var(--ink-muted));
+}
+
+.user-message-bubble .channel-badge [data-platform='weixin'] { background-color: var(--channel-badge-dot-weixin, var(--ink-muted)); }
+.user-message-bubble .channel-badge [data-platform='feishu'] { background-color: var(--channel-badge-dot-feishu, var(--ink-muted)); }
+.user-message-bubble .channel-badge [data-platform='wecom'] { background-color: var(--channel-badge-dot-wecom, var(--ink-muted)); }
 
 .user-message-bubble ::selection {
   background-color: var(--user-bubble-selection-bg);
@@ -2399,12 +2425,12 @@ code {
 .sidebar-dynamic-island {
   --sidebar-footer-ctrl-bg: color-mix(in srgb, var(--paper-inset) 76%, var(--paper-elevated));
   --sidebar-footer-ctrl-border: color-mix(in srgb, var(--line) 90%, transparent);
-  --sidebar-footer-hover-bg: color-mix(in srgb, var(--accent) 4%, var(--paper-elevated));
-  --sidebar-footer-hover-border: color-mix(in srgb, var(--accent) 24%, var(--line-strong));
+  --sidebar-footer-hover-bg: color-mix(in srgb, var(--ink) 5%, var(--paper-inset));
+  --sidebar-footer-hover-border: var(--line-strong);
   --sidebar-footer-hover-shadow: 0 2px 6px color-mix(in srgb, var(--ink) 6%, transparent);
-  --sidebar-footer-active-bg: color-mix(in srgb, var(--accent) 8%, var(--paper-elevated));
-  --sidebar-footer-active-border: color-mix(in srgb, var(--accent) 38%, var(--line-strong));
-  --sidebar-footer-active-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 12%, transparent);
+  --sidebar-footer-active-bg: color-mix(in srgb, var(--ink) 10%, var(--paper-inset));
+  --sidebar-footer-active-border: color-mix(in srgb, var(--ink) 12%, var(--line-strong));
+  --sidebar-footer-active-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
 [data-global-sidebar-footer-actions] {
@@ -2422,11 +2448,11 @@ html[data-color-scheme='dark'] .global-sidebar,
 html[data-color-scheme='dark'] .sidebar-dynamic-island {
   --sidebar-footer-ctrl-bg: color-mix(in srgb, var(--paper-elevated) 78%, var(--paper));
   --sidebar-footer-ctrl-border: color-mix(in srgb, var(--line) 95%, transparent);
-  --sidebar-footer-hover-bg: color-mix(in srgb, var(--accent) 8%, var(--paper-elevated));
-  --sidebar-footer-hover-border: color-mix(in srgb, var(--accent) 28%, var(--line-strong));
+  --sidebar-footer-hover-bg: color-mix(in srgb, var(--ink) 5%, var(--paper-elevated));
+  --sidebar-footer-hover-border: var(--line-strong);
   --sidebar-footer-hover-shadow: 0 2px 8px color-mix(in srgb, var(--paper-inset) 70%, transparent);
-  --sidebar-footer-active-bg: color-mix(in srgb, var(--accent) 14%, var(--paper-elevated));
-  --sidebar-footer-active-border: color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  --sidebar-footer-active-bg: color-mix(in srgb, var(--ink) 11%, var(--paper-elevated));
+  --sidebar-footer-active-border: color-mix(in srgb, var(--ink) 16%, var(--line-strong));
   --sidebar-footer-active-shadow: 0 2px 10px color-mix(in srgb, var(--paper-inset) 80%, transparent);
 }
 
@@ -2454,7 +2480,7 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 
 .sidebar-island-account[data-island-open='true'] [data-account-avatar],
 .sidebar-island-account:hover [data-account-avatar] {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 
 .sidebar-island-account-label {
@@ -3126,10 +3152,12 @@ button.meeting-avatar:focus-visible {
 .meeting-bubble-right.has-tail::after {
   content: '';
   position: absolute;
-  right: -4px;
+  right: -5px;
   top: 11px;
   width: 9px;
   height: 9px;
+  border-top: var(--user-bubble-border, none);
+  border-right: var(--user-bubble-border, none);
   background-color: var(--user-bubble-bg);
   transform: rotate(45deg);
   border-top-right-radius: 2px;
@@ -3137,9 +3165,8 @@ button.meeting-avatar:focus-visible {
 }
 
 :is(.dark, html[data-color-scheme='dark']) .meeting-bubble-right.has-tail::after {
-  right: -5px;
-  border-top: 1px solid var(--line);
-  border-right: 1px solid var(--line);
+  border-top: var(--user-bubble-border, 1px solid var(--line));
+  border-right: var(--user-bubble-border, 1px solid var(--line));
 }
 
 .meeting-thinking-dot {

@@ -30,6 +30,17 @@ html[data-theme-id='agenteam-light'] {
 }
 
 html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
+  --user-bubble-bg: #eaeae8;
+  --user-bubble-border: 1px solid rgb(0 0 0 / 0.08);
+  --user-quote-author: #3d3d3d;
+  --user-quote-excerpt: #5c5c5c;
+  --channel-badge-bg: #ffffff;
+  --channel-badge-text: #334155;
+  --channel-badge-border: rgb(15 23 42 / 0.14);
+  --channel-badge-dot-weixin: #07a854;
+  --channel-badge-dot-feishu: #0891a8;
+  --channel-badge-dot-wecom: #2f6fe0;
+  --channel-badge-dot-other: #747a83;
   --text-accent: #1757ac;
   --selected-bg: rgb(0 0 0 / 0.10);
   --ink: #191919;
@@ -152,6 +163,17 @@ html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
 }
 
 html[data-theme-id='agenteam-light'][data-color-scheme='dark'] {
+  --user-bubble-bg: #2b2b2d;
+  --user-bubble-border: 1px solid rgb(255 255 255 / 0.10);
+  --user-quote-author: #d6d6d8;
+  --user-quote-excerpt: #a8a8a8;
+  --channel-badge-bg: #1b1d21;
+  --channel-badge-text: #d5dbe4;
+  --channel-badge-border: rgb(255 255 255 / 0.16);
+  --channel-badge-dot-weixin: #07c160;
+  --channel-badge-dot-feishu: #22b8cf;
+  --channel-badge-dot-wecom: #5b93f5;
+  --channel-badge-dot-other: #9ca3af;
   --text-accent: #6aabf1;
   --selected-bg: rgb(255 255 255 / 0.15);
   --ink: #ffffffed;

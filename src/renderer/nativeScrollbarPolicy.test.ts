@@ -30,7 +30,6 @@ describe('native scrollbar policy', () => {
       'src/renderer/components/global-sidebar/GlobalSidebar.tsx',
       // MessageList tests both gutters on the rendered Virtuoso scroller.
       'src/renderer/components/workspace-tree/WorkspaceTreeViewport.tsx',
-      'src/renderer/components/AgentCapabilitiesPanel.tsx',
     ]) {
       expect(source(scrollOwner), scrollOwner).toMatch(/scrollbarGutter:\s*['"]stable['"]/);
     }

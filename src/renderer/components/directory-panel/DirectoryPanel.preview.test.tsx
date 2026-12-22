@@ -16,7 +16,6 @@ vi.mock('@/context/TabContext', () => ({ useTabApi: () => ({}) }));
 vi.mock('@/context/ImagePreviewContext', () => ({ useImagePreview: () => ({ openPreview: vi.fn() }) }));
 vi.mock('@/hooks/useWorkspaceChangeSignal', () => ({ useWorkspaceChangeSignal: () => 0 }));
 vi.mock('@/components/Toast', () => ({ useToast: () => ({ error: vi.fn() }) }));
-vi.mock('../AgentCapabilitiesPanel', () => ({ default: () => null }));
 // Replace virtual layout, while exercising the actual directory click/routing.
 vi.mock('../workspace-tree/WorkspaceTreeViewport', () => ({
   WorkspaceTreeViewport: ({ items, onRowClick }: {

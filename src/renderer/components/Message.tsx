@@ -38,8 +38,9 @@ import { groupContentBlocksForDisplay, isToolContentBlock } from '@/utils/conten
 import { copyPlainText } from '@/utils/clipboard';
 import { useImagePreview } from '@/context/ImagePreviewContext';
 import type { ContentBlock, Message as MessageType } from '@/types/chat';
-import { SOURCE_LABELS, type MessageSource } from '../../shared/types/im';
+import { getSourceLabel } from '../../shared/types/im';
 import {
+  channelConnection,
   FLOATING_BALL_CONTEXT_TAG,
   PROVIDER_HANDOFF_TAG,
   GOAL_CONTEXT_TAG,
@@ -312,6 +313,19 @@ function AssistantActions({
   );
 }
 
+function channelDot(source: string | undefined, body: string) {
+  const platform = source && source !== 'desktop' ? source : channelConnection(body)?.platform;
+  switch (platform?.toLowerCase().replace(/^openclaw:/, '').replace(/^openclaw-/, '').replace(/_(private|group)$/, '')) {
+    case 'weixin':
+    case 'wechat': return 'weixin';
+    case 'feishu':
+    case 'lark': return 'feishu';
+    case 'wecom':
+    case 'workwx': return 'wecom';
+    default: return 'other';
+  }
+}
+
 function systemTagLabel(kind: string, t: (key: string) => string): string | null {
   if (kind === 'CHANNEL_CONTEXT') return t('message.systemTags.channelMessage');
   if (kind === 'HEARTBEAT') return t('message.systemTags.heartbeat');
@@ -503,7 +517,7 @@ const Message = memo(function Message({
           {isImMessage && (
             <div className="mr-2 mb-1 flex items-center gap-1 text-xs text-[var(--ink-muted)]">
               {imSource?.includes('group') && <span>👥</span>}
-              <span>via {SOURCE_LABELS[imSource as MessageSource] ?? imSource}</span>
+              <span>via {getSourceLabel(imSource)}</span>
             </div>
           )}
           {/* 用户与 AI 正文都由 Markdown 默认变体承载 16px/1.7；article 的
@@ -513,9 +527,16 @@ const Message = memo(function Message({
               {/* System injection tag badge */}
               {systemTag && (
                 <div className="mb-2 -mt-0.5">
-                  <span className="inline-block rounded-md bg-[var(--user-bubble-accent-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--user-bubble-accent-ink)]">
-                    {systemTag}
-                  </span>
+                  {reminder.kind === 'CHANNEL_CONTEXT' ? (
+                    <span className="channel-badge text-xs font-medium">
+                      <span aria-hidden="true" data-platform={channelDot(imSource, reminder.body)} />
+                      {systemTag}
+                    </span>
+                  ) : (
+                    <span className="inline-block rounded-md bg-[var(--user-bubble-accent-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--user-bubble-accent-ink)]">
+                      {systemTag}
+                    </span>
+                  )}
                 </div>
               )}
               {/* Quoted message reference block */}
