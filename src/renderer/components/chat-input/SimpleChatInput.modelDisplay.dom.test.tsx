@@ -231,7 +231,15 @@ describe('Model trigger button display name consistency', () => {
     const trigger = screen.getByTitle('切换模型');
     expect(trigger.querySelector('[data-vendor="claude"]')).toBeInTheDocument();
     expect(trigger).toHaveTextContent('Claude Opus 4.6');
-    expect(trigger).toHaveTextContent('High');
+    const labels = within(trigger).getByText('Claude Opus 4.6').parentElement;
+    expect(labels).toBe(within(trigger).getByText('High').parentElement);
+    expect(labels).toHaveClass('items-baseline');
+    for (const button of [trigger, screen.getByTitle('切换执行模式')]) {
+      expect(button).toHaveClass('items-center');
+      const chevron = button.querySelector('.app-icon-chevron-up');
+      expect(chevron).toHaveClass('h-3.5', 'w-3.5', 'shrink-0');
+      expect(chevron).toHaveAttribute('stroke-width', '1.8');
+    }
     expect(trigger.querySelector('.border-l')).toBeNull();
     unmount();
 
@@ -246,7 +254,21 @@ describe('Model trigger button display name consistency', () => {
     expect(screen.getByTitle('切换模型').querySelector('[data-vendor="openai"]')).toBeInTheDocument();
   });
 
-  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons with terracotta tool badge, and circular send/stop controls', () => {
+  it.each([
+    ['send', { isLoading: false }],
+    ['stop', { isLoading: true }],
+    ['stopping', { isLoading: true, sessionState: 'stopping' }],
+    ['systemBusy', { isLoading: true, systemStatus: 'compacting' }],
+  ] as const)('keeps the %s control at 28px with 8px corners', (state, props) => {
+    const { container } = renderChatInput({ ...props, providerAvailable: true, onStop: vi.fn() });
+    const button = state === 'send'
+      ? container.querySelector('.composer-send')
+      : screen.getByTitle(i18n.t(`chat:input.${state}`));
+    expect(button).toHaveClass('size-7', 'shrink-0', 'rounded-[8px]');
+    expect(button).not.toHaveClass('rounded-full');
+  });
+
+  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons with inline plugin count, and send/stop controls', () => {
     const { rerender } = render(
       <ToastProvider>
         <ImagePreviewProvider>
@@ -302,11 +324,11 @@ describe('Model trigger button display name consistency', () => {
 
     const toolBadge = toolBtn.querySelector('[data-tool-count-badge]');
     expect(toolBadge).toBeInTheDocument();
-    expect(toolBadge?.tagName).toBe('SUP');
+    expect(toolBadge?.tagName).toBe('SPAN');
     expect(toolBadge).toHaveTextContent('2');
     const badgeClass = toolBadge?.className ?? '';
     expect(badgeClass).toContain('text-xs');
-    expect(badgeClass).toContain('font-mono');
+    expect(badgeClass).not.toContain('font-mono');
     expect(badgeClass).toContain('tabular-nums');
     expect(badgeClass).toContain('text-[var(--ink-subtle)]');
     expect(badgeClass).not.toContain('rounded-full');
@@ -314,7 +336,6 @@ describe('Model trigger button display name consistency', () => {
     expect(badgeClass).not.toMatch(/text-\[\d/);
 
     const sendBtn = screen.getByTitle(/发送/);
-    expect(sendBtn.className).toContain('rounded-full');
     expect(sendBtn.querySelector('.app-icon-arrow-up')).toBeInTheDocument();
 
     rerender(
@@ -343,7 +364,6 @@ describe('Model trigger button display name consistency', () => {
       expect(lockedBtn.className).toContain('hover:bg-transparent');
     }
     const stopBtn = screen.getByTitle('停止');
-    expect(stopBtn.className).toContain('rounded-full');
     expect(stopBtn.querySelector('[data-stop-square]')).toBeInTheDocument();
   });
 

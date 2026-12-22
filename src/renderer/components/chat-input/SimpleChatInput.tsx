@@ -8,7 +8,7 @@ import {
   AlertIcon,
   ArrowUpIcon,
   SlashCommandIcon,
-  ChevronUpIcon,
+  ComposerChevronUpIcon as ChevronUpIcon,
   LoaderIcon,
   AttachIcon,
   PlusIcon,
@@ -2233,7 +2233,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 />
                 <span className="toolbar-label truncate" title={currentModeDisplay?.label}>{currentModeDisplay?.label}</span>
                 {permissionChangePending && <span className="text-xs">{t('input.permissionModePending')}</span>}
-                <ChevronUpIcon className="h-3 w-3 shrink-0" />
+                <ChevronUpIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               </button>
               <Popover
                 open={modeMenuOpen}
@@ -2287,12 +2287,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <PluginIcon className="h-4 w-4 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
                 {pluginBadgeCount > 0 && (
-                  <sup
+                  <span
                     data-tool-count-badge
-                    className="relative -top-1 -ml-0.5 font-mono text-xs font-medium leading-none tabular-nums text-[var(--ink-subtle)]"
+                    className="text-xs font-medium leading-none tabular-nums text-[var(--ink-subtle)]"
                   >
                     {pluginBadgeCount}
-                  </sup>
+                  </span>
                 )}
               </button>
               <ComposerPluginPickerPopover
@@ -2384,13 +2384,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   modelName={currentModelName}
                   className="h-[15px] w-[15px] shrink-0"
                 />
-                <span className="max-w-[180px] truncate">{currentModelName}</span>
-                {effortChoices !== null && reasoningEffort !== REASONING_EFFORT_DEFAULT && (
-                  <span className="shrink-0 text-xs font-medium text-[var(--accent)]">
-                    {formatReasoningEffortLabel(reasoningEffort, t)}
-                  </span>
-                )}
-                <ChevronUpIcon className="h-3 w-3 shrink-0" />
+                <span className="inline-flex min-w-0 items-baseline gap-1.5">
+                  <span className="max-w-[180px] truncate">{currentModelName}</span>
+                  {effortChoices !== null && reasoningEffort !== REASONING_EFFORT_DEFAULT && (
+                    <span className="shrink-0 text-xs font-medium text-[var(--accent)]">
+                      {formatReasoningEffortLabel(reasoningEffort, t)}
+                    </span>
+                  )}
+                </span>
+                <ChevronUpIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               </button>
               {(() => {
                 if (!modelMenuOpen) return null;
@@ -2683,7 +2685,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   aria-label={t('input.fastMode')}
                   aria-pressed={codexFastMode}
                   onClick={() => onCodexFastModeChange(!codexFastMode)}
-                  className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--hover-bg)] ${codexFastMode ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}
+                  className={`-ml-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--hover-bg)] ${codexFastMode ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}
                 >
                   <TablerBoltIcon fill={codexFastMode ? 'currentColor' : 'none'} aria-hidden="true" className="h-4 w-4" />
                 </button>
@@ -2705,7 +2707,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   disabled
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]/60"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]/60"
                   title={t('input.systemBusy')}
                 >
                   <ArrowUpIcon className="h-4 w-4" />
@@ -2715,7 +2717,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   disabled
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]"
                   title={t('input.stopping')}
                 >
                   <LoaderIcon className="h-4 w-4 animate-spin" />
@@ -2730,7 +2732,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   onClick={onStop}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85"
                   title={systemStatus?.startsWith('api_retry:') ? t('input.stopRetry') : t('input.stop')}
                 >
                   <span aria-hidden="true" data-stop-square className="h-2.5 w-2.5 rounded-[2px] bg-current" />
@@ -2740,7 +2742,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   type="button"
                   onClick={handleSend}
                   disabled={!canSendMessage || (!inputValue.trim() && images.length === 0)}
-                  className="composer-send inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--send-cta-bg)] text-[var(--button-primary-text)] enabled:hover:bg-[var(--send-cta-hover)] disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60"
+                  className="composer-send inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--send-cta-bg)] text-[var(--button-primary-text)] enabled:hover:bg-[var(--send-cta-hover)] disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60"
                   title={!canSendMessage
                     ? (providerUnavailableMessage ?? t(managedModelSelectionMissing ? 'input.selectModel' : 'input.providerUnavailableDefault'))
                     : `${t('input.send')} (${sendKeyHint(sendShortcut, isMac).shortcut})`}

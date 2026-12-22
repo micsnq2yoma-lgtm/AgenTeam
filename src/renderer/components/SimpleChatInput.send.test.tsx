@@ -125,6 +125,8 @@ it('toggles fast mode on a capable Codex model', () => {
   }
   render(<ToastProvider><ImagePreviewProvider><Input /></ImagePreviewProvider></ToastProvider>);
   const button = screen.getByRole('button', { name: i18n.t('chat:input.fastMode') });
+  expect(button.parentElement).toHaveClass('gap-2');
+  expect(button).toHaveClass('-ml-1.5', 'h-7', 'w-7', 'shrink-0');
   expect(button.getAttribute('aria-pressed')).toBe('false');
   expect(button.querySelector('svg')?.getAttribute('fill')).toBe('none');
   expect(button.querySelector('path')?.getAttribute('d')).toBe('M13 3v7h6l-8 11v-7H5z');
