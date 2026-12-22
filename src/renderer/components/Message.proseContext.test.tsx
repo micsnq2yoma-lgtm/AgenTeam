@@ -64,6 +64,14 @@ function userMessage(content: string): MessageType {
     };
 }
 
+it('centers the width-limited assistant article inside a wider message row', () => {
+    const { container } = render(
+        <Message message={assistantMessage([{ type: 'text', text: 'Hello' }])} />
+    );
+    const article = container.querySelector('[data-role="assistant"] article');
+    expect(article?.classList.contains('mx-auto')).toBe(true);
+});
+
 describe('assistant 正文 prose 上下文接线（ai-message-content）', () => {
     it('string 分支容器携带 ai-message-content', () => {
         const { container } = render(

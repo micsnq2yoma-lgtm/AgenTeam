@@ -35,7 +35,23 @@ vi.mock('@/components/Message', () => ({
   },
 }));
 
-import { StreamingMessageRow } from './MessageList';
+import MessageList, { StreamingMessageRow } from './MessageList';
+
+it('reserves matching native scrollbar gutters on the chat scroller', () => {
+  const { container } = render(
+    <MessageList
+      messages={[makeMessage('row', 'Hello')]}
+      streamingMessage={null}
+      isLoading={false}
+      virtuosoRef={{ current: null }}
+      followEnabledRef={{ current: true }}
+      scrollToBottom={vi.fn()}
+      handleAtBottomChange={vi.fn()}
+    />,
+  );
+  const scroller = container.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+  expect(scroller?.style.scrollbarGutter).toBe('stable both-edges');
+});
 
 function makeMessage(id: string, content: MessageType['content']): MessageType {
   return {
