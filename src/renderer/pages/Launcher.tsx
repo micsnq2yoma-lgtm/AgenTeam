@@ -29,7 +29,7 @@ import {
 import { useToast } from '@/components/Toast';
 import { BrandSection } from '@/components/launcher';
 type LauncherMode = 'chat' | 'knowledge';
-import KnowledgeHome from '@/features/knowledge/KnowledgeHome';
+import MemoryCenter from '@/features/knowledge/MemoryCenter';
 import { useConfig } from '@/hooks/useConfig';
 import { useBrowserResourceReady } from '@/hooks/useBrowserResourceReady';
 import {
@@ -134,6 +134,8 @@ interface LauncherProps {
   chatModeNonce?: number;
   onChatModeIntentConsumed?: (generation: number) => void;
   /** One-shot generation nonce requesting Launcher to open knowledge mode. */
+  initialMode?: LauncherMode;
+  onModeChange?: (mode: LauncherMode) => void;
   knowledgeModeNonce?: number;
   onKnowledgeModeIntentConsumed?: (generation: number) => void;
   /** Opens the app-wide New Agent panel; the launcher never registers folders itself. */
@@ -151,6 +153,8 @@ export default function Launcher({
   onWorkspaceSelectionChange,
   chatModeNonce,
   onChatModeIntentConsumed,
+  initialMode,
+  onModeChange,
   knowledgeModeNonce,
   onKnowledgeModeIntentConsumed,
   onOpenNewAgentPanel,
@@ -185,7 +189,7 @@ export default function Launcher({
     [projects],
   );
 
-  const [launcherMode, setLauncherMode] = useState<LauncherMode>('chat');
+  const [launcherMode, setLauncherMode] = useState<LauncherMode>(initialMode ?? 'chat');
   const onChatModeIntentConsumedRef = useRef(onChatModeIntentConsumed);
   useEffect(() => {
     onChatModeIntentConsumedRef.current = onChatModeIntentConsumed;
@@ -1466,6 +1470,15 @@ export default function Launcher({
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--paper)] text-[var(--ink)]">
+      <div className="mx-auto my-2 flex gap-1 rounded-xl bg-[var(--hover-bg)] p-1">
+        {(['chat','knowledge'] as const).map(mode => (
+          <button key={mode} type="button" data-testid={`mode-${mode}`}
+            onClick={() => { setLauncherMode(mode); onModeChange?.(mode); }} aria-pressed={launcherMode === mode}
+            className="rounded-lg px-4 py-1 text-sm text-[var(--ink-muted)] aria-pressed:bg-[var(--paper)] aria-pressed:text-[var(--ink)]">
+            {t(mode==='chat'?'memory.chat':'memory.title')}
+          </button>
+        ))}
+      </div>
       {/* The chat side stays mounted (a hidden main) so a draft survives a trip to the knowledge page. */}
       <main className={`min-h-0 flex-1 overflow-hidden ${launcherMode === 'chat' ? 'flex' : 'hidden'}`}>
         <BrandSection
@@ -1588,7 +1601,7 @@ export default function Launcher({
       </main>
       {launcherMode === 'knowledge' && (
         <div className="min-h-0 flex-1 overflow-hidden">
-          <KnowledgeHome isActive={isActive} />
+          <MemoryCenter isActive={isActive} />
         </div>
       )}
     </div>

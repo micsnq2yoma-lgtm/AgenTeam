@@ -5216,6 +5216,9 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       isStarting: (tabId) => loadingTabs[tabId] ?? false,
       startError: (tabId) => tabErrors[tabId] ?? null,
       onWorkspaceSelectionChange: handleLauncherWorkspaceSelectionChange,
+      onModeChange: (id, mode) => tabWorkspaceController.update(id, 'launcher', (tab) => ({
+        ...tab, launcherMode: mode, navigationIntent: undefined,
+      })),
       onNavigationConsumed: handleLauncherNavigationConsumed,
       onLaunchProject: handleLaunchProject,
       onOpenNewAgentPanel: () => setNewAgentPanelOpen(true),
@@ -5223,6 +5226,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [
       handleLaunchProject,
       handleLauncherNavigationConsumed,
+      tabWorkspaceController,
       handleLauncherWorkspaceSelectionChange,
       loadingTabs,
       tabErrors,

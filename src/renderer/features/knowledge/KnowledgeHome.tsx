@@ -178,7 +178,7 @@ export default function KnowledgeHome({ isActive = true }: KnowledgeHomeProps) {
   ) : undefined;
 
   return (
-    <div className="h-full min-h-0 w-full" data-testid="knowledge-home">
+    <div className="h-full min-h-0 w-full" data-testid="knowledge-libraries">
       <KnowledgeStream
         bases={bases}
         basesFailed={loadFailed}

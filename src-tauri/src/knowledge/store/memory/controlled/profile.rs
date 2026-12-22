@@ -76,7 +76,7 @@ fn fingerprint(content: Option<&str>) -> String {
 
 // Only immediate managed team homes, never project mounts, are writable.
 // Use relative paths with handle-relative no-follow IO for every component.
-fn targets(f: &StoreFiles) -> StoreResult<BTreeMap<String, BTreeSet<String>>> {
+pub(super) fn targets(f: &StoreFiles) -> StoreResult<BTreeMap<String, BTreeSet<String>>> {
     let mut map = BTreeMap::<String, BTreeSet<String>>::new();
     map.insert(GLOBAL.to_owned(), BTreeSet::new());
     if !f
@@ -159,7 +159,7 @@ fn proposal(
         .read_json(&format!("memory/proposals/{section}.json"))?
         .ok_or(KbNotFound)?;
     let op = request.operation_id.as_ref().ok_or(KbInvalidInput)?;
-    let value = queue.operations.get(op).ok_or(KbNotFound)?;
+    let value = queue.operations.get(op).filter(|v|v["rejected"]!=true).ok_or(KbNotFound)?;
     let p: Proposal =
         serde_json::from_value(value["proposal"].clone()).map_err(|_| KbStoreCorrupt)?;
     if p.section != section
@@ -278,6 +278,28 @@ pub(super) fn sync(f: &StoreFiles, policy: &Policy, request: &Review) -> StoreRe
                 return Err(KbJobConflict);
             }
             match request.action.as_str() {
+                "edit" if path==GLOBAL && doc.conflict.is_none() && !doc.rolled_back => {
+                    let key=request.section.as_deref().ok_or(KbInvalidInput)?;
+                    let title=chapter(key).ok_or(KbInvalidInput)?;
+                    let text=project(request.text.as_deref().ok_or(KbInvalidInput)?);
+                    if text.lines().any(|l|l.trim_start().starts_with('#')) {return Err(KbInvalidInput)}
+                    if let Some(range)=chapter_range(&doc.body,title) {
+                        doc.body.replace_range(range,&format!("{text}\n"));
+                    } else {
+                        doc.body.push_str(&format!("\n## {title}\n{text}\n"));
+                    }
+                    doc.accepted.remove(key);
+                }
+                "reject" if path==GLOBAL && doc.conflict.is_none() && !doc.rolled_back => {
+                    let key=request.section.as_deref().ok_or(KbInvalidInput)?;
+                    chapter(key).ok_or(KbInvalidInput)?;
+                    let file=format!("memory/proposals/{key}.json");
+                    let mut q:Queue=f.read_json(&file)?.ok_or(KbNotFound)?;
+                    let op=request.operation_id.as_ref().ok_or(KbInvalidInput)?;
+                    let row=q.operations.get_mut(op).ok_or(KbNotFound)?;
+                    row["rejected"]=json!(true);
+                    f.write_json(&file,&q)?;
+                }
                 "accept"
                     if doc.conflict.is_some()
                         && current.as_ref().is_some_and(|s| !s.trim().is_empty()) =>
@@ -315,7 +337,7 @@ pub(super) fn sync(f: &StoreFiles, policy: &Policy, request: &Review) -> StoreRe
         }
         doc.policy_epoch = policy.epoch;
         let mut desired = render(f, &mut doc)?;
-        if selected && request.action == "approve" && desired.len() > 20480 {
+        if selected && matches!(request.action.as_str(),"approve"|"edit") && desired.len() > 20480 {
             return Err(KbLimitExceeded);
         }
         if path == GLOBAL {
@@ -372,7 +394,16 @@ pub(super) fn sync(f: &StoreFiles, policy: &Policy, request: &Review) -> StoreRe
             f.write_json(&key, &doc)?;
         }
         publish(&doc)?;
+        let mut sections=BTreeMap::new();
+        if path==GLOBAL {
+            for &(key,title) in SECTIONS {
+                let value=doc.accepted.get(key).map(|v|v.text.as_str())
+                    .or_else(||chapter_range(&doc.body,title).map(|range|doc.body[range].trim())).unwrap_or_default();
+                sections.insert(key,project(value));
+            }
+        }
         views.push(json!({
+            "sections":sections,
             "identity": id, "version": doc.version,
             "expected": doc.conflict.as_ref().unwrap_or(&doc.sha256),
             "conflict": doc.conflict, "sharedTeamRules": agents.len() > 1,
@@ -391,6 +422,20 @@ impl KnowledgeStore {
         self.locked(|f, _| review(f, &request))
     }
 }
+// Change only a whitelisted chapter. Preserve all unrelated markdown verbatim.
+fn chapter_range(body:&str, title:&str) -> Option<std::ops::Range<usize>> {
+    let mut start=None;
+    let mut offset=0;
+    for line in body.split_inclusive('\n') {
+        if line.starts_with("## ") || line.starts_with("# ") {
+            if let Some(begin)=start { return Some(begin..offset); }
+            if line.trim_end()==format!("## {title}") { start=Some(offset+line.len()); }
+        }
+        offset+=line.len();
+    }
+    start.map(|begin|begin..body.len())
+}
+
 fn review(f: &StoreFiles, request: &Review) -> StoreResult<Value> {
     let policy: Policy = f.read_json(POLICY)?.unwrap_or_default();
     let mut result = sync(f, &policy, request)?;
@@ -402,7 +447,7 @@ fn review(f: &StoreFiles, request: &Review) -> StoreResult<Value> {
         let queue: Queue = f
             .read_json(&format!("memory/proposals/{key}.json"))?
             .unwrap_or_default();
-        for value in queue.operations.values() {
+        for value in queue.operations.values().filter(|v|v["rejected"]!=true) {
             let p: Proposal =
                 serde_json::from_value(value["proposal"].clone()).map_err(|_| KbStoreCorrupt)?;
             let agent = value["agent"].as_str().ok_or(KbStoreCorrupt)?;
@@ -448,6 +493,21 @@ mod tests {
             action: action.into(),
             ..Default::default()
         })
+    }
+    #[test]
+    fn chapter_edit_is_whitelisted_and_versioned() {
+        let dir=tempfile::tempdir().unwrap();
+        let store=KnowledgeStore::new(dir.path().into());
+        let v=store.review_profiles(Default::default()).unwrap();
+        let first=&v["profiles"][0];
+        let edit=|key:&str|store.review_profiles(Review{
+            action:"edit".into(), identity:first["identity"].as_str().unwrap().to_owned(),
+            expected:first["expected"].as_str().map(str::to_owned), version:first["version"].as_u64(),
+            section:Some(key.to_owned()), text:Some("tea".into()),..Default::default()
+        });
+        assert!(edit("unknown").is_err());
+        assert_eq!(edit("preferences").unwrap()["profiles"][0]["sections"]["preferences"],"tea");
+        assert!(edit("preferences").is_err());
     }
     #[test]
     fn profile_shared_rules_survive_one_denial_and_empty_global_conflicts_do_not_erase() {

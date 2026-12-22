@@ -114,7 +114,6 @@ import {
   isSystemPresetProject,
   type Project,
 } from '@/config/types';
-import { knowledgeClient } from '@/features/knowledge/knowledgeClient';
 import {
   getAgentById,
   setAgentEnabledForLifecycle,
@@ -571,7 +570,6 @@ export default memo(function GlobalSidebar({
   onOpenProjectManagement,
   projectManagementAlertCount = 0,
   runningTaskCount: runningTaskCountProp,
-  knowledgeItemCount: knowledgeItemCountProp,
   onOpenCapabilities,
   onOpenSettings,
   onNewTaskInWorkspace,
@@ -1290,7 +1288,6 @@ export default memo(function GlobalSidebar({
   const createTeamPickerRef = useRef<HTMLDivElement | null>(null);
   const createSessionBtnRef = useRef<HTMLButtonElement | null>(null);
   const creatingDefaultTeamRef = useRef(false);
-  const [fetchedKnowledgeCount, setFetchedKnowledgeCount] = useState(0);
 
   const defaultCreateTeam = useMemo<Project | null>(() => {
     if (activeProjects.length === 0) return null;
@@ -1329,41 +1326,6 @@ export default memo(function GlobalSidebar({
     refresh();
     return () => controller.abort();
   }, [runningTaskCountProp]);
-
-  useEffect(() => {
-    if (typeof knowledgeItemCountProp === 'number' || !isTauriEnvironment()) return;
-    let cancelled = false;
-    void knowledgeClient
-      .list()
-      .then(async (bases) => {
-        if (cancelled) return;
-        if (!Array.isArray(bases) || bases.length === 0) {
-          setFetchedKnowledgeCount(0);
-          return;
-        }
-        const counts = await Promise.all(
-          bases.map((base) =>
-            knowledgeClient
-              .stats(base.id)
-              .then((stats) => (typeof stats?.sourceCount === 'number' ? stats.sourceCount : 0))
-              .catch(() => 0),
-          ),
-        );
-        if (cancelled) return;
-        const totalSources = counts.reduce((sum, count) => sum + count, 0);
-        setFetchedKnowledgeCount(totalSources > 0 ? totalSources : bases.length);
-      })
-      .catch(() => {
-        // Silent fallback: keep 0 when knowledge backend is unavailable.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [knowledgeItemCountProp, activeTab?.id]);
-
-  const knowledgeItemCount = typeof knowledgeItemCountProp === 'number'
-    ? Math.max(0, knowledgeItemCountProp)
-    : fetchedKnowledgeCount;
 
   useEffect(() => {
     if (!createTeamPickerOpen) return;
@@ -2096,14 +2058,6 @@ export default memo(function GlobalSidebar({
                 >
                   <BookIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
-                  {knowledgeItemCount > 0 && (
-                    <span
-                      className="global-sidebar-nav-meta text-xs"
-                      data-global-sidebar-knowledge-badge
-                    >
-                      {knowledgeItemCount > 999 ? '999+' : knowledgeItemCount}
-                    </span>
-                  )}
                 </button>
               </div>
             </div>

@@ -500,7 +500,9 @@ impl KnowledgeStore {
                 let c = f.snapshot()?;
                 let mut rounds = c.rounds.values().collect::<Vec<_>>();
                 rounds.sort_by_key(|r| std::cmp::Reverse(r.at));
-                Ok(json!({"rounds":rounds,"receipts":c.receipts,"archives":c.archives}))
+                let policy = f.read_json::<Policy>(SETTINGS)?.unwrap_or_default();
+                Ok(json!({"rounds":rounds,"receipts":c.receipts,"archives":c.archives,
+                    "policy":policy,"used":policy.usage(f)?}))
             })?,
             Request::Edit { id, text } => {
                 self.edit_derived(&id, &text)?;

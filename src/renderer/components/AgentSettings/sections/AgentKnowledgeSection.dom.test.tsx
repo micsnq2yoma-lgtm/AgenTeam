@@ -65,7 +65,9 @@ describe('AgentKnowledgeSection', () => {
   });
 
   it('handles non-array invoke responses without throwing', async () => {
-    mocks.invoke.mockResolvedValueOnce(undefined);
+    mocks.invoke.mockImplementation(async (cmd) =>
+      cmd === 'memory_center' ? { enabled: true, shared: false } : undefined,
+    );
     render(
       <ToastProvider>
         <AgentKnowledgeSection agent={makeAgent([])} onAgentChanged={vi.fn()} />

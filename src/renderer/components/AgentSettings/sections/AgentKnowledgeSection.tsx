@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { BookIcon } from '@/components/icons';
 import { useToast } from '@/components/Toast';
 import { patchAgentConfig } from '@/config/services/agentConfigService';
+import { MemoryAccess } from '@/features/knowledge/MemoryCenter';
 import { knowledgeClient } from '@/features/knowledge/knowledgeClient';
 import type { KnowledgeBaseRecord } from '@/features/knowledge/types';
 import { useKnowledgeChangeSubscription } from '@/features/knowledge/useKnowledgeEvents';
@@ -95,6 +96,7 @@ export default function AgentKnowledgeSection({
         <BookIcon className="h-[18px] w-[18px] text-[var(--ink-muted)]" />
         {t('agentSettings.knowledge.title')}
       </h3>
+      <MemoryAccess key={agent.id} agent={agent.id} />
 
       <div className="mt-3">
         {bases === null ? null : bases.length === 0 ? (

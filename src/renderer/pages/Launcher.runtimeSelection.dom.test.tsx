@@ -249,6 +249,10 @@ describe('Launcher runtime display', () => {
       </ThemeRuntimeProvider>,
     );
     expect(await screen.findByTestId('knowledge-home')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('mode-chat'));
+    expect(screen.queryByTestId('knowledge-home')).toBeNull();
+    fireEvent.click(screen.getByTestId('mode-knowledge'));
+    expect(await screen.findByTestId('knowledge-home')).toBeInTheDocument();
     // The chat composer stays mounted (hidden) so a draft there is not thrown away.
     expect(screen.getByTitle('Switch model')).toBeInTheDocument();
 
