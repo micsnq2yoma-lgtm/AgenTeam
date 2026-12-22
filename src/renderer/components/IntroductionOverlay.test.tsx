@@ -1,23 +1,31 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render as renderView, screen } from '@testing-library/react';
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { describe, expect, it, vi } from 'vitest';
 
+import enChat from '@/i18n/locales/en-US/chat.json';
 import zhChat from '@/i18n/locales/zh-CN/chat.json';
 import IntroductionOverlay from './IntroductionOverlay';
 
-function lookupKey(obj: Record<string, unknown>, path: string): string {
-  const value = path.split('.').reduce<unknown>(
-    (acc, segment) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[segment] : undefined),
-    obj,
-  );
-  return typeof value === 'string' ? value : path;
+function welcomeI18n(lng: string) {
+  const instance = createInstance();
+  void instance.init({
+    lng,
+    resources: { 'zh-CN': { chat: zhChat }, 'en-US': { chat: enChat } },
+    interpolation: { escapeValue: false },
+  });
+  return instance;
 }
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string) => lookupKey(zhChat as unknown as Record<string, unknown>, key),
-  }),
-}));
+const chinese = welcomeI18n('zh-CN');
+const english = welcomeI18n('en-US');
+
+function render(view: React.ReactElement, i18n = chinese) {
+  return renderView(view, {
+    wrapper: ({ children }) => <I18nextProvider i18n={i18n}>{children}</I18nextProvider>,
+  });
+}
 
 vi.mock('@/components/Markdown', () => ({
   default: ({ children }: { children: string }) => <div data-testid="mock-markdown">{children}</div>,
@@ -47,16 +55,21 @@ describe('IntroductionOverlay', () => {
   });
 
   it.each([
-    [undefined, zhChat.welcome.general],
-    ['project-execution', zhChat.welcome.projectExecution],
-    ['advisory-team', zhChat.welcome.advisory],
-  ] as const)('renders three ordered prompts and forwards the full text for %s', (templateId, copy) => {
+    [undefined, zhChat.welcome.general, chinese, '试试问'],
+    ['project-execution', zhChat.welcome.projectExecution, chinese, '试试问'],
+    ['advisory-team', zhChat.welcome.advisory, chinese, '试试问'],
+    [undefined, enChat.welcome.general, english, 'Try asking '],
+    ['project-execution', enChat.welcome.projectExecution, english, 'Try asking '],
+    ['advisory-team', enChat.welcome.advisory, english, 'Try asking '],
+  ] as const)('shows quoted invitations and forwards only the prompt for %s (#%#)', (templateId, copy, language, prefix) => {
     const onSelectPrompt = vi.fn();
-    render(<IntroductionOverlay templateId={templateId} onSelectPrompt={onSelectPrompt} />);
+    render(<IntroductionOverlay templateId={templateId} onSelectPrompt={onSelectPrompt} />, language);
     const buttons = screen.getAllByRole('button');
     expect(buttons).toHaveLength(3);
     [copy.starter1, copy.starter2, copy.starter3].forEach((prompt, index) => {
-      expect(buttons[index]).toHaveAccessibleName(prompt);
+      const invitation = `${prefix}“${prompt}”`;
+      expect(buttons[index]).toHaveTextContent(invitation);
+      expect(buttons[index]).toHaveAccessibleName(invitation);
       fireEvent.click(buttons[index]);
       expect(onSelectPrompt).toHaveBeenNthCalledWith(index + 1, prompt);
     });

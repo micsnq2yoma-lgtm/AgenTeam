@@ -1363,6 +1363,7 @@
     "retryOlder": "Load failed, retry"
   },
   "welcome": {
+    "tryAskingPrompt": "Try asking “{{prompt}}”",
     "projectExecution": {
       "greeting": "Hi, what are we moving forward today?",
       "subtitle": "Give me the goal — I'll break it down, dispatch to the team, and track delivery.",

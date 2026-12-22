@@ -1363,6 +1363,7 @@
     "retryOlder": "加载失败，点击重试"
   },
   "welcome": {
+    "tryAskingPrompt": "试试问“{{prompt}}”",
     "projectExecution": {
       "greeting": "嗨，今天推进哪件事？",
       "subtitle": "目标交给我，拆解、派给团队并行做和盯进度我来管；随时可 @ 拉其他团队协同。",

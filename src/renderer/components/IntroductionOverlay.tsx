@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 
 import AnimatedBrandMark from '@/components/AnimatedBrandMark';
 import {
-  ArrowUpRightIcon,
+  ChevronRightIcon,
   WELCOME_GLYPHS,
   type AppIconComponent,
 } from '@/components/icons';
@@ -150,25 +150,23 @@ const IntroductionOverlay = memo(function IntroductionOverlay({
               {starters.map((starter) => {
                 const Icon = starter.icon;
                 const promptText = t(starter.key);
-                const badgeClass = starter.tone === 'warm'
-                  ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent-warm)]'
-                  : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]';
+                const invitation = t('welcome.tryAskingPrompt', { prompt: promptText });
                 return (
                   <button
                     key={starter.key}
                     type="button"
                     onClick={() => onSelectPrompt?.(promptText)}
-                    className="group inline-flex w-fit max-w-full cursor-pointer items-center gap-2.5 rounded-xl py-1.5 pr-3 pl-0 text-left text-sm text-[var(--ink)] transition-all duration-150 hover:bg-[var(--paper-inset)] hover:pl-2"
+                    title={invitation}
+                    className="group inline-flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-lg py-1.5 pr-2 text-left text-sm text-[color:color-mix(in_srgb,var(--accent-warm)_75%,var(--ink))] transition-colors hover:bg-[var(--accent-warm-subtle)] hover:text-[color:color-mix(in_srgb,var(--accent-warm)_65%,var(--ink))]"
                   >
-                    <span
-                      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${badgeClass}`}
-                    >
-                      <Icon size={14} />
-                    </span>
-                    <span className="truncate">{promptText}</span>
-                    <ArrowUpRightIcon
-                      size={13}
-                      className="shrink-0 text-[var(--ink-subtle)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--ink-muted)]"
+                    <Icon
+                      size={14}
+                      className={starter.tone === 'warm' ? 'shrink-0' : 'shrink-0 text-[var(--ink-muted)]'}
+                    />
+                    <span className="truncate">{invitation}</span>
+                    <ChevronRightIcon
+                      size={14}
+                      className="shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
                     />
                   </button>
                 );
