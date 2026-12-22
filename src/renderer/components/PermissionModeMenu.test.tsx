@@ -31,21 +31,21 @@ describe('PermissionModeIcon', () => {
     ['antigravity', 'plan', 'clipboard-list'],
     ['antigravity', 'accept-edits', 'hand'],
     ['antigravity', 'auto', 'shield-check'],
-    ['antigravity', 'dangerously-skip-permissions', 'zap'],
+    ['antigravity', 'dangerously-skip-permissions', 'infinity'],
     ['antigravity', 'default', 'hand'],
     ['builtin', 'plan', 'clipboard-list'],
     ['builtin', 'auto', 'hand'],
     ['builtin', 'smartAuto', 'shield-check'],
-    ['builtin', 'fullAgency', 'zap'],
+    ['builtin', 'fullAgency', 'infinity'],
     ['builtin', 'custom', 'wrench'],
     ['codex', 'suggest', 'clipboard-list'],
     ['codex', 'auto-edit', 'hand'],
     ['codex', 'full-auto', 'shield-check'],
-    ['codex', 'no-restrictions', 'zap'],
+    ['codex', 'no-restrictions', 'infinity'],
     ['claude-code', 'plan', 'clipboard-list'],
     ['claude-code', 'acceptEdits', 'hand'],
     ['claude-code', 'auto', 'shield-check'],
-    ['claude-code', 'bypassPermissions', 'zap'],
+    ['claude-code', 'bypassPermissions', 'infinity'],
     ['claude-code', 'dontAsk', 'ban'],
   ] as const)('maps %s / %s to app-icon-%s', (runtime, value, expectedGlyph) => {
     const { container } = render(
@@ -53,7 +53,7 @@ describe('PermissionModeIcon', () => {
     );
     const svg = container.querySelector(`svg.app-icon-${expectedGlyph}`);
     expect(svg).not.toBeNull();
-    expect(Number(svg?.getAttribute('stroke-width'))).toBeCloseTo(1.35);
+    expect(Number(svg?.getAttribute('stroke-width'))).toBeCloseTo(expectedGlyph === 'infinity' ? 2 : 1.35);
   });
 });
 
@@ -127,7 +127,7 @@ describe('PermissionModeMenuContent (Option 3 monochrome linear style & monotoni
     expect(buttons[0].querySelector('svg.app-icon-clipboard-list')).not.toBeNull();
     expect(buttons[1].querySelector('svg.app-icon-hand')).not.toBeNull();
     expect(buttons[2].querySelector('svg.app-icon-shield-check')).not.toBeNull();
-    expect(buttons[3].querySelector('svg.app-icon-zap')).not.toBeNull();
+    expect(buttons[3].querySelector('svg.app-icon-infinity')).not.toBeNull();
     for (const button of buttons) {
       expect(button.querySelector('svg[class*="app-icon"]')).toHaveClass('h-[18px]', 'w-[18px]');
     }

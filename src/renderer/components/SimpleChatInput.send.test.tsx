@@ -126,9 +126,13 @@ it('toggles fast mode on a capable Codex model', () => {
   render(<ToastProvider><ImagePreviewProvider><Input /></ImagePreviewProvider></ToastProvider>);
   const button = screen.getByRole('button', { name: i18n.t('chat:input.fastMode') });
   expect(button.getAttribute('aria-pressed')).toBe('false');
+  expect(button.querySelector('svg')?.getAttribute('fill')).toBe('none');
+  expect(button.querySelector('path')?.getAttribute('d')).toBe('M13 3v7h6l-8 11v-7H5z');
   fireEvent.click(button);
   expect(change).toHaveBeenCalledWith(true);
   expect(button.getAttribute('aria-pressed')).toBe('true');
+  expect(button.querySelector('svg')?.getAttribute('fill')).toBe('currentColor');
+  expect(button.querySelector('path')?.getAttribute('d')).toBe('M13 3v7h6l-8 11v-7H5z');
 });
 
 it.each(['builtin', 'codex'] as const)('hides unavailable fast mode on %s', runtime => {
@@ -510,14 +514,14 @@ describe('SimpleChatInput send paths', () => {
     });
 
     const modeButton = screen.getByTitle('切换执行模式');
-    expect(modeButton.querySelector('.app-icon-zap')).toBeInTheDocument();
+    expect(modeButton.querySelector('.app-icon-infinity')).toBeInTheDocument();
 
     await user.click(modeButton);
 
     expect(document.querySelector('.app-icon-clipboard-list')).toBeInTheDocument();
     expect(document.querySelector('.app-icon-hand')).toBeInTheDocument();
     expect(document.querySelector('.app-icon-shield-check')).toBeInTheDocument();
-    expect(document.querySelectorAll('.app-icon-zap')).toHaveLength(2);
+    expect(document.querySelectorAll('.app-icon-infinity')).toHaveLength(2);
     expect(screen.queryByText(/⚡|📋|🚀/u)).not.toBeInTheDocument();
   });
 
@@ -576,13 +580,13 @@ describe('SimpleChatInput send paths', () => {
       name: 'Claude Code',
       runtime: 'claude-code' as const,
       modes: CC_PERMISSION_MODES,
-      expectedIcons: ['clipboard-list', 'hand', 'shield-check', 'zap'],
+      expectedIcons: ['clipboard-list', 'hand', 'shield-check', 'infinity'],
     },
     {
       name: 'Codex',
       runtime: 'codex' as const,
       modes: CODEX_PERMISSION_MODES,
-      expectedIcons: ['clipboard-list', 'hand', 'shield-check', 'zap'],
+      expectedIcons: ['clipboard-list', 'hand', 'shield-check', 'infinity'],
     },
   ])('maps $name permission boundaries to the shared line icon vocabulary', async ({ runtime, modes, expectedIcons }) => {
     await i18n.changeLanguage('zh-CN');

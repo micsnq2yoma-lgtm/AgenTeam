@@ -5,7 +5,7 @@ import {
   HandIcon,
   ShieldCheckIcon,
   WrenchIcon,
-  ZapIcon,
+  InfinityIcon,
 } from '@/components/icons';
 import {
   executorForPermissionRuntime,
@@ -83,7 +83,7 @@ export function PermissionModeIcon({
     case 'auto':
       return <ShieldCheckIcon aria-hidden="true" className={className} />;
     case 'full_access':
-      return <ZapIcon aria-hidden="true" className={className} />;
+      return <InfinityIcon aria-hidden="true" className={className} />;
     case 'dontAsk':
       return <BanIcon aria-hidden="true" className={className} />;
     case 'custom':

@@ -1,7 +1,7 @@
 import { createElement, type ComponentType, type ReactNode, type SVGProps } from 'react';
 import {
   Brain as LucideBrain,
-  Zap as LucideZap,
+  Infinity as LucideInfinity,
   Briefcase as LucideBriefcase,
   Building2 as LucideBuilding2,
   Cpu as LucideCpu,
@@ -851,6 +851,11 @@ export const StopIcon = createAppIcon('stop', (
     <rect x="4.75" y="4.75" width="10.5" height="10.5" rx="2.75" />
   </>
 ));
+/** Tabler Icons outline/bolt (MIT, see THIRD_PARTY_NOTICES.md). */
+export const TablerBoltIcon = createAppIcon('tabler-bolt', (
+  <path d="M13 3v7h6l-8 11v-7H5z" />
+), { viewBox: '0 0 24 24', strokeScale: 1 });
+
 export const ZapIcon = createAppIcon('zap', (
   <>
     <Tint d="M10.45 3.35c.45-.58 1.38-.18 1.24.54L11.05 7.4h3.08c.82 0 1.28.94.76 1.58l-5.34 7.67c-.45.58-1.38.18-1.24-.54L8.95 12.6H5.87c-.82 0-1.28-.94-.76-1.58z" />
@@ -1076,7 +1081,7 @@ function createOfficialLucideGlyph(name: string, iconNode: LucideIconNode): AppI
 
 /** Official Lucide glyphs (imported directly from the `lucide` package, zero hand-authored SVG paths). */
 export const MemoryBrainIcon = createOfficialLucideGlyph('memory-brain', LucideBrain);
-export const FastModeIcon = createOfficialLucideGlyph('fast-mode', LucideZap);
+export const InfinityIcon = createOfficialLucideGlyph('infinity', LucideInfinity);
 export const ORG_PRESET_GLYPHS = {
   building: createOfficialLucideGlyph('org-building', LucideBuilding2),
   hospital: createOfficialLucideGlyph('org-hospital', LucideHospital),
