@@ -254,7 +254,21 @@ describe('Model trigger button display name consistency', () => {
     expect(screen.getByTitle('切换模型').querySelector('[data-vendor="openai"]')).toBeInTheDocument();
   });
 
-  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons with inline plugin count, and circular send/stop controls', () => {
+  it.each([
+    ['send', { isLoading: false }],
+    ['stop', { isLoading: true }],
+    ['stopping', { isLoading: true, sessionState: 'stopping' }],
+    ['systemBusy', { isLoading: true, systemStatus: 'compacting' }],
+  ] as const)('keeps the %s control at 28px with 8px corners', (state, props) => {
+    const { container } = renderChatInput({ ...props, providerAvailable: true, onStop: vi.fn() });
+    const button = state === 'send'
+      ? container.querySelector('.composer-send')
+      : screen.getByTitle(i18n.t(`chat:input.${state}`));
+    expect(button).toHaveClass('size-7', 'shrink-0', 'rounded-[8px]');
+    expect(button).not.toHaveClass('rounded-full');
+  });
+
+  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons with inline plugin count, and send/stop controls', () => {
     const { rerender } = render(
       <ToastProvider>
         <ImagePreviewProvider>
@@ -322,7 +336,6 @@ describe('Model trigger button display name consistency', () => {
     expect(badgeClass).not.toMatch(/text-\[\d/);
 
     const sendBtn = screen.getByTitle(/发送/);
-    expect(sendBtn.className).toContain('rounded-full');
     expect(sendBtn.querySelector('.app-icon-arrow-up')).toBeInTheDocument();
 
     rerender(
@@ -351,7 +364,6 @@ describe('Model trigger button display name consistency', () => {
       expect(lockedBtn.className).toContain('hover:bg-transparent');
     }
     const stopBtn = screen.getByTitle('停止');
-    expect(stopBtn.className).toContain('rounded-full');
     expect(stopBtn.querySelector('[data-stop-square]')).toBeInTheDocument();
   });
 
