@@ -94,6 +94,8 @@ describe('IntroductionOverlay', () => {
       />,
     );
     expect(screen.getByTestId('introduction-overlay')).toHaveAttribute('data-welcome-mode', 'general');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('font-sans');
+    expect(screen.getByTestId('introduction-overlay').firstElementChild).toHaveClass('pb-44');
     expect(screen.getByTestId('welcome-hero-kicker')).toHaveTextContent('日常项目');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(zhChat.welcome.general.greeting);
   });

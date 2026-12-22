@@ -45,15 +45,15 @@ describe('CodeBlock Theme adapter', () => {
 
     const codeBlock = view.container.querySelector('.markdown-code-block');
     expect(codeBlock).toHaveClass(
-      'rounded-md',
+      'rounded-xl',
       'border',
       'border-[var(--line)]',
-      'bg-[var(--paper-inset)]/30',
+      'bg-[var(--code-bg)]',
     );
     expect(codeBlock?.firstElementChild).toHaveClass(
       'border-b',
-      'border-[var(--line)]',
-      'bg-[var(--code-bg)]',
+      'border-[var(--line-subtle)]',
+      'bg-[var(--code-header-bg)]',
     );
     expect(syntaxCapture.customStyles.at(-1)?.background).toBe('transparent');
     expect(view.getByRole('button')).toHaveClass(

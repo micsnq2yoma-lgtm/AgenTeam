@@ -228,7 +228,7 @@ function AssistantActions({
   };
 
   return (
-    <div className={`group/actions flex min-h-8 w-full items-center gap-1 -ml-2 pt-1 ${className}`}>
+    <div className={`group/actions flex min-h-8 opacity-75 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none w-full items-center gap-1 -ml-2 pt-1 ${className}`}>
       <Tip label={copied ? t('message.actions.copied') : t('message.actions.copy')}>
         <button type="button"
           aria-label={t('message.actions.copy')}
@@ -546,7 +546,7 @@ const Message = memo(function Message({
           {/* 用户与 AI 正文都由 Markdown 默认变体承载 16px/1.7；article 的
               text-base 只负责气泡内非 Markdown prose fallback。 */}
           <div className="group/user-actions flex w-fit max-w-[85%] flex-col items-end">
-            <article className={`user-message-bubble relative w-fit max-w-full rounded-2xl rounded-tr-sm p-4 text-base select-text${message.deliveryStatus === 'failed' ? ' ring-1 ring-[var(--error)]/40' : ''}`}>
+            <article className={`user-message-bubble relative w-fit max-w-full rounded-2xl px-4 py-3 text-base select-text${message.deliveryStatus === 'failed' ? ' ring-1 ring-[var(--error)]/40' : ''}`}>
               {/* System injection tag badge */}
               {systemTag && (
                 <div className="mb-2 -mt-0.5">
@@ -642,7 +642,7 @@ const Message = memo(function Message({
               className={`mr-2 mt-1 flex flex-wrap items-center justify-end gap-2 ${
                 message.deliveryStatus === 'failed'
                   ? 'opacity-100'
-                  : 'opacity-0 transition-opacity duration-150 group-hover/user-actions:opacity-100 group-focus-within/user-actions:opacity-100'
+                  : 'opacity-0 transition-opacity duration-[var(--duration-normal)] motion-reduce:transition-none group-hover/user-actions:opacity-100 group-focus-within/user-actions:opacity-100'
               }`}
             >
               {message.deliveryStatus === 'failed' && (
@@ -830,7 +830,7 @@ const Message = memo(function Message({
   return (
     <div className="flex justify-start select-none" data-role="assistant" data-message-id={message.id}>
       <div className="w-full">
-        <article className="w-full px-3 py-2">
+        <article className="w-full max-w-[720px] px-3 py-2 leading-[1.7]">
           <div className="space-y-3">
             {attachments}
             {groupedBlocks.map((item, index) => {

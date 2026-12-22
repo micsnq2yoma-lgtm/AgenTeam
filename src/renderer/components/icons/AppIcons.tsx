@@ -1,5 +1,6 @@
 import { createElement, type ComponentType, type ReactNode, type SVGProps } from 'react';
 import {
+  Brain as LucideBrain,
   Zap as LucideZap,
   Briefcase as LucideBriefcase,
   Building2 as LucideBuilding2,
@@ -1074,6 +1075,7 @@ function createOfficialLucideGlyph(name: string, iconNode: LucideIconNode): AppI
 }
 
 /** Official Lucide glyphs (imported directly from the `lucide` package, zero hand-authored SVG paths). */
+export const MemoryBrainIcon = createOfficialLucideGlyph('memory-brain', LucideBrain);
 export const FastModeIcon = createOfficialLucideGlyph('fast-mode', LucideZap);
 export const ORG_PRESET_GLYPHS = {
   building: createOfficialLucideGlyph('org-building', LucideBuilding2),

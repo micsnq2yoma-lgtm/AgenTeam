@@ -288,9 +288,8 @@ describe('App Shell chrome contract', () => {
     expect(styles).toContain(
       'transition: clip-path var(--global-sidebar-motion-duration) var(--global-sidebar-motion-ease)',
     );
-    expect(styles).toContain('--global-sidebar-motion-duration: 260ms;');
-    expect(styles).toContain('--global-sidebar-motion-duration: 220ms;');
-    expect(styles).toContain('--global-sidebar-motion-ease: cubic-bezier(0.32, 0.72, 0, 1);');
+    expect(styles).toContain('--global-sidebar-motion-duration: var(--duration-normal);');
+    expect(styles).toContain('--global-sidebar-motion-ease: cubic-bezier(0.165, 0.84, 0.44, 1);');
     expect(styles).toContain(
       ".global-sidebar[data-global-sidebar-mode='rail']::before",
     );
@@ -305,7 +304,7 @@ describe('App Shell chrome contract', () => {
     );
     expect(styles).toContain('@keyframes app-shell-sidebar-follow');
     expect(styles).toContain(
-      'animation: app-shell-sidebar-follow-expand var(--global-sidebar-motion-duration, 260ms)',
+      'animation: app-shell-sidebar-follow-expand var(--global-sidebar-motion-duration, var(--duration-normal))',
     );
     expect(styles).toContain('@keyframes app-shell-sidebar-follow-expand');
     expect(styles).toContain('@media (prefers-reduced-motion: reduce)');
