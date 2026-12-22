@@ -24,6 +24,7 @@ import type { InitialMessage } from "@/types/tab";
 import type { RuntimeSource, RuntimeType } from "../../shared/types/runtime";
 
 const mocks = vi.hoisted(() => ({
+  inlineWorkspace: false,
   config: {} as UseConfigResult,
   realPicker: false,
   input: null as ComponentProps<typeof SimpleChatInput> | null,
@@ -111,7 +112,7 @@ vi.mock("@/hooks/useTauriFileDrop", () => ({
 vi.mock("@/hooks/useChatWorkspaceLayout", () => ({
   useChatWorkspaceLayout: () => ({
     ready: true,
-    workspacePanelMode: "overlay",
+    workspacePanelMode: mocks.inlineWorkspace ? "inline" : "overlay",
   }),
 }));
 vi.mock("@/config/configService", async (original) => ({
@@ -142,7 +143,11 @@ vi.mock("@/components/SimpleChatInput", async (importOriginal) => {
   });
   return { default: MockSimpleChatInput };
 });
-vi.mock("@/components/DirectoryPanel", () => ({ default: () => null }));
+vi.mock("@/components/DirectoryPanel", () => ({
+  default: ({ onCollapse }: { onCollapse: () => void }) => (
+    <button onClick={onCollapse}>Close workspace</button>
+  ),
+}));
 vi.mock("@/components/MessageList", () => ({ default: () => null }));
 vi.mock("@/components/SessionHistoryDropdown", () => ({ default: () => null }));
 vi.mock("@/components/SessionSurfaceTags", () => ({ default: () => null }));
@@ -298,6 +303,7 @@ function launchMessage(): InitialMessage {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.inlineWorkspace = false;
   mocks.input = null;
   mocks.realPicker = false;
   mocks.publishMetadata = null;
@@ -1525,4 +1531,25 @@ describe("Chat execution selection (#685)", () => {
     );
     expect(container.querySelector('[data-chat-team-name]')?.textContent).toBe('Yintu');
   });
+});
+
+it("resizes the workspace card from its gap and releases all space on close", async () => {
+  mocks.inlineWorkspace = true;
+  const { container } = render(<Harness />);
+  const host = container.querySelector<HTMLElement>("[data-chat-workspace-panel]")!;
+  expect(host.classList.contains("p-2")).toBe(true);
+  expect(host.classList.contains("bg-[var(--paper-elevated)]")).toBe(true);
+  expect(host.querySelector("[data-chat-workspace-divider]")).toBeNull();
+  const grip = host.querySelector<HTMLElement>(".cursor-col-resize")!;
+  expect(grip.classList.contains("w-2")).toBe(true);
+  vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(700, 0, 340, 800));
+  grip.setPointerCapture = vi.fn();
+  grip.hasPointerCapture = () => true;
+  fireEvent(grip, new MouseEvent("pointerdown", { bubbles: true, clientX: 704 }));
+  fireEvent(grip, new MouseEvent("pointermove", { bubbles: true, clientX: 654 }));
+  expect(host.style.getPropertyValue("--workspace-user-width")).toBe("390px");
+  fireEvent(grip, new MouseEvent("lostpointercapture", { bubbles: true }));
+  fireEvent.click(screen.getByText("Close workspace"));
+  expect(host.classList.contains("absolute")).toBe(true);
+  await waitFor(() => expect(container.querySelector("[data-chat-workspace-panel]")).toBeNull());
 });

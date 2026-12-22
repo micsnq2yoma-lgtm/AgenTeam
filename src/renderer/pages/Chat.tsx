@@ -1940,6 +1940,7 @@ export default function Chat({
   const [composerHeight, setComposerHeight] = useState(176);
 
   // Ref for directory panel container (for Tauri drop zone)
+  const workspaceDrag = useRef<{ pointerId: number; x: number; width: number } | null>(null);
   const directoryPanelContainerRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -7959,13 +7960,15 @@ export default function Chat({
             )}
             <div
               ref={directoryPanelContainerRef}
-              className={
+              className={`flex flex-col bg-[var(--paper-elevated)] p-2 ${
                 shouldUseWorkspaceOverlay
-                  ? 'absolute bottom-0 right-0 top-0 z-50 flex w-[340px] max-w-[85%] flex-col bg-[var(--paper-elevated)] shadow-lg'
-                  : showWorkspace
-                    ? 'relative z-10 flex w-[var(--chat-workspace-panel-width)] shrink-0 flex-col'
-                    : 'pointer-events-none absolute bottom-0 right-0 top-0 z-20 flex w-[var(--chat-workspace-panel-width)] flex-col'
-              }
+                  ? 'absolute bottom-0 right-0 top-0 z-50 w-[340px] max-w-[85%] shadow-lg'
+                  : `w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${
+                      showWorkspace
+                        ? 'relative z-10 shrink-0'
+                        : 'pointer-events-none absolute inset-y-0 right-0 z-20'
+                    }`
+              }`}
               aria-hidden={!showWorkspace}
               inert={!showWorkspace}
               data-chat-workspace-panel
@@ -7973,15 +7976,32 @@ export default function Chat({
                 workspacePanelMotion ?? undefined
               }
             >
-              <span
-                aria-hidden="true"
-                className={`pointer-events-none absolute bottom-4 left-0 top-4 z-20 w-px ${
-                  shouldUseWorkspaceOverlay
-                    ? 'bg-[var(--line)]'
-                    : 'bg-[var(--line-subtle)]'
-                }`}
-                data-chat-workspace-divider
-              />
+              {!shouldUseWorkspaceOverlay && showWorkspace && (
+                <div
+                  className="group/grip absolute inset-y-2 left-0 flex w-2 touch-none cursor-col-resize select-none items-center justify-center"
+                  onPointerDown={(event) => {
+                    const host = directoryPanelContainerRef.current;
+                    if (!host || event.button !== 0 || event.isPrimary === false) return;
+                    event.preventDefault();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    workspaceDrag.current = {
+                      pointerId: event.pointerId,
+                      x: event.clientX,
+                      width: host.getBoundingClientRect().width,
+                    };
+                  }}
+                  onPointerMove={(event) => {
+                    const drag = workspaceDrag.current;
+                    const host = directoryPanelContainerRef.current;
+                    if (!host || !drag || drag.pointerId !== event.pointerId || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                    // CSS bounds follow the available chat width, including split view.
+                    host.style.setProperty('--workspace-user-width', `${Math.max(0, drag.width + drag.x - event.clientX)}px`);
+                  }}
+                  onLostPointerCapture={() => { workspaceDrag.current = null; }}
+                >
+                  <span className="h-10 w-0.5 rounded-full transition-colors group-hover/grip:bg-[var(--accent)] group-active/grip:bg-[var(--accent)]" />
+                </div>
+              )}
               <DirectoryPanel
                 ref={directoryPanelRef}
                 agentDir={agentDir}
