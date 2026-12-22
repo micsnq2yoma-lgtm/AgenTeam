@@ -200,7 +200,7 @@ describe('Agent function settings', () => {
     expect(trigger).toHaveTextContent(deepseekModelName);
     expect(trigger).toHaveAttribute('title', `${deepseekName} · ${deepseekModelName}`);
     expect(trigger.querySelector('[data-vendor="deepseek"]')).toBeInTheDocument();
-    expect(trigger.querySelector('[data-default-effort="high"]')).toHaveTextContent('高');
+    expect(trigger.querySelector('[data-default-effort="high"]')).toHaveTextContent('High');
 
     // Switch to Antigravity tab in left rail and choose an Antigravity model
     await user.click(trigger);
@@ -305,7 +305,7 @@ describe('Agent function settings', () => {
       },
     });
     expect(trigger).toHaveTextContent('Gemini 4 Neon');
-    expect(trigger.querySelector('[data-default-effort="low"]')).toHaveTextContent('低');
+    expect(trigger.querySelector('[data-default-effort="low"]')).toHaveTextContent('Low');
   });
 
   it('keeps a managed Codex tier valid and drops it when the next model has none', async () => {

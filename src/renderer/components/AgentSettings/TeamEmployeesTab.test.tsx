@@ -309,7 +309,7 @@ describe('TeamEmployeesTab', () => {
       btn.getAttribute('data-effort'),
     );
     expect(codexEffortLevels).toEqual(['default', 'minimal', 'low', 'medium', 'high', 'xhigh']);
-    fireEvent.click(within(codexEffortGroup).getByRole('button', { name: /超高/ }));
+    fireEvent.click(within(codexEffortGroup).getByRole('button', { name: /XHigh/ }));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(mocks.createEmployee).toHaveBeenCalledWith({
@@ -434,7 +434,7 @@ describe('TeamEmployeesTab', () => {
     fireEvent.click(rowTrigger);
 
     // Change reasoning effort directly in the popover
-    const highBtn = await screen.findByRole('button', { name: '高' });
+    const highBtn = await screen.findByRole('button', { name: 'High' });
     fireEvent.click(highBtn);
 
     await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', {
@@ -526,7 +526,7 @@ describe('TeamEmployeesTab', () => {
 
       // Change effort inline -> emits SESSION_CONFIG_CHANGED for live Chat Tab sync
       fireEvent.click(pill!);
-      fireEvent.click(await screen.findByRole('button', { name: '高' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'High' }));
 
       await waitFor(() => expect(configEvents.length).toBeGreaterThanOrEqual(1));
       expect(configEvents[0]?.sessionId).toBe('sess-1');
@@ -716,11 +716,11 @@ describe('TeamEmployeesTab', () => {
     expect(await screen.findByText('Gemini 员工')).toBeInTheDocument();
 
     const agyPill = document.querySelector('[data-employee-row-model-trigger="emp-agy"]');
-    expect(agyPill).toHaveTextContent('Gemini 4 Neon · 中');
+    expect(agyPill).toHaveTextContent('Gemini 4 Neon · Medium');
     expect(agyPill).not.toHaveTextContent('沿用');
 
     const dsPill = document.querySelector('[data-employee-row-model-trigger="emp-ds"]');
-    expect(dsPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · 高');
+    expect(dsPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · High');
     expect(dsPill).not.toHaveTextContent('Gemini 4 Neon');
 
     const ccPill = document.querySelector('[data-employee-row-model-trigger="emp-cc"]');
@@ -728,10 +728,10 @@ describe('TeamEmployeesTab', () => {
     expect(ccPill).not.toHaveTextContent('Gemini 4 Neon');
 
     const codexPill = document.querySelector('[data-employee-row-model-trigger="emp-codex"]');
-    expect(codexPill).toHaveTextContent('GPT-5.3-Codex · 低');
+    expect(codexPill).toHaveTextContent('GPT-5.3-Codex · Low');
 
     const defaultPill = document.querySelector('[data-employee-row-model-trigger="emp-default"]');
-    expect(defaultPill).toHaveTextContent('Gemini 4 Neon · 高');
+    expect(defaultPill).toHaveTextContent('Gemini 4 Neon · High');
   });
 
   it('hydrates edit form & inline picker from active session and syncs bidirectional updates without stale fallback', async () => {
@@ -798,14 +798,14 @@ describe('TeamEmployeesTab', () => {
     fireEvent.click(screen.getByRole('button', { name: '编辑 DeepSeek 会话员工' }));
     const formTrigger = document.querySelector('[data-employee-model-trigger]');
     expect(formTrigger).toHaveTextContent('DeepSeek V4.1 Flash 1214');
-    expect(formTrigger).toHaveTextContent('中');
+    expect(formTrigger).toHaveTextContent('Medium');
     fireEvent.click(screen.getAllByRole('button', { name: '取消' })[0]!);
 
     // 2. Inline picker hydrates actual model and updating effort syncs both employee & activeSession
     const rowPill = document.querySelector('[data-employee-row-model-trigger="emp-ds-only-session"]');
-    expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · 中');
+    expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · Medium');
     fireEvent.click(rowPill!);
-    fireEvent.click(await screen.findByRole('button', { name: '高' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'High' }));
 
     await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-ds-only-session', {
       defaultTarget: expect.objectContaining({
@@ -821,7 +821,7 @@ describe('TeamEmployeesTab', () => {
       model: 'deepseek-flash',
       reasoningEffort: 'high',
     })));
-    await waitFor(() => expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · 高'));
+    await waitFor(() => expect(rowPill).toHaveTextContent('DeepSeek V4.1 Flash 1214 · High'));
 
     // 3. External SESSION_CONFIG_CHANGED (from Chat bottom picker) immediately refreshes roster display
     window.dispatchEvent(
@@ -842,7 +842,7 @@ describe('TeamEmployeesTab', () => {
         },
       }),
     );
-    await waitFor(() => expect(rowPill).toHaveTextContent('Gemini 4 Neon · 低'));
+    await waitFor(() => expect(rowPill).toHaveTextContent('Gemini 4 Neon · Low'));
   });
 
   it('does not flash duplicate-name alert while creating a new employee when roster refreshes mid-flight, and restores validation on failure', async () => {

@@ -121,7 +121,7 @@ export function ProviderDefaultsSection({
               onClick={() => onDefaultEffortChange(level)}
               className={chip(level === effort)}
             >
-              {level === REASONING_EFFORT_DEFAULT ? t('providers.defaults.effortFollowProvider') : level}
+              {level === REASONING_EFFORT_DEFAULT ? t('providers.defaults.effortFollowProvider') : (REASONING_EFFORT_DESCRIPTIONS[level] ?? level)}
             </button>
           ))}
         </div>

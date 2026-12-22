@@ -231,7 +231,7 @@ describe('Model trigger button display name consistency', () => {
     const trigger = screen.getByTitle('切换模型');
     expect(trigger.querySelector('[data-vendor="claude"]')).toBeInTheDocument();
     expect(trigger).toHaveTextContent('Claude Opus 4.6');
-    expect(trigger).toHaveTextContent('高');
+    expect(trigger).toHaveTextContent('High');
     expect(trigger.querySelector('.border-l')).toBeNull();
     unmount();
 

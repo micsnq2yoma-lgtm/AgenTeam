@@ -146,6 +146,26 @@ describe('ChatModelPickerPopover', () => {
     await i18n.changeLanguage('zh-CN');
   });
 
+  it('renders all standard effort levels in English in zh-CN', () => {
+    const groups = buildGroups(vi.fn());
+    const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent'];
+    groups[0].models[0].effortChoices = levels;
+    render(
+      <PickerHarness
+        groups={groups}
+        selectedGroupId="anthropic-sub"
+        selectedModelId="claude-opus-4-6"
+        reasoningEffort="medium"
+        onReasoningEffortChange={vi.fn()}
+      />,
+    );
+
+    const group = screen.getByRole('group', { name: '推理强度' });
+    expect(levels.map(level => group.querySelector(`[data-effort="${level}"]`)?.textContent))
+      .toEqual(['Off', 'Minimal', 'Low', 'Medium', 'High', 'XHigh', 'Max', 'Persistent']);
+    expect(group).not.toHaveTextContent(/关闭|极低|低|中|高|超高|最高|持久/);
+  });
+
   it('switches providers via left rail without favorites, folds >5 models, and updates right reasoning column live', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
@@ -186,8 +206,8 @@ describe('ChatModelPickerPopover', () => {
 
     // Right column reflects Claude Opus 4.6 efforts directly
     const efforts = screen.getByRole('group', { name: '推理强度' });
-    expect(within(efforts).getByText('最高')).toBeVisible();
-    expect(within(efforts).getByText('超高')).toBeVisible();
+    expect(within(efforts).getByText('Max')).toBeVisible();
+    expect(within(efforts).getByText('XHigh')).toBeVisible();
 
     // Hovering another model (including a non-reasoning model) NEVER mutates the right column
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'Claude Haiku 4.5' }).parentElement!);
@@ -196,7 +216,7 @@ describe('ChatModelPickerPopover', () => {
     expect(panel.className).not.toContain('transition-[width]');
     const rightColumn = document.querySelector('[data-reasoning-column]')!;
     expect(rightColumn).toHaveAttribute('data-reasoning-state', 'available');
-    expect(within(rightColumn as HTMLElement).getByText('最高')).toBeVisible();
+    expect(within(rightColumn as HTMLElement).getByText('Max')).toBeVisible();
 
     // Two-step confirmation: Step 1 click GPT-5.4 locks it without committing or closing
     await user.click(screen.getByRole('button', { name: 'OpenAI' }));
@@ -210,10 +230,10 @@ describe('ChatModelPickerPopover', () => {
     expect(rightColumn).toHaveAttribute('data-reasoning-state', 'available');
     expect(rightColumn).toHaveAttribute('data-reasoning-staged', 'true');
     const gptEfforts = screen.getByRole('group', { name: '推理强度' });
-    expect(within(gptEfforts).queryByText('最高')).not.toBeInTheDocument();
+    expect(within(gptEfforts).queryByText('Max')).not.toBeInTheDocument();
 
     // Step 2 click effort commits model + effort and closes the popover
-    await user.click(within(gptEfforts).getByRole('button', { name: '超高' }));
+    await user.click(within(gptEfforts).getByRole('button', { name: 'XHigh' }));
     expect(onSelect).toHaveBeenCalledWith('openai-api', 'gpt-5.4');
     expect(onEffort).toHaveBeenCalledWith('xhigh');
     expect(document.querySelector('[data-model-picker-panel]')).not.toBeInTheDocument();
@@ -294,13 +314,13 @@ describe('ChatModelPickerPopover', () => {
     expect(onSelect).not.toHaveBeenCalled();
     expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
     expect(sonnetBtn).toHaveAttribute('data-staged-model-row', '');
-    expect(within(rightColumn).queryByText('最高')).not.toBeInTheDocument();
+    expect(within(rightColumn).queryByText('Max')).not.toBeInTheDocument();
 
     // Hovering other models or leaving the panel never changes the staged model in the right column
     await user.hover(screen.getByRole('button', { name: 'Claude Haiku 4.5' }));
     await user.hover(screen.getByRole('button', { name: 'Claude Opus 4.6' }));
     await user.hover(screen.getByRole('button', { name: 'Trigger' }));
-    expect(within(rightColumn).queryByText('最高')).not.toBeInTheDocument();
+    expect(within(rightColumn).queryByText('Max')).not.toBeInTheDocument();
     expect(within(rightColumn).getByText('Sonnet 4.6')).toBeVisible();
 
     // Clicking another reasoning-capable model switches the staged target seamlessly without closing
@@ -309,7 +329,7 @@ describe('ChatModelPickerPopover', () => {
     await user.click(gptBtn);
     expect(onSelect).not.toHaveBeenCalled();
     expect(gptBtn).toHaveAttribute('data-staged-model-row', '');
-    expect(within(rightColumn).getByRole('button', { name: '超高' })).toBeVisible();
+    expect(within(rightColumn).getByRole('button', { name: 'XHigh' })).toBeVisible();
 
     // Clicking a non-reasoning model while staged commits immediately in one click (clears staged state)
     await user.click(screen.getByRole('button', { name: 'Moonshot Kimi' }));
@@ -353,7 +373,7 @@ describe('ChatModelPickerPopover', () => {
     const defaultBtn = rightColumn.querySelector<HTMLButtonElement>('button[data-effort="default"]')!;
     await waitFor(() => expect(defaultBtn).toHaveFocus());
 
-    // ArrowDown to '低' and Enter confirms step 2 and closes
+    // ArrowDown to 'Low' and Enter confirms step 2 and closes
     await user.keyboard('{ArrowDown}{Enter}');
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('anthropic-sub', 'claude-sonnet-4-6');
     expect(onEffort).toHaveBeenCalledExactlyOnceWith('low');

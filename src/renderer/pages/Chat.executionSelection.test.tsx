@@ -666,11 +666,11 @@ describe("Chat execution selection (#685)", () => {
     expect(mocks.patchSession).not.toHaveBeenCalled();
     expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
 
-    // Step 2: clicking '低' commits both the new model and 'low' effort without async overwrite
+    // Step 2: clicking 'Low' commits both the new model and 'low' effort without async overwrite
     const choices = screen.getByRole('group', { name: '推理强度' });
-    fireEvent.click(within(choices).getByRole('button', { name: /^低/ }));
+    fireEvent.click(within(choices).getByRole('button', { name: /^Low/ }));
     await waitFor(() => expect(trigger).toHaveTextContent('Gemini 4 Carbon'));
-    await waitFor(() => expect(trigger).toHaveTextContent('低'));
+    await waitFor(() => expect(trigger).toHaveTextContent('Low'));
     expect(mocks.patchSession).toHaveBeenCalledWith(
       'session-selection',
       expect.objectContaining({

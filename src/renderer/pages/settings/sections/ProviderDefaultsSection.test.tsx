@@ -58,9 +58,9 @@ describe('ProviderDefaultsSection', () => {
       ],
     } as unknown as Provider;
     const props = renderSection({ provider: codex, defaultModel: 'gpt-5.5' });
-    expect(screen.getByRole('radio', { name: 'xhigh' })).toBeInTheDocument();
-    expect(screen.queryByRole('radio', { name: 'max' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: 'xhigh' }));
+    expect(screen.getByRole('radio', { name: 'XHigh' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Max' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'XHigh' }));
     expect(props.onDefaultEffortChange).toHaveBeenCalledWith('xhigh');
   });
 
@@ -76,14 +76,14 @@ describe('ProviderDefaultsSection', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'DeepSeek Reasoner' }));
     expect(props.onDefaultModelChange).toHaveBeenCalledWith('deepseek-reasoner');
 
-    fireEvent.click(screen.getByRole('radio', { name: 'high' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'High' }));
     expect(props.onDefaultEffortChange).toHaveBeenCalledWith('high');
   });
 
   it('marks a saved effort and an existing default provider', () => {
     renderSection({ isDefaultProvider: true, defaultEffort: 'medium' });
     expect(screen.getByRole('switch', { name: '设为默认供应商' })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('radio', { name: 'medium' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'Medium' })).toHaveAttribute('aria-checked', 'true');
   });
 });
 

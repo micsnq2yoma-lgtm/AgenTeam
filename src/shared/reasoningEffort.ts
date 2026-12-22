@@ -183,12 +183,12 @@ export function coerceReasoningEffortSettingForRuntime(
 /** Short UI annotation per level (uniform menu typography; see DESIGN.md §5.5). */
 export const REASONING_EFFORT_DESCRIPTIONS: Record<string, string> = {
   [REASONING_EFFORT_DEFAULT]: '跟随服务商',
-  minimal: '最浅',
-  low: '较浅',
-  medium: '均衡',
-  high: '较深',
-  xhigh: '深度',
-  max: '最深',
-  persistent: '持久',
-  none: '关闭',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+  persistent: 'Persistent',
+  none: 'Off',
 };
