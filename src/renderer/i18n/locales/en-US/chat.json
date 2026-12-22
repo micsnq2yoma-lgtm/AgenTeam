@@ -1293,6 +1293,14 @@
           "label": "Tool-call formatting repeatedly failed",
           "detail": "The model repeatedly produced invalid tool-call formatting, so the SDK stopped this turn. Retry or choose another model."
         },
+        "conversation_ended": {
+          "label": "Conversation ended",
+          "detail": "Start a new conversation to continue."
+        },
+        "five_hour_line_reached": {
+          "label": "Five-hour usage threshold reached",
+          "detail": "Check your remaining usage before continuing."
+        },
         "budget_exhausted": {
           "label": "Turn budget reached",
           "detail": "This turn reached the SDK execution budget before completing. Continue the chat or narrow the task."

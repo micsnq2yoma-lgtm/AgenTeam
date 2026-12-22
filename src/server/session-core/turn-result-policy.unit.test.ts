@@ -27,6 +27,8 @@ describe('turn-result-policy', () => {
   });
 
   it.each([
+    'conversation_ended',
+    'five_hour_line_reached',
     'budget_exhausted',
     'structured_output_retry_exhausted',
     'tool_deferred_unavailable',
