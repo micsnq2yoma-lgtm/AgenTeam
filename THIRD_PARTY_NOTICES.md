@@ -33,6 +33,7 @@ license does not automatically license them.
 | Brand logos in the built-in plugin marketplace (`src/renderer/plugin-marketplace/plugins/*/assets/`) and model vendor icons (`src/renderer/assets/model-icons/`), from [Lobe Icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg`) | MIT License; Copyright © 2023 LobeHub (see `src/renderer/plugin-marketplace/LOBE-ICONS-LICENSE`). The marks remain trademarks of their owners and identify the corresponding services/models only; connecting to those services is governed by their own terms |
 | Industry Brief official plugin glyph (`OfficialBriefGlyphIcon` in `src/renderer/components/icons/AppIcons.tsx`), geometry from the [Lucide](https://lucide.dev) `newspaper` icon | ISC License; Copyright © Lucide Contributors |
 | [Tabler Icons](https://github.com/tabler/tabler-icons/blob/main/icons/outline/bolt.svg) `bolt` (`TablerBoltIcon`) | MIT License, Copyright (c) 2020-2026 Paweł Kuna |
+| [Phosphor Icons](https://github.com/phosphor-icons/core/blob/main/assets/regular/puzzle-piece.svg) `puzzle-piece` (Regular, `PluginIcon`) | MIT License, Copyright (c) 2023 Phosphor Icons |
 | [Lucide](https://lucide.dev/icons/infinity) `infinity` (`InfinityIcon`) | ISC License, Copyright Lucide Contributors |
 | Brand logos for Slack, Gmail, Google Drive, Google Calendar, Playwright, Figma, and GitHub (`src/renderer/plugin-marketplace/plugins/{slack,google-gmail,google-drive,google-calendar}/assets/logo.svg`, `src/renderer/assets/plugin-icons/`), and for X, Brave, YouTube and Product Hunt (`src/renderer/assets/brief-source-icons/`, Simple Icons 16.40.0), from [SVG Logos](https://github.com/gilbarbara/logos) and [Simple Icons](https://github.com/simple-icons/simple-icons) | CC0 1.0 Universal (Public Domain Dedication). The marks remain trademarks of their respective owners and identify the corresponding services only |
 | Tauri, React, and other npm or Cargo dependencies | Licenses declared by the respective packages |
@@ -90,6 +91,7 @@ MyAgents 包含、分发或集成第三方软件、SDK、运行时、Skills、�
 | 内置插件市场中的品牌图标（`src/renderer/plugin-marketplace/plugins/*/assets/`）与模型厂商图标（`src/renderer/assets/model-icons/`），来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（`@lobehub/icons-static-svg`） | MIT License；Copyright © 2023 LobeHub（见 `src/renderer/plugin-marketplace/LOBE-ICONS-LICENSE`）。图标商标仍归各自所有者，仅用于标识对应服务或模型；连接这些服务受其各自条款约束 |
 | 行业简报官方插件图标（`src/renderer/components/icons/AppIcons.tsx` 中的 `OfficialBriefGlyphIcon`），几何形状取自 [Lucide](https://lucide.dev) `newspaper` 图标 | ISC 许可证；Copyright © Lucide Contributors |
 | [Tabler Icons](https://github.com/tabler/tabler-icons/blob/main/icons/outline/bolt.svg) `bolt` (`TablerBoltIcon`) | MIT License, Copyright (c) 2020-2026 Paweł Kuna |
+| [Phosphor Icons](https://github.com/phosphor-icons/core/blob/main/assets/regular/puzzle-piece.svg) `puzzle-piece` (Regular, `PluginIcon`) | MIT License, Copyright (c) 2023 Phosphor Icons |
 | [Lucide](https://lucide.dev/icons/infinity) `infinity` (`InfinityIcon`) | ISC License, Copyright Lucide Contributors |
 | Slack、Gmail、Google Drive、Google Calendar、Playwright、Figma 与 GitHub 品牌图标（`src/renderer/plugin-marketplace/plugins/{slack,google-gmail,google-drive,google-calendar}/assets/logo.svg`、`src/renderer/assets/plugin-icons/`），以及 X、Brave、YouTube、Product Hunt 品牌图标（`src/renderer/assets/brief-source-icons/`，Simple Icons 16.40.0），来自 [SVG Logos](https://github.com/gilbarbara/logos) 与 [Simple Icons](https://github.com/simple-icons/simple-icons) | CC0 1.0 Universal（公有领域奉献）。图标商标仍归各自所有者，仅用于标识对应服务 |
 | Tauri、React 及其他 npm 或 Cargo 依赖 | 各软件包声明的许可 |
@@ -116,6 +118,30 @@ MyAgents 许可不授予这些平台的账号、API、模型、数据、服务�
 MIT License
 
 Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## Phosphor Icons
+
+MIT License
+
+Copyright (c) 2023 Phosphor Icons
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

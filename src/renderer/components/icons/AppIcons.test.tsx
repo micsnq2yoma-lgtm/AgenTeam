@@ -31,7 +31,9 @@ describe('AppIcons', () => {
       const Component = Icon as Icons.AppIconComponent;
       const { container, unmount } = render(<Component />);
       const svg = container.querySelector('svg')!;
-      const expectedViewBox = ['SettingsIcon', 'InfinityIcon', 'TablerBoltIcon', 'MemoryBrainIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
+      const expectedViewBox = name === 'PluginIcon'
+        ? '0 0 256 256'
+        : ['SettingsIcon', 'InfinityIcon', 'TablerBoltIcon', 'MemoryBrainIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
       expect(svg, name).toHaveAttribute('viewBox', expectedViewBox);
       expect(svg.getAttribute('class'), name).toMatch(/^app-icon app-icon-[a-z0-9-]+$/);
       expect(svg.children.length, name).toBeGreaterThan(0);
@@ -127,10 +129,22 @@ describe('AppIcons', () => {
     ]);
   });
 
+  it.each([14, 16, 20])('renders the Phosphor Regular puzzle-piece without a stroke at %ipx', (size) => {
+    const { container } = render(<PluginIcon size={size} strokeWidth={3} />);
+    const svg = container.querySelector('svg')!;
+    expect(svg).toHaveClass('app-icon-plugin');
+    expect(svg).toHaveAttribute('width', String(size));
+    expect(svg).toHaveAttribute('height', String(size));
+    expect(svg).toHaveAttribute('viewBox', '0 0 256 256');
+    expect(svg).toHaveAttribute('fill', 'currentColor');
+    expect(svg).toHaveAttribute('stroke', 'none');
+    expect(svg.querySelectorAll('path')).toHaveLength(1);
+    expect(svg.querySelector('path')).toHaveAttribute('d', 'M220.27 158.54a8 8 0 0 0-7.7-.46a20 20 0 1 1 0-36.16a8 8 0 0 0 11.43-7.23V72a16 16 0 0 0-16-16h-36.22a35 35 0 0 0 .22-4a36.15 36.15 0 0 0-11.36-26.25a36 36 0 0 0-60.55 23.63a36.6 36.6 0 0 0 .14 6.62H64a16 16 0 0 0-16 16v32.22a35 35 0 0 0-4-.22a36.12 36.12 0 0 0-26.24 11.36a35.7 35.7 0 0 0-9.69 27a36.08 36.08 0 0 0 33.31 33.6a36.6 36.6 0 0 0 6.62-.14V208a16 16 0 0 0 16 16h144a16 16 0 0 0 16-16v-42.69a8 8 0 0 0-3.73-6.77M208 208H64v-42.69a8 8 0 0 0-11.43-7.23a20 20 0 1 1 0-36.16A8 8 0 0 0 64 114.69V72h46.69a8 8 0 0 0 7.23-11.43a20 20 0 1 1 36.16 0A8 8 0 0 0 161.31 72H208v32.23a35.7 35.7 0 0 0-6.62-.14A36 36 0 0 0 204 176a35 35 0 0 0 4-.22Z');
+  });
+
   it('draws composer toolbar icons in unified rounded-full geometry on default 1.35 stroke', () => {
     const tintedIcons = [
       ['zap', ZapIcon, 'c.45-.58 1.38-.18 1.24.54'],
-      ['plugin', PluginIcon, 'A2.4 2.4 0 0 1 6.25 5.5'],
       ['shield-check', ShieldCheckIcon, 'A1.75 1.75 0 0 1 15.85 6.26'],
     ] as const;
 
