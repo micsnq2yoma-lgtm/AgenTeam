@@ -26,8 +26,8 @@ use crate::knowledge::embedding::cosine_similarity_int8;
 use crate::knowledge::types::{is_knowledge_base_id, KnowledgeErrorCode};
 use crate::search::KnowledgeSearchHit;
 use crate::workspace_files::path_safety::{
-    ensure_workspace_directory_no_follow, read_workspace_file_no_follow,
-    write_workspace_file_no_follow,
+    ensure_app_data_directory_no_follow, read_app_data_file_no_follow,
+    write_app_data_file_no_follow,
 };
 use KnowledgeErrorCode::{KbInvalidInput, KbStoreUnavailable};
 
@@ -144,7 +144,7 @@ impl KnowledgeVectorIndex {
             }
         }
         fs::create_dir_all(&self.knowledge_root).map_err(|_| KbStoreUnavailable)?;
-        let _ = ensure_workspace_directory_no_follow(
+        let _ = ensure_app_data_directory_no_follow(
             &self.knowledge_root,
             &format!("{kb_id}/vectors/{model_revision}"),
         )
@@ -163,7 +163,7 @@ impl KnowledgeVectorIndex {
         };
 
         let entries_bytes = serde_json::to_vec(&entries).map_err(|_| KbStoreUnavailable)?;
-        write_workspace_file_no_follow(
+        write_app_data_file_no_follow(
             &self.knowledge_root,
             &Self::entries_rel(kb_id, model_revision),
             &entries_bytes,
@@ -171,7 +171,7 @@ impl KnowledgeVectorIndex {
         .map_err(|_| KbStoreUnavailable)?;
 
         let pointer_bytes = serde_json::to_vec_pretty(&pointer).map_err(|_| KbStoreUnavailable)?;
-        write_workspace_file_no_follow(
+        write_app_data_file_no_follow(
             &self.knowledge_root,
             &Self::pointer_rel(kb_id),
             &pointer_bytes,
@@ -303,7 +303,7 @@ impl KnowledgeVectorIndex {
                 return;
             }
         }
-        let Ok((_, ptr_bytes)) = read_workspace_file_no_follow(
+        let Ok((_, ptr_bytes)) = read_app_data_file_no_follow(
             &self.knowledge_root,
             &Self::pointer_rel(kb_id),
             MAX_POINTER_BYTES,
@@ -316,7 +316,7 @@ impl KnowledgeVectorIndex {
         if pointer.schema_version != 1 || !is_safe_revision(&pointer.model_revision) {
             return;
         }
-        let Ok((_, entries_bytes)) = read_workspace_file_no_follow(
+        let Ok((_, entries_bytes)) = read_app_data_file_no_follow(
             &self.knowledge_root,
             &Self::entries_rel(kb_id, &pointer.model_revision),
             MAX_VECTOR_FILE_BYTES,

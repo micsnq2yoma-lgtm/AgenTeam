@@ -2562,7 +2562,11 @@ pub(crate) fn path_starts_with_identity(path: &Path, root: &Path) -> bool {
     }
 }
 
-fn reject_blacklisted_path_with_home(resolved: &Path, home: &Path) -> Result<(), String> {
+fn reject_blacklisted_path_with_home(
+    resolved: &Path,
+    home: &Path,
+    owned: Option<&str>,
+) -> Result<(), String> {
     for dir in FORBIDDEN_SYSTEM_DIRS {
         if path_starts_with_identity(resolved, Path::new(dir)) {
             return Err("Access denied: protected system directory".to_string());
@@ -2571,7 +2575,7 @@ fn reject_blacklisted_path_with_home(resolved: &Path, home: &Path) -> Result<(),
 
     if !home.as_os_str().is_empty() {
         for name in CREDENTIAL_PATHS {
-            if path_starts_with_identity(resolved, &home.join(name)) {
+            if Some(*name) != owned && path_starts_with_identity(resolved, &home.join(name)) {
                 return Err("Access denied: protected credential path".to_string());
             }
         }
@@ -2612,6 +2616,25 @@ fn resolve_nearest_existing_path_identity(path: &Path) -> Option<PathBuf> {
 }
 
 fn validate_file_path_with_home(raw_path: &str, home: &Path) -> Result<PathBuf, String> {
+    validate_path_policy(raw_path, home, None)
+}
+
+// Only the host store may access its own credential subtree. Check the
+// lexical path and the nearest existing identity against the same grant.
+pub(crate) fn validate_store_path(path: &Path) -> Result<(), String> {
+    let home = security_home();
+    let owned = [".agenteam/knowledge", ".agenteam/records"]
+        .into_iter()
+        .find(|name| path_starts_with_identity(path, &home.join(name)));
+    let raw = path.to_str().ok_or("Invalid storage path")?;
+    validate_path_policy(raw, &home, owned).map(|_| ())
+}
+
+fn validate_path_policy(
+    raw_path: &str,
+    home: &Path,
+    owned: Option<&str>,
+) -> Result<PathBuf, String> {
     let path = normalize_security_path(PathBuf::from(raw_path));
 
     if !path.is_absolute() {
@@ -2621,16 +2644,44 @@ fn validate_file_path_with_home(raw_path: &str, home: &Path) -> Result<PathBuf, 
     // Resolve .. and . components without requiring the file to exist.
     let resolved = normalize_lexical_security_path(path);
 
-    reject_blacklisted_path_with_home(&resolved, home)?;
+    reject_blacklisted_path_with_home(&resolved, home, owned)?;
     if let Some(real_identity) = resolve_nearest_existing_path_identity(&resolved) {
-        reject_blacklisted_path_with_home(&real_identity, home)?;
+        reject_blacklisted_path_with_home(&real_identity, home, owned)?;
+        if owned.is_some_and(|name| !path_starts_with_identity(&real_identity, &home.join(name))) {
+            return Err("Storage path escapes the managed directory".into());
+        }
     }
 
     Ok(resolved)
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_home(home: &Path, check: impl FnOnce()) {
+    struct Reset(Option<PathBuf>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_HOME.set(self.0.take());
+        }
+    }
+    let _reset = Reset(TEST_HOME.replace(Some(home.into())));
+    check();
+}
+
+fn security_home() -> PathBuf {
+    #[cfg(test)]
+    if let Some(home) = TEST_HOME.with_borrow(Clone::clone) {
+        return home;
+    }
+    dirs::home_dir().unwrap_or_default()
+}
+
 pub(crate) fn validate_file_path(raw_path: &str) -> Result<PathBuf, String> {
-    let home = dirs::home_dir().unwrap_or_default();
+    let home = security_home();
     validate_file_path_with_home(raw_path, &home)
 }
 

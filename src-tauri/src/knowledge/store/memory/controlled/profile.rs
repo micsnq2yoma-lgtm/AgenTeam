@@ -58,13 +58,13 @@ pub(crate) struct Review {
 }
 
 fn disk(f: &StoreFiles, path: &str) -> StoreResult<Option<String>> {
-    match fs::symlink_metadata(f.app.join(path)) {
+    match fs::symlink_metadata(storage_join(&f.app, path)) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Ok(m) if m.is_file() && !metadata_is_link_like(&m) => {}
         _ => return Err(KbStoreUnavailable),
     }
     let (_, bytes) =
-        read_workspace_file_no_follow(&f.app, path, LIMIT).map_err(|_| KbStoreUnavailable)?;
+        read_app_data_file_no_follow(&f.app, path, LIMIT).map_err(|_| KbStoreUnavailable)?;
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|_| KbStoreCorrupt)
@@ -87,7 +87,7 @@ pub(super) fn targets(f: &StoreFiles) -> StoreResult<BTreeMap<String, BTreeSet<S
     {
         return Ok(map);
     }
-    let (_, raw) = read_workspace_file_no_follow(&f.app, "projects.json", MAX_JSON_BYTES)
+    let (_, raw) = read_app_data_file_no_follow(&f.app, "projects.json", MAX_JSON_BYTES)
         .map_err(|_| KbStoreUnavailable)?;
     let rows: Vec<Value> =
         serde_json::from_slice(raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw))
@@ -376,14 +376,14 @@ pub(super) fn sync(f: &StoreFiles, policy: &Policy, request: &Review) -> StoreRe
                 return Err(KbJobConflict);
             }
             if current.is_none() {
-                crate::workspace_files::path_safety::create_workspace_file_no_follow(
+                crate::workspace_files::path_safety::create_app_data_file_no_follow(
                     &f.app,
                     &path,
                     desired.as_bytes(),
                 )
                 .map_err(|_| KbJobConflict)?;
             } else {
-                write_workspace_file_no_follow(&f.app, &path, desired.as_bytes())
+                write_app_data_file_no_follow(&f.app, &path, desired.as_bytes())
                     .map_err(|_| KbStoreUnavailable)?;
             }
             doc.sha256 = doc.pending.take().ok_or(KbStoreCorrupt)?;

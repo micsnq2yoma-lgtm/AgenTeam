@@ -361,7 +361,7 @@ impl StoreFiles {
     pub(super) fn connector_state(&self) -> StoreResult<crate::plaud_connector::state::ConnectorState> {
         match fs::symlink_metadata(self.app.join("plaud_connector.json")) {
             Ok(_) => {
-                let (_, bytes) = read_workspace_file_no_follow(&self.app, "plaud_connector.json", MAX_JSON_BYTES)
+                let (_, bytes) = read_app_data_file_no_follow(&self.app, "plaud_connector.json", MAX_JSON_BYTES)
                     .map_err(|_| KbStoreUnavailable)?;
                 serde_json::from_slice(&bytes).map_err(|_| KbStoreCorrupt)
             }

@@ -16,7 +16,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::path_safety::{
-    reject_managed_global_skill_mutation, resolve_existing_inside_workspace,
+    metadata_is_link_like, reject_managed_global_skill_mutation, resolve_existing_inside_workspace,
     resolve_inside_workspace, validate_external_read_path, validate_workspace_root,
 };
 
@@ -201,6 +201,7 @@ fn copy_internal_one(
     // differ).
     let (final_name, renamed) = unique_target_name(&canonical_target, &name, true)?;
     let dest = canonical_target.join(&final_name);
+    check_copy_path(&dest)?;
 
     if metadata.is_dir() {
         copy_dir_recursive(&resolved, &dest)?;
@@ -240,6 +241,7 @@ fn copy_one_path(
 
     let (final_name, renamed) = unique_target_name(target_root, &source_name, auto_rename)?;
     let dest = target_root.join(&final_name);
+    check_copy_path(&dest)?;
 
     if metadata.is_dir() {
         copy_dir_recursive(&validated_source, &dest)?;
@@ -298,6 +300,12 @@ fn unique_target_name(
     Err(format!("Too many filename collisions for {}", name))
 }
 
+// A permitted parent (notably the app directory) can contain protected
+// children. Check both sides after selecting each actual destination name.
+fn check_copy_path(path: &Path) -> Result<(), String> {
+    crate::commands::validate_file_path(path.to_str().ok_or("Invalid copy path")?).map(|_| ())
+}
+
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("mkdir failed: {}", e))?;
     let entries = fs::read_dir(src).map_err(|e| format!("read_dir({}): {}", src.display(), e))?;
@@ -305,7 +313,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         let entry = entry_result.map_err(|e| format!("read_dir entry: {}", e))?;
         let metadata = fs::symlink_metadata(entry.path()).map_err(|e| format!("stat: {}", e))?;
         let dest_path = dst.join(entry.file_name());
-        if metadata.is_symlink() {
+        if metadata_is_link_like(&metadata) {
             // Skip symlinks to avoid escaping the source tree. Mirrors the
             // sidecar `merge_dir_recursive` behavior. Cross-review round 2
             // (Codex LOW-1): silent skip can drop legitimate symlinks
@@ -317,7 +325,10 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
                 entry.path().display()
             );
             continue;
-        } else if metadata.is_dir() {
+        }
+        check_copy_path(&entry.path())?;
+        check_copy_path(&dest_path)?;
+        if metadata.is_dir() {
             copy_dir_recursive(&entry.path(), &dest_path)?;
         } else {
             fs::copy(entry.path(), &dest_path).map_err(|e| format!("copy: {}", e))?;
@@ -334,6 +345,32 @@ mod tests {
 
     fn make_tmp_dir(prefix: &str) -> PathBuf {
         make_test_workspace(&format!("transfer_{}", prefix))
+    }
+
+    #[test]
+    fn copy_paths_cannot_export_store_via_parent_or_import_by_basename() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let app = home.join(".agenteam");
+        let out = home.join("out");
+        fs::create_dir(&out).unwrap();
+        crate::commands::with_test_home(&home, || {
+            for name in ["knowledge", "records"] {
+                let source = app.join(name);
+                fs::create_dir_all(&source).unwrap();
+                fs::write(source.join("item"), "private").unwrap();
+                assert!(copy_one_path(source.to_str().unwrap(), &out, &out, false).is_err());
+            }
+            assert!(copy_one_path(app.to_str().unwrap(), &out, &out, false).is_err());
+            for name in ["knowledge", "records"] {
+                assert!(!out.join(".agenteam").join(name).join("item").exists());
+                fs::remove_file(app.join(name).join("item")).unwrap();
+                fs::remove_dir(app.join(name)).unwrap();
+                let input = home.join(name);
+                fs::write(&input, "ordinary").unwrap();
+                assert!(copy_one_path(input.to_str().unwrap(), &app, &app, false).is_err());
+            }
+        });
     }
 
     #[tokio::test]

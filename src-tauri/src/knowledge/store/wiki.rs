@@ -144,7 +144,7 @@ impl StoreFiles {
             return Ok(());
         }
         let relative = format!("{kb}/wiki");
-        let (root, _handle) = ensure_workspace_directory_no_follow(&self.root, &relative)
+        let (root, _handle) = ensure_app_data_directory_no_follow(&self.root, &relative)
             .map_err(|_| KbInvalidInput)?;
         let mut queue = vec![root.clone()];
         let mut pages = 0;
@@ -178,8 +178,8 @@ impl StoreFiles {
     fn wiki_target(&self, kb: &str, page: &str) -> StoreResult<String> {
         let relative = format!("{kb}/wiki/{page}");
         let parent = relative.rsplit_once('/').ok_or(KbInvalidInput)?.0;
-        ensure_workspace_directory_no_follow(&self.root, parent).map_err(|_| KbInvalidInput)?;
-        match fs::symlink_metadata(self.root.join(&relative)) {
+        ensure_app_data_directory_no_follow(&self.root, parent).map_err(|_| KbInvalidInput)?;
+        match fs::symlink_metadata(storage_join(&self.root, &relative)) {
             Ok(meta) if !meta.is_file() || metadata_is_link_like(&meta) => Err(KbInvalidInput),
             Ok(_) => Ok(relative),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(relative),

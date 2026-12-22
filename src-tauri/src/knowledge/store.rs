@@ -27,8 +27,8 @@ use crate::durable_fs::{rename_directory_noreplace, sync_directory};
 use crate::knowledge::chunker::ChunkPosition;
 use crate::utils::file_lock::{with_file_lock_blocking, FileLockOptions};
 use crate::workspace_files::path_safety::{
-    ensure_workspace_directory_no_follow, metadata_is_link_like, read_workspace_file_no_follow,
-    write_workspace_file_no_follow,
+    ensure_app_data_directory_no_follow, metadata_is_link_like, read_app_data_file_no_follow,
+    write_app_data_file_no_follow,
 };
 
 use super::types::{
@@ -638,7 +638,7 @@ impl KnowledgeStore {
                 return Err(KbStoreUnavailable);
             }
         }
-        let (root, _handle) = ensure_workspace_directory_no_follow(&app, "knowledge")
+        let (root, _handle) = ensure_app_data_directory_no_follow(&app, "knowledge")
             .map_err(|_| KbStoreUnavailable)?;
         let files = StoreFiles { app, root, purge: Default::default() };
         let outcome = with_file_lock_blocking(
@@ -1258,13 +1258,13 @@ struct StoreFiles {
 
 impl StoreFiles {
     fn read_json<T: DeserializeOwned>(&self, relative: &str) -> StoreResult<Option<T>> {
-        let path = self.root.join(relative);
+        let path = storage_join(&self.root, relative);
         match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(KbStoreUnavailable),
             Ok(_) => {}
         }
-        let (_, bytes) = read_workspace_file_no_follow(
+        let (_, bytes) = read_app_data_file_no_follow(
             &self.app,
             &format!("knowledge/{relative}"),
             MAX_JSON_BYTES,
@@ -1281,7 +1281,7 @@ impl StoreFiles {
             return Err(KbLimitExceeded);
         }
         let target =
-            write_workspace_file_no_follow(&self.app, &format!("knowledge/{relative}"), &bytes)
+            write_app_data_file_no_follow(&self.app, &format!("knowledge/{relative}"), &bytes)
                 .map_err(|_| KbStoreUnavailable)?;
         sync_directory(target.parent().expect("Store file has parent"))
             .map_err(|_| KbStoreUnavailable)
@@ -1291,7 +1291,7 @@ impl StoreFiles {
         if text.len() as u64 > MAX_JSON_BYTES {
             return Err(KbLimitExceeded);
         }
-        let target = write_workspace_file_no_follow(
+        let target = write_app_data_file_no_follow(
             &self.app,
             &format!("knowledge/{relative}"),
             text.as_bytes(),
@@ -1370,7 +1370,7 @@ impl StoreFiles {
                 import.validate(source)?;
             }
         } else {
-            let target = self.root.join(path);
+            let target = storage_join(&self.root, &path);
             match fs::symlink_metadata(target.parent().expect("source file has a parent")) {
                 Ok(_) => return Err(KbStoreCorrupt),
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -1493,14 +1493,14 @@ impl StoreFiles {
         let policies = self.read_json::<BTreeMap<String,Vec<String>>>("memory/redaction.json")?.unwrap_or_default();
         let fields = policies.get(feed).map(Vec::as_slice).unwrap_or_default();
         let path = format!("knowledge/vault/{kb}/{id}/{rev}/content.raw.enc");
-        let existing_slot = self.app.join(&path).exists();
+        let existing_slot = storage_join(&self.app, &path).exists();
         let bytes = match crate::privacy::encrypted(text, &format!("{kb}/{id}"), rev, fields, existing_slot) {
             Err(crate::privacy::VaultUnavailable) => return Ok(()),
             Ok(Some(bytes)) => bytes,
             Ok(None) if existing_slot => Vec::new(),
             Ok(None) => return Ok(()),
         };
-        write_workspace_file_no_follow(&self.app, &path, &bytes)
+        write_app_data_file_no_follow(&self.app, &path, &bytes)
             .map_err(|_| KbStoreUnavailable)?;
         Ok(())
     }
@@ -1523,9 +1523,18 @@ impl KnowledgeStore {
         self.locked_kb(kb,Some(id),|files,_| {
             let source = files.require_source(kb,id)?;
             if source.facts.content_hash.as_deref()!=Some(rev) { return Err(KbNotFound); }
-            read_workspace_file_no_follow(&files.app,
+            read_app_data_file_no_follow(&files.app,
                 &format!("knowledge/vault/{kb}/{id}/{rev}/content.raw.enc"), 64*1024*1024)
                 .map(|(_,data)|data).map_err(|_| KbNotFound)
         }).ok()
     }
+}
+
+// Registry keys use '/' even when the canonical Windows root is verbatim.
+fn storage_join(root: &Path, key: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in key.split('/') {
+        path.push(part);
+    }
+    path
 }
