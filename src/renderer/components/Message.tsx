@@ -804,7 +804,7 @@ const Message = memo(function Message({
   return (
     <div className="flex justify-start select-none" data-role="assistant" data-message-id={message.id}>
       <div className="w-full">
-        <article className="w-full max-w-[720px] px-3 py-2 leading-[1.7]">
+        <article className="mx-auto w-full max-w-[720px] px-3 py-2 leading-[1.7]">
           <div className="space-y-3">
             {attachments}
             {groupedBlocks.map((item, index) => {

@@ -1348,7 +1348,7 @@ const MessageList = memo(function MessageList({
         className="h-full"
         style={{
           overscrollBehavior: 'none',
-          scrollbarGutter: 'stable',
+          scrollbarGutter: 'stable both-edges',
         }}
         components={VIRTUOSO_COMPONENTS}
         itemContent={renderItem}
