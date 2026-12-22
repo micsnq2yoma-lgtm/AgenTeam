@@ -711,7 +711,7 @@ function ChatModelPickerContent({
       <div
         data-model-picker-panel
         data-right-column={showRightColumn ? 'open' : 'collapsed'}
-        className={`flex max-h-[min(372px,calc(100dvh-24px))] max-w-[calc(100vw-16px)] overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xl ${
+        className={`flex max-h-[min(372px,calc(100dvh-24px))] max-w-[calc(100vw-16px)] overflow-hidden composer-popover composer-toolbar-menu-enter border bg-[var(--paper-elevated)] text-[var(--ink)] ${
           showRightColumn ? 'w-[454px]' : 'w-[260px]'
         }`}
         onKeyDown={handleContainerKeyDown}
@@ -747,7 +747,7 @@ function ChatModelPickerContent({
       data-right-column={showRightColumn ? 'open' : 'collapsed'}
       onKeyDown={handleContainerKeyDown}
       onClick={(e) => e.stopPropagation()}
-      className={`flex max-h-[min(372px,calc(100dvh-24px))] max-w-[calc(100vw-16px)] overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xl ${
+      className={`flex max-h-[min(372px,calc(100dvh-24px))] max-w-[calc(100vw-16px)] overflow-hidden composer-popover composer-toolbar-menu-enter border bg-[var(--paper-elevated)] text-[var(--ink)] ${
         showRightColumn ? 'w-[536px]' : 'w-[342px]'
       }`}
     >

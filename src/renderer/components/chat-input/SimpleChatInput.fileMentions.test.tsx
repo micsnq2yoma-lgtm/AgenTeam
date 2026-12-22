@@ -14,6 +14,7 @@ const fileServiceMocks = vi.hoisted(() => ({
 vi.mock('@/hooks/useWorkspaceFileService', () => ({
   useWorkspaceFileService: () => ({
     isAvailable: true,
+    readPreview: async () => ({ content: '<b>plain</b>' }),
     listSlashCommands: vi.fn(async () => ({ success: true, commands: [] })),
     importBase64Files: vi.fn(async () => ({ success: true, files: [] })),
     copyPaths: fileServiceMocks.copyPaths,
@@ -92,6 +93,45 @@ function renderComposer(props: Partial<SimpleChatInputProps> = {}) {
 }
 
 describe('SimpleChatInput file & folder mention visual distinction', () => {
+  it('styles the focused composer, idle send action and plus menu', async () => {
+    const { container } = renderComposer();
+    const input = screen.getByRole('textbox');
+    input.focus();
+    expect(input).toHaveFocus();
+    expect(input.closest('.composer-surface')).toContainElement(input);
+    const send = container.querySelector('.composer-send');
+    expect(send).toHaveClass('bg-[var(--send-cta-bg)]', 'enabled:hover:bg-[var(--send-cta-hover)]');
+    expect(send).toBeDisabled();
+    fireEvent.click(screen.getByTitle(/Add context|\u6dfb\u52a0\u4e0a\u4e0b\u6587/i));
+    await waitFor(() => expect(document.querySelector('.composer-popover')).toBeInTheDocument());
+  });
+
+  it('previews mixed attachments as plain text or images and removes only the chosen chip', async () => {
+    const { ref } = renderComposer();
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '@agenteam_files/note.txt' } });
+    act(() => ref.current!.setImages([{ id: '1', file: new File([], 'cat.png'), preview: 'blob:cat' }]));
+    const chips = screen.getByTestId('chat-input-file-mention-chips');
+    const note = screen.getByRole('button', { name: 'note.txt' });
+    const cat = screen.getByRole('button', { name: 'cat.png' });
+    expect(chips).toContainElement(cat);
+    fireEvent.click(note);
+    expect(await screen.findByText('<b>plain</b>')).toHaveProperty('tagName', 'PRE');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(note).toHaveFocus();
+    fireEvent.click(cat);
+    const modal = await screen.findByRole('dialog');
+    expect(modal.querySelector('img')).toHaveAttribute('src', 'blob:cat');
+    fireEvent.click(modal);
+    const remove = note.parentElement!.querySelectorAll('button')[1];
+    expect(remove).toHaveClass('group-hover:opacity-100', 'group-focus-within:opacity-100');
+    remove.focus();
+    fireEvent.click(remove);
+    expect(input).toHaveValue('');
+    expect(cat).toBeInTheDocument();
+  });
+
   it('renders distinct file/folder chips and inline highlights, ignores emails, and preserves exact send payload', async () => {
     const { onSend } = renderComposer();
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;

@@ -186,6 +186,8 @@ describe('ChatModelPickerPopover', () => {
 
     const panel = document.querySelector('[data-model-picker-panel]')!;
     expect(panel).toHaveAttribute('data-right-column', 'open');
+    expect(panel).toHaveClass('composer-popover');
+    expect(panel.querySelector('[role="toolbar"][aria-orientation="vertical"] button[aria-pressed] :is(svg,img)')).not.toBeNull();
 
     // Model search box and runtime header are absent when runtimeControl is not provided
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();

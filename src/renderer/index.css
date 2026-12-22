@@ -234,6 +234,32 @@ html[data-font-size='xl'] {
   }
 }
 
+.composer-surface {
+  --radius-composer: var(--radius-popover);
+  border-color: color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 5%);
+  transition: border-color min(120ms, var(--duration-fast)), box-shadow min(120ms, var(--duration-fast));
+}
+
+.composer-surface:focus-within {
+  border-color: color-mix(in srgb, var(--ink) 26%, transparent);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 6%), 0 6px 18px rgb(0 0 0 / 6%);
+}
+
+.composer-send {
+  transition: background-color min(60ms, var(--duration-instant));
+}
+
+.composer-popover {
+  border-radius: var(--radius-popover);
+  border-color: color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 8%);
+}
+
+.composer-popover.composer-toolbar-menu-enter {
+  animation-duration: min(120ms, var(--duration-fast));
+}
+
 .composer-toolbar-menu-enter {
   animation: composerToolbarMenuIn var(--duration-normal) cubic-bezier(0.16, 1, 0.3, 1);
 }
