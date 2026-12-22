@@ -1,3 +1,4 @@
+import { cancelAndRestoreQueuedMessage, shouldRollbackRewind } from '@/utils/composerRecovery';
 import {
   ANTIGRAVITY_CLI_PROVIDER_ID,
   CLAUDE_CODE_CLI_PROVIDER_ID,
@@ -30,7 +31,6 @@ import {
 } from '@/context/AsyncQuestionContext';
 import { AsyncQuestionComposerTarget } from '@/components/AsyncQuestionCard';
 import {
-  restoreAsyncQuestionAnswerDraft,
   type AsyncQuestionReply,
 } from '../../shared/asyncUserQuestions';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
@@ -5518,49 +5518,14 @@ export default function Chat({
       const sourceContents = queuedMsg?.asyncQuestionReply
         ? messagesRef.current.filter(message => message.role === 'assistant').map(message => message.content)
         : [];
-      const cancelledText = await cancelQueuedMessage(queueId);
-      if (cancelledText !== null && sessionIdRef.current === cancelledSessionId) {
-        const restored = queuedMsg?.asyncQuestionReply
-          ? restoreAsyncQuestionAnswerDraft(
-              queuedMsg.asyncQuestionReply,
-              cancelledText,
-              sourceContents,
-            )
-          : null;
-        setQuestionDraft(
-          restored
-            ? {
-                sessionId: cancelledSessionId,
-                reply: restored.reply,
-                title: restored.title,
-              }
-            : null,
-        );
-        chatInputRef.current?.setValue(restored?.text ?? cancelledText, { agentMentions: queuedMsg?.agentMentions, primaryContext: queuedMsg?.primaryContext });
-        // Restore images if the queued message had them
-        // Note: We only have preview data URLs (not File blobs) to avoid memory leaks,
-        // so we reconstruct ImageAttachment with a minimal placeholder File.
-        if (queuedMsg?.images && queuedMsg.images.length > 0) {
-          const restoredImages: ImageAttachment[] = queuedMsg.images.map(
-            (img) => ({
-              id: img.id,
-              file: new File([], img.name, {
-                type: img.mimeType || 'application/octet-stream',
-              }), // Placeholder — original blob is gone
-              preview: img.preview,
-              source: img.source,
-              name: img.name,
-              mimeType: img.mimeType,
-              sizeBytes: img.sizeBytes,
-              relativePath: img.relativePath,
-            }),
-          );
-          chatInputRef.current?.setImages(restoredImages);
-        }
-      }
+      await cancelAndRestoreQueuedMessage({
+        queueId, queuedMsg, cancelledSessionId, sourceContents, cancelQueuedMessage,
+        sessionIdRef, chatInputRef, setQuestionDraft, captureQuestionDraft,
+      });
     },
     [
       cancelQueuedMessage,
+      captureQuestionDraft,
       queuedMessages,
       setQuestionDraft,
       sessionId,
@@ -6663,7 +6628,19 @@ export default function Chat({
       return idx >= 0 ? prev.slice(0, idx) : prev;
     });
     chatInputRef.current?.setValue(content);
-    chatInputRef.current?.setImages(restoreMessageImages(attachments));
+    const rewindImages = restoreMessageImages(attachments);
+    const rewindQuestion = captureQuestionDraft();
+    chatInputRef.current?.setImages(rewindImages);
+
+    const rollbackComposer = () => {
+      const input = chatInputRef.current;
+      if (!input || !shouldRollbackRewind(
+        input.getCurrentValue(), content, input.getImages(), rewindImages,
+        captureQuestionDraft() === rewindQuestion,
+      )) return;
+      input.setValue(composerSnapshot.value, composerSnapshot.context);
+      input.setImages(composerSnapshot.images);
+    };
 
     // 2. 后端回溯（rewindPromise 会阻塞 enqueueUserMessage 防止竞态）
     //    成功：丢弃快照；失败：从快照回滚 UI
@@ -6686,8 +6663,7 @@ export default function Chat({
         if (r && !r.success) {
           // 后端明确返回失败 → 回滚 UI
           setMessages(snapshot);
-          chatInputRef.current?.setValue(composerSnapshot.value, composerSnapshot.context);
-          chatInputRef.current?.setImages(composerSnapshot.images);
+          rollbackComposer();
           const error = r.errorCode
             ? t(`shell.toasts.conversationError.${r.errorCode}`)
             : r.error || t('shell.toasts.unknownError');
@@ -6748,8 +6724,7 @@ export default function Chat({
           setMessages(snapshot);
         }
         if (recovery.restoreComposerSnapshot) {
-          chatInputRef.current?.setValue(composerSnapshot.value, composerSnapshot.context);
-          chatInputRef.current?.setImages(composerSnapshot.images);
+          rollbackComposer();
         }
         if (transportOutcome === 'committed') {
           toastRef.current.warning(t('shell.toasts.codexRewindReconciled'));
@@ -6773,6 +6748,7 @@ export default function Chat({
   }, [
     tabId,
     rewindTarget,
+    captureQuestionDraft,
     apiPost,
     setMessages,
     setIsLoading,
@@ -6869,7 +6845,7 @@ export default function Chat({
     if (!lastDispatchFailedDraft) return;
     const currentText = chatInputRef.current?.getCurrentValue() ?? '';
     const currentImages = chatInputRef.current?.getImages() ?? [];
-    if (shouldRestoreFailedDraftToComposer(currentText, currentImages.length)) {
+    if (shouldRestoreFailedDraftToComposer(currentText, currentImages.length, !!captureQuestionDraft())) {
       chatInputRef.current?.setValue(lastDispatchFailedDraft.text, {
         agentMentions: lastDispatchFailedDraft.desktopQuery?.agentMentions,
         primaryContext: desktopContextOf(lastDispatchFailedDraft.desktopQuery?.primaryContext),
@@ -6885,7 +6861,7 @@ export default function Chat({
       };
     }
     clearLastDispatchFailedDraft?.();
-  }, [lastDispatchFailedDraft, clearLastDispatchFailedDraft]);
+  }, [lastDispatchFailedDraft, clearLastDispatchFailedDraft, captureQuestionDraft]);
 
   // Referentially stable: error-banner ownership cleanup happens atomically inside
   // TabProvider.deleteFailedMessage so Message.areMessagesEqual never sees stale closures.

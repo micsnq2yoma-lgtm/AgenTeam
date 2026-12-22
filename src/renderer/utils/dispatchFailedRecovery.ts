@@ -24,8 +24,9 @@ export interface RestoredFailedDraftMarker {
 export function shouldRestoreFailedDraftToComposer(
   currentText: string,
   currentImageCount: number,
+  hasQuestionDraft = false,
 ): boolean {
-  return currentText.trim() === '' && currentImageCount === 0;
+  return !hasQuestionDraft && currentText.trim() === '' && currentImageCount === 0;
 }
 
 /**
