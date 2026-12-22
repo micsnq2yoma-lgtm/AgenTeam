@@ -297,7 +297,6 @@ import {
   type ProviderExecutionIntent,
 } from '../../shared/providerExecution';
 import type { SessionOrigin } from '../../shared/session-origin';
-import type { CapabilityInitialSelect } from '../../shared/skillsTypes';
 import {
   CC_MODELS,
   CC_PERMISSION_MODES,
@@ -1943,33 +1942,15 @@ export default function Chat({
   // Ref for directory panel container (for Tauri drop zone)
   const directoryPanelContainerRef = useRef<HTMLDivElement>(null);
 
-  // Enabled sub-agents for sidebar display
-  const [enabledAgents, setEnabledAgents] = useState<
-    | Record<
-        string,
-        {
-          description: string;
-          prompt?: string;
-          model?: string;
-          scope?: 'user' | 'project';
-          folderName?: string;
-        }
-      >
-    | undefined
-  >();
   const {
     enabledSkills,
     enabledCommands,
-    globalSkillFolderNames,
     loadSkillsAndCommands,
   } = useProjectCapabilities(apiGet);
-  // Initial tab for workspace config panel (set when opening from capabilities panel)
+  // Initial tab for workspace config panel
   const [workspaceConfigInitialTab, setWorkspaceConfigInitialTab] = useState<
     WorkspaceTab | undefined
   >();
-  // Initial item selection — when set, WorkspaceConfigPanel opens already showing that item's detail.
-  const [workspaceConfigInitialSelect, setWorkspaceConfigInitialSelect] =
-    useState<CapabilityInitialSelect | undefined>();
   const workspaceCapabilitySlashCommands = useMemo<InputSlashCommand[]>(
     () => [
       ...enabledCommands.map((command) => ({
@@ -2487,25 +2468,10 @@ export default function Chat({
     setIntroductionRefreshTrigger((prev) => prev + 1);
   }, []);
 
-  // Stable callbacks for DirectoryPanel → AgentCapabilitiesPanel
+  // Stable callback for DirectoryPanel file references
   const handleInsertReference = useCallback((paths: string[]) => {
     chatInputRef.current?.insertReferences(paths);
   }, []);
-
-  const handleInsertSlashCommand = useCallback((command: string) => {
-    chatInputRef.current?.insertSlashCommand(command);
-  }, []);
-
-  const handleOpenSettings = useCallback(
-    (initialSelect?: CapabilityInitialSelect) => {
-      // All three kinds (skill/command/agent) live under the 'skills' tab in the
-      // project workspace — that tab renders SkillsCommandsList AND WorkspaceAgentsList.
-      setWorkspaceConfigInitialTab('skills');
-      setWorkspaceConfigInitialSelect(initialSelect);
-      setShowWorkspaceConfig(true);
-    },
-    [],
-  );
 
   // A tab can reuse its pending ID after a conversation ends. Give each
   // visit its own identity so even a late write cannot light up the next chat.
@@ -3406,7 +3372,6 @@ export default function Chat({
         >;
       }>('/api/agents/enabled');
       if (response.success && response.agents) {
-        setEnabledAgents(response.agents);
         // Skip push when joining existing sidecar to avoid overwriting session config
         if (configDispositionRef.current !== 'push') {
           if (isDebugMode()) {
@@ -3439,34 +3404,6 @@ export default function Chat({
     // 'pending'→'push' history open pushes agents even if it skipped during pending.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiGet, configPending, pushSessionConfig]);
-
-  // Sync project skill to global
-  const loadSkillsAndCommandsRef = useRef(loadSkillsAndCommands);
-  loadSkillsAndCommandsRef.current = loadSkillsAndCommands;
-
-  const handleSyncSkillToGlobal = useCallback(
-    async (folderName: string) => {
-      try {
-        const res = await apiPost<{ success: boolean; error?: string }>(
-          '/api/skill/copy-to-global',
-          { folderName },
-        );
-        if (res.success) {
-          toastRef.current.success(t('shell.toasts.skillSyncedToGlobal'));
-          loadSkillsAndCommandsRef.current();
-          window.dispatchEvent(
-            new CustomEvent(CUSTOM_EVENTS.PROJECT_CAPABILITIES_CHANGED),
-          );
-        } else {
-          toastRef.current.error(res.error || t('shell.toasts.syncFailed'));
-        }
-      } catch (err) {
-        console.error('[Chat] Sync skill to global failed:', err);
-        toastRef.current.error(t('shell.toasts.syncFailedRetry'));
-      }
-    },
-    [apiPost, t],
-  );
 
   // Load capabilities once the Session Sidecar is connected and whenever workspace config changes
   // (e.g. skill copied, settings saved). Cold read-only history previews intentionally do not
@@ -8067,13 +8004,6 @@ export default function Chat({
                 onQuoteSelection={handleQuoteFileSelection}
                 externalRevealRequest={treeExternalReveal}
                 onExternalRevealHandled={handleExternalRevealHandled}
-                enabledAgents={enabledAgents}
-                enabledSkills={enabledSkills}
-                enabledCommands={enabledCommands}
-                globalSkillFolderNames={globalSkillFolderNames}
-                onInsertSlashCommand={handleInsertSlashCommand}
-                onOpenSettings={handleOpenSettings}
-                onSyncSkillToGlobal={handleSyncSkillToGlobal}
                 onRefreshAll={triggerWorkspaceRefresh}
                 onFilePreviewExternal={
                   isSplitViewEnabled && !isNarrowLayout
@@ -8525,14 +8455,12 @@ export default function Chat({
           onClose={() => {
             setShowWorkspaceConfig(false);
             setWorkspaceConfigInitialTab(undefined);
-            setWorkspaceConfigInitialSelect(undefined);
             // Refresh capabilities data in case settings were changed
             setWorkspaceRefreshTrigger((prev) => prev + 1);
             setIntroductionRefreshTrigger((prev) => prev + 1);
           }}
           refreshKey={workspaceRefreshKey}
           initialTab={workspaceConfigInitialTab}
-          initialSelect={workspaceConfigInitialSelect}
           onRequestInit={handleRequestInitFromSettings}
         />
       )}

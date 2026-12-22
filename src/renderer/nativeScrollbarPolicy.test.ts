@@ -30,7 +30,6 @@ describe('native scrollbar policy', () => {
       'src/renderer/components/global-sidebar/GlobalSidebar.tsx',
       'src/renderer/components/MessageList.tsx',
       'src/renderer/components/workspace-tree/WorkspaceTreeViewport.tsx',
-      'src/renderer/components/AgentCapabilitiesPanel.tsx',
     ]) {
       expect(source(scrollOwner), scrollOwner).toMatch(/scrollbarGutter:\s*['"]stable['"]/);
     }
