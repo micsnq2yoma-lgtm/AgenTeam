@@ -62,6 +62,8 @@ import { UnifiedLogsPanel } from '@/components/UnifiedLogsPanel';
 import CronTaskDebugPanel from '@/components/dev/CronTaskDebugPanel';
 import ProxyScopeDialog from '@/components/ProxyScopeDialog';
 import { EgressRestrictionSettings, useEgressRestrictionEnabled } from '@/components/EgressRestriction';
+import { aggregateCatalog, syncAggregate } from '@/config/services/aggregatorCatalog';
+import { isDynamicAggregator } from '../../../shared/aggregator-models';
 import ModelManagementPanel from '@/components/ModelManagementPanel';
 import EmbeddingModelCard from './components/EmbeddingModelCard';
 import {
@@ -2495,6 +2497,17 @@ export default function Settings({
       });
 
       try {
+        if (provider.isBuiltin && isDynamicAggregator(provider.id) && !provider.primaryModel) {
+          const current = () => verifyGenRef.current[provider.id] === gen;
+          provider = await syncAggregate(provider, await aggregateCatalog(provider.id), current);
+          if (!current()) return;
+          if (!provider.primaryModel) {
+            setManagingProviderId(provider.id);
+            return;
+          }
+          await refreshConfig();
+          if (!current()) return;
+        }
         // The restricted provider transport verifies its own path. A separate
         // Rust connectivity probe cannot provide evidence for that request.
         const networkResult = restrictEgress ? null : await invoke<NetworkProbeResult>(
@@ -2603,7 +2616,7 @@ export default function Settings({
         }
       }
     },
-    [restrictEgress, saveProviderVerifyStatus, tSettings],
+    [restrictEgress, saveProviderVerifyStatus, tSettings, refreshConfig],
   );
 
   // Auto-verify when API key changes (with debounce)

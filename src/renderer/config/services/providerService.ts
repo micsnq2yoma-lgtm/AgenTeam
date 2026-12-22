@@ -306,6 +306,7 @@ export async function rebuildAndPersistAvailableProviders(): Promise<void> {
                     allProviders,
                     config.presetCustomModels,
                     config.presetRemovedModels as Record<string, string[]> | undefined,
+                    config,
                 ),
                 config,
             ),

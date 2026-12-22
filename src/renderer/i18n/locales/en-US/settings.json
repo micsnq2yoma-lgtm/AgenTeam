@@ -512,6 +512,7 @@
       "activeTitle": "Available Models",
       "emptyActive": "No models yet. Discover models below or add one manually.",
       "customPlaceholder": "Enter a model ID, press Enter to configure and add",
+      "addRecommendations": "Add recommended models",
       "discoverTitle": "Discover More Models",
       "refresh": "Refresh",
       "searchPlaceholder": "Search models...",

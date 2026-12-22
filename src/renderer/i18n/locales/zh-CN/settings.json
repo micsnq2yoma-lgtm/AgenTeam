@@ -512,6 +512,7 @@
       "activeTitle": "可用模型",
       "emptyActive": "暂无模型，请在下方发现或手动添加",
       "customPlaceholder": "输入模型 ID，按 Enter 设置并添加",
+      "addRecommendations": "补充推荐模型",
       "discoverTitle": "发现更多模型",
       "refresh": "刷新",
       "searchPlaceholder": "搜索模型...",

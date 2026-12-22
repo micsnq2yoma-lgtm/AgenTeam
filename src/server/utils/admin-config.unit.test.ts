@@ -21,7 +21,7 @@ describe('server MCP catalogue merge', () => {
     scratchDirs.push(scratch);
     const configDir = join(scratch, '.agenteam');
     mkdirSync(configDir);
-    vi.stubEnv('HOME', scratch);
+    vi.stubEnv('AGENTEAM_DATA_DIR', configDir);
     const configPath = join(configDir, 'config.json');
     const config = {
       mcpServers: ['agent-only', 'project-only'].map(id => ({ id, name: id, type: 'stdio', command: 'node' })),

@@ -1,7 +1,7 @@
 import { resolveAgentConfigMutation, type AgentConfigMutation } from '../../../shared/agentConfigMutation';
 // Agent config service — CRUD helpers, migration from ImBotConfigs
 import type { AppConfig, McpServerDefinition, Project, WorkspaceTemplateAgentDefaults } from '../types';
-import { getEffectiveModelAliases, isProjectArchived } from '../types';
+import { getEffectiveModelAliases, isProjectArchived, mergePresetCustomModels } from '../types';
 import {
   channelExecutionConfigChangeError,
   type AgentConfig,
@@ -572,7 +572,10 @@ async function persistAgentConfigPatch(
       if (provider && provider.type !== 'subscription') {
         // Load config to get user's providerModelAliases overrides
         const latestConfig = await loadAppConfig();
-        const aliases = getEffectiveModelAliases(provider, latestConfig.providerModelAliases);
+        const [configured] = mergePresetCustomModels(
+          [provider], latestConfig.presetCustomModels, latestConfig.presetRemovedModels, latestConfig,
+        );
+        const aliases = getEffectiveModelAliases(configured, latestConfig.providerModelAliases);
         // Organization providers carry no user key: the Rust loopback proxy
         // injects the Hub bearer. `orgSlug` is the non-secret routing marker.
         const orgSlug = isOrgLlmProviderId(provider.id)

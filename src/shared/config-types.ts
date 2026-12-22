@@ -1,3 +1,4 @@
+import { aggregatorChoices, isDynamicAggregator } from './aggregator-models';
 // Provider and permission configuration types
 
 import type { ModelProtocol } from './model-protocol';
@@ -127,6 +128,7 @@ export interface ModelEntity extends Pick<RuntimeModelInfo, 'supportedReasoningE
 
   // === 元数据字段（可选，API 发现时填充）===
   contextLength?: number; // 上下文窗口（token 数）
+  releaseDate?: string;
   maxOutputTokens?: number; // 最大输出 token 数
   supportsThinking?: boolean;
   inputModalities?: string[]; // 输入模态 ["text", "image", "video"]
@@ -1240,6 +1242,8 @@ export interface AppConfig {
   // Preset models explicitly removed by user (key = provider ID, value = model IDs)
   // App upgrades won't re-add these; new models NOT in this list appear automatically
   presetRemovedModels?: Record<string, string[]>;
+  /** Last exact models.dev recommendations, separate from user edits and tombstones. */
+  aggregatorDefaults?: Record<string, ModelEntity[]>;
 
   // ===== Provider Primary Model (user overrides) =====
   // Maps provider ID → user's preferred primary model (overrides preset primaryModel)
@@ -1751,22 +1755,25 @@ export function mergePresetCustomModels(
   providers: Provider[],
   presetCustomModels: Record<string, PresetModelEntry[]> | undefined,
   presetRemovedModels?: Record<string, string[]>,
+  config?: Pick<AppConfig, 'aggregatorDefaults' | 'providerPrimaryModels'>,
 ): Provider[] {
   const hasCustom =
     presetCustomModels && Object.keys(presetCustomModels).length > 0;
   const hasRemoved =
     presetRemovedModels && Object.keys(presetRemovedModels).length > 0;
-  if (!hasCustom && !hasRemoved) return providers;
+  if (!hasCustom && !hasRemoved && !config?.aggregatorDefaults && !config?.providerPrimaryModels) return providers;
 
   return providers.map((provider) => {
     if (!provider.isBuiltin) return provider;
     const customModels = presetCustomModels?.[provider.id];
     const removedIds = presetRemovedModels?.[provider.id];
-    if (!customModels?.length && !removedIds?.length) return provider;
+    const dynamic = isDynamicAggregator(provider.id);
+    if (!dynamic && !customModels?.length && !removedIds?.length) return provider;
 
     const removedSet = new Set(removedIds ?? []);
-    const presetIds = new Set(provider.models.map((model) => model.model));
-    const enrichedPresets = provider.models
+    const bundled = dynamic ? config?.aggregatorDefaults?.[provider.id] ?? [] : provider.models;
+    const presetIds = new Set(bundled.map((model) => model.model));
+    const enrichedPresets = bundled
       .filter((model) => !removedSet.has(model.model))
       .map((preset) =>
         mergePresetModelWithCustomEntry(
@@ -1776,7 +1783,8 @@ export function mergePresetCustomModels(
       );
     const newModels = (customModels ?? []).flatMap(entry => {
       // A settings-only row follows its bundled model out of the catalog.
-      if (presetIds.has(entry.model) || (entry.source === 'preset' && entry.modelName === undefined)) return [];
+      if (presetIds.has(entry.model) || (dynamic && removedSet.has(entry.model))
+        || (!dynamic && entry.source === 'preset' && entry.modelName === undefined)) return [];
       const { presetSettings, ...model } = entry;
       return [{
         ...model,
@@ -1785,7 +1793,16 @@ export function mergePresetCustomModels(
         ...presetSettings,
       }];
     });
-    return { ...provider, models: [...enrichedPresets, ...newModels] };
+    const models = [...enrichedPresets, ...newModels];
+    if (!dynamic) return { ...provider, models };
+    // A saved primary may refer to a previously bundled ID no longer in today's feed.
+    const saved = config?.providerPrimaryModels?.[provider.id];
+    if (saved && !removedSet.has(saved) && !models.some(m => m.model === saved)) {
+      models.push({ model: saved, modelName: saved, modelSeries: provider.vendor });
+    }
+    const choices = aggregatorChoices(models);
+    if (saved && !removedSet.has(saved)) choices.primaryModel = saved;
+    return { ...provider, ...choices };
   });
 }
 
@@ -2486,7 +2503,7 @@ export const PRESET_PROVIDERS: Provider[] = [
     vendor: 'ZenMux',
     cloudProvider: '云服务商',
     type: 'api',
-    primaryModel: 'anthropic/claude-sonnet-4.6',
+    primaryModel: '',
     isBuiltin: true,
     authType: 'auth_token',
     websiteUrl: 'https://zenmux.ai',
@@ -2494,95 +2511,7 @@ export const PRESET_PROVIDERS: Provider[] = [
       baseUrl: 'https://zenmux.ai/api/anthropic',
       disableNonessential: true,
     },
-    modelAliases: {
-      sonnet: 'anthropic/claude-sonnet-4.6',
-      opus: 'anthropic/claude-opus-4.8',
-      haiku: 'bytedance/doubao-seed-2.0-lite',
-    },
-    models: [
-      // ZenMux 聚合路由，上下文 + 模态跟随上游原生；id 已对齐 zenmux.ai/api/v1/models 实测
-      // （Doubao 在 ZenMux 的 vendor 前缀是 bytedance，不是 volcengine）。
-      {
-        model: 'google/gemini-3.1-pro-preview',
-        modelName: 'Gemini 3.1 Pro',
-        modelSeries: 'google',
-        contextLength: 1_048_576,
-        maxOutputTokens: 65_536,
-        inputModalities: ['text', 'image', 'video', 'audio'],
-      },
-      {
-        model: 'anthropic/claude-sonnet-4.6',
-        modelName: 'Claude Sonnet 4.6',
-        modelSeries: 'claude',
-        contextLength: 1_000_000,
-        maxOutputTokens: 64_000,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'anthropic/claude-opus-4.8',
-        modelName: 'Claude Opus 4.8',
-        modelSeries: 'claude',
-        contextLength: 1_000_000,
-        maxOutputTokens: 128_000,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'openai/gpt-5.4',
-        modelName: 'GPT-5.4',
-        modelSeries: 'openai',
-        contextLength: 1_050_000,
-        maxOutputTokens: 128_000,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'deepseek/deepseek-v4-pro',
-        modelName: 'DeepSeek V4 Pro',
-        modelSeries: 'deepseek',
-        contextLength: 1_000_000,
-        maxOutputTokens: 384_000,
-        inputModalities: ['text'],
-      },
-      {
-        model: 'bytedance/doubao-seed-2.0-pro',
-        modelName: 'Doubao Seed 2.0 Pro',
-        modelSeries: 'volcengine',
-        contextLength: 256_000,
-        maxOutputTokens: 128_000,
-        inputModalities: ['text', 'image', 'video'],
-      },
-      {
-        model: 'bytedance/doubao-seed-2.0-lite',
-        modelName: 'Doubao Seed 2.0 Lite',
-        modelSeries: 'volcengine',
-        contextLength: 256_000,
-        maxOutputTokens: 128_000,
-        inputModalities: ['text', 'image', 'video'],
-      },
-      {
-        model: 'minimax/minimax-m3',
-        modelName: 'MiniMax M3',
-        modelSeries: 'minimax',
-        contextLength: 512_000,
-        maxOutputTokens: 131_072,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'moonshotai/kimi-k2.6',
-        modelName: 'Kimi K2.6',
-        modelSeries: 'moonshot',
-        contextLength: 262_144,
-        maxOutputTokens: 262_144,
-        inputModalities: ['text', 'image', 'video'],
-      },
-      {
-        model: 'z-ai/glm-5.1',
-        modelName: 'GLM 5.1',
-        modelSeries: 'zhipu',
-        contextLength: 204_800,
-        maxOutputTokens: 131_072,
-        inputModalities: ['text'],
-      },
-    ],
+    models: [],
   },
   {
     id: 'aliyun-bailian-coding',
@@ -2661,118 +2590,14 @@ export const PRESET_PROVIDERS: Provider[] = [
     vendor: 'OpenRouter',
     cloudProvider: '云服务商',
     type: 'api',
-    primaryModel: 'google/gemini-3.1-pro-preview',
+    primaryModel: '',
     isBuiltin: true,
     authType: 'auth_token_clear_api_key',
     websiteUrl: 'https://openrouter.ai/',
     config: {
       baseUrl: 'https://openrouter.ai/api',
     },
-    modelAliases: {
-      sonnet: 'google/gemini-3.1-pro-preview',
-      opus: 'google/gemini-3.1-pro-preview',
-      haiku: 'google/gemini-3-flash-preview',
-    },
-    models: [
-      // OpenRouter 自身路由，模态直接来自 OpenRouter `architecture.input_modalities`
-      {
-        model: 'google/gemini-3.1-flash-lite-preview',
-        modelName: 'Gemini 3.1 Flash Lite',
-        modelSeries: 'google',
-        contextLength: 1_048_576,
-        maxOutputTokens: 65_536,
-        inputModalities: ['text', 'image', 'video', 'audio'],
-      },
-      {
-        model: 'google/gemini-3-flash-preview',
-        modelName: 'Gemini 3 Flash',
-        modelSeries: 'google',
-        contextLength: 1_048_576,
-        maxOutputTokens: 65_535,
-        inputModalities: ['text', 'image', 'video', 'audio'],
-      },
-      {
-        model: 'google/gemini-3.1-pro-preview',
-        modelName: 'Gemini 3.1 Pro',
-        modelSeries: 'google',
-        contextLength: 1_048_576,
-        maxOutputTokens: 65_536,
-        inputModalities: ['text', 'image', 'video', 'audio'],
-      },
-      {
-        model: 'anthropic/claude-sonnet-4.6',
-        modelName: 'Claude Sonnet 4.6',
-        modelSeries: 'claude',
-        contextLength: 1_000_000,
-        maxOutputTokens: 64_000,
-        inputModalities: ['text', 'image'],
-      },
-      // claude-opus-4.6 已落后两代 → 升级到当前旗舰 4.8
-      {
-        model: 'anthropic/claude-opus-4.8',
-        modelName: 'Claude Opus 4.8',
-        modelSeries: 'claude',
-        contextLength: 1_000_000,
-        maxOutputTokens: 128_000,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'anthropic/claude-haiku-4.5',
-        modelName: 'Claude Haiku 4.5',
-        modelSeries: 'claude',
-        contextLength: 200_000,
-        maxOutputTokens: 64_000,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'openai/gpt-5.4',
-        modelName: 'GPT-5.4',
-        modelSeries: 'openai',
-        contextLength: 1_050_000,
-        maxOutputTokens: 128_000,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'openai/gpt-5.4-pro',
-        modelName: 'GPT-5.4 Pro',
-        modelSeries: 'openai',
-        contextLength: 1_050_000,
-        maxOutputTokens: 128_000,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'openai/gpt-5.3-codex',
-        modelName: 'GPT-5.3 Codex',
-        modelSeries: 'openai',
-        contextLength: 272_000,
-        maxOutputTokens: 128_000,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'openai/gpt-5.3-chat',
-        modelName: 'GPT-5.3 Chat',
-        modelSeries: 'openai',
-        contextLength: 128_000,
-        maxOutputTokens: 16_384,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        model: 'deepseek/deepseek-v4-pro',
-        modelName: 'DeepSeek V4 Pro',
-        modelSeries: 'deepseek',
-        contextLength: 1_000_000,
-        maxOutputTokens: 384_000,
-        inputModalities: ['text'],
-      },
-      {
-        model: 'moonshotai/kimi-k2.6',
-        modelName: 'Kimi K2.6',
-        modelSeries: 'moonshot',
-        contextLength: 262_144,
-        maxOutputTokens: 262_144,
-        inputModalities: ['text', 'image', 'video'],
-      },
-    ],
+    models: [],
   },
 ];
 
