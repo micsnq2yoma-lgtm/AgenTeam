@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { absolutelyThemeManifest } from './absolutely';
 import { codexThemeManifest } from './codex';
+import { courtThemeManifest } from './court';
 import { linearThemeManifest } from './linear';
 import { createPresetTheme } from './preset-theme';
 import { proofThemeManifest } from './proof';
@@ -16,6 +17,7 @@ const manifests = [
   proofThemeManifest,
   codexThemeManifest,
   raycastThemeManifest,
+  courtThemeManifest,
 ] as const;
 
 function channel(value: number): number {

@@ -28,6 +28,7 @@ describe('ThemePresetSelect', () => {
     expect(screen.getByRole('button', { name: 'AgenTeam Classic' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sage' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Claude' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '法庭' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Absolutely' })).not.toBeInTheDocument();
     expect(screen.queryByText('基准')).not.toBeInTheDocument();
     expect(screen.queryByText('社区 · PR #441')).not.toBeInTheDocument();

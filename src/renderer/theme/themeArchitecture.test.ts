@@ -69,7 +69,7 @@ describe('Theme architecture guardrails', () => {
 
   it('keeps every optional package scoped, side-effect free, and independent from Space', () => {
     const optionalThemeIds = [
-      'agenteam-light', 'default-black', 'sage', 'absolutely', 'linear', 'proof', 'codex', 'raycast',
+      'agenteam-light', 'default-black', 'sage', 'absolutely', 'linear', 'proof', 'codex', 'raycast', 'court',
     ];
     for (const themeId of optionalThemeIds) {
       const manifest = source(`src/renderer/theme/themes/${themeId}.ts`);

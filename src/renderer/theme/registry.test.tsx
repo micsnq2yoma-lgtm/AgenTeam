@@ -59,9 +59,10 @@ describe('ThemeRegistry', () => {
     'proof',
     'codex',
     'raycast',
+    'court',
   ];
 
-  it('ships nine complete production Themes in product order', () => {
+  it('ships ten complete production Themes in product order', () => {
     expect(themeRegistry.getProductionIds()).toEqual(productionThemeIds);
     expect(themeRegistry.getAcceptedDefinitions().map(definition => definition.displayName)).toEqual([
       'AgenTeam Light',
@@ -73,6 +74,7 @@ describe('ThemeRegistry', () => {
       'Proof',
       'Codex',
       'Raycast',
+      '法庭',
     ]);
     expect(themeRegistry.getProductionIds()).not.toContain(SYNTHETIC_THEME_ID);
   });

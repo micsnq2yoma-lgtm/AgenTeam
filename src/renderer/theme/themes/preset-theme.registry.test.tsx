@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ThemeRegistry } from '../registry';
 import { absolutelyThemeManifest } from './absolutely';
 import { codexThemeManifest } from './codex';
+import { courtThemeManifest } from './court';
 import { defaultBlackThemeManifest } from './default-black';
 import { linearThemeManifest } from './linear';
 import { agenTeamLightThemeManifest } from './agenteam-light';
@@ -21,6 +22,7 @@ const manifests = [
   proofThemeManifest,
   codexThemeManifest,
   raycastThemeManifest,
+  courtThemeManifest,
 ] as const;
 
 describe('production-minified preset Theme Registry', () => {

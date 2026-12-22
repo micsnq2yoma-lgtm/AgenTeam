@@ -1,0 +1,286 @@
+/* Court: complete optional Theme package. */
+html[data-theme-id='court'] {
+  --font-body: 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-display: 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
+  --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Monaco', 'Fira Code', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', monospace;
+  --theme-radius-base: 4px;
+  --theme-radius-sm: 6px;
+  --theme-radius-md: 8px;
+  --theme-radius-lg: 12px;
+  --theme-radius-xl: 16px;
+  --theme-radius-2xl: 20px;
+  --theme-radius-full: 9999px;
+  --duration-fast: 150ms;
+  --duration-normal: 200ms;
+  --duration-slow: 300ms;
+}
+
+html[data-theme-id='court'][data-color-scheme='light'] {
+  --ink: #0a0a0a;
+  --ink-secondary: #272b35;
+  --ink-muted: #5e6678;
+  --ink-subtle: #8c94a6;
+  --ink-faint: #b8bfce;
+  --paper: #f3f5fb;
+  --global-sidebar-bg: #eceff7;
+  --global-sidebar-bg-a0: rgb(236 239 247 / 0);
+  --paper-elevated: #ffffff;
+  --message-user-bg: var(--global-sidebar-bg);
+  --paper-inset: #e3e6ee;
+  --paper-a0: rgb(243 245 251 / 0);
+  --paper-elevated-a0: rgb(255 255 255 / 0);
+  --message-user-bg-a0: var(--global-sidebar-bg-a0);
+  --paper-inset-a0: rgb(227 230 238 / 0);
+  --hover-bg: rgb(25 57 141 / 0.07);
+  --accent: #19398d;
+  --accent-warm: #19398d;
+  --accent-warm-hover: #132d73;
+  --accent-warm-subtle: rgb(25 57 141 / 0.08);
+  --accent-warm-muted: rgb(25 57 141 / 0.15);
+  --accent-warm-subtle-a0: rgb(25 57 141 / 0);
+  --accent-cool: #0159b7;
+  --accent-cool-hover: #014b9b;
+  --on-accent: #ffffff;
+  --heartbeat: #9b0033;
+  --heartbeat-bg: #f8e2e8;
+  --heartbeat-border: rgb(155 0 51 / 0.24);
+  --success: #1a7a5e;
+  --success-bg: #e0f3ec;
+  --on-success: #ffffff;
+  --error: #9b0033;
+  --error-bg: #f8e2e8;
+  --error-hover: #82002b;
+  --error-subtle: rgb(155 0 51 / 0.08);
+  --on-error: #ffffff;
+  --warning: #8f3c1e;
+  --warning-bg: #f9e8e0;
+  --on-warning: #ffffff;
+  --status-running: #fea914;
+  --info: #0159b7;
+  --info-bg: #e1eefb;
+  --on-info: #ffffff;
+  --button-primary-bg: #19398d;
+  --button-primary-bg-hover: #132d73;
+  --button-primary-text: #ffffff;
+  --media-control-bg: #0a0a0a;
+  --media-control-text: #f3f5fb;
+  --media-control-accent: #6a8dd8;
+  --media-stop-bg: #c53030;
+  --media-stop-text: #ffffff;
+  --button-dark-bg: #0a0a0a;
+  --button-dark-bg-hover: #272b35;
+  --button-dark-text: #f3f5fb;
+  --button-secondary-bg: #e3e6ee;
+  --button-secondary-bg-hover: #ffffff;
+  --button-secondary-text: #0a0a0a;
+  --fb-surface-peek: rgb(255 255 255 / 0.15);
+  --fb-surface-glass: rgb(255 255 255 / 0.55);
+  --fb-surface-pin: rgb(255 255 255 / 0.96);
+  --fb-surface-pin-a0: rgb(255 255 255 / 0);
+  --fb-surface-pin-72: rgb(255 255 255 / 0.72);
+  --fb-surface-pin-95: rgb(255 255 255 / 0.95);
+  --fb-glass-border: rgb(255 255 255 / 0.62);
+  --fb-glass-border-soft: rgb(255 255 255 / 0.50);
+  --fb-highlight: rgb(255 255 255 / 0.92);
+  --fb-highlight-mid: rgb(255 255 255 / 0.30);
+  --fb-highlight-faint: rgb(255 255 255 / 0.14);
+  --fb-highlight-strong: rgb(255 255 255 / 0.95);
+  --fb-highlight-a0: rgb(255 255 255 / 0);
+  --fb-highlight-line: rgb(255 255 255 / 0.85);
+  --fb-mask-opaque: #000000;
+  --fb-shadow-strong: rgb(15 23 42 / 0.28);
+  --fb-shadow-soft: rgb(15 23 42 / 0.12);
+  --fb-shadow-panel: rgb(15 23 42 / 0.18);
+  --fb-shadow-preview: rgb(15 23 42 / 0.45);
+  --fb-core-shadow: rgb(15 23 42 / 0.25);
+  --fb-inset-shadow: rgb(15 23 42 / 0.08);
+  --fb-window-shadow: 0 18px 48px rgb(15 23 42 / 0.22);
+  --fb-control-hover: rgb(10 10 10 / 0.06);
+  --fb-line-input: rgb(10 10 10 / 0.08);
+  --fb-line-thumb: rgb(10 10 10 / 0.14);
+  --fb-drag-handle: rgb(10 10 10 / 0.18);
+  --line: rgb(15 23 42 / 0.11);
+  --line-strong: rgb(15 23 42 / 0.20);
+  --line-subtle: rgb(15 23 42 / 0.06);
+  /* Accent-derived sRGB literals keep required material valid on macOS 13.0 WebKit. */
+  --featured-card-background:
+    radial-gradient(ellipse at 100% 0%, rgb(25 57 141 / 0.13), transparent 66%),
+    linear-gradient(126deg, transparent 45%, rgb(25 57 141 / 0.055)), var(--paper-elevated);
+  --featured-card-border: rgb(25 57 141 / 0.26);
+  --featured-card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.32);
+  --theme-shadow-base: 0 1px 3px 0 rgb(15 23 42 / 0.10), 0 1px 2px -1px rgb(15 23 42 / 0.10);
+  --theme-shadow-xs: 0 1px 2px rgb(15 23 42 / 0.05);
+  --theme-shadow-sm: 0 2px 8px rgb(15 23 42 / 0.08);
+  --theme-shadow-md: 0 8px 24px rgb(15 23 42 / 0.12);
+  --theme-shadow-lg: 0 16px 40px rgb(15 23 42 / 0.16);
+  --theme-shadow-xl: 0 24px 48px rgb(15 23 42 / 0.20);
+  --theme-shadow-2xl: 0 32px 64px -12px rgb(15 23 42 / 0.25);
+  --action-shadow: 0 6px 16px -12px rgb(15 23 42 / 0.40);
+  --action-shadow-active: inset 0 2px 6px rgb(15 23 42 / 0.18);
+  --tool-shadow: 0 8px 24px -20px rgb(15 23 42 / 0.35);
+  --tool-shadow-hover: 0 14px 30px -24px rgb(15 23 42 / 0.45);
+  --expanded-block-line: rgb(94 102 120 / 0.25);
+  --warning-border: rgb(143 60 30 / 0.30);
+  --focus-border: #19398d;
+  --toggle-thumb: #ffffff;
+  --toggle-off-bg: rgb(15 23 42 / 0.18);
+  --code-bg: #e9edf5;
+  --code-bg-a0: rgb(233 237 245 / 0);
+  --code-header-bg: #dfe4ef;
+  --code-text: #272b35;
+  --code-line-number: #6a7284;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] {
+  --ink: #f2f2f2;
+  --ink-secondary: #d4d6dc;
+  --ink-muted: #989da8;
+  --ink-subtle: #666c78;
+  --ink-faint: #454952;
+  --paper: #18191d;
+  --global-sidebar-bg: #101114;
+  --global-sidebar-bg-a0: rgb(16 17 20 / 0);
+  --paper-elevated: #212329;
+  --message-user-bg: var(--global-sidebar-bg);
+  --paper-inset: #08090b;
+  --paper-a0: rgb(24 25 29 / 0);
+  --paper-elevated-a0: rgb(33 35 41 / 0);
+  --message-user-bg-a0: var(--global-sidebar-bg-a0);
+  --paper-inset-a0: rgb(8 9 11 / 0);
+  --hover-bg: rgb(106 141 216 / 0.12);
+  --accent: #6a8dd8;
+  --accent-warm: #6a8dd8;
+  --accent-warm-hover: #7b9ce0;
+  --accent-warm-subtle: rgb(106 141 216 / 0.12);
+  --accent-warm-muted: rgb(106 141 216 / 0.20);
+  --accent-warm-subtle-a0: rgb(106 141 216 / 0);
+  --accent-cool: #4bb3a1;
+  --accent-cool-hover: #4bb3a1;
+  --on-accent: #0c111d;
+  --heartbeat: #e07482;
+  --heartbeat-bg: rgb(224 116 130 / 0.16);
+  --heartbeat-border: rgb(224 116 130 / 0.24);
+  --success: #4bb3a1;
+  --success-bg: rgb(75 179 161 / 0.16);
+  --on-success: #0c111d;
+  --error: #e07482;
+  --error-bg: rgb(224 116 130 / 0.16);
+  --error-hover: #e78894;
+  --error-subtle: rgb(224 116 130 / 0.12);
+  --on-error: #0c111d;
+  --warning: #d89b5a;
+  --warning-bg: rgb(216 155 90 / 0.16);
+  --on-warning: #0c111d;
+  --status-running: #fea914;
+  --info: #6a8dd8;
+  --info-bg: rgb(106 141 216 / 0.16);
+  --on-info: #0c111d;
+  --button-primary-bg: #07277b;
+  --button-primary-bg-hover: #0e359c;
+  --button-primary-text: #ffffff;
+  --media-control-bg: #08090b;
+  --media-control-text: #f2f2f2;
+  --media-control-accent: #6a8dd8;
+  --media-stop-bg: #c53030;
+  --media-stop-text: #ffffff;
+  --button-dark-bg: #f2f2f2;
+  --button-dark-bg-hover: #d4d6dc;
+  --button-dark-text: #18191d;
+  --button-secondary-bg: #08090b;
+  --button-secondary-bg-hover: #212329;
+  --button-secondary-text: #f2f2f2;
+  --fb-surface-peek: rgb(33 35 41 / 0.22);
+  --fb-surface-glass: rgb(33 35 41 / 0.58);
+  --fb-surface-pin: rgb(33 35 41 / 0.96);
+  --fb-surface-pin-a0: rgb(33 35 41 / 0);
+  --fb-surface-pin-72: rgb(33 35 41 / 0.72);
+  --fb-surface-pin-95: rgb(33 35 41 / 0.95);
+  --fb-glass-border: rgb(255 255 255 / 0.16);
+  --fb-glass-border-soft: rgb(255 255 255 / 0.12);
+  --fb-highlight: rgb(255 255 255 / 0.24);
+  --fb-highlight-mid: rgb(255 255 255 / 0.10);
+  --fb-highlight-faint: rgb(255 255 255 / 0.06);
+  --fb-highlight-strong: rgb(255 255 255 / 0.22);
+  --fb-highlight-a0: rgb(255 255 255 / 0);
+  --fb-highlight-line: rgb(255 255 255 / 0.20);
+  --fb-mask-opaque: #000000;
+  --fb-shadow-strong: rgb(0 0 0 / 0.38);
+  --fb-shadow-soft: rgb(0 0 0 / 0.22);
+  --fb-shadow-panel: rgb(0 0 0 / 0.42);
+  --fb-shadow-preview: rgb(0 0 0 / 0.55);
+  --fb-core-shadow: rgb(0 0 0 / 0.32);
+  --fb-inset-shadow: rgb(0 0 0 / 0.16);
+  --fb-window-shadow: 0 18px 48px rgb(0 0 0 / 0.42);
+  --fb-control-hover: rgb(242 242 242 / 0.08);
+  --fb-line-input: rgb(242 242 242 / 0.07);
+  --fb-line-thumb: rgb(242 242 242 / 0.16);
+  --fb-drag-handle: rgb(242 242 242 / 0.20);
+  --line: rgb(242 242 242 / 0.10);
+  --line-strong: rgb(242 242 242 / 0.18);
+  --line-subtle: rgb(242 242 242 / 0.06);
+  /* Accent-derived sRGB literals keep required material valid on macOS 13.0 WebKit. */
+  --featured-card-background:
+    radial-gradient(ellipse at 100% 0%, rgb(106 141 216 / 0.12), transparent 66%),
+    linear-gradient(126deg, transparent 45%, rgb(106 141 216 / 0.0504)), var(--paper-elevated);
+  --featured-card-border: rgb(106 141 216 / 0.262);
+  --featured-card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --theme-shadow-base: 0 1px 3px 0 rgb(0 0 0 / 0.10), 0 1px 2px -1px rgb(0 0 0 / 0.10);
+  --theme-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.12);
+  --theme-shadow-sm: 0 2px 8px rgb(0 0 0 / 0.18);
+  --theme-shadow-md: 0 8px 24px rgb(0 0 0 / 0.28);
+  --theme-shadow-lg: 0 16px 40px rgb(0 0 0 / 0.35);
+  --theme-shadow-xl: 0 24px 48px rgb(0 0 0 / 0.42);
+  --theme-shadow-2xl: 0 32px 64px -12px rgb(0 0 0 / 0.52);
+  --action-shadow: 0 6px 16px -12px rgb(0 0 0 / 0.60);
+  --action-shadow-active: inset 0 2px 6px rgb(0 0 0 / 0.35);
+  --tool-shadow: 0 8px 24px -20px rgb(0 0 0 / 0.50);
+  --tool-shadow-hover: 0 14px 30px -24px rgb(0 0 0 / 0.65);
+  --expanded-block-line: rgb(152 157 168 / 0.25);
+  --warning-border: rgb(216 155 90 / 0.30);
+  --focus-border: #6a8dd8;
+  --toggle-thumb: #ffffff;
+  --toggle-off-bg: rgb(242 242 242 / 0.18);
+  --code-bg: #0c0d10;
+  --code-bg-a0: rgb(12 13 16 / 0);
+  --code-header-bg: #1e2026;
+  --code-text: #e6e8ee;
+  --code-line-number: #8d93a3;
+  --theme-body-background: var(--paper);
+  --theme-body-texture: none;
+  --theme-body-texture-opacity: 0;
+  --theme-body-texture-blend: normal;
+}
+
+html[data-theme-id='court'] .theme-product-wordmark {
+  font-family: var(--font-display);
+  letter-spacing: 0.015em;
+  color: var(--ink);
+  background: linear-gradient(150deg, var(--ink) 32%, var(--accent-warm) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+html[data-theme-id='court'] .theme-launcher-hero-title {
+  margin-bottom: 0.5rem;
+  font-size: 2.5rem;
+  font-weight: 300;
+}
+
+html[data-theme-id='court'] .theme-launcher-hero-slogan {
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 350;
+  letter-spacing: 0.055em;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+@media (min-width: 768px) {
+  html[data-theme-id='court'] .theme-launcher-hero-title { font-size: 3.5rem; }
+  html[data-theme-id='court'] .theme-launcher-hero-slogan { font-size: 17px; }
+}

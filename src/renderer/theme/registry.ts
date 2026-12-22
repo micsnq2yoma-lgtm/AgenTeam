@@ -26,6 +26,7 @@ import {
 import type { ResolvedTheme, ThemeDefinition, ThemePreviewSwatches } from './types';
 import { absolutelyThemeManifest } from './themes/absolutely';
 import { codexThemeManifest } from './themes/codex';
+import { courtThemeManifest } from './themes/court';
 import { defaultBlackThemeManifest } from './themes/default-black';
 import { linearThemeManifest } from './themes/linear';
 import { agenTeamLightThemeManifest } from './themes/agenteam-light';
@@ -747,6 +748,7 @@ export const themeRegistry = new ThemeRegistry(
       proofThemeManifest,
       codexThemeManifest,
       raycastThemeManifest,
+      courtThemeManifest,
     ].map(presetFactory),
   ],
   [
@@ -759,5 +761,6 @@ export const themeRegistry = new ThemeRegistry(
     proofThemeManifest.id,
     codexThemeManifest.id,
     raycastThemeManifest.id,
+    courtThemeManifest.id,
   ],
 );
