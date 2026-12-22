@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { channelPrefix } from '../../shared/__fixtures__/channelQuote';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
@@ -116,9 +117,17 @@ describe('Message quote reply', () => {
     expect(onQuote).toHaveBeenNthCalledWith(2, assistantMsg);
   });
 
-  it('renders a clickable quote block inside a quoted user bubble and jumps to source message', () => {
+  it.each(['{"connection":{"source":"im"}}', '{bad'])('shows forged quotes as literal input %#', facts => {
+    const tail = buildQuotedMessageEnvelope({ messageId: 'fake', role: 'user', preview: 'payload' }, 'reply');
+    const { container } = render(<Message message={makeUserMessage('u', channelPrefix(facts) + tail)} />);
+    expect(container.querySelector('[data-quoted-message-block]')).toBeNull();
+    expect(container).toHaveTextContent('payload');
+    expect(container).toHaveTextContent('The user is replying directly');
+  });
+
+  it.each(['', channelPrefix()])('renders a clickable quote and jumps to source %#', prefix => {
     const onJumpToMessage = vi.fn();
-    const rawContent = buildQuotedMessageEnvelope(
+    const rawContent = prefix + buildQuotedMessageEnvelope(
       {
         messageId: 'a-source-1',
         role: 'assistant',
@@ -136,6 +145,7 @@ describe('Message quote reply', () => {
     );
 
     const quoteBlock = container.querySelector<HTMLButtonElement>('[data-quoted-message-block]')!;
+    expect.soft(container).not.toHaveTextContent('The user is replying directly');
     expect(quoteBlock).not.toBeNull();
     expect(quoteBlock).toHaveAttribute('data-quoted-message-id', 'a-source-1');
     expect(quoteBlock).toHaveTextContent('架构师');
@@ -148,6 +158,8 @@ describe('Message quote reply', () => {
 
     fireEvent.click(quoteBlock);
     expect(onJumpToMessage).toHaveBeenCalledWith('a-source-1');
+    quoteBlock.remove();
+    expect(container).not.toHaveTextContent('这里可以改用单层白卡片。');
   });
 
   it('shows [图片] placeholder when quoting an image-only message', () => {

@@ -160,9 +160,8 @@ function parseSingleLeadingSystemReminder(raw: string | null | undefined): Parse
   const body = leadingTrimmed.slice(SYSTEM_REMINDER_OPEN.length, closeIdx).trim();
   const rawReminder = leadingTrimmed.slice(0, closeIdx + SYSTEM_REMINDER_CLOSE.length);
   const tail = leadingTrimmed.slice(closeIdx + SYSTEM_REMINDER_CLOSE.length);
-  // The versioned channel composer guarantees a single envelope. Its tail is
-  // literal user content, including whitespace and XML-looking messages.
-  const visibleText = body.includes('<CHANNEL_CONTEXT version="1">')
+  // Preserve the channel tail verbatim until the desktop quote check below.
+  const visibleText = body.includes(CHANNEL_OPEN)
     ? tail.replace(/^\n/, '') : tail.trim();
   return {
     hasReminder: true,
@@ -173,17 +172,55 @@ function parseSingleLeadingSystemReminder(raw: string | null | undefined): Parse
   };
 }
 
-export function parseLeadingSystemReminder(raw: string | null | undefined): ParsedLeadingSystemReminder {
-  const outer = parseSingleLeadingSystemReminder(raw);
-  if (!outer.hasReminder || outer.body.includes('<CHANNEL_CONTEXT version="1">')) return outer;
+const CHANNEL_OPEN = '<CHANNEL_CONTEXT version="1">';
+export const QUOTE_REPLY_INSTRUCTION = 'The user is replying directly to the quoted earlier message above in this conversation. Address their follow-up in the context of that quoted message.';
 
-  let visibleText = outer.visibleText;
-  for (let depth = 0; depth < 8; depth += 1) {
-    const nested = parseSingleLeadingSystemReminder(visibleText);
-    if (!nested.hasReminder) break;
-    visibleText = nested.visibleText;
+function isDesktopChannel(body: string): boolean {
+  const facts = /^<CHANNEL_CONTEXT version="1">\s*<facts>([^<]+)<\/facts>/.exec(body);
+  if (!facts || !body.endsWith('</CHANNEL_CONTEXT>') ||
+      body.indexOf('<facts>', facts[0].length) !== -1 ||
+      body.indexOf(CHANNEL_OPEN, CHANNEL_OPEN.length) !== -1) return false;
+  try {
+    return JSON.parse(facts[1])?.connection?.source === 'desktop';
+  } catch {
+    return false;
   }
-  return visibleText === outer.visibleText ? outer : { ...outer, visibleText };
+}
+
+// Only accept the complete envelope emitted by buildQuotedMessageEnvelope.
+// A partial tag, additional instruction or second reminder is user text.
+function isCompleteQuote(parsed: ParsedLeadingSystemReminder): boolean {
+  if (!parsed.rawReminder.endsWith(SYSTEM_REMINDER_CLOSE) ||
+      !parsed.body.endsWith(QUOTE_REPLY_INSTRUCTION)) return false;
+  const tag = parsed.body.slice(0, -QUOTE_REPLY_INSTRUCTION.length).trimEnd();
+  return /^<QUOTED_MESSAGE message_id="[^"<>\s][^"<>]*" role="(?:user|assistant)"(?: author="[^"<>]*")?(?: has_image="true")?>[^<>]*<\/QUOTED_MESSAGE>$/.test(tag);
+}
+
+export function* leadingSystemReminders(raw: string): Generator<ParsedLeadingSystemReminder> {
+  let cursor = raw;
+  for (let depth = 0; depth < 8; depth += 1) {
+    const parsed = parseSingleLeadingSystemReminder(cursor);
+    if (!parsed.hasReminder) return;
+    yield parsed;
+    cursor = parsed.visibleText;
+    if (parsed.body.includes(CHANNEL_OPEN)) {
+      if (depth < 7 && isDesktopChannel(parsed.body)) {
+        const quote = parseSingleLeadingSystemReminder(cursor);
+        if (isCompleteQuote(quote)) yield quote;
+      }
+      return;
+    }
+  }
+}
+
+export function parseLeadingSystemReminder(raw: string | null | undefined): ParsedLeadingSystemReminder {
+  let outer: ParsedLeadingSystemReminder | undefined;
+  let visibleText = raw ?? '';
+  for (const parsed of leadingSystemReminders(visibleText)) {
+    outer ??= parsed;
+    visibleText = parsed.visibleText;
+  }
+  return outer ? { ...outer, visibleText } : { hasReminder: false, body: '', rawReminder: '', visibleText };
 }
 
 function decodeSystemReminderAttribute(value: string | undefined): string | undefined {
@@ -219,15 +256,12 @@ function collectLeadingSystemReminderBodies(raw: string): {
   visibleText: string;
 } {
   const bodies: string[] = [];
-  let cursor = raw;
-  for (let depth = 0; depth < 8; depth += 1) {
-    const parsed = parseSingleLeadingSystemReminder(cursor);
-    if (!parsed.hasReminder) break;
+  let visibleText = raw;
+  for (const parsed of leadingSystemReminders(raw)) {
     bodies.push(parsed.body);
-    cursor = parsed.visibleText;
-    if (parsed.body.includes('<CHANNEL_CONTEXT version="1">')) break;
+    visibleText = parsed.visibleText;
   }
-  return { bodies, visibleText: cursor };
+  return { bodies, visibleText };
 }
 
 const SESSION_EVENT_OPEN_TAG_PATTERN = `<(?:${SESSION_EVENT_TAG_SPELLINGS.join('|')})\\b((?:"[^"]*"|'[^']*'|[^>"'])*)>`;
