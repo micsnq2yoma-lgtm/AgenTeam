@@ -56,6 +56,7 @@ interface CreateAppIconConfig {
   viewBox?: string;
   defaultStrokeWidth?: number;
   strokeScale?: number;
+  filled?: boolean;
 }
 
 function createAppIcon(
@@ -83,9 +84,9 @@ function createAppIcon(
         viewBox={iconViewBox}
         width={size}
         height={size}
-        fill="none"
-        stroke={color}
-        strokeWidth={Number(strokeWidth) * iconStrokeScale}
+        fill={config?.filled ? color : 'none'}
+        stroke={config?.filled ? 'none' : color}
+        strokeWidth={config?.filled ? undefined : Number(strokeWidth) * iconStrokeScale}
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden={labelled ? undefined : true}
@@ -1159,12 +1160,10 @@ export const WrenchIcon = createAppIcon('wrench', (
     <path d="M12.6 3.4a4 4 0 0 0-4.5 5.3l-4.6 4.6a1.6 1.6 0 0 0 2.25 2.25l4.6-4.6a4 4 0 0 0 5.3-4.5l-2.4 2.4-2.25-.6-.6-2.25z" />
   </>
 ));
+// Phosphor Icons Regular, puzzle-piece (MIT). The outline is a filled path.
 export const PluginIcon = createAppIcon('plugin', (
-  <>
-    <Tint d="M3.85 7.9A2.4 2.4 0 0 1 6.25 5.5h1.52c.24 0 .4-.19.36-.42a1.95 1.95 0 1 1 3.74 0c-.04.23.12.42.36.42h1.52a2.4 2.4 0 0 1 2.4 2.4v1.08c0 .24.19.4.42.36a1.95 1.95 0 1 1 0 3.74c-.23-.04-.42.12-.42.36v1.06a2.4 2.4 0 0 1-2.4 2.4h-7.5a2.4 2.4 0 0 1-2.4-2.4z" />
-    <path d="M3.85 7.9A2.4 2.4 0 0 1 6.25 5.5h1.52c.24 0 .4-.19.36-.42a1.95 1.95 0 1 1 3.74 0c-.04.23.12.42.36.42h1.52a2.4 2.4 0 0 1 2.4 2.4v1.08c0 .24.19.4.42.36a1.95 1.95 0 1 1 0 3.74c-.23-.04-.42.12-.42.36v1.06a2.4 2.4 0 0 1-2.4 2.4h-7.5a2.4 2.4 0 0 1-2.4-2.4z" />
-  </>
-));
+  <path d="M220.27 158.54a8 8 0 0 0-7.7-.46a20 20 0 1 1 0-36.16a8 8 0 0 0 11.43-7.23V72a16 16 0 0 0-16-16h-36.22a35 35 0 0 0 .22-4a36.15 36.15 0 0 0-11.36-26.25a36 36 0 0 0-60.55 23.63a36.6 36.6 0 0 0 .14 6.62H64a16 16 0 0 0-16 16v32.22a35 35 0 0 0-4-.22a36.12 36.12 0 0 0-26.24 11.36a35.7 35.7 0 0 0-9.69 27a36.08 36.08 0 0 0 33.31 33.6a36.6 36.6 0 0 0 6.62-.14V208a16 16 0 0 0 16 16h144a16 16 0 0 0 16-16v-42.69a8 8 0 0 0-3.73-6.77M208 208H64v-42.69a8 8 0 0 0-11.43-7.23a20 20 0 1 1 0-36.16A8 8 0 0 0 64 114.69V72h46.69a8 8 0 0 0 7.23-11.43a20 20 0 1 1 36.16 0A8 8 0 0 0 161.31 72H208v32.23a35.7 35.7 0 0 0-6.62-.14A36 36 0 0 0 204 176a35 35 0 0 0 4-.22Z" />
+), { viewBox: '0 0 256 256', filled: true });
 export const PlugIcon = createAppIcon('plug', (
   <>
     <Tint d="M5 6.25h10v2.5a5 5 0 0 1-10 0z" />
