@@ -6,7 +6,7 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
   AlertIcon,
-  BookIcon,
+  MemoryBrainIcon,
   CheckIcon,
   ChevronDownIcon,
   EyeIcon,
@@ -96,7 +96,6 @@ import {
   MessageCircleIcon,
   FolderIcon,
 } from '@/components/icons';
-import UnreadNotificationIndicator from '@/components/UnreadNotificationIndicator';
 import { useToast } from '@/components/Toast';
 import { NewAgentPanel } from '@/components/launcher';
 import type { NewAgentCreatedMeta } from '@/components/launcher/NewAgentPanel';
@@ -446,11 +445,11 @@ function SidebarNavButton({
       aria-expanded={ariaExpanded}
       aria-current={active ? 'page' : undefined}
       aria-label={label}
-      className={`global-sidebar-row relative flex h-8 items-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-        expanded ? 'w-full' : 'w-10'
+      className={`global-sidebar-row relative flex items-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+        expanded ? 'h-8 w-full' : 'h-10 w-10'
       } ${
         active
-          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+          ? 'bg-[var(--selected-bg)] text-[var(--ink)]'
           : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
       } ${disabled ? 'cursor-not-allowed opacity-45' : ''}`}
       data-global-sidebar-nav-button
@@ -2056,7 +2055,7 @@ export default memo(function GlobalSidebar({
                     !onOpenKnowledge ? 'cursor-not-allowed opacity-45' : ''
                   }`}
                 >
-                  <BookIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <MemoryBrainIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
                 </button>
               </div>
@@ -2102,7 +2101,7 @@ export default memo(function GlobalSidebar({
                 expanded={false}
                 active={isKnowledgeActive}
                 disabled={!onOpenKnowledge}
-                icon={<BookIcon className="h-4 w-4" />}
+                icon={<MemoryBrainIcon className="h-4 w-4" />}
                 label={t('globalSidebar.knowledge')}
                 onClick={() => onOpenKnowledge?.()}
               />
@@ -2555,7 +2554,7 @@ function WorkspaceSessionBranch({
                   {leaderContent}
                 </div>
                 {hasTreeContent && (
-                  <div className="ml-6 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
+                  <div className="ml-2 global-sidebar-branches flex flex-col gap-0.5" data-global-sidebar-member-tree>
                     {children}
                   </div>
                 )}
@@ -2573,7 +2572,7 @@ function WorkspaceSessionBranch({
                     {leaderContent}
                   </div>
                   {hasTreeContent && (
-                    <div className="flex flex-col gap-0.5 mt-0.5 border-t border-[var(--line-subtle)]" data-global-sidebar-member-tree>
+                    <div className="global-sidebar-branches flex flex-col gap-0.5" data-global-sidebar-member-tree>
                       {children}
                     </div>
                   )}
@@ -3865,7 +3864,7 @@ function SessionRow({
       aria-current={active ? 'page' : undefined}
       className={
         isLeader && !active
-          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-8 select-none items-center gap-1.5 pl-[7px] pr-[3px] text-[var(--ink)]'
+          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-1 text-[var(--ink)]'
           : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-1 transition-colors ${
               active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
             }`
@@ -3886,36 +3885,6 @@ function SessionRow({
         setMenu(true);
       }}
     >
-      {/* Both leader and member rows sit inside .global-sidebar-team-sublist and share
-          one unified inline status-dot axis (8px left + 16px slot = 16px dot center,
-          30px text left edge). Leader rows have a 1px border + pl-[7px] (= 8px); member
-          rows have 0px border + pl-2 (= 8px). */}
-      <span
-        className="pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center"
-        data-global-sidebar-session-status-slot
-        aria-hidden="true"
-      >
-        {waiting && <WaitingActivityDot />}
-        {activity === 'running' && <TabActivityIndicator isGenerating />}
-        {activity === 'completed' && (
-          <span
-            className="h-1.5 w-1.5 rounded-full bg-[var(--success)]"
-            data-session-status-dot="completed"
-          />
-        )}
-        {activity === 'error' && (
-          <span
-            className="h-1.5 w-1.5 rounded-full bg-[var(--error)]"
-            data-session-status-dot="error"
-          />
-        )}
-        {!activity && (
-          <span
-            className="h-1.5 w-1.5 rounded-full bg-[var(--ink-subtle)]/50"
-            data-session-status-dot="idle"
-          />
-        )}
-      </span>
       <button
         type="button"
         onClick={() => {
@@ -3955,25 +3924,19 @@ function SessionRow({
           />
         )}
         {resolvedTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
-        {!activity && (
-          <UnreadNotificationIndicator count={unreadNotificationCount} label={statusLabel} />
-        )}
         {!capsule && <span
-          className={`ml-auto shrink-0 text-xs tabular-nums text-[var(--ink-muted)] transition-opacity ${
-            waiting
-              ? 'pr-16'
-              : menuOpen
-                ? 'pr-8 opacity-0'
-                : session.favorite
-                  ? 'pr-8 group-hover/session:opacity-0 group-focus-within/session:opacity-0'
-                  : 'group-hover/session:pr-8 group-hover/session:opacity-0 group-focus-within/session:pr-8 group-focus-within/session:opacity-0'
-          }`}
+          className={`ml-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] transition-opacity group-hover/session:opacity-0 group-focus-within/session:opacity-0 ${menuOpen ? 'opacity-0' : ''}`}
           data-global-sidebar-session-date
           title={statusLabel}
         >
+          {activity === 'running' && <LoaderIcon data-session-spinner aria-hidden="true" className="size-3 motion-safe:animate-spin" />}
           {waiting ? (
             <span className="rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
               {t('globalSidebar.activity.waitingLabel')}
+            </span>
+          ) : unreadNotificationCount > 0 ? (
+            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent-warm-subtle)] px-1 font-semibold text-[var(--accent-warm)]">
+              {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
             </span>
           ) : (
             <span
@@ -4018,11 +3981,10 @@ function SessionRow({
             aria-pressed={Boolean(session.favorite)}
             aria-label={session.favorite ? tLauncher('rightRail.unfavorite') : tLauncher('rightRail.favorite')}
             className={`global-sidebar-action-button flex items-center justify-center rounded-md transition-opacity hover:bg-[var(--paper-inset)] ${
-              session.favorite
-                ? 'pointer-events-auto text-[var(--accent)] opacity-100'
-                : menuOpen
-                  ? 'pointer-events-auto text-[var(--ink-muted)] opacity-100 hover:text-[var(--ink)]'
-                  : 'pointer-events-none text-[var(--ink-muted)] opacity-0 hover:text-[var(--ink)] focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/session:pointer-events-auto group-hover/session:opacity-100 group-focus-within/session:pointer-events-auto group-focus-within/session:opacity-100'
+              session.favorite ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+            } ${menuOpen
+              ? 'pointer-events-auto opacity-100'
+              : 'pointer-events-none opacity-0 group-hover/session:pointer-events-auto group-hover/session:opacity-100 group-focus-within/session:pointer-events-auto group-focus-within/session:opacity-100'
             }`}
             data-global-sidebar-session-favorite
           >

@@ -120,7 +120,7 @@ const IntroductionOverlay = memo(function IntroductionOverlay({
         className={
           useCustomMarkdown
             ? 'mx-auto flex min-h-full w-full max-w-3xl flex-col px-8 pt-10 pb-40'
-            : 'mx-auto flex min-h-full w-full max-w-[580px] flex-col justify-center px-6 pt-8 pb-36'
+            : 'mx-auto flex min-h-full w-full max-w-[580px] flex-col justify-center px-6 pt-8 pb-44'
         }
       >
         {/* Centered animated official brand mark + team/agent identity */}
@@ -140,7 +140,7 @@ const IntroductionOverlay = memo(function IntroductionOverlay({
           </div>
         ) : (
           <div className="w-full" data-testid="welcome-hero-body">
-            <h1 className="mb-2.5 text-2xl font-semibold tracking-tight text-[var(--ink)]">
+            <h1 className="mb-2.5 font-sans text-2xl font-semibold tracking-tight text-[var(--ink)]">
               {t(`${copyPrefix}.greeting`)}
             </h1>
             <p className="mb-6 text-sm leading-relaxed text-[var(--ink-muted)] sm:whitespace-nowrap">

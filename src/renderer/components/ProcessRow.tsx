@@ -462,10 +462,10 @@ const ProcessRow = memo(function ProcessRow({
                                 className={isFilePatchTool ? '' : 'ml-7'}
                             >
                                 {isThinking && block.thinking && (
-                                    <div className="group/think text-[var(--ink-secondary)] select-text">
+                                    <div className="group/think rounded-xl border border-[var(--line-subtle)] bg-[var(--paper-inset)] px-3 py-2 text-sm leading-relaxed text-[var(--ink-secondary)] select-text">
                                         <Markdown compact>{block.thinking}</Markdown>
                                         {!isThinkingActive && (
-                                            <div className="-ml-2 mt-2 flex select-none items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/think:opacity-100 focus-within:opacity-100">
+                                            <div className="-ml-2 mt-2 flex select-none items-center gap-1 opacity-0 transition-opacity duration-[var(--duration-normal)] motion-reduce:transition-none group-hover/think:opacity-100 focus-within:opacity-100">
                                                 <Tip label={thinkingCopied ? t('shell.toolChrome.common.copied') : t('shell.toolChrome.common.copy')}>
                                                     <button type="button"
                                                         aria-label={t('shell.toolChrome.thinking.copyAria')}

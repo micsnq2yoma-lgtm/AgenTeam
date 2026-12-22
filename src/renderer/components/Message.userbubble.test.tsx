@@ -75,25 +75,25 @@ describe('Message — user bubble spacing', () => {
     expect(container).not.toHaveTextContent('Audit repo');
   });
 
-  it('uses equal bubble padding and scopes Markdown paragraph margins', () => {
+  it('uses compact vertical bubble padding and scopes Markdown paragraph margins', () => {
     const { container } = render(<Message message={userMsg('你可以帮我写个 v3')} />);
 
     const bubble = container.querySelector('article');
-    expect(bubble).toHaveClass('p-4');
-    expect(bubble).not.toHaveClass('py-3');
+    expect(bubble).toHaveClass('px-4', 'py-3');
+    expect(bubble).not.toHaveClass('p-4');
 
     const content = container.querySelector('.user-message-content');
     expect(content).toBeInTheDocument();
     expect(content?.querySelector('p')).toHaveTextContent('你可以帮我写个 v3');
   });
 
-  it('applies dark-ink bubble emphasis, directional corner, and matching collapse fade tokens', () => {
+  it('applies a soft neutral bubble with consistent corners and a matching collapse fade', () => {
     const { container } = render(
       <Message message={userMsg('长消息内容')} initialUserCollapsed />,
     );
 
     const bubble = container.querySelector('article');
-    expect(bubble).toHaveClass('user-message-bubble', 'rounded-2xl', 'rounded-tr-sm');
+    expect(bubble).toHaveClass('user-message-bubble', 'rounded-2xl', 'px-4', 'py-3');
     expect(container.querySelector('.user-message-content')).toHaveClass('text-[var(--user-bubble-ink)]');
 
     const expandButton = screen.getByRole('button', { name: '展开' });
@@ -109,8 +109,8 @@ describe('Message — user bubble spacing', () => {
     );
 
     const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
-    expect(indexCss).toMatch(/\.user-message-bubble\s*\{[\s\S]*?color-mix\(in srgb, var\(--ink\) 92%, var\(--paper\)\)/);
-    expect(indexCss).toMatch(/:is\(\.dark, html\[data-color-scheme='dark'\]\)\s*\.user-message-bubble\s*\{[\s\S]*?color-mix\(in srgb, var\(--paper-elevated\) 86%, var\(--ink\)\)/);
+    expect(indexCss).toContain('--user-bubble-bg: color-mix(in srgb, var(--ink) 5%, var(--paper));');
+    expect(indexCss).toContain('--user-bubble-bg: color-mix(in srgb, white 6%, var(--paper));');
     expect(indexCss).toMatch(/\.user-message-bubble\s+::selection\s*\{/);
     expect(indexCss).toMatch(/\.user-message-bubble\s+\.user-message-content\s*\{[\s\S]*?--ink:\s*var\(--user-bubble-ink\)/);
   });
@@ -128,6 +128,7 @@ describe('Message — user bubble spacing', () => {
     const actionRow = timestamp.parentElement;
     expect(actionRow).toHaveClass(
       'opacity-0',
+      'motion-reduce:transition-none',
       'group-hover/user-actions:opacity-100',
       'group-focus-within/user-actions:opacity-100',
     );
