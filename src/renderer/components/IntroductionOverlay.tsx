@@ -4,7 +4,7 @@
  * When a workspace has no custom INTRODUCTION.md (or still carries the legacy
  * "小 T" / bundled default placeholder), renders the centered animated official
  * AgenTeam brand mark, warm team/agent identity kicker, scenario-aware greeting,
- * single-line subtitle, and two borderless quick-start prompts that fill and
+ * single-line subtitle, and three borderless quick-start prompts that fill and
  * focus the chat composer on click.
  *
  * When the user has explicitly customized INTRODUCTION.md in Team Settings,
@@ -16,13 +16,8 @@ import { useTranslation } from 'react-i18next';
 
 import AnimatedBrandMark from '@/components/AnimatedBrandMark';
 import {
-  ArrowUpRightIcon,
-  ClipboardListIcon,
-  FolderIcon,
-  LayersIcon,
-  ListChecksIcon,
-  ShieldCheckIcon,
-  UserCheckIcon,
+  ChevronRightIcon,
+  WELCOME_GLYPHS,
   type AppIconComponent,
 } from '@/components/icons';
 import Markdown from '@/components/Markdown';
@@ -46,18 +41,21 @@ interface StarterSpec {
   key: string;
 }
 
-const SCENARIO_STARTERS: Record<WelcomeScenario, readonly [StarterSpec, StarterSpec]> = {
+const SCENARIO_STARTERS: Record<WelcomeScenario, readonly [StarterSpec, StarterSpec, StarterSpec]> = {
   'project-execution': [
-    { icon: ListChecksIcon, tone: 'warm', key: 'welcome.projectExecution.starter1' },
-    { icon: FolderIcon, tone: 'neutral', key: 'welcome.projectExecution.starter2' },
+    { icon: WELCOME_GLYPHS.layers, tone: 'warm', key: 'welcome.projectExecution.starter1' },
+    { icon: WELCOME_GLYPHS.globe, tone: 'neutral', key: 'welcome.projectExecution.starter2' },
+    { icon: WELCOME_GLYPHS.userPlus, tone: 'neutral', key: 'welcome.projectExecution.starter3' },
   ],
   advisory: [
-    { icon: ShieldCheckIcon, tone: 'warm', key: 'welcome.advisory.starter1' },
-    { icon: LayersIcon, tone: 'neutral', key: 'welcome.advisory.starter2' },
+    { icon: WELCOME_GLYPHS.shieldCheck, tone: 'warm', key: 'welcome.advisory.starter1' },
+    { icon: WELCOME_GLYPHS.layers, tone: 'neutral', key: 'welcome.advisory.starter2' },
+    { icon: WELCOME_GLYPHS.globe, tone: 'neutral', key: 'welcome.advisory.starter3' },
   ],
   general: [
-    { icon: ClipboardListIcon, tone: 'warm', key: 'welcome.general.starter1' },
-    { icon: UserCheckIcon, tone: 'neutral', key: 'welcome.general.starter2' },
+    { icon: WELCOME_GLYPHS.globe, tone: 'warm', key: 'welcome.general.starter1' },
+    { icon: WELCOME_GLYPHS.userPlus, tone: 'neutral', key: 'welcome.general.starter2' },
+    { icon: WELCOME_GLYPHS.layers, tone: 'neutral', key: 'welcome.general.starter3' },
   ],
 };
 
@@ -152,25 +150,23 @@ const IntroductionOverlay = memo(function IntroductionOverlay({
               {starters.map((starter) => {
                 const Icon = starter.icon;
                 const promptText = t(starter.key);
-                const badgeClass = starter.tone === 'warm'
-                  ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent-warm)]'
-                  : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]';
+                const invitation = t('welcome.tryAskingPrompt', { prompt: promptText });
                 return (
                   <button
                     key={starter.key}
                     type="button"
                     onClick={() => onSelectPrompt?.(promptText)}
-                    className="group inline-flex w-fit max-w-full cursor-pointer items-center gap-2.5 rounded-xl py-1.5 pr-3 pl-0 text-left text-sm text-[var(--ink)] transition-all duration-150 hover:bg-[var(--paper-inset)] hover:pl-2"
+                    title={invitation}
+                    className="group inline-flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-lg py-1.5 pr-2 text-left text-sm text-[color:color-mix(in_srgb,var(--accent-warm)_75%,var(--ink))] transition-colors hover:bg-[var(--accent-warm-subtle)] hover:text-[color:color-mix(in_srgb,var(--accent-warm)_65%,var(--ink))]"
                   >
-                    <span
-                      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${badgeClass}`}
-                    >
-                      <Icon size={14} />
-                    </span>
-                    <span className="truncate">{promptText}</span>
-                    <ArrowUpRightIcon
-                      size={13}
-                      className="shrink-0 text-[var(--ink-subtle)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--ink-muted)]"
+                    <Icon
+                      size={14}
+                      className={starter.tone === 'warm' ? 'shrink-0' : 'shrink-0 text-[var(--ink-muted)]'}
+                    />
+                    <span className="truncate">{invitation}</span>
+                    <ChevronRightIcon
+                      size={14}
+                      className="shrink-0 transition-transform duration-150 group-hover:translate-x-0.5"
                     />
                   </button>
                 );
