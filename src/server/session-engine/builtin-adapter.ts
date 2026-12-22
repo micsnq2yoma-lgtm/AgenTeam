@@ -440,11 +440,12 @@ export function createBuiltinSessionEngine(): SessionEngine {
       if (routed.error) {
         return { success: false, error: routed.error, status: routed.status };
       }
+      let hostSkill: string | undefined;
       const beforeDispatch = request.requiredSystemSkill
         ? createScheduledDispatchGuard({
             preceding: request.beforeDispatch ?? acceptInjectedTurnDispatch,
             requiredSystemSkill: request.requiredSystemSkill,
-            requireNativeSystemSkill: skill => requireCurrentBuiltinSkill(skill),
+            requireNativeSystemSkill: async skill => { hostSkill = await requireCurrentBuiltinSkill(skill); },
           })
         : request.beforeDispatch;
       const result = await enqueueUserMessage(
@@ -460,6 +461,7 @@ export function createBuiltinSessionEngine(): SessionEngine {
         request.analyticsSource,
         request.analyticsOrigin,
         {
+          ...(request.requiredSystemSkill ? { hostSkill: () => hostSkill } : {}),
           fromDesktopChatSend: true,
           desktopQuery: request.desktopQuery,
           sessionBirthOrigin: request.birthOrigin,
@@ -805,10 +807,11 @@ export function createBuiltinSessionEngine(): SessionEngine {
         return result;
       };
       promoted.cancel = () => prior.cancel?.();
+      let hostSkill: string | undefined;
       const beforeDispatch = createScheduledDispatchGuard({
         preceding: promoted,
         requiredSystemSkill: request.requiredSystemSkill,
-        requireNativeSystemSkill: skill => requireCurrentBuiltinSkill(skill),
+        requireNativeSystemSkill: async skill => { hostSkill = await requireCurrentBuiltinSkill(skill); },
       });
       const enqueueAttempt = enqueueUserMessage(
         request.prompt,
@@ -823,6 +826,7 @@ export function createBuiltinSessionEngine(): SessionEngine {
         undefined,
         request.analyticsOrigin,
         {
+          ...(request.requiredSystemSkill ? { hostSkill: () => hostSkill } : {}),
           allowLazySessionMaterialization: request.metadataBirthPending === true,
           queueId,
           groupGoal: request.turnOwner?.kind === 'goal'

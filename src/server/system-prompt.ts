@@ -218,6 +218,7 @@ function buildProductSessionPrompt(scenario: InteractionScenario, options?: Syst
   // user-registered CLI tools section (PRD 0.2.36).
   if (options?.cliToolsEnabled) {
     const cliTools = buildCliToolsAppend(scenario, {
+      runtime: options.runtime,
       includeUserTools: options.userCliToolsEnabled === true,
       includeCapabilityCatalog: options.capabilityCatalogEnabled === true,
       enabledOfficialToolIds: options.enabledOfficialToolIds,

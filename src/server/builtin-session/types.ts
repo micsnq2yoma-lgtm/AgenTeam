@@ -138,6 +138,7 @@ export type MessageQueueItem = {
   /** Requestless group continuation. Never borrow a later IM sender's grants. */
   groupGoal?: boolean;
   channelSnapshot?: import('../session-core/channel-context').ChannelTurnSnapshot | null;
+  hostSkill?: () => string | undefined;
   channelPrimaryReminder?: boolean;
   surfacedUserMessageId?: string;
   mirrorImages?: MirrorImage[];

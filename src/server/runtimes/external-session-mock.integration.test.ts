@@ -2426,6 +2426,41 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
 
+  it('delivers a host-only skill on cold and warm Managed turns without leaking it to ordinary chat', async () => {
+    const name = 'agenteam-memory-update';
+    const harness = await createHarness(
+      Array.from({ length: 3 }, () => ({ kind: 'success' as const, text: 'done' })),
+      { runtimeSource: 'managed-provider', omittedLoadedSkillNames: [name] },
+    );
+    const bundle = join(harness.home, 'bundle');
+    mkdirSync(join(bundle, name), { recursive: true });
+    writeFileSync(join(bundle, name, 'SKILL.md'), `---\nname: ${name}\ndisable-model-invocation: true\n---\nHOST_ONLY_INSTRUCTION`);
+    const resolver = vi.spyOn(await import('../utils/runtime'), 'resolveBundledSkillsDir').mockReturnValue(bundle);
+    const sessionId = 'host-skill';
+    const workspacePath = join(harness.home, 'workspace');
+    const scenario = { type: 'cron' as const, taskId: 'host-only', intervalMinutes: 15, aiCanExit: false };
+    try {
+      await harness.sessionStore.saveSessionMetadata({
+        id: sessionId, agentDir: workspacePath, title: 'host',
+        createdAt: '2026-01-01T00:00:00.000Z', lastActiveAt: '2026-01-01T00:00:00.000Z',
+        unifiedSession: true, runtime: 'codex', runtimeSource: 'managed-provider',
+      });
+      await harness.externalSession.restoreExternalSessionState(sessionId, workspacePath, scenario);
+      for (const prompt of ['cold', 'warm', 'ordinary']) {
+        const result = await runInjectedTurn(harness, {
+          prompt, sessionId, workspacePath, scenario, timeoutMs: 5000, pollMs: 10,
+          beforeDispatch: async () => ({ accepted: true }),
+          requiredSystemSkill: prompt === 'ordinary' ? undefined : name,
+        });
+        expect(result).toMatchObject({ success: true });
+      }
+      expect(harness.runtime.sentMessages.map(text => text.includes('HOST_ONLY_INSTRUCTION'))).toEqual([true, true, false]);
+      expect(JSON.stringify(await harness.sessionStore.getSessionData(sessionId))).not.toContain('HOST_ONLY_INSTRUCTION');
+    } finally {
+      resolver.mockRestore();
+    }
+  });
+
   it('rejects only a dependent Managed turn when native Skill read-back omits its Required Skill', async () => {
     const harness = await createHarness(
       [{ kind: 'success', text: 'ordinary turn still works' }],
