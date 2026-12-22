@@ -1058,7 +1058,7 @@ impl StagedDownload {
     }
 
     #[cfg(test)]
-    fn finish_with_verifier(
+    pub(super) fn finish_with_verifier(
         self,
         verify_signature: &dyn Fn(&[u8], &str) -> Result<(), String>,
     ) -> Result<CacheMeta, String> {
