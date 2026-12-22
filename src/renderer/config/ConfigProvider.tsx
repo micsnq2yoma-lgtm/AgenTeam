@@ -1,3 +1,5 @@
+import { isDynamicAggregator } from '../../shared/aggregator-models';
+import { aggregateCatalog, syncAggregate } from './services/aggregatorCatalog';
 import { SubscriptionReportContext, useLiveSubscriptionStatus } from './useLiveSubscriptionStatus';
 // ConfigProvider — single source of truth for app config state
 // Dual Context pattern: data (changes often) vs actions (stable references)
@@ -345,7 +347,10 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         // Platform availability is a read-only projection, never a config migration.
         const catalog = withManagedCodexProviderCatalog(rawProviders, readinessConfig, managedCodexRuntimeModels)
             .filter(provider => !getPlatformHiddenProviderIds().includes(provider.id));
-        const merged = mergePresetCustomModels(catalog, config.presetCustomModels, config.presetRemovedModels);
+        const merged = mergePresetCustomModels(catalog, config.presetCustomModels, config.presetRemovedModels, {
+            aggregatorDefaults: config.aggregatorDefaults,
+            providerPrimaryModels: config.providerPrimaryModels,
+        });
         const providerOrderSettings = {
             providerOrder: config.providerOrder,
             disabledProviderIds: config.disabledProviderIds,
@@ -376,6 +381,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         config.providerOrder,
         config.presetCustomModels,
         config.presetRemovedModels,
+        config.aggregatorDefaults,
         config.providerPrimaryModels,
         rawProviders,
         managedCodexRuntimeModels,
@@ -971,6 +977,23 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
             console.warn('[ConfigProvider] Organization model catalogue sync failed:', err);
         });
     }, []);
+
+    // Upgrade already configured accounts once, without waiting for Settings.
+    // Do not fetch on every credential keystroke or retry an empty feed in a loop.
+    const attemptedAggregators = useRef(new Set<string>());
+    useEffect(() => {
+        if (isLoading || error || config.modelCatalogRefresh === false) return;
+        for (const provider of providers) {
+            const { id } = provider;
+            if (!provider.isBuiltin || !isDynamicAggregator(id) || !isProviderEnabled(provider)
+                || !apiKeys[id] || providerVerifyStatus[id]?.status !== 'valid'
+                || config.aggregatorDefaults?.[id]?.length || attemptedAggregators.current.has(id)) continue;
+            attemptedAggregators.current.add(id);
+            void aggregateCatalog(id).then(entries => syncAggregate(provider, entries,
+                () => configRef.current.modelCatalogRefresh !== false && Boolean(configRef.current.providerApiKeys?.[id])))
+                .catch(() => console.warn('[ConfigProvider] Aggregate catalog unavailable', id));
+        }
+    }, [apiKeys, config.aggregatorDefaults, config.modelCatalogRefresh, error, isLoading, providers, providerVerifyStatus]);
 
     // Zero-config onboarding: when the account has no personal credential at
     // all, joining an organization should be enough to start chatting, so the

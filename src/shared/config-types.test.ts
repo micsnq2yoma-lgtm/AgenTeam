@@ -109,15 +109,15 @@ describe('normalizeProviderOrder', () => {
     expect(normalizeProviderOrder(['a', 'b', 'c'], ['c', 'a'])).toEqual(['c', 'a', 'b']);
   });
 
-  it('restores ZenMux with its Anthropic endpoint and selectable primary model', () => {
+  it('restores ZenMux with its Anthropic endpoint and dynamic defaults', () => {
     const preset = PRESET_PROVIDERS.find(provider => provider.id === 'zenmux');
     expect(preset).toMatchObject({
       isBuiltin: true,
       authType: 'auth_token',
       config: { baseUrl: 'https://zenmux.ai/api/anthropic' },
-      primaryModel: 'anthropic/claude-sonnet-4.6',
+      primaryModel: '',
     });
-    expect(preset?.models.some(model => model.model === preset.primaryModel)).toBe(true);
+    expect(preset?.models).toEqual([]);
   });
 
   it('keeps every saved relative position and drops retired provider ids', () => {

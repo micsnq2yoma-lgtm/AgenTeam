@@ -1196,6 +1196,7 @@ export function getAllEffectiveProviders(
     providersWithManagedCodex,
     providerConfig.presetCustomModels,
     providerConfig.presetRemovedModels,
+    providerConfig,
   );
   return applyManagedCodexProviderReadiness(
     applyProviderEnablementAndOrder(providersWithUserModels, providerConfig),

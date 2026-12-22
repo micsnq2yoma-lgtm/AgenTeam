@@ -91,7 +91,8 @@ import { stripModelSuffix } from '../../shared/contextUsage';
 // — that the source file might pull React / renderer-only deps into
 // the Sidecar bundle — is moot now that the file lives in shared/
 // where it has zero transitive deps by construction.
-import { PRESET_PROVIDERS, mergePresetModelWithCustomEntry, type PresetModelEntry } from '../../shared/config-types';
+import { isDynamicAggregator } from '../../shared/aggregator-models';
+import { PRESET_PROVIDERS, mergePresetCustomModels, mergePresetModelWithCustomEntry, type AppConfig, type PresetModelEntry } from '../../shared/config-types';
 import {
   EMPTY_MODELS_DEV_CATALOG,
   parseModelsDevCatalog,
@@ -536,9 +537,14 @@ function loadPresetCustomModels(dataDir: string): Record<string, unknown> | null
       return null;
     }
     const raw = readFileSync(configPath, 'utf-8');
-    const cfg = JSON.parse(stripBom(raw)) as { presetCustomModels?: Record<string, unknown> };
-    const models = cfg.presetCustomModels;
-    if (!models) return null;
+    const cfg = JSON.parse(stripBom(raw)) as AppConfig;
+    const models: Record<string, unknown> = { ...cfg.presetCustomModels };
+    for (const preset of PRESET_PROVIDERS) {
+      if (!isDynamicAggregator(preset.id) || !Array.isArray(cfg.aggregatorDefaults?.[preset.id])) continue;
+      const [configured] = mergePresetCustomModels([preset], cfg.presetCustomModels, cfg.presetRemovedModels, cfg);
+      models[preset.id] = configured.models;
+    }
+    if (!Object.keys(models).length) return null;
     for (const [id, entries] of Object.entries(models)) {
       if (!Array.isArray(entries)) continue;
       const presetProvider = PRESET_PROVIDERS.find(provider => provider.id === id);

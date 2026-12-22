@@ -1,3 +1,5 @@
+import { isDynamicAggregator } from '../../shared/aggregator-models';
+import { aggregateCatalog, combineCatalog } from '@/config/services/aggregatorCatalog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Provider } from '@/config/types';
 import {
@@ -26,13 +28,15 @@ export function useProviderModelDiscovery({
   const { id, modelListUrl } = provider;
   const baseUrl = provider.config.baseUrl;
   const managed = discoveryAction !== undefined;
+  const aggregate = !managed && provider.isBuiltin && isDynamicAggregator(id);
   const credential = managed ? undefined : apiKey;
   const request = useMemo(() => ({
     provider: { id, modelListUrl, config: { baseUrl } },
     apiKey: credential,
     managed,
+    aggregate,
     enabled,
-  }), [id, modelListUrl, baseUrl, credential, managed, enabled]);
+  }), [id, modelListUrl, baseUrl, credential, managed, aggregate, enabled]);
 
   const latest = useRef({ request, discoveryAction, onDiscovered });
   latest.current = { request, discoveryAction, onDiscovered };
@@ -66,10 +70,15 @@ export function useProviderModelDiscovery({
         const action = latest.current.discoveryAction;
         // Catalog metadata rides on the same flight so effect replay reuses it;
         // it is display-only and never changes the discovery identity.
-        const promise = (async () => attachCatalogInfo(
-          request.provider.id,
-          await (action ? action() : fetchProviderModels(request.provider, request.apiKey)),
-        ))();
+        const promise = request.aggregate
+          ? Promise.all([
+            aggregateCatalog(request.provider.id),
+            request.apiKey ? fetchProviderModels(request.provider, request.apiKey).catch(() => []) : [],
+          ]).then(([entries, discovered]) => combineCatalog(entries, discovered))
+          : (async () => attachCatalogInfo(
+            request.provider.id,
+            await (action ? action() : fetchProviderModels(request.provider, request.apiKey)),
+          ))();
         flight = { request, promise };
         pending.current = flight;
         const settled = () => {

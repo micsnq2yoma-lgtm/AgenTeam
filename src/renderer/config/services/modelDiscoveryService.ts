@@ -50,6 +50,8 @@ export interface CatalogModelPricing {
 /** Wire shape of `POST /api/admin/model/catalog` entries (server `ModelsDevLookup`). */
 export interface DiscoveredModelCatalogInfo {
   match: 'exact' | 'fallback';
+  outputModalities?: string[];
+  toolCall?: boolean;
   displayName?: string;
   releaseDate?: string;
   reasoning?: boolean;

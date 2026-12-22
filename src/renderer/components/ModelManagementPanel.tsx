@@ -23,6 +23,8 @@ import { isPerModelProtocolProvider } from '../../shared/provider-model-routing'
 import type { ModelProtocol } from '../../shared/model-protocol';
 
 import { useCloseLayer } from '@/hooks/useCloseLayer';
+import { isDynamicAggregator } from '../../shared/aggregator-models';
+import { customized, syncAggregate } from '@/config/services/aggregatorCatalog';
 import { useProviderModelDiscovery } from '@/hooks/useProviderModelDiscovery';
 import {
   EDITABLE_MODALITIES,
@@ -48,6 +50,10 @@ import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { ModalityBadges } from '@/components/ModalityBadges';
 import Popover from '@/components/ui/Popover';
 import CustomSelect from '@/components/CustomSelect';
+
+function exactEntries(rows: DiscoveredModel[]) {
+  return rows.flatMap(({ id, catalog }) => catalog?.match === 'exact' ? [{ ...catalog, id }] : []);
+}
 
 interface ModelManagementPanelProps {
   provider: Provider;
@@ -169,15 +175,16 @@ export default function ModelManagementPanel({
   useCloseLayer(() => { onClose(); return true; }, 200);
 
   // ===== Discovery fetch =====
-  const canDiscover = discoveryAction !== undefined || (!!apiKey && supportsModelDiscovery(provider));
+  const aggregate = provider.isBuiltin && isDynamicAggregator(provider.id) && !discoveryAction;
+  const canDiscover = aggregate || discoveryAction !== undefined || (!!apiKey && supportsModelDiscovery(provider));
 
   const bundledModelsById = useMemo(
     () => new Map(
       provider.isBuiltin
-        ? PRESET_PROVIDERS.find(p => p.id === provider.id)?.models.map(m => [m.model, m] as const) ?? []
+        ? (aggregate ? config.aggregatorDefaults?.[provider.id] : PRESET_PROVIDERS.find(p => p.id === provider.id)?.models)?.map(m => [m.model, m] as const) ?? []
         : [],
     ),
-    [provider.isBuiltin, provider.id],
+    [provider.isBuiltin, provider.id, aggregate, config.aggregatorDefaults],
   );
 
   // Discovery re-adds a removed bundled ID without copying the preset.
@@ -197,6 +204,10 @@ export default function ModelManagementPanel({
     enabled: canDiscover,
     discoveryAction,
     onDiscovered: async (result, isCurrent) => {
+      if (aggregate) {
+        await syncAggregate(provider, exactEntries(result), isCurrent);
+        if (isCurrent()) await onRefresh();
+      }
       if (!provider.isBuiltin && onUpdateCustomProvider) {
         const enrichedModels = enrichExistingModelsFromDiscovery(provider.models, result);
         if (enrichedModels !== provider.models) {
@@ -224,7 +235,9 @@ export default function ModelManagementPanel({
       const customModels = config.presetCustomModels?.[provider.id] ?? [];
       const isBundledPreset = bundledModelIds.has(modelId);
       const isUserAdded = customModels.some(m => m.model === modelId);
-      if (isUserAdded && !isBundledPreset) {
+      // Remember aggregate deletions even for manual entries. A saved
+      // primary or a later catalog refresh must not resurrect the last ID.
+      if (isUserAdded && !isBundledPreset && !aggregate) {
         await onSaveCustomModels(provider.id, customModels.filter(m => m.model !== modelId));
       } else {
         // Preset model — add to removed list. If the preset also has a manual
@@ -261,7 +274,7 @@ export default function ModelManagementPanel({
       }
     }
     await onRefresh();
-  }, [provider, config.presetCustomModels, primaryModel, bundledModelIds, onSaveCustomModels, onUpdateCustomProvider, onSetPrimaryModel, onRefresh]);
+  }, [aggregate, provider, config.presetCustomModels, primaryModel, bundledModelIds, onSaveCustomModels, onUpdateCustomProvider, onSetPrimaryModel, onRefresh]);
 
   const createManualModelEntity = useCallback((id: string): ModelEntity => ({
     ...bundledModelsById.get(id),
@@ -585,6 +598,15 @@ export default function ModelManagementPanel({
               <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
                 {t('providers.models.discoverTitle')}
               </h3>
+              {aggregate && customized(config, provider.id) && !discoveryLoading && catalog.length > 0 && (
+                <button type="button" className="text-xs text-[var(--accent)]"
+                  onClick={async () => {
+                    await syncAggregate(provider, exactEntries(catalog), () => true, true);
+                    await onRefresh();
+                  }}>
+                  {t('providers.models.addRecommendations')}
+                </button>
+              )}
               {canDiscover && !discoveryError && (
                 <button
                   type="button"

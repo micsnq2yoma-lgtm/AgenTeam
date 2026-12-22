@@ -219,7 +219,7 @@ describe('official image understanding availability', () => {
   });
 
   it('projects positive LiteLLM cache evidence as inferred for an unknown offering', () => {
-    const previousHome = process.env.HOME;
+    const previousRoot = process.env.AGENTEAM_DATA_DIR;
     const tempHome = mkdtempSync(join(tmpdir(), 'ma-vision-options-'));
     const cacheDir = join(tempHome, '.agenteam', 'cache');
     mkdirSync(cacheDir, { recursive: true });
@@ -233,7 +233,7 @@ describe('official image understanding availability', () => {
       }),
     );
     try {
-      process.env.HOME = tempHome;
+      process.env.AGENTEAM_DATA_DIR = join(tempHome, '.agenteam');
       __resetModelCapabilityCacheForTests();
       const config = apiVisionConfig({
         presetCustomModels: {
@@ -252,8 +252,8 @@ describe('official image understanding availability', () => {
         capabilitySource: 'litellm',
       }));
     } finally {
-      if (previousHome === undefined) delete process.env.HOME;
-      else process.env.HOME = previousHome;
+      if (previousRoot === undefined) delete process.env.AGENTEAM_DATA_DIR;
+      else process.env.AGENTEAM_DATA_DIR = previousRoot;
       __resetModelCapabilityCacheForTests();
       rmSync(tempHome, { recursive: true, force: true });
     }
