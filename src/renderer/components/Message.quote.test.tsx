@@ -149,6 +149,7 @@ describe('Message quote reply', () => {
     expect(quoteBlock).not.toBeNull();
     expect(quoteBlock).toHaveAttribute('data-quoted-message-id', 'a-source-1');
     expect(quoteBlock).toHaveTextContent('架构师');
+    expect(quoteBlock.querySelector('.truncate')).toHaveClass('text-[var(--user-quote-author,var(--user-bubble-ink-muted))]');
     expect(quoteBlock).toHaveTextContent('这里可以改用单层白卡片。');
 
     // Visible bubble body contains only the user's actual text, without raw XML tags.

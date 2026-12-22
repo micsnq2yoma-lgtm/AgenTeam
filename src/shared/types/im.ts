@@ -382,6 +382,18 @@ const SOURCE_LABELS_MAP: Record<string, string> = {
   desktop: '桌面端',
   telegram_private: 'Telegram 私聊',
   telegram_group: 'Telegram 群聊',
+  weixin_private: '微信私聊',
+  weixin_group: '微信群聊',
+  wechat_private: '微信私聊',
+  wechat_group: '微信群聊',
+  'openclaw-weixin_private': '微信私聊',
+  'openclaw-weixin_group': '微信群聊',
+  wecom_private: '企业微信私聊',
+  wecom_group: '企业微信群聊',
+  workwx_private: '企业微信私聊',
+  workwx_group: '企业微信群聊',
+  lark_private: '飞书私聊',
+  lark_group: '飞书群聊',
   feishu_private: '飞书私聊',
   feishu_group: '飞书群聊',
   dingtalk_private: '钉钉私聊',
@@ -392,7 +404,8 @@ const SOURCE_LABELS_MAP: Record<string, string> = {
  * Get display label for a message source (supports dynamic OpenClaw sources)
  */
 export function getSourceLabel(source: MessageSource): string {
-  if (source in SOURCE_LABELS_MAP) return SOURCE_LABELS_MAP[source];
+  const platformSource = source.replace(/^openclaw:/, '');
+  if (Object.hasOwn(SOURCE_LABELS_MAP, platformSource)) return SOURCE_LABELS_MAP[platformSource];
   // Dynamic fallback for OpenClaw plugins: "qqbot_private" → "qqbot 私聊"
   if (source.endsWith('_private')) return `${source.replace('_private', '')} 私聊`;
   if (source.endsWith('_group')) return `${source.replace('_group', '')} 群聊`;

@@ -69,6 +69,29 @@ function resolvedColorToken(tokens: Map<string, string>, tokenName: string): str
 }
 
 describe('production Theme contrast', () => {
+  it.each(['light', 'dark'] as const)('uses the approved %s bubble and readable channel and quote text', scheme => {
+    const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-light')!;
+    const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
+    const dark = scheme === 'dark';
+    expect(Object.fromEntries(tokens)).toMatchObject({
+      '--user-bubble-bg': dark ? '#2b2b2d' : '#eaeae8',
+      '--user-bubble-border': dark ? '1px solid rgb(255 255 255 / 0.10)' : '1px solid rgb(0 0 0 / 0.08)',
+      '--user-quote-author': dark ? '#a8a8a8' : '#5c5c5c',
+      '--channel-badge-bg': dark ? '#1b1d21' : '#ffffff',
+      '--channel-badge-text': dark ? '#d5dbe4' : '#334155',
+      '--channel-badge-border': dark ? 'rgb(255 255 255 / 0.16)' : 'rgb(15 23 42 / 0.14)',
+      '--channel-badge-dot-weixin': dark ? '#07c160' : '#07a854',
+      '--channel-badge-dot-feishu': dark ? '#22b8cf' : '#0891a8',
+      '--channel-badge-dot-wecom': dark ? '#5b93f5' : '#2f6fe0',
+      '--channel-badge-dot-other': dark ? '#9ca3af' : '#747a83',
+    });
+    expect(contrast(tokens.get('--channel-badge-text')!, tokens.get('--channel-badge-bg')!)).toBeGreaterThanOrEqual(4.5);
+    for (const key of ['--user-quote-bg', '--user-quote-hover']) {
+      const background = composite(tokens.get(key)!, tokens.get('--user-bubble-bg')!);
+      expect(contrast(tokens.get('--user-quote-author')!, background)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('keeps media controls dark with readable foreground and activity in every scheme', () => {
     for (const definition of themeRegistry.getAcceptedDefinitions()) {
       for (const scheme of ['light', 'dark'] as const) {

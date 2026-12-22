@@ -9,6 +9,27 @@ vi.mock('@/context/ImagePreviewContext', () => ({ useImagePreview: () => ({ open
 vi.mock('@/analytics', () => ({ track: vi.fn() }));
 
 import Message from './Message';
+import { channelPrefix } from '../../shared/__fixtures__/channelQuote';
+
+describe('channel badges', () => {
+  it.each([
+    ['openclaw-weixin_private', 'weixin'], ['openclaw:openclaw-weixin_private', 'weixin'], ['wechat_group', 'weixin'],
+    ['feishu_private', 'feishu'], ['lark_group', 'feishu'],
+    ['wecom_group', 'wecom'], ['workwx_private', 'wecom'],
+    ['unlisted_private', 'other'], ['desktop', 'weixin'],
+  ] as const)('uses a platform dot for %s', (source, platform) => {
+    const { container } = render(<Message message={userMsg(channelPrefix() + 'hello', { metadata: { source } })} />);
+    expect(container.querySelector('.channel-badge [aria-hidden="true"]')).toHaveAttribute('data-platform', platform);
+    if (source.endsWith('weixin_private')) expect(container).toHaveTextContent('via 微信私聊');
+  });
+
+  it.each(['HEARTBEAT', 'CRON_TASK'])('keeps %s on the standard badge', kind => {
+    const content = '<system-reminder>\n<' + kind + '>hidden</' + kind + '>\n</system-reminder>\nhello';
+    const { container } = render(<Message message={userMsg(content)} />);
+    expect(container.querySelector('.channel-badge')).toBeNull();
+    expect(container.querySelector('article span')).toHaveClass('bg-[var(--user-bubble-accent-bg)]');
+  });
+});
 
 function userMsg(
   content: string,

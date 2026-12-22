@@ -1967,8 +1967,16 @@ pre code {
    添加 descendant 间距规则，否则会重新形成跨文件双 owner。 */
 
 /* Opaque composites keep the collapsed-text fade on the same surface. */
-.user-message-bubble {
+:where(html) {
   --user-bubble-bg: color-mix(in srgb, var(--ink) 5%, var(--paper));
+}
+
+:where(html.dark, html[data-color-scheme='dark']) {
+  --user-bubble-bg: color-mix(in srgb, white 6%, var(--paper));
+}
+
+.user-message-bubble {
+  border: var(--user-bubble-border, none);
   --user-bubble-bg-a0: color-mix(in srgb, var(--user-bubble-bg) 0%, transparent);
   --user-bubble-ink: var(--ink);
   --user-bubble-ink-secondary: var(--ink-secondary);
@@ -1986,9 +1994,27 @@ pre code {
   color: var(--user-bubble-ink);
 }
 
-:is(.dark, html[data-color-scheme='dark']) .user-message-bubble {
-  --user-bubble-bg: color-mix(in srgb, white 6%, var(--paper));
+.user-message-bubble .channel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: var(--channel-badge-bg, var(--user-bubble-accent-bg));
+  color: var(--channel-badge-text, var(--user-bubble-accent-ink));
+  box-shadow: inset 0 0 0 1px var(--channel-badge-border, transparent);
 }
+
+.user-message-bubble .channel-badge [data-platform] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--channel-badge-dot-other, var(--ink-muted));
+}
+
+.user-message-bubble .channel-badge [data-platform='weixin'] { background-color: var(--channel-badge-dot-weixin, var(--ink-muted)); }
+.user-message-bubble .channel-badge [data-platform='feishu'] { background-color: var(--channel-badge-dot-feishu, var(--ink-muted)); }
+.user-message-bubble .channel-badge [data-platform='wecom'] { background-color: var(--channel-badge-dot-wecom, var(--ink-muted)); }
 
 .user-message-bubble ::selection {
   background-color: var(--user-bubble-selection-bg);
@@ -3112,10 +3138,12 @@ button.meeting-avatar:focus-visible {
 .meeting-bubble-right.has-tail::after {
   content: '';
   position: absolute;
-  right: -4px;
+  right: -5px;
   top: 11px;
   width: 9px;
   height: 9px;
+  border-top: var(--user-bubble-border, none);
+  border-right: var(--user-bubble-border, none);
   background-color: var(--user-bubble-bg);
   transform: rotate(45deg);
   border-top-right-radius: 2px;
@@ -3123,9 +3151,8 @@ button.meeting-avatar:focus-visible {
 }
 
 :is(.dark, html[data-color-scheme='dark']) .meeting-bubble-right.has-tail::after {
-  right: -5px;
-  border-top: 1px solid var(--line);
-  border-right: 1px solid var(--line);
+  border-top: var(--user-bubble-border, 1px solid var(--line));
+  border-right: var(--user-bubble-border, 1px solid var(--line));
 }
 
 .meeting-thinking-dot {
