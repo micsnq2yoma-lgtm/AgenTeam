@@ -7960,7 +7960,7 @@ export default function Chat({
             )}
             <div
               ref={directoryPanelContainerRef}
-              className={`flex flex-col bg-[var(--paper)] p-2 ${
+              className={`flex flex-col bg-[var(--paper-elevated)] p-2 ${
                 shouldUseWorkspaceOverlay
                   ? 'absolute bottom-0 right-0 top-0 z-50 w-[340px] max-w-[85%] shadow-lg'
                   : `w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${

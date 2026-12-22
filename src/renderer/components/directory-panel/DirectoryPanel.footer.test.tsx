@@ -60,7 +60,7 @@ describe('DirectoryPanel without bottom Agent Capabilities footer', () => {
     const { container } = render(<DirectoryPanel agentDir="/workspace" />);
     await screen.findByRole('button', { name: 'report.html' });
     const panel = container.firstElementChild!;
-    for (const token of ['border', 'border-[var(--line)]', 'rounded-[14px]', 'overflow-hidden', 'bg-[var(--paper)]']) {
+    for (const token of ['border', 'border-[var(--line)]', 'rounded-[14px]', 'overflow-hidden', 'bg-[var(--paper-elevated)]']) {
       expect(panel.classList.contains(token), token).toBe(true);
     }
     const rule = panel.firstElementChild!.nextElementSibling!;
