@@ -3,6 +3,7 @@ mod artifact;
 mod evidence;
 mod interaction;
 pub(crate) mod ipc;
+pub(crate) mod lifecycle;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -129,6 +130,20 @@ impl MatterRecord {
         let mut out = serde_json::to_value(self).map_err(err)?;
         out.as_object_mut().unwrap().remove("watcherGenerations");
         out["awaitingAcceptance"] = json!(self.awaiting_acceptance(root));
+        if let Some(trace) = &self.host_trace {
+            out["hostRequests"] = json!(trace
+                .pending
+                .iter()
+                .filter_map(|(k, v)| k.strip_prefix("reply:").map(|id| (id, v)))
+                .collect::<BTreeMap<_, _>>());
+            out["hostBlocked"] = json!(trace.blocked);
+            out["pendingDelegations"] = json!(trace
+                .pending
+                .keys()
+                .filter(|k| k.starts_with("reply:"))
+                .count());
+        }
+        out.as_object_mut().unwrap().remove("hostTrace");
         out["undoHistory"] = Value::Array(self.undo_history.iter().map(|step|
             json!({"revision":step.revision,"fields":step.before.keys().collect::<Vec<_>>()})
         ).collect());
@@ -262,10 +277,63 @@ impl MatterStore {
     fn create(
         &self,
         state: &mut State,
-        input: Create,
+        mut input: Create,
         caller: Option<&Caller>,
+        host: Option<(&str, &str)>,
     ) -> Result<Value, String> {
+        let a = &mut input.source_anchor;
+        if a.source_kind != SourceKind::Chat {
+            if caller.is_some()
+                || host.is_some()
+                || !a.quote.is_empty()
+                || !a.message_id.is_empty()
+                || !a.turn_id.is_empty()
+            {
+                return Err("Matter not found".into());
+            }
+            a.channel_kind = "desktop".into();
+            match a.source_kind {
+                SourceKind::Manual if a.goal_id.is_none() && a.legacy_id.is_none() => (),
+                SourceKind::LegacyMigration
+                    if a.goal_id.is_none()
+                        && a.legacy_id.as_deref().is_some_and(|s| !s.trim().is_empty()) =>
+                {
+                    ()
+                }
+                SourceKind::Goal
+                    if a.legacy_id.is_none()
+                        && !a.session_id.is_empty()
+                        && a.goal_id.as_deref().is_some_and(|s| !s.trim().is_empty()) =>
+                {
+                    ()
+                }
+                _ => return Err("Invalid desktop source".into()),
+            }
+        } else {
+            if a.legacy_id.is_some()
+                || (host.is_none() && a.goal_id.is_some())
+                || a.channel_kind == "im_group"
+            {
+                return Err("Matter not found".into());
+            }
+            if state
+                .snapshot
+                .suppressed_sources
+                .contains(&(a.session_id.clone(), a.turn_id.clone()))
+            {
+                return Err("Source suppressed by undo".into());
+            }
+            evidence::check_anchor(&self.root, a, caller.is_some() || host.is_some())?;
+        }
         let a = &input.source_anchor;
+        if a.goal_id.as_ref().is_some_and(|id| {
+            state
+                .snapshot
+                .suppressed_goals
+                .contains(&(a.session_id.clone(), id.clone()))
+        }) {
+            return Err("Source suppressed by undo".into());
+        }
         if input.expected_revision != 0
             || [
                 &input.title,
@@ -286,17 +354,25 @@ impl MatterStore {
             {
                 return Err("Source is outside this turn".into());
             }
-            if state
-                .snapshot
-                .suppressed_sources
-                .contains(&(a.session_id.clone(), a.turn_id.clone()))
-            {
-                return Err("Source suppressed by undo".into());
-            }
         }
-        evidence::check_anchor(&self.root, a, caller.is_some())?;
+        if let Some(mut existing) = lifecycle::find(state, &input)? {
+            if !existing.visible(caller) || existing.status == Status::Archived {
+                return Err("Matter not found".into());
+            }
+            if let Some((key, target)) = host {
+                if existing.track(key, target, false)? {
+                    if a.goal_id.is_some() {
+                        existing.source_anchor.goal_id = a.goal_id.clone();
+                    }
+                    existing.bump();
+                    state.save(&existing)?;
+                }
+            }
+            return existing.projection(&self.root);
+        }
+        let candidate = caller.is_some() || host.is_some();
         let ts = now();
-        let row = MatterRecord {
+        let mut row = MatterRecord {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 1,
             created_at_ms: ts,
@@ -316,12 +392,13 @@ impl MatterStore {
             decisions: vec![],
             deliverables: vec![],
             review_gate: Default::default(),
+            host_trace: None,
             revision_of_matter_id: None,
             linked_watcher_task_ids: vec![],
             external_waits: vec![],
             snoozed_until_ms: None,
             watcher_generations: BTreeMap::new(),
-            confidence_tier: if caller.is_some() {
+            confidence_tier: if candidate {
                 Confidence::Candidate
             } else {
                 Confidence::Confirmed
@@ -329,11 +406,14 @@ impl MatterStore {
             expires_at_ms: caller.map(|_| ts + 7 * 86_400_000),
             undo_history: vec![UndoStep {
                 revision: 1,
-                manual: caller.is_none(),
+                manual: !candidate,
                 before: BTreeMap::new(),
                 after: BTreeMap::new(),
             }],
         };
+        if let Some((key, target)) = host {
+            row.track(key, target, true)?;
+        }
         state.save(&row)?;
         row.projection(&self.root)
     }
@@ -344,6 +424,13 @@ impl MatterStore {
         mut input: Value,
         caller: Option<&Caller>,
     ) -> Result<Value, String> {
+        if caller.is_some()
+            && input["sourceAnchor"]
+                .get("sourceKind")
+                .is_some_and(|k| k != "chat")
+        {
+            return Err("Matter not found".into());
+        }
         if let Some(actor) = caller {
             evidence::bind_input(&self.root, action, &mut input, actor)?;
         }
@@ -377,6 +464,7 @@ impl MatterStore {
                 &mut state,
                 serde_json::from_value(input).map_err(err)?,
                 caller,
+                None,
             );
         }
         let mut row = state.get(required(&input, "id")?)?;
@@ -476,6 +564,17 @@ impl MatterStore {
                                 && q.input.source_turn_id == d.source_turn_id
                                 && q.input.request_kind == d.request_kind)
                     })
+                    || (d.request_kind.is_some()
+                        && state.snapshot.records.values().any(|other| {
+                            other.id != row.id
+                                && other.decisions.iter().any(|q| {
+                                    q.input.request_id == d.request_id
+                                        && q.input.source_session_id == d.source_session_id
+                                        && q.input.source_generation == d.source_generation
+                                        && q.input.source_turn_id == d.source_turn_id
+                                        && q.input.request_kind == d.request_kind
+                                })
+                        }))
                     || d.expires_at_ms.is_some_and(|t| t <= now())
                 {
                     return Err("Invalid or duplicate decision identity".into());
@@ -500,7 +599,17 @@ impl MatterStore {
                     || row.source_anchor.session_id.clone(),
                     |c| c.actor_session_id.clone(),
                 );
+                let captured = matches!(item.kind, Kind::LocalFile | Kind::Image);
                 row.attach(&self.root, item, &producer)?;
+                if captured && row.host_trace.is_none() {
+                    if let Some(c) = caller.filter(|c| {
+                        !c.bound_only
+                            && c.session_id == row.source_anchor.session_id
+                            && c.turn_id == row.source_anchor.turn_id
+                    }) {
+                        row.track(&format!("file:{}", c.turn_id), &producer, false)?;
+                    }
+                }
                 if manual && !row.locked_fields.contains(&field) {
                     row.locked_fields.push(field);
                 }
@@ -556,6 +665,11 @@ impl MatterStore {
                             .map(|d| (&d.input.id, d.input.version)))))
         {
             row.snoozed_until_ms = None;
+        }
+        if manual && (row.title != prior.title || row.locked_fields.iter().any(|k| k == "title")) {
+            if let Some(t) = row.host_trace.as_mut() {
+                t.auto_title = false;
+            }
         }
         row.bump();
         if matches!(action, "update" | "ask-decision")

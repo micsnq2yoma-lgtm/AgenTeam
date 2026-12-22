@@ -4908,6 +4908,15 @@ export function buildRequestBody(
       if (!body || typeof body !== 'object' || Array.isArray(body) || rest.length > 1) {
         throw new Error('Expected one JSON object and at most one matter ID.');
       }
+      if (action === 'create') {
+        for (const [field, value] of [['title', flags.title], ['progressSummary', flags.summary]] as const) {
+          if (value === undefined) continue;
+          if (typeof value !== 'string' || !value.trim() || field in body) {
+            throw new Error('Provide each non-empty title or summary only once.');
+          }
+          Object.assign(body, { [field]: value.trim() });
+        }
+      }
       const id = rest[0] ?? flags.id;
       if (id && ((rest[0] && flags.id !== undefined) || ('id' in body && body.id !== id))) {
         throw new Error('Conflicting matter IDs.');

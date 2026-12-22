@@ -94,6 +94,7 @@ fn channel_binding_denies_group_even_under_a_desktop_turn() {
     assert_eq!(non_group(dir.path(), "g"), Some(false));
     assert_eq!(non_group(dir.path(), "p"), Some(true));
     assert_eq!(non_group(dir.path(), "unknown"), Some(false));
+    assert_eq!(super::known_source(dir.path(), "missing"), Some(false));
 }
 
 #[test]

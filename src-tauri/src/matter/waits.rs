@@ -194,9 +194,10 @@ impl MatterStore {
     pub(super) fn goal_waiting(&self, session: &str, turn: &str) -> Result<bool, String> {
         Ok(self.lock()?.snapshot.records.values().any(|row| {
             !matches!(row.status, Status::Archived | Status::Delivered)
-                && row.external_waits.iter().any(|w| {
-                    w.declared_by_session_id == session && w.declared_in_turn_id == turn
-                })
+                && row
+                    .external_waits
+                    .iter()
+                    .any(|w| w.declared_by_session_id == session && w.declared_in_turn_id == turn)
         }))
     }
 
@@ -294,9 +295,13 @@ fn compose(
             .unwrap_or_default()
             .to_owned(),
     );
-    let Some(session) = owners
-        .get(&owner)
-        .map(String::as_str)
+    let trusted = row
+        .as_object_mut()
+        .and_then(|obj| obj.remove("hostRequests"));
+    let Some(session) = trusted
+        .as_ref()
+        .and_then(|_| row["sourceAnchor"]["sessionId"].as_str())
+        .or_else(|| owners.get(&owner).map(String::as_str))
         .or_else(|| row["sourceAnchor"]["sessionId"].as_str())
     else {
         return;
@@ -314,13 +319,22 @@ fn compose(
                 && (r["callerOwner"].is_null() || r["callerOwner"]["teamAgentId"] == row["teamId"])
         }) {
             if let (Some(target), Some(id)) = (r["toSessionId"].as_str(), r["messageId"].as_str()) {
+                if trusted
+                    .as_ref()
+                    .is_some_and(|requests| requests[id] != target)
+                {
+                    continue;
+                }
                 agents.insert(
                     (target, id),
                     json!({"kind":"agent","targetSessionId":target,"requestEventId":id,"ref":id,"sinceMs":r["createdAtMs"],"reason":"reply"}),
                 );
             }
         }
-        for w in watches.iter().filter(|w| w["watcherSessionId"] == session) {
+        for w in watches
+            .iter()
+            .filter(|w| trusted.is_none() && w["watcherSessionId"] == session)
+        {
             let Some(target) = w["targetSessionId"].as_str() else {
                 continue;
             };

@@ -179,6 +179,7 @@ export function buildCliToolsAppend(
     scenario.sourceType === 'private';
   if (scenario.type === 'desktop' || isPrivateUserChannel) {
     parts.push(SECTION_GOAL);
+    parts.push('多步且将产出独立文件、PR 或报告的交办，查 agenteam matter --help，先 list，无同项再 create 候选。问答、小改、群聊、跨团队、自动化及回执禁建。');
   }
 
   // Task self-exit — only inside a scheduled Task run that allows it

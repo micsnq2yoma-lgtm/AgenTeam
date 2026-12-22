@@ -47,11 +47,41 @@ choices!(Verification {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SourceAnchor {
+    #[serde(default)]
+    pub source_kind: SourceKind,
+    #[serde(default)]
+    pub goal_id: Option<String>,
+    #[serde(default)]
+    pub legacy_id: Option<String>,
+    #[serde(default)]
     pub session_id: String,
+    #[serde(default)]
     pub message_id: String,
+    #[serde(default)]
     pub turn_id: String,
+    #[serde(default)]
     pub quote: String,
+    #[serde(default)]
     pub channel_kind: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SourceKind {
+    #[default]
+    Chat,
+    Manual,
+    Goal,
+    LegacyMigration,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(super) struct HostTrace {
+    pub pending: BTreeMap<String, String>,
+    pub finished: BTreeMap<String, String>,
+    pub ended: Option<i64>,
+    pub blocked: bool,
+    pub auto_title: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -154,6 +184,8 @@ pub(super) struct MatterRecord {
     pub confidence_tier: Confidence,
     pub expires_at_ms: Option<i64>,
     pub undo_history: Vec<UndoStep>,
+    #[serde(default)]
+    pub host_trace: Option<HostTrace>,
     #[serde(default)]
     pub revision_of_matter_id: Option<String>,
     #[serde(default)]

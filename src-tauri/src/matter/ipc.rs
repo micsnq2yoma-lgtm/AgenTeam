@@ -11,7 +11,11 @@ pub(crate) fn goal_waiting(session: &str, turn: &str) -> Result<bool, String> {
     store()?.goal_waiting(session, turn)
 }
 
-fn store() -> Result<&'static MatterStore, String> {
+pub(super) fn initialized() -> Option<&'static MatterStore> {
+    STORE.get()?.as_ref().ok()
+}
+
+pub(super) fn store() -> Result<&'static MatterStore, String> {
     STORE
         .get_or_init(|| {
             let root = crate::app_dirs::agenteam_data_dir().ok_or("Missing app data directory")?;
@@ -63,6 +67,11 @@ pub(crate) async fn dispatch(
     input: Value,
     caller: Option<Caller>,
 ) -> Result<Value, String> {
+    if action == "create" && caller.is_none() {
+        crate::management_api::matter::verify_desktop(&input)
+            .await
+            .ok_or("Matter not found")?;
+    }
     let _control = CONTROL.lock().await;
     let before = store()?.lock()?.snapshot.sequence;
     let close = matches!(action.as_str(), "deliver" | "archive");

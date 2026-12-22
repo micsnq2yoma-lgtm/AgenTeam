@@ -267,6 +267,7 @@ impl MatterRecord {
     pub(super) fn revision_draft(&self) -> Self {
         let mut row = self.clone();
         row.id = uuid::Uuid::new_v4().to_string();
+        row.host_trace=None;
         row.revision_of_matter_id = Some(self.id.clone());
         row.revision = 1;
         row.created_at_ms = now();

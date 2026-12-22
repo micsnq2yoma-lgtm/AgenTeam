@@ -309,6 +309,10 @@ fn v2_source_and_decision_bind_to_host_identity() {
         ..agent()
     };
     let mut request = create();
+    let mut minimal = json!({"title":"proposal"});
+    lifecycle::prepare(dir.path(), &caller, &mut minimal, None).unwrap();
+    assert_eq!(minimal["sourceAnchor"]["quote"], "第一条问题🙂");
+    assert_eq!(minimal["sourceAnchor"]["messageId"], "u1");
     request["sourceAnchor"] = json!({"quote":"第一条问题"});
     let row = store.execute("create", request, Some(&caller)).unwrap();
     assert_eq!(row["sourceAnchor"]["messageId"], "u1");
@@ -688,6 +692,11 @@ fn artifact_sealed_revision_and_gate() {
     let sealed = deliver(&off).unwrap();
     assert!(artifact(&store, &sealed, json!({"op":"refresh"})).is_err());
     let draft = artifact(&store, &sealed, json!({"op":"revise"})).unwrap();
+    assert_ne!(draft["id"], sealed["id"]);
+    assert_eq!(
+        store.execute("create", create(), None).unwrap()["id"],
+        sealed["id"]
+    );
     assert_eq!(draft["revisionOfMatterId"], sealed["id"]);
     assert_eq!(draft["status"], "in_progress");
     assert_eq!(
@@ -796,4 +805,110 @@ fn artifact_management_access_and_snapshot_limits() {
     assert_eq!(version["bytes"], 65537);
     assert_eq!(version["hasText"], false);
     assert!(artifact(&store, &large, json!({"op":"diff","from":1,"to":2})).is_err());
+}
+
+#[test]
+fn wave1_root_survives_restart_and_never_authorizes_receipt_creation() {
+    let (dir, store) = fixture();
+    let item = store.execute("create", create(), Some(&agent())).unwrap();
+    drop(store);
+    let store = MatterStore::open(dir.path()).unwrap();
+    let replay = store.execute("create", create(), Some(&agent())).unwrap();
+    assert_eq!(item["id"], replay["id"]);
+    let mut receipt = agent();
+    receipt.bound_only = true;
+    assert!(store.execute("create", create(), Some(&receipt)).is_err());
+    assert!(store
+        .execute("get", json!({"id":item["id"]}), Some(&receipt))
+        .is_err());
+}
+
+#[test]
+fn wave1_source_kinds_are_host_only() {
+    let (_dir, store) = fixture();
+    for kind in ["manual", "goal", "legacy_migration"] {
+        let mut input = create();
+        input["sourceAnchor"] = json!({"sourceKind":kind,"sessionId":"s","goalId":if kind=="goal"{Some("g")}else{None},"legacyId":if kind=="legacy_migration"{Some("old")}else{None}});
+        assert!(store
+            .execute("create", input.clone(), Some(&agent()))
+            .is_err());
+        let row = store.execute("create", input, None).unwrap();
+        assert_eq!(row["sourceAnchor"]["sourceKind"], kind);
+        assert_eq!(row["sourceAnchor"]["quote"], "");
+    }
+}
+
+#[test]
+fn wave1_host_lifecycle() {
+    let (dir, store) = fixture();
+    let mut input = create();
+    input["sourceAnchor"]["goalId"] = json!("goal-1");
+    let row = store.host_start(input.clone(), "goal:goal-1", "s").unwrap();
+    assert_eq!(row["confidenceTier"], "candidate");
+    assert!(row["expiresAtMs"].is_null());
+    drop(store);
+    let store = MatterStore::open(dir.path()).unwrap();
+    let end = now();
+    store.host_finish("goal:goal-1", "s", true, end).unwrap();
+    store
+        .host_finish("goal:goal-1", "s", false, end + 100)
+        .unwrap();
+    let saved = store.execute("get", json!({"id":row["id"]}), None).unwrap();
+    assert_eq!(saved["expiresAtMs"], end + 7 * 86_400_000i64);
+    assert_eq!(saved["hostBlocked"], true);
+    store
+        .execute(
+            "archive",
+            json!({"id":row["id"],"expectedRevision":saved["revision"]}),
+            None,
+        )
+        .unwrap();
+    assert!(store.host_start(input, "goal:goal-1", "s").is_err());
+    assert!(store.execute("create", create(), Some(&agent())).is_err());
+}
+
+#[test]
+fn wave1_delegation_scoped_expiry_is_not_renewed_by_replay() {
+    let (_dir, store) = fixture();
+    let item = store.host_start(create(), "reply:a", "child").unwrap();
+    let second = store.host_start(create(), "reply:b", "child").unwrap();
+    assert_eq!(item["id"], second["id"]);
+    assert_eq!(second["pendingDelegations"], 2);
+    assert_eq!(second["participantEmployeeIds"], json!([]));
+    assert!(!store.host_finish("reply:a", "wrong", false, now()).unwrap());
+    store.host_finish("reply:a", "child", false, now()).unwrap();
+    let read = || store.execute("get", json!({"id":item["id"]}), None);
+    assert!(read().unwrap()["expiresAtMs"].is_null());
+    store
+        .host_finish("reply:b", "child", false, now() - 8 * 86_400_000)
+        .unwrap();
+    assert!(read().is_err());
+    assert!(store.host_start(create(), "reply:a", "child").is_err());
+    assert_eq!(store.lock().unwrap().snapshot.records.len(), 1);
+}
+
+#[test]
+fn wave1_private_root_remains_bound_without_persisting_live_grants() {
+    let (dir, store) = fixture();
+    fs::write(dir.path().join("sessions/s.jsonl"),json!({"id":"u","role":"user","turnId":"t","content":"write a report","metadata":{"source":"feishu_private"}}).to_string()).unwrap();
+    let mut input = create();
+    input["sourceAnchor"]["channelKind"] = json!("im_private");
+    let row = store.host_start(input, "reply:private", "target").unwrap();
+    drop(store);
+    let reopened = MatterStore::open(dir.path()).unwrap();
+    let item = reopened
+        .execute("get", json!({"id":row["id"]}), None)
+        .unwrap();
+    assert_eq!(item["sourceAnchor"]["channelKind"], "im_private");
+    assert_eq!(item["sourceAnchor"]["turnId"], "t");
+    assert!(!reopened
+        .host_finish("reply:private", "other", false, now())
+        .unwrap());
+    assert!(reopened
+        .host_finish("reply:private", "target", false, now())
+        .unwrap());
+    assert_eq!(
+        evidence::safe_excerpt("请帮我整理报告 https://example.org/?token=secret").as_deref(),
+        Some("整理报告")
+    );
 }

@@ -1,6 +1,6 @@
 ---
 name: agenteam-cli
-description: 操作 AgenTeam 的团队、智能体、会话、项目、任务、记录、插件、模型与渠道。按意图选命令组，实时查询权限、参数和结果。普通业务工作无需加载。
+description: 操作 AgenTeam 的团队、智能体、会话、项目、任务、记录、插件、模型与渠道。按意图选命令组，实时查询权限、参数和结果。纯问答无需加载。
 metadata:
   author: AgenTeam
 ---
