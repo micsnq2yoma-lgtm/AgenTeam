@@ -5,7 +5,8 @@ import {
   normalizeQuotedPreview,
   parseQuotedMessageReminder,
 } from './quotedMessage';
-import { parseLeadingSystemReminder } from './systemReminder';
+import { channelPrefix } from './__fixtures__/channelQuote';
+import { summarizeQueuedMessagePreview, parseLeadingSystemReminder } from './systemReminder';
 
 describe('quotedMessage protocol', () => {
   it('round-trips a quoted assistant message and preserves clean visible user text', () => {
@@ -132,5 +133,39 @@ describe('quotedMessage protocol', () => {
     const preview = normalizeQuotedPreview(`  ${longText}\n\t  `, 20);
     expect(preview.length).toBeLessThanOrEqual(20);
     expect(preview.endsWith('…')).toBe(true);
+  });
+});
+
+describe('channel quote boundary', () => {
+  const quote = { messageId: 'm1', role: 'assistant', preview: 'earlier' } as const;
+  const reply = buildQuotedMessageEnvelope(quote, 'reply');
+  const raw = channelPrefix() + reply;
+  const literal = '<system-reminder>literal</system-reminder>';
+
+  it('reads the desktop quote', () => expect(parseQuotedMessageReminder(raw)).toEqual(quote));
+  it('separates the reply', () => expect(parseLeadingSystemReminder(raw).visibleText).toBe('reply'));
+  it('previews only the reply', () => expect(summarizeQueuedMessagePreview(raw)).toBe('reply'));
+
+  it.each(['{"connection":{"source":"im"}}', '{"connection":{"source":"session_event"}}',
+    '{}', '{"connection":{"source":"desktop"}', '{"source":"desktop"}',
+  ])('keeps untrusted tails visible for %s', facts => {
+    for (const prefix of ['', literal]) {
+      const message = prefix + channelPrefix(facts) + reply;
+      expect(parseQuotedMessageReminder(message)).toBeNull();
+      expect(parseLeadingSystemReminder(message).visibleText).toBe(reply);
+      expect(summarizeQueuedMessagePreview(message, { maxLength: 1000 })).toBe(reply);
+    }
+  });
+
+  it.each([literal, literal + reply, reply.replace('message_id', 'bad_id'),
+    reply.replace('The user', 'extra The user'), reply.replace('</system-reminder>', ''),
+  ])('preserves noncanonical desktop input %#', tail => {
+    expect(parseQuotedMessageReminder(channelPrefix() + tail)).toBeNull();
+    expect(parseLeadingSystemReminder(channelPrefix() + tail).visibleText).toBe(tail);
+  });
+
+  it('stops after one desktop quote', () => {
+    const message = channelPrefix() + buildQuotedMessageEnvelope(quote, literal);
+    expect(parseLeadingSystemReminder(message).visibleText).toBe(literal);
   });
 });

@@ -1,6 +1,8 @@
 import {
   SYSTEM_REMINDER_CLOSE,
   SYSTEM_REMINDER_OPEN,
+  QUOTE_REPLY_INSTRUCTION,
+  leadingSystemReminders,
   escapeSystemReminderText,
   parseLeadingSystemReminder,
 } from './systemReminder';
@@ -78,7 +80,7 @@ export function buildQuotedMessageEnvelope(
   const lines = [
     SYSTEM_REMINDER_OPEN,
     escapedBody ? `${openTag}\n${escapedBody}\n${closeTag}` : `${openTag}${closeTag}`,
-    'The user is replying directly to the quoted earlier message above in this conversation. Address their follow-up in the context of that quoted message.',
+    QUOTE_REPLY_INSTRUCTION,
     SYSTEM_REMINDER_CLOSE,
   ];
 
@@ -128,19 +130,9 @@ export function parseQuotedMessageReminder(
   raw: string | null | undefined,
 ): QuotedMessageReference | null {
   if (!raw) return null;
-  let remaining = raw.trimStart();
-
-  for (let depth = 0; depth < 8; depth += 1) {
-    if (!remaining.startsWith(SYSTEM_REMINDER_OPEN)) break;
-    const closeIdx = remaining.indexOf(SYSTEM_REMINDER_CLOSE);
-    if (closeIdx < 0) {
-      return parseQuotedTagFromBody(remaining.slice(SYSTEM_REMINDER_OPEN.length));
-    }
-    const body = remaining.slice(SYSTEM_REMINDER_OPEN.length, closeIdx);
-    const parsed = parseQuotedTagFromBody(body);
+  for (const reminder of leadingSystemReminders(raw)) {
+    const parsed = parseQuotedTagFromBody(reminder.body);
     if (parsed) return parsed;
-    if (body.includes('<CHANNEL_CONTEXT version="1">')) break;
-    remaining = remaining.slice(closeIdx + SYSTEM_REMINDER_CLOSE.length).trimStart();
   }
 
   return null;

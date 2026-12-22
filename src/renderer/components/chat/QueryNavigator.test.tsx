@@ -5,6 +5,7 @@ import { i18n } from '@/i18n';
 import QueryNavigator from './QueryNavigator';
 import type { Message } from '../../types/chat';
 import { SPACE_ISSUE_CONTEXT_TAG, buildFloatingBallContextReminder } from '../../../shared/systemReminder';
+import { channelPrefix } from '../../../shared/__fixtures__/channelQuote';
 import { buildQuotedMessageEnvelope } from '../../../shared/quotedMessage';
 import { projectVisibleChatTimelineRows } from '@/utils/chatTimelineRows';
 
@@ -745,6 +746,20 @@ describe('QueryNavigator', () => {
     expect(rows[0].querySelector('[data-query-brief]')?.textContent).toBe('有效提问 1');
     expect(rows[1].querySelector('[data-query-brief]')?.textContent).toBe('有效提问 2');
     expect(rows[2].querySelector('[data-query-brief]')?.textContent).toBe('有效提问 3');
+  });
+
+  it('shows only the desktop reply in the channel outline', () => {
+    const raw = channelPrefix() + buildQuotedMessageEnvelope(
+      { messageId: 'm', role: 'assistant', preview: 'earlier' }, 'reply',
+    );
+    const { container } = render(<QueryNavigator
+      messages={[userMessage('a', raw), userMessage('b', 'next'), userMessage('c', 'last')]}
+      scrollContainerRef={{ current: document.createElement('div') }}
+      pauseAutoScroll={vi.fn()}
+      onNavigateToQuery={vi.fn()}
+    />);
+    fireEvent.mouseEnter(container.querySelector('[data-query-navigator-rail]')!);
+    expect(container.querySelector('[data-query-brief]')?.textContent).toBe('reply');
   });
 
   it('B3: includes quote-only user bubbles produced by buildQuotedMessageEnvelope(quote, "")', () => {
