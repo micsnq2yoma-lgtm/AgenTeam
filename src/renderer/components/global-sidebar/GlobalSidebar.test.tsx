@@ -3227,6 +3227,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     // Clicking account opens the login dialog when signed out; clicking plugins/settings fires callbacks.
     fireEvent.click(accountBtn);
     expect(accountBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(accountBtn).toHaveAttribute('data-island-open', 'true');
 
     fireEvent.click(pluginsBtn);
     expect(onOpenCapabilities).toHaveBeenCalledTimes(1);
@@ -3236,7 +3237,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(onOpenSettings).toHaveBeenLastCalledWith();
   });
 
-  it('marks the footer plugins pill active on capabilities view and aligns warm-paper pill styling across all three footer buttons', () => {
+  it('marks the footer plugins pill active on capabilities view and keeps neutral gray hover/active styling across all three footer buttons in light and dark modes', () => {
+    mocks.forcedRail = false;
     window.localStorage.setItem('agenteam:global-sidebar-v2', JSON.stringify({
       manualMode: 'expanded',
       width: 260,
@@ -3259,14 +3261,52 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       expect(btn).toHaveClass('h-[34px]', 'rounded-full');
     }
 
-    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
-    const islandCssStart = indexCss.indexOf('.sidebar-dynamic-island {');
-    const islandCss = islandCssStart >= 0 ? indexCss.slice(islandCssStart) : '';
+    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');
+    const islandSectionStart = indexCss.indexOf('.global-sidebar,\n.sidebar-dynamic-island {');
+    const islandSectionEnd = indexCss.indexOf('.meeting-stage-shell {', islandSectionStart);
+    expect(islandSectionStart).toBeGreaterThanOrEqual(0);
+    expect(islandSectionEnd).toBeGreaterThan(islandSectionStart);
+
+    const islandCss = indexCss.slice(islandSectionStart, islandSectionEnd);
     expect(islandCss).toContain('--sidebar-footer-ctrl-bg:');
     expect(islandCss).toContain('--sidebar-footer-hover-bg:');
     expect(islandCss).toContain('--sidebar-footer-active-bg:');
     expect(islandCss).toContain("html[data-color-scheme='dark'] .sidebar-dynamic-island");
     expect(islandCss).not.toContain('--button-dark-bg');
+
+    const extractRuleBlock = (selector: string) => {
+      const idx = islandCss.indexOf(selector);
+      expect(idx).toBeGreaterThanOrEqual(0);
+      const open = islandCss.indexOf('{', idx);
+      const close = islandCss.indexOf('}', open);
+      expect(open).toBeGreaterThan(idx);
+      expect(close).toBeGreaterThan(open);
+      return islandCss.slice(open + 1, close);
+    };
+
+    const lightBlock = extractRuleBlock('.global-sidebar,\n.sidebar-dynamic-island {');
+    const darkBlock = extractRuleBlock(
+      "html[data-color-scheme='dark'] .global-sidebar,\nhtml[data-color-scheme='dark'] .sidebar-dynamic-island {",
+    );
+    const footerStateTokens = [
+      '--sidebar-footer-hover-bg',
+      '--sidebar-footer-hover-border',
+      '--sidebar-footer-hover-shadow',
+      '--sidebar-footer-active-bg',
+      '--sidebar-footer-active-border',
+      '--sidebar-footer-active-shadow',
+    ] as const;
+
+    for (const block of [lightBlock, darkBlock]) {
+      for (const token of footerStateTokens) {
+        const match = block.match(new RegExp(`${token}:\\s*([^;]+);`));
+        expect(match, `missing ${token}`).not.toBeNull();
+        expect(match![1], `${token} must use neutral gray instead of --accent`).not.toMatch(/var\(--accent/);
+      }
+    }
+
+    // Account avatar hover/open halo and all footer island active/hover rules must stay neutral gray.
+    expect(islandCss).not.toMatch(/var\(--accent/);
   });
 
   it('keeps rail footer buttons stacked vertically without expanded toolbar framing', () => {
