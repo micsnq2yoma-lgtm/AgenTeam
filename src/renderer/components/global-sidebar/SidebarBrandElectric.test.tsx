@@ -11,6 +11,7 @@ import {
   computeElectricIntensity,
   drawElectricArc,
   drawElectricATMLogo,
+  ELECTRIC_LOGO_CSS_SIZE,
   resolveElectricPalette,
   SIDEBAR_BRAND_ELECTRIC_THRESHOLD_WIDTH,
 } from './sidebarBrandElectricRenderer';
@@ -312,5 +313,24 @@ describe('SidebarBrandElectric', () => {
     drawElectricATMLogo(ctx, 44, 1, 3, darkPal);
     expect(ctx.clearRect).toHaveBeenCalledWith(0, 0, 44, 44);
     expect(ctx.arc).toHaveBeenCalled();
+  });
+
+  it('keeps the electric logo canvas at the 5%-shrunk brand scale on every frame', () => {
+    expect(ELECTRIC_LOGO_CSS_SIZE).toBeCloseTo(48 * 0.95, 5);
+    expect(ELECTRIC_LOGO_CSS_SIZE).toBe(45.6);
+
+    const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(createMockCanvasContext());
+    try {
+      const { container } = renderBrand({ committedWidth: GLOBAL_SIDEBAR_MAX_WIDTH });
+      const logoCanvas = container.querySelector('[data-electric-logo="true"]') as HTMLCanvasElement;
+      expect(logoCanvas).toBeInTheDocument();
+      // jsdom devicePixelRatio is 1: the fitted backing store must match the CSS box exactly.
+      expect(logoCanvas.width).toBe(Math.round(ELECTRIC_LOGO_CSS_SIZE));
+      expect(logoCanvas.height).toBe(Math.round(ELECTRIC_LOGO_CSS_SIZE));
+      expect(logoCanvas.width).toBe(46);
+    } finally {
+      getContextSpy.mockRestore();
+    }
   });
 });

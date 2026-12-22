@@ -269,7 +269,7 @@ html[data-font-size='xl'] {
   --global-sidebar-rail-width: 64px;
   --global-sidebar-toggle-left: 84px;
   --global-sidebar-tabbar-toggle-inset: 60px;
-  --global-sidebar-brand-icon-size: 38px;
+  --global-sidebar-brand-icon-size: 36.1px;
   --global-sidebar-brand-icon-left: 22px;
   --global-sidebar-rail-button-left: 12px;
   --global-sidebar-action-inset: 16px;
@@ -503,7 +503,14 @@ html[data-color-scheme='dark'] {
 
 .global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-brand {
   right: auto;
-  justify-content: flex-start;
+  justify-content: center;
+  column-gap: 0;
+}
+
+/* Rail brand keeps the 40px hit target anchored at x=12px (center x=32px);
+   hide the clipped wordmark so the scaled icon slot stays dead-center. */
+.global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-brand [data-global-sidebar-brand-name] {
+  display: none;
 }
 
 .global-sidebar-brand-icon-slot {
@@ -519,8 +526,8 @@ html[data-color-scheme='dark'] {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 46px;
-  height: 46px;
+  width: 43.7px;
+  height: 43.7px;
   transform: translate(-50%, -50%);
 }
 
@@ -530,7 +537,7 @@ html[data-color-scheme='dark'] {
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  font-size: clamp(22.8px, calc(29.6px - (256px - var(--global-sidebar-expanded-width)) * 0.166), 29.6px);
+  font-size: clamp(21.66px, calc(28.12px - (256px - var(--global-sidebar-expanded-width)) * 0.1577), 28.12px);
   line-height: 1;
 }
 
