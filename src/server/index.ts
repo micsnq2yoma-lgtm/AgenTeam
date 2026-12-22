@@ -609,6 +609,7 @@ import { registerBridgeSeedFn } from './bridge-cache';
 // native binary failed to load. The handler is in the post-bind path, so
 // dynamic-import there is free.
 import {
+  setCodexFastMode,
   queryRuntimeModels,
   getRuntimePermissionModes,
   getActiveRuntimeType,
@@ -9813,6 +9814,17 @@ async function main() {
             500,
           );
         }
+      }
+
+      if (pathname === '/api/codex/fast-mode' && request.method === 'POST') {
+        const { enabled, sessionId } = await request.json() as { enabled?: unknown; sessionId?: string };
+        const identity = getSessionEngine().getRuntimeIdentity();
+        if (sessionId && sessionId !== identity.sessionId) return jsonResponse({ success: false }, 409);
+        if (identity.runtime !== 'codex' || typeof enabled !== 'boolean') {
+          return jsonResponse({ success: false }, 400);
+        }
+        const success = await setCodexFastMode(identity.sessionId, enabled);
+        return jsonResponse({ success }, success ? 200 : 409);
       }
 
       // POST /api/reasoning-effort/set — #324 set reasoning effort for this

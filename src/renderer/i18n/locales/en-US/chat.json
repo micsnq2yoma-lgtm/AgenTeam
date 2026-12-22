@@ -35,6 +35,7 @@
     "setupModelProvider": "Set up a model provider →",
     "providerWarning": "Verification failed. Some models may be unavailable.",
     "reasoningEffort": "Reasoning effort",
+    "fastMode": "Fast mode",
     "reasoningModelReset": "The previous reasoning effort is unavailable for this model. Using the model default.",
     "reasoningDefault": "Default",
     "reasoningUnavailable": "Not configurable",

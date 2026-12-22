@@ -109,6 +109,7 @@ export interface SessionMetadata {
     // `configSnapshotAt` presence marks a saved, Session-owned snapshot.
     model?: string;
     /** #324 — reasoning effort snapshot ('default' | level) */
+    codexFastMode?: boolean;
     reasoningEffort?: string;
     permissionMode?: string;
     mcpEnabledServers?: string[];

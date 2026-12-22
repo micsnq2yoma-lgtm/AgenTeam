@@ -13,6 +13,7 @@ export async function readCodexModels(rpc: ModelRpc): Promise<RuntimeModelInfo[]
     const result = await rpc.call('model/list', { includeHidden: false, ...(cursor ? { cursor } : {}) }, 10_000) as {
       data: Array<{
         id: string; model?: string; displayName?: string; description?: string;
+        serviceTiers?: { id: string }[];
         hidden?: boolean; isDefault?: boolean;
         supportedReasoningEfforts?: { reasoningEffort: string; description?: string }[];
         defaultReasoningEffort?: string;
@@ -26,6 +27,8 @@ export async function readCodexModels(rpc: ModelRpc): Promise<RuntimeModelInfo[]
         displayName: model.displayName || model.id,
         description: model.description,
         isDefault: model.isDefault,
+        ...(Array.isArray(model.serviceTiers) && model.serviceTiers.some(tier => tier?.id === 'fast')
+          ? { supportsFastMode: true } : {}),
         supportedReasoningEfforts: model.supportedReasoningEfforts,
         defaultReasoningEffort: model.defaultReasoningEffort,
       });

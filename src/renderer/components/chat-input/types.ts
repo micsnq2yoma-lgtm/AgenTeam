@@ -78,6 +78,9 @@ export interface SimpleChatInputProps {
   selectedModel?: string;
   onBuiltinModelSelect?: (selection: { providerId: string; model: string }) => void;
   onModelChange?: (modelId: string) => void;
+  codexFastMode?: boolean;
+  onCodexFastModeChange?: (enabled: boolean) => void;
+  managedCodexModels?: RuntimeModelInfo[];
   reasoningEffort?: string;
   onReasoningEffortChange?: (effort: string) => void;
   permissionMode?: PermissionMode;

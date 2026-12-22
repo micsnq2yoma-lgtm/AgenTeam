@@ -2438,7 +2438,12 @@ async function ensureExternalSessionMetadataForRealUserTurn(params: {
     meta.runtimeSessionId = pendingBirth.runtimeSessionId;
   }
 
+  const pendingSpeed = pendingFastMode;
+  if (pendingSpeed?.sessionId === sessionId && meta.runtime === 'codex') {
+    meta.codexFastMode = pendingSpeed.enabled;
+  }
   await saveSessionMetadata(meta);
+  if (pendingFastMode === pendingSpeed && pendingSpeed?.sessionId === sessionId) pendingFastMode = undefined;
   if (!getSessionMetadata(sessionId)) {
     throw new Error(
       `[external-session] Failed to materialize session metadata for ${sessionId} during ${origin}`,
@@ -3574,6 +3579,24 @@ export async function setExternalPermissionMode(
     { permissionMode: mode },
     { source: 'legacy-permission-mode-set' },
   );
+}
+
+// A prewarmed session has an identity before its first message creates metadata.
+let pendingFastMode: { sessionId: string; enabled: boolean } | undefined;
+
+export async function setCodexFastMode(sessionId: string, enabled: boolean): Promise<boolean> {
+  if (!sessionId || getCurrentRuntimeType() !== 'codex') return false;
+  if (getExternalSessionMetadata(sessionId)) {
+    return Boolean(await updateSessionMetadata(sessionId, { codexFastMode: enabled }));
+  }
+  pendingFastMode = { sessionId, enabled };
+  return true;
+}
+
+function readCodexFastMode(sessionId: string): boolean | undefined {
+  return pendingFastMode?.sessionId === sessionId
+    ? pendingFastMode.enabled
+    : getExternalSessionMetadata(sessionId)?.codexFastMode;
 }
 
 export async function setExternalReasoningEffort(
@@ -5144,6 +5167,7 @@ async function _doStartExternalSession(options: {
         model: startModel,
         ...(startModelIsFallback ? { modelIsFallback: true } : {}),
         permissionMode: runtimePermissionMode,
+        ...(runtimeType === 'codex' ? { readCodexFastMode: () => readCodexFastMode(options.sessionId) } : {}),
         reasoningEffort: startReasoningEffort,
         scenario: options.scenario,
         resumeSessionId: resumeId,
