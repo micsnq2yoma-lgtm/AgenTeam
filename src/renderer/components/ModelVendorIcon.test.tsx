@@ -16,6 +16,8 @@ describe('resolveModelVendor', () => {
     ['MODEL_PLACEHOLDER_M18', 'Gemini 4 Carbon', 'gemini'],
     ['google/gemini-3.6-flash', undefined, 'gemini'],
     // Claude (full IDs + aliases used by Claude Code / sub-agents)
+    ['claude-opus-5-6', 'Claude Opus 5.6', 'claude'],
+    ['claude-sonnet-5-6', 'Claude Sonnet 5.6', 'claude'],
     ['claude-opus-5-5', 'Claude Opus 5.5', 'claude'],
     ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 'claude'],
     ['anthropic/claude-haiku-4-5', undefined, 'claude'],
@@ -96,6 +98,8 @@ describe('ModelVendorIcon', () => {
   const cases: Array<[string, string | undefined, ModelVendor]> = [
     ['gemini-4-neon', 'Gemini 4 Neon', 'gemini'],
     ['orchestrator-neon', 'Orchestrator (Neon)', 'orchestrator'],
+    ['claude-opus-5-6', 'Claude Opus 5.6', 'claude'],
+    ['claude-sonnet-5-6', 'Claude Sonnet 5.6', 'claude'],
     ['claude-opus-5-5', 'Claude Opus 5.5', 'claude'],
     ['gpt-5.4-codex', 'GPT-5.4 Codex', 'openai'],
     ['deepseek-v4-pro', 'DeepSeek-V4-Pro', 'deepseek'],

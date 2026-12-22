@@ -455,6 +455,13 @@ describe('Claude SDK context window env', () => {
     }
   });
 
+  it.each(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5'])('keeps %s on its selected SDK model and 1M path', model => {
+    const snapshot = snapshotProviderModelContextLengths([model], SUBSCRIPTION_PROVIDER_ID);
+    const context = lookupSnapshotModelContextLength(snapshot, model);
+    expect(applyContextWindowSuffixForContextLength(model, context)).toBe(`${model}[1m]`);
+    expect(buildClaudeSessionEnv(undefined, model).CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
+  });
+
   it('soft-caps bundled 1M windows at 200K while keeping the [1m] ingress suffix', () => {
     expect(buildClaudeSessionEnv(undefined, 'claude-opus-4-7').CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
     expect(buildClaudeSessionEnv(undefined, 'claude-opus-4-8').CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');

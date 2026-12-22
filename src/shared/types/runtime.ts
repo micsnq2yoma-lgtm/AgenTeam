@@ -717,6 +717,10 @@ export function coercePermissionModeForRuntime(
 
 export const CC_MODELS: RuntimeModelInfo[] = [
   { value: '', displayName: '默认', isDefault: true },
+  { value: 'claude-opus-5-6', displayName: 'Claude Opus 5.6' },
+  { value: 'claude-sonnet-5-6', displayName: 'Claude Sonnet 5.6' },
+  { value: 'claude-opus-5-5', displayName: 'Claude Opus 5.5' },
+  { value: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5' },
   { value: 'sonnet', displayName: 'Sonnet' },
   { value: 'opus', displayName: 'Opus' },
   { value: 'haiku', displayName: 'Haiku' },
