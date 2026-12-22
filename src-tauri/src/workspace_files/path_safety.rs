@@ -255,29 +255,58 @@ pub fn reject_managed_global_skill_mutation(
     let Some(agenteam) = crate::app_dirs::agenteam_data_dir() else {
         return Ok(());
     };
-    // Profile files are compatibility projections, including during rollback.
-    // Apply to editor saves, moves and deletions through the common guard.
-    let app = fs::canonicalize(&agenteam).unwrap_or_else(|_| agenteam.clone());
-    let target = if lexical_target.is_absolute() {
-        lexical_target.to_owned()
-    } else {
-        workspace_root.join(lexical_target)
-    };
-    if let Ok(relative) = target.strip_prefix(&app) {
-        let key = relative.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-        if key == "profile/user.md"
-            || ((key.starts_with("projects/") || key.starts_with("teams/"))
-                && key.ends_with("/.claude/rules/03-user.md"))
-            || key.starts_with("knowledge/memory/profile")
-        {
-            return Err("Profile projection is read-only".into());
-        }
-    }
+    reject_profile_mutation(workspace_root, lexical_target, &agenteam)?;
     reject_managed_global_skill_mutation_with_root(
         workspace_root,
         lexical_target,
         &agenteam.join("skills"),
     )
+}
+
+fn reject_profile_mutation(
+    workspace_root: &Path,
+    lexical_target: &Path,
+    app_data_dir: &Path,
+) -> WfResult<()> {
+    use crate::commands::{
+        normalize_lexical_security_path, normalize_security_path, path_starts_with_identity,
+    };
+
+    // Check the spelling as well as the destination: a rename may target a
+    // missing file, while an existing alias may point into a protected tree.
+    let app = normalize_lexical_security_path(app_data_dir.to_owned());
+    let target = normalize_lexical_security_path(workspace_root.join(lexical_target));
+    let canonical_app = fs::canonicalize(&app).ok().map(normalize_security_path);
+    let protected = |candidate: &Path| {
+        std::iter::once(app.as_path())
+            .chain(canonical_app.as_deref())
+            .any(|root| {
+                if !path_starts_with_identity(candidate, root) {
+                    return false;
+                }
+                // strip_prefix compares spelling even after a case-insensitive match.
+                let relative: PathBuf = candidate
+                    .components()
+                    .skip(root.components().count())
+                    .collect();
+                let key = relative
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_ascii_lowercase();
+                key == "profile/user.md"
+                    || ((key.starts_with("projects/") || key.starts_with("teams/"))
+                        && key.ends_with("/.claude/rules/03-user.md"))
+                    || key.starts_with("knowledge/memory/profile")
+            })
+    };
+    if protected(&target)
+        || fs::canonicalize(&target)
+            .map(normalize_security_path)
+            .is_ok_and(|path| protected(&path))
+    {
+        return Err("Profile projection is read-only".into());
+    }
+    Ok(())
 }
 
 fn reject_managed_global_skill_mutation_with_root(
@@ -2656,6 +2685,63 @@ mod tests {
         // still fires.
         let p = Path::new("/anywhere");
         assert!(!is_trusted_managed_target(p, &[]));
+    }
+
+    #[test]
+    fn profile_mutation_guard_normalizes_projection_and_private_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("AppData");
+        for rel in [
+            "profile/USER.md",
+            "projects/team/.claude/rules/03-USER.md",
+            "teams/team/.claude/rules/03-USER.md",
+            "knowledge/memory/profile-receipts/id.json",
+            "knowledge/memory/profiles/id.json",
+            "knowledge/memory/profile-backups/id.json",
+        ] {
+            let file = app.join(rel);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "fixture").unwrap();
+            let canonical = fs::canonicalize(&file).unwrap();
+            let plain = crate::commands::normalize_security_path(canonical.clone());
+            for target in [
+                plain.clone(),
+                canonical,
+                PathBuf::from(rel),
+                app.join("tmp/..").join(rel),
+            ] {
+                assert!(
+                    reject_profile_mutation(&app, &target, &app).is_err(),
+                    "{target:?}"
+                );
+            }
+            #[cfg(windows)]
+            assert!(reject_profile_mutation(
+                &app,
+                Path::new(&plain.to_string_lossy().to_uppercase()),
+                &app
+            )
+            .is_err());
+        }
+        #[cfg(unix)]
+        {
+            let alias = dir.path().join("alias");
+            std::os::unix::fs::symlink(app.join("profile/USER.md"), &alias).unwrap();
+            assert!(reject_profile_mutation(&app, &alias, &app).is_err());
+        }
+        assert!(reject_profile_mutation(
+            &app,
+            Path::new("knowledge/memory/profile-new/id.json"),
+            &app
+        )
+        .is_err());
+        assert!(reject_profile_mutation(
+            &app,
+            &dir.path().join("AppData-other/profile/USER.md"),
+            &app
+        )
+        .is_ok());
+        assert!(reject_profile_mutation(&app, Path::new("projects/team/notes.md"), &app).is_ok());
     }
 
     #[test]

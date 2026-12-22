@@ -2033,7 +2033,7 @@ pub fn run() {
                 app.manage(vector_index);
                 app.manage(embedding_service);
                 if !qa_sandbox_mode && store.review_profiles(Default::default()).is_err() {
-                    log::warn!("Profile reconciliation deferred");
+                    ulog_warn!("Profile reconciliation deferred");
                 }
                 app.manage(Arc::clone(&store));
                 app.manage(Arc::clone(&ingest));
