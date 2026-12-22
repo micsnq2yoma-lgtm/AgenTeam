@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
@@ -225,51 +225,43 @@ describe('Launcher runtime display', () => {
     expect(screen.queryByText(/only runs on/)).not.toBeInTheDocument();
   });
 
-  it('switches to the knowledge page via sidebar intent without a top switch and keeps the chat composer mounted for when you return', async () => {
-    const view = renderWithTheme(
-      <ToastProvider><ImagePreviewProvider>
-        <Launcher onLaunchProject={vi.fn()} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
-      </ImagePreviewProvider></ToastProvider>,
+  function launcherPage(props: { initialMode?: 'chat' | 'knowledge'; knowledgeModeNonce?: number; chatModeNonce?: number }) {
+    return (
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+        <ToastProvider><ImagePreviewProvider>
+          <Launcher onLaunchProject={vi.fn()} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} {...props} />
+        </ImagePreviewProvider></ToastProvider>
+      </ThemeRuntimeProvider>
     );
-    await screen.findByTitle('Switch model');
+  }
+
+  it.each(['chat', 'knowledge'] as const)('renders %s without the top mode switch', async (mode) => {
+    render(launcherPage(mode === 'chat' ? {} : { initialMode: mode }));
+    if (mode === 'knowledge') {
+      expect(await screen.findByTestId('knowledge-home')).toBeInTheDocument();
+    } else {
+      expect(await screen.findByTitle('Switch model')).toBeInTheDocument();
+      expect(screen.queryByTestId('knowledge-home')).toBeNull();
+    }
+    expect(screen.queryByTestId('mode-chat')).toBeNull();
+    expect(screen.queryByTestId('mode-knowledge')).toBeNull();
     expect(screen.queryByTestId('launcher-mode-switch')).toBeNull();
     expect(screen.queryByRole('tab', { name: 'Knowledge' })).toBeNull();
+  });
 
-    view.rerender(
-      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
-        <ToastProvider><ImagePreviewProvider>
-          <Launcher
-            onLaunchProject={vi.fn()}
-            isStarting={false}
-            isActive
-            knowledgeModeNonce={1}
-            onOpenNewAgentPanel={vi.fn()}
-          />
-        </ImagePreviewProvider></ToastProvider>
-      </ThemeRuntimeProvider>,
-    );
+  it('follows tab mode changes and gives sidebar intents priority without remounting the composer', async () => {
+    const view = render(launcherPage({}));
+    const composer = await screen.findByTitle('Switch model');
+    view.rerender(launcherPage({ initialMode: 'knowledge' }));
     expect(await screen.findByTestId('knowledge-home')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('mode-chat'));
+    view.rerender(launcherPage({ initialMode: 'chat' }));
     expect(screen.queryByTestId('knowledge-home')).toBeNull();
-    fireEvent.click(screen.getByTestId('mode-knowledge'));
+    view.rerender(launcherPage({ initialMode: 'chat', knowledgeModeNonce: 1 }));
     expect(await screen.findByTestId('knowledge-home')).toBeInTheDocument();
-    // The chat composer stays mounted (hidden) so a draft there is not thrown away.
-    expect(screen.getByTitle('Switch model')).toBeInTheDocument();
-
-    view.rerender(
-      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
-        <ToastProvider><ImagePreviewProvider>
-          <Launcher
-            onLaunchProject={vi.fn()}
-            isStarting={false}
-            isActive
-            chatModeNonce={2}
-            onOpenNewAgentPanel={vi.fn()}
-          />
-        </ImagePreviewProvider></ToastProvider>
-      </ThemeRuntimeProvider>,
-    );
-    expect(screen.queryByTestId('knowledge-home')).not.toBeInTheDocument();
+    expect(screen.getByTitle('Switch model')).toBe(composer);
+    view.rerender(launcherPage({ initialMode: 'knowledge', chatModeNonce: 2 }));
+    expect(screen.queryByTestId('knowledge-home')).toBeNull();
+    expect(screen.getByTitle('Switch model')).toBe(composer);
   });
 
   it('renders the saved Integrated preference', async () => {
