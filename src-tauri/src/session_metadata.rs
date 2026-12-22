@@ -392,6 +392,19 @@ fn run_session_metadata_watcher(app_handle: AppHandle) -> Result<(), String> {
                 continue;
             }
         };
+        if let Some(previous) = snapshot.as_ref() {
+            for (id, row) in &current {
+                if row["titleSource"] == "auto"
+                    && previous
+                        .get(id)
+                        .is_some_and(|old| old["title"] != row["title"])
+                {
+                    if let Some(title) = row["title"].as_str() {
+                        crate::matter::lifecycle::mature_title(id, title);
+                    }
+                }
+            }
+        }
         let change = changed_agent_dirs_from_baseline(snapshot.as_ref(), &current);
         snapshot = Some(current);
         let Some(agent_dirs) = change else {

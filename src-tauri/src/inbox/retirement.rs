@@ -189,6 +189,11 @@ pub(super) fn finish_reply(
             crate::ulog_warn!("[inbox] reply registry update failed: {}", e);
         }
     }
+    crate::matter::lifecycle::finish(
+        &format!("reply:{}", request.message_id),
+        &request.to_session_id,
+        state != "replied",
+    );
 }
 
 fn failure_reply(request: &PendingInboxMessage, code: &str) -> Option<PendingInboxMessage> {
@@ -300,6 +305,13 @@ fn settle(
             }
         }
         Ok(true) => {}
+    }
+    if crate::app_dirs::agenteam_data_dir().as_deref() == Some(root) {
+        crate::matter::lifecycle::finish(
+            &format!("reply:{}", request.message_id),
+            &request.to_session_id,
+            true,
+        );
     }
     Some(reply)
 }
@@ -728,5 +740,29 @@ mod tests {
                 assert!(ledger.get(&item.id).is_none());
             }
         }
+    }
+}
+
+// A fast child can finish before the sender observes Delivered. Recheck
+// only this exact request after installing the host binding.
+pub(crate) fn reconcile_candidate(id: &str, parent: &str, target: &str) {
+    let Some(root) = crate::app_dirs::agenteam_data_dir() else {
+        return;
+    };
+    let Some(row) = std::fs::read(path(&root, id))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    else {
+        return;
+    };
+    if row["messageId"] == id
+        && row["fromSessionId"] == parent
+        && row["toSessionId"] == target
+        && matches!(
+            row["state"].as_str(),
+            Some("replied" | "failed" | "late_dropped")
+        )
+    {
+        crate::matter::lifecycle::finish(&format!("reply:{id}"), target, row["state"] != "replied");
     }
 }

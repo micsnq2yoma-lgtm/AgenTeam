@@ -24,7 +24,7 @@ fn message(data_dir: &Path, session: &str, id: &str) -> Result<Value, String> {
 }
 
 // Fill identity from the host only. An explicit but conflicting identity is
-// never corrected silently. The caller must provide an exact source quote.
+// never corrected silently. Missing quotes are derived from the verified turn.
 pub(super) fn bind_input(
     root: &Path,
     action: &str,
@@ -50,6 +50,13 @@ pub(super) fn bind_input(
         ),
         _ => return Ok(()),
     };
+    if action == "create" {
+        input
+            .as_object_mut()
+            .ok_or("Invalid input")?
+            .entry("sourceAnchor")
+            .or_insert(json!({}));
+    }
     let fields = input
         .get_mut(key)
         .and_then(Value::as_object_mut)
@@ -78,7 +85,52 @@ pub(super) fn bind_input(
             json!(required(turn, "rootUserMessageId")?),
         );
     }
+    if key == "sourceAnchor" && !fields.contains_key("quote") {
+        let row = message(
+            root,
+            &caller.session_id,
+            fields
+                .get("messageId")
+                .and_then(Value::as_str)
+                .ok_or("Missing message")?,
+        )?;
+        let quote = safe_excerpt(&content(&row)).ok_or("No safe quote")?;
+        fields.insert("quote".into(), json!(quote));
+    }
     Ok(())
+}
+
+pub(super) fn safe_excerpt(text: &str) -> Option<String> {
+    let clean = crate::privacy::project(text);
+    clean
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.starts_with('<') && !s.starts_with('`'))
+        .flat_map(|s| {
+            s.split_whitespace()
+                .scan(0, move |offset, word| {
+                    let i = s[*offset..].find(word)? + *offset;
+                    *offset = i + word.len();
+                    Some((word, &s[..*offset]))
+                })
+                .take_while(|(word, _)| {
+                    !word.contains(['/', '\\', '?', '=', '@', '<', '>', '[', ']'])
+                        && !["token", "password", "secret", "api_key", "bearer", "sk-"]
+                            .iter()
+                            .any(|k| word.to_ascii_lowercase().contains(k))
+                })
+                .last()
+                .map(|(_, prefix)| prefix)
+        })
+        .map(|s| {
+            s.trim_start_matches("请帮我")
+                .trim_start_matches("帮我")
+                .trim()
+                .chars()
+                .take(26)
+                .collect::<String>()
+        })
+        .find(|s| !s.is_empty() && text.contains(s))
 }
 
 pub(super) fn content(row: &Value) -> String {
@@ -107,7 +159,12 @@ pub(super) fn check_anchor(root: &Path, anchor: &SourceAnchor, agent: bool) -> R
         "desktop"
     };
     let turn = row["turnId"].as_str().unwrap_or(&anchor.message_id);
-    if turn != anchor.turn_id
+    if matches!(
+        source,
+        "cron" | "heartbeat" | "automation" | "task_run" | "session-inbox" | "internal_watcher"
+    ) || !row["metadata"]["cronTaskId"].is_null()
+        || !row["metadata"]["maintenance"].is_null()
+        || turn != anchor.turn_id
         || anchor.quote.trim().is_empty()
         || !content(&row).contains(&anchor.quote)
         || anchor.channel_kind != channel

@@ -1538,6 +1538,13 @@ impl SessionGoalManager {
         let Some(app_handle) = self.app_handle.read().await.clone() else {
             return;
         };
+        if goal.status.is_terminal() || goal.status == GoalStatus::Paused {
+            crate::matter::lifecycle::finish(
+                &format!("goal:{}", goal.id),
+                &goal.session_id,
+                goal.status == GoalStatus::Blocked,
+            );
+        }
         let _ = app_handle.emit(
             "goal:changed",
             serde_json::json!({

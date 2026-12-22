@@ -327,6 +327,52 @@ async fn session_activity_handler(
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
 
+    if let Some(turn) = request.turn_id.as_deref() {
+        use crate::session_activity::ActivityReport;
+        match request.activity {
+            ActivityReport::WaitingForUser
+            | ActivityReport::Complete
+            | ActivityReport::Stopped
+            | ActivityReport::Error => crate::matter::lifecycle::finish(
+                &format!("file:{turn}"),
+                &session_id,
+                matches!(
+                    request.activity,
+                    ActivityReport::WaitingForUser | ActivityReport::Error
+                ),
+            ),
+            _ => (),
+        }
+    }
+    if matches!(
+        request.activity,
+        crate::session_activity::ActivityReport::Running
+            | crate::session_activity::ActivityReport::WaitingForUser
+    ) && request.turn_id.is_some()
+    {
+        if let Ok(Some(goal)) = crate::session_goal::get_session_goal_manager()
+            .get_for_session(&session_id, Some(&workspace), false)
+            .await
+        {
+            if goal
+                .current_turn
+                .as_ref()
+                .is_some_and(|t| Some(&t.queue_id) == request.turn_id.as_ref())
+            {
+                matter::goal_started(&goal);
+                if matches!(
+                    request.activity,
+                    crate::session_activity::ActivityReport::WaitingForUser
+                ) {
+                    crate::matter::lifecycle::finish(
+                        &format!("goal:{}", goal.id),
+                        &session_id,
+                        true,
+                    );
+                }
+            }
+        }
+    }
     if let Some(ledger) = crate::work_ledger::global_work_ledger() {
         let now_ms = chrono::Utc::now().timestamp_millis();
         apply_activity_report_to_ledger(
@@ -3245,14 +3291,17 @@ async fn goal_turn_claim_handler(
         )
         .await
     {
-        Ok((goal, authority)) => Json(serde_json::json!({
-            "ok": true,
-            "goal": goal_to_json(&goal),
-            "turn": {
-                "queueId": authority.queue_id,
-                "turnNumber": authority.turn_number,
-            },
-        })),
+        Ok((goal, authority)) => {
+            matter::goal_started(&goal);
+            Json(serde_json::json!({
+                "ok": true,
+                "goal": goal_to_json(&goal),
+                "turn": {
+                    "queueId": authority.queue_id,
+                    "turnNumber": authority.turn_number,
+                },
+            }))
+        }
         Err(error) => goal_error_json(error, goal_snapshot(manager, goal_id).await),
     }
 }
@@ -6969,7 +7018,16 @@ async fn inbox_deliver_handler(
         grant.matter_root = matter::root_for_delegation(source);
     }
 
-    let delegation = delegation.map(crate::session_activity::InboxAuthority::Request)
+    let candidate = delegation.as_ref().and_then(|grant| {
+        let input = matter::delegation_input(grant, &req.message)?;
+        Some((
+            input,
+            req.message.message_id.clone(),
+            req.message.to_session_id.clone(),
+        ))
+    });
+    let delegation = delegation
+        .map(crate::session_activity::InboxAuthority::Request)
         .or_else(|| matter::receipt_authority(&headers, &req.message, caller_source.as_ref()?));
 
     let resume_path = req
@@ -6988,14 +7046,29 @@ async fn inbox_deliver_handler(
     // reaped by BackgroundCompletion cannot cancel an already-accepted
     // `send.result` / `watch.completed` push mid-boot.
     let outcome = match tauri::async_runtime::spawn(async move {
-        crate::inbox::deliver::deliver_with_resume_and_delegation(
+        let outcome = crate::inbox::deliver::deliver_with_resume_and_delegation(
             app_handle,
             manager,
             req.message,
             resume_path,
             delegation,
         )
-        .await
+        .await;
+        if let (
+            Some((input, id, target)),
+            crate::inbox::deliver::DeliverOutcome::Delivered { message_id },
+        ) = (candidate, &outcome)
+        {
+            if message_id == &id {
+                let parent = input["sourceAnchor"]["sessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                crate::matter::lifecycle::start(input, &format!("reply:{id}"), &target);
+                crate::inbox::retirement::reconcile_candidate(&id, &parent, &target);
+            }
+        }
+        outcome
     })
     .await
     {

@@ -706,6 +706,16 @@ impl SidecarManager {
         session_process_is_live || global_process_is_live
     }
 
+    pub(crate) fn matter_session_source(
+        &self,
+        session: &str,
+        generation: u64,
+    ) -> Option<SessionProcessSource> {
+        let id = &self.sidecars.get(session)?.management_id;
+        self.resolve_session_process_source(id, generation)
+            .filter(|s| s.product_session_id == session)
+    }
+
     /// Resolve the logical Session and workspace owned by one exact live
     /// Session Sidecar process generation. This follows pending -> real Session
     /// rekeys because `management_id` is immutable while `session_id` is the

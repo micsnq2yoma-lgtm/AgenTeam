@@ -209,3 +209,12 @@ describe('buildCliToolsAppend', () => {
     }
   });
 });
+
+it('routes multi-step deliverables to candidate registration only on user surfaces', async () => {
+  const marker = 'agenteam matter --help';
+  const line = buildCliToolsAppend({ type: 'desktop' }).split('\n').find(s => s.includes(marker));
+  expect(line).toMatch(/list.*create/);
+  expect(line!.length).toBeLessThanOrEqual(120);
+  expect(buildCliToolsAppend({ type: 'cron', taskId: 't', intervalMinutes: 1, aiCanExit: false })).not.toContain(marker);
+  expect((await import('../shared/systemSkills')).SYSTEM_SKILLS_VERSION).toBe('103');
+});

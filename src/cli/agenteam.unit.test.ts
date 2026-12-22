@@ -2911,6 +2911,10 @@ it('prints structured mail denials in text and JSON including retryable=false', 
 });
 
 describe('internal matter CLI', () => {
+  it('forwards matter create convenience fields without inventing host identity', () => {
+    const { flags } = parseArgs(['matter', 'create', '--title', 'Report', '--summary', 'Draft']);
+    expect(buildRequestBody('matter', 'create', [], flags)).toEqual({ title: 'Report', progressSummary: 'Draft' });
+  });
   it.each(['list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'wait-set', 'wait-clear', 'deliver', 'undo'])(
     'routes %s only inside a session', action => {
       const argv = ['matter', action];

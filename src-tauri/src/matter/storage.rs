@@ -14,6 +14,8 @@ pub(super) struct Snapshot {
     pub sequence: u64,
     pub records: BTreeMap<String, MatterRecord>,
     pub archived: BTreeSet<String>,
+    #[serde(default)]
+    pub suppressed_goals: BTreeSet<(String, String)>,
     pub suppressed_sources: BTreeSet<(String, String)>,
     pub retirements: BTreeMap<String, BTreeMap<String, u64>>,
 }
@@ -45,7 +47,11 @@ impl Snapshot {
                     self.records.insert(row.id.clone(), *row);
                 }
                 Change::Suppress(id, session, turn) => {
-                    self.records.remove(&id);
+                    if let Some(row) = self.records.remove(&id) {
+                        if let Some(goal) = row.source_anchor.goal_id {
+                            self.suppressed_goals.insert((session.clone(), goal));
+                        }
+                    }
                     self.suppressed_sources.insert((session, turn));
                 }
                 Change::Archive(id) => {

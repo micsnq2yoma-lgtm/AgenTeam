@@ -3235,9 +3235,9 @@ ERROR RECOVERY
   Retry with a limit from 1 through 100.`,
   matter: `agenteam matter <list|get|create|update|ask-decision|add-deliverable|wait-set|wait-clear|deliver|undo> [id] [--json]
   Use --input '<JSON object>' or --input-file <workspace file> for writes.
-  Supply expectedRevision (0 on create). Create requires title, ownerEmployeeId, workspaceId,
-  teamId and sourceAnchor {quote}. The host binds the exact quote to the original message
-  in the current V2 turn. Legacy sessions also require messageId. New CLI cards are candidates.
+  Create a candidate with agenteam matter create --title <title> [--summary <summary>].
+  The host verifies the current V2 turn, team, workspace and owner. Legacy sessions need
+  sourceAnchor.messageId and quote via JSON. Supply expectedRevision for changes.
   Update accepts patch. Ask with decision {decisionId,kind,prompt,options,requestId}.
   wait-set takes waitKey, kind (external/time), ref, reason and notBeforeMs (required for time).
   wait-clear takes waitKey and optional waitId. Read externalWaits to verify the instance.
