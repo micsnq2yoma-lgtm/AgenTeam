@@ -33,7 +33,7 @@ describe('AppIcons', () => {
       const svg = container.querySelector('svg')!;
       const expectedViewBox = name === 'PluginIcon'
         ? '0 0 256 256'
-        : ['SettingsIcon', 'InfinityIcon', 'TablerBoltIcon', 'MemoryBrainIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
+        : ['SettingsIcon', 'InfinityIcon', 'TablerBoltIcon', 'MemoryBrainIcon', 'ComposerChevronUpIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
       expect(svg, name).toHaveAttribute('viewBox', expectedViewBox);
       expect(svg.getAttribute('class'), name).toMatch(/^app-icon app-icon-[a-z0-9-]+$/);
       expect(svg.children.length, name).toBeGreaterThan(0);

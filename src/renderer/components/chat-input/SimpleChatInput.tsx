@@ -8,7 +8,7 @@ import {
   AlertIcon,
   ArrowUpIcon,
   SlashCommandIcon,
-  ChevronUpIcon,
+  ComposerChevronUpIcon as ChevronUpIcon,
   LoaderIcon,
   AttachIcon,
   PlusIcon,
@@ -2233,7 +2233,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 />
                 <span className="toolbar-label truncate" title={currentModeDisplay?.label}>{currentModeDisplay?.label}</span>
                 {permissionChangePending && <span className="text-xs">{t('input.permissionModePending')}</span>}
-                <ChevronUpIcon className="h-3 w-3 shrink-0" />
+                <ChevronUpIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               </button>
               <Popover
                 open={modeMenuOpen}
@@ -2392,7 +2392,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     </span>
                   )}
                 </span>
-                <ChevronUpIcon className="h-3 w-3 shrink-0" />
+                <ChevronUpIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               </button>
               {(() => {
                 if (!modelMenuOpen) return null;

@@ -234,7 +234,12 @@ describe('Model trigger button display name consistency', () => {
     const labels = within(trigger).getByText('Claude Opus 4.6').parentElement;
     expect(labels).toBe(within(trigger).getByText('High').parentElement);
     expect(labels).toHaveClass('items-baseline');
-    expect(trigger).toHaveClass('items-center');
+    for (const button of [trigger, screen.getByTitle('切换执行模式')]) {
+      expect(button).toHaveClass('items-center');
+      const chevron = button.querySelector('.app-icon-chevron-up');
+      expect(chevron).toHaveClass('h-3.5', 'w-3.5', 'shrink-0');
+      expect(chevron).toHaveAttribute('stroke-width', '1.8');
+    }
     expect(trigger.querySelector('.border-l')).toBeNull();
     unmount();
 
