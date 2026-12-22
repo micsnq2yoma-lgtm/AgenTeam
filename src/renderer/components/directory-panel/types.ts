@@ -7,7 +7,6 @@ import type {
   DirectoryTreeNode,
 } from '../../../shared/dir-types';
 import type { RichDocKind } from '../../../shared/fileTypes';
-import type { CapabilityInitialSelect } from '../../../shared/skillsTypes';
 import type { FileSearchHit } from '@/api/searchClient';
 
 export interface DirectoryPanelHandle {
@@ -42,32 +41,6 @@ export interface DirectoryPanelProps {
   onQuoteSelection?: (path: string, startLine: number, endLine: number) => void;
   externalRevealRequest?: { id: number; path: string } | null;
   onExternalRevealHandled?: (id: number) => void;
-  enabledAgents?: Record<
-    string,
-    {
-      description: string;
-      prompt?: string;
-      model?: string;
-      scope?: 'user' | 'project';
-      folderName?: string;
-    }
-  >;
-  enabledSkills?: Array<{
-    name: string;
-    description: string;
-    scope?: 'user' | 'project';
-    folderName?: string;
-  }>;
-  enabledCommands?: Array<{
-    name: string;
-    description: string;
-    scope?: 'user' | 'project';
-    fileName?: string;
-  }>;
-  globalSkillFolderNames?: Set<string>;
-  onInsertSlashCommand?: (command: string) => void;
-  onOpenSettings?: (initialSelect?: CapabilityInitialSelect) => void;
-  onSyncSkillToGlobal?: (folderName: string) => void;
   onFilePreviewExternal?: (file: FilePreviewTarget, options?: FilePreviewOptions) => void | Promise<void>;
   onOpenTerminal?: () => void;
   terminalAlive?: boolean;

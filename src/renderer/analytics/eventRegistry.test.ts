@@ -94,6 +94,9 @@ describe('analytics event registry', () => {
       'im_bot_create',
       'im_bot_toggle',
       'im_bot_remove',
+      // Legacy AgentCapabilitiesPanel event kept for historical warehouse compatibility
+      // after removing the right-panel capabilities footer.
+      'skill_use',
     ]);
 
     const missingCallSites = [...declared]
