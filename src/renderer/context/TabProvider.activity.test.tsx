@@ -769,6 +769,25 @@ describe('TabProvider session activity ownership', () => {
     }
   });
 
+  it('blocks new chat until the first Tab ownership handshake completes', async () => {
+    const props = { tabId: 'first-tab', agentDir: '/tmp/workspace', sessionId: 'pending-first-session', claimSessionOpeningTransition: allowSessionOpening };
+    tauriHarness.newDesktopSession.mockRejectedValue(new Error('The Tab no longer owns this Session'));
+    const view = render(<TabProvider {...props} sidecarConfigDisposition="pending"><Probe /></TabProvider>);
+    await act(async () => undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'reset session' }));
+    expect(tauriHarness.newDesktopSession).not.toHaveBeenCalled();
+    tauriHarness.newDesktopSession.mockResolvedValue({ newSessionId: 'next-session', createNewSidecar: false });
+    sseHarness.connection.connect.mockImplementationOnce(async () => { sseHarness.state.connected = true; });
+    view.rerender(<TabProvider {...props} sessionId="pending-prepared" sidecarConfigDisposition="push"><Probe /></TabProvider>);
+    await waitFor(() => expect(sseHarness.state.statusHandler).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'reset session' }));
+    expect(tauriHarness.newDesktopSession).not.toHaveBeenCalled();
+    act(() => sseHarness.state.statusHandler?.('connected'));
+    await waitFor(() => expect(screen.getByTestId('connected')).toHaveTextContent('true'));
+    fireEvent.click(screen.getByRole('button', { name: 'reset session' }));
+    expect(tauriHarness.newDesktopSession).toHaveBeenCalledTimes(1);
+  });
+
   it('holds attachment and sends until pending Session birth has been reconciled', async () => {
     const onSubmitted = vi.fn();
     const props = { tabId: 'pending-birth', agentDir: '/tmp/workspace', sessionId: 'pending-birth', claimSessionOpeningTransition: allowSessionOpening };

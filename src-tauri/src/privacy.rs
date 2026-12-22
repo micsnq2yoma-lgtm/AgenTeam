@@ -29,9 +29,9 @@ static CREDENTIAL_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 static VERIFIED_NUMBER_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) fn vault_status() -> (bool, bool, u64) {
     use std::sync::atomic::Ordering;
-    let protected = keyring::Entry::new("com.agenteam.memory.v1", "raw")
-        .and_then(|e| e.get_secret()).map(|v| Zeroizing::new(v).len()!=32)
-        .unwrap_or_else(|e| !matches!(e,keyring::Error::NoEntry));
+    let protected = read_device_secret()
+        .map(|secret| secret.is_some_and(|bytes| Zeroizing::new(bytes).len() != 32))
+        .unwrap_or(true);
     let locked = protected && SESSION.lock().map_or(true,|g| g.is_none());
     (protected, locked, CREDENTIAL_HITS.load(Ordering::Relaxed).saturating_add(VERIFIED_NUMBER_HITS.load(Ordering::Relaxed)))
 }
@@ -184,37 +184,58 @@ fn unlock(bytes: &[u8], pass: Option<&str>) -> Option<Key> {
     let secret = open(&key,"master","v1",&bytes[16..])?;
     Some(Zeroizing::new(secret.as_slice().try_into().ok()?))
 }
-#[cfg(not(test))]
+const VAULT_SERVICE: &str = "com.agenteam.memory.v1";
+const VAULT_ACCOUNT: &str = "raw";
+
+// Only an absent credential permits initialization. A failed QA read must
+// never fall back to the host keyring or replace an existing envelope.
+fn read_device_secret() -> Result<Option<Vec<u8>>, ()> {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return crate::qa_sandbox::vault_get_bytes(VAULT_SERVICE, VAULT_ACCOUNT).map_err(|_| ());
+    }
+    #[cfg(test)]
+    return TEST_CREDENTIAL.with(|slot| Ok(Some(slot.borrow().clone())));
+    #[cfg(not(test))]
+    match keyring::Entry::new(VAULT_SERVICE, VAULT_ACCOUNT).map_err(|_| ())?.get_secret() {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn write_device_secret(bytes: &[u8]) -> Option<()> {
+    if crate::qa_sandbox::is_qa_sandbox() {
+        return crate::qa_sandbox::vault_set_bytes(VAULT_SERVICE, VAULT_ACCOUNT, bytes).ok();
+    }
+    #[cfg(test)]
+    return TEST_CREDENTIAL.with(|slot| { slot.replace(bytes.to_vec()); Some(()) });
+    #[cfg(not(test))]
+    keyring::Entry::new(VAULT_SERVICE, VAULT_ACCOUNT).ok()?.set_secret(bytes).ok()
+}
+
 fn device_key(password: Option<&str>) -> Option<Key> {
-    let entry = keyring::Entry::new("com.agenteam.memory.v1", "raw").ok()?;
-    let key = match entry.get_secret() {
-        Ok(bytes) => {
+    let key = match read_device_secret().ok()? {
+        Some(bytes) => {
             let bytes = Zeroizing::new(bytes);
             if bytes.len()!=32 || password.is_none() { return unlock(&bytes,password); }
             unlock(&bytes,None)?
         }
-        Err(keyring::Error::NoEntry) => {
+        None => {
             let mut key = Zeroizing::new([0;32]);
             SystemRandom::new().fill(&mut *key).ok()?;
             key
         }
-        _ => return None,
     };
     if let Some(pass) = password {
-        entry.set_secret(&wrap(&key,pass)?).ok()?;
+        write_device_secret(&wrap(&key,pass)?)?;
     } else {
-        entry.set_secret(&*key).ok()?;
+        write_device_secret(&*key)?;
     }
     Some(key)
 }
 #[cfg(test)]
 thread_local! {
     static TEST_CREDENTIAL: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![5; 32]);
-}
-
-#[cfg(test)]
-fn device_key(password: Option<&str>) -> Option<Key> {
-    TEST_CREDENTIAL.with(|slot| unlock(&slot.borrow(), password))
 }
 
 #[tauri::command]
@@ -265,6 +286,10 @@ pub(crate) fn encrypted(
 #[tauri::command]
 pub(crate) fn memory_vault_lock(window: tauri::WebviewWindow, password: Option<String>) -> bool {
     if window.label() != "main" { return false; }
+    set_vault_session(password)
+}
+
+fn set_vault_session(password: Option<String>) -> bool {
     let Ok(mut guard) = SESSION.lock() else { return false; };
     *guard = None;
     let Some(pass) = password.map(Zeroizing::new) else { return true; };

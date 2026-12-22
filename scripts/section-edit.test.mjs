@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -180,8 +180,12 @@ test('works on the shipped USER template: chapters keep their ownership hints', 
   assert.deepEqual(show(w).sections, ['基本信息', '背景', '沟通风格', '工作方式', '偏好', '写作风格', '近期观察', '来源概况']);
 });
 
-test('the three profile writers refuse legacy writes', () => {
-  for (const skill of ['agenteam-memory-update', 'agenteam-user-profile', 'agenteam-memory-gardener']) {
+test('memory update ships no legacy writer', () => {
+  assert.equal(existsSync(join(root, 'bundled-skills/agenteam-memory-update/scripts/section_edit.py')), false);
+});
+
+test('remaining profile writers refuse legacy writes', () => {
+  for (const skill of ['agenteam-user-profile', 'agenteam-memory-gardener']) {
     const result = spawnSync(python, [join(root, 'bundled-skills', skill, 'scripts/section_edit.py'), '--show'], { encoding: 'utf8' });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /agenteam memory propose/);

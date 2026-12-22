@@ -2245,6 +2245,10 @@ export default function TabProvider({
   const resetSession = useCallback(async (options?: { employeeId?: string; onNewSidecar?: (sourceSessionId: string) => Promise<boolean> }): Promise<boolean> => {
     const sourceId = currentSessionIdRef.current;
     if (!sourceId) return false;
+    // A session id can precede the Tab's first live attachment. Cold history
+    // and hibernated sessions intentionally have no SSE transport.
+    if (!coldReadOnlyRef.current && !isSidecarHibernatedRef.current &&
+        (!connectedRef.current || attachedSseSessionIdRef.current !== sourceId)) return false;
     const success = await transitionDesktopSession({
       sessionId: sourceId,
       tabId,
