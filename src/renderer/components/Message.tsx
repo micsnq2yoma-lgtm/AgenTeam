@@ -558,15 +558,15 @@ const Message = memo(function Message({
                     data-quoted-message-id={quotedMessage.messageId}
                     title={t('message.quote.jumpToSource')}
                     onClick={() => onJumpToMessage?.(quotedMessage.messageId)}
-                    className="mb-2 flex w-full cursor-pointer items-stretch gap-2 rounded-lg bg-[var(--user-quote-bg,var(--user-bubble-surface-subtle))] px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--user-quote-hover,var(--user-bubble-surface-hover))]"
+                    className="message-quote group/quote mb-2 flex max-w-full cursor-pointer gap-2.5 bg-transparent p-0 text-left text-xs leading-4.5"
                   >
-                    <span className="w-0.5 shrink-0 rounded-full bg-[var(--user-bubble-link)]" aria-hidden="true" />
+                    <span className="my-0.75 w-0.5 shrink-0 bg-[var(--quote-rule)] transition-colors group-hover/quote:bg-[var(--quote-rule-hover)]" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium text-[var(--user-quote-author,var(--user-bubble-ink-muted))]">
+                      <span className="block truncate font-medium text-[var(--quote-author)]">
                         {quoteAuthorLabel}
                       </span>
                       {quotePreviewText && (
-                        <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--user-bubble-ink-secondary)]">
+                        <span className="line-clamp-2 wrap-anywhere text-[var(--quote-excerpt)] transition-colors group-hover/quote:text-[var(--quote-author)]">
                           {quotePreviewText}
                         </span>
                       )}

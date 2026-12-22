@@ -32,9 +32,8 @@ html[data-theme-id='agenteam-light'] {
 html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
   --user-bubble-bg: #eaeae8;
   --user-bubble-border: 1px solid rgb(0 0 0 / 0.08);
-  --user-quote-author: #5c5c5c;
-  --user-quote-bg: #0000000d;
-  --user-quote-hover: #00000014;
+  --user-quote-author: #3d3d3d;
+  --user-quote-excerpt: #5c5c5c;
   --channel-badge-bg: #ffffff;
   --channel-badge-text: #334155;
   --channel-badge-border: rgb(15 23 42 / 0.14);
@@ -166,9 +165,8 @@ html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
 html[data-theme-id='agenteam-light'][data-color-scheme='dark'] {
   --user-bubble-bg: #2b2b2d;
   --user-bubble-border: 1px solid rgb(255 255 255 / 0.10);
-  --user-quote-author: #a8a8a8;
-  --user-quote-bg: #ffffff0f;
-  --user-quote-hover: #ffffff15;
+  --user-quote-author: #d6d6d8;
+  --user-quote-excerpt: #a8a8a8;
   --channel-badge-bg: #1b1d21;
   --channel-badge-text: #d5dbe4;
   --channel-badge-border: rgb(255 255 255 / 0.16);

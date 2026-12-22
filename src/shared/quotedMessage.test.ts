@@ -128,6 +128,14 @@ describe('quotedMessage protocol', () => {
     });
   });
 
+  it.each(['file:///C:/folder/', 'https://example.org/'])('removes Markdown destinations before clipping %s', base => {
+    expect(normalizeQuotedPreview('[report.html](' + base + 'old…')).toBe('report.html');
+    const destination = base + 'x'.repeat(300) + '(final).html';
+    const text = '**See** [report.html](' + destination + ') and ![chart](chart.png) now';
+    expect(normalizeQuotedPreview(text)).toBe('See report.html and chart now');
+    expect(normalizeQuotedPreview(text + 'z'.repeat(250))).toBe('See report.html and chart now'.padEnd(199, 'z') + '…');
+  });
+
   it('normalizes whitespace and truncates long previews cleanly', () => {
     const longText = 'A'.repeat(250);
     const preview = normalizeQuotedPreview(`  ${longText}\n\t  `, 20);

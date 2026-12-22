@@ -1966,6 +1966,20 @@ pre code {
    `.markdown-content`。本类只给 host prose 容器提供默认正文 fallback，不能再
    添加 descendant 间距规则，否则会重新形成跨文件双 owner。 */
 
+.message-quote {
+  --quote-author: var(--user-quote-author, #3d3d3d);
+  --quote-excerpt: var(--user-quote-excerpt, #5c5c5c);
+  --quote-rule: #a3abb8;
+  --quote-rule-hover: #64748b;
+}
+
+:is(.dark, html[data-color-scheme='dark']) .message-quote {
+  --quote-author: var(--user-quote-author, #d6d6d8);
+  --quote-excerpt: var(--user-quote-excerpt, #a8a8a8);
+  --quote-rule: #6f7886;
+  --quote-rule-hover: #a5acb8;
+}
+
 /* Opaque composites keep the collapsed-text fade on the same surface. */
 :where(html) {
   --user-bubble-bg: color-mix(in srgb, var(--ink) 5%, var(--paper));
