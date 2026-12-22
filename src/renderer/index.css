@@ -3985,21 +3985,9 @@ html[data-theme-id='court'][data-color-scheme='dark'] .user-message-bubble {
   border-color: #d4d4d4;
 }
 
-html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-meeting-btn {
-  --sidebar-meeting-bg: #122268;
-  --sidebar-meeting-bg-hover: #0d1a52;
-  --sidebar-meeting-ink: #ffffff;
-  --sidebar-meeting-badge-bg: rgb(255 255 255 / 0.16);
-  --sidebar-meeting-badge-ink: #ffffff;
-}
-
-html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-meeting-btn {
-  --sidebar-meeting-bg: #001d71;
-  --sidebar-meeting-bg-hover: #00278f;
-  --sidebar-meeting-ink: #ffffff;
-  --sidebar-meeting-badge-bg: rgb(255 255 255 / 0.16);
-  --sidebar-meeting-badge-ink: #ffffff;
-  border-color: #282828;
+html[data-theme-id='court'][data-color-scheme='dark'] .meeting-bubble-right.has-tail::after {
+  border-top-color: #d4d4d4;
+  border-right-color: #d4d4d4;
 }
 
 html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-mode-segmented {
@@ -4025,7 +4013,12 @@ html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-nav-row[a
 html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-leader-row[aria-current='page'],
 html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-resource-row[aria-current='page'],
 html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-team-card[aria-current='page'] {
+  --global-sidebar-row-bg: #ffffff;
   background: #ffffff;
+}
+
+html[data-theme-id='court'][data-color-scheme='light'] .global-sidebar-team-card[aria-current='page'] .global-sidebar-team-status-dot {
+  border-color: #ffffff;
 }
 
 html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-row[aria-current='page'],
@@ -4033,10 +4026,14 @@ html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-nav-row[ar
 html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-leader-row[aria-current='page'],
 html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-resource-row[aria-current='page'],
 html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-team-card[aria-current='page'] {
+  --global-sidebar-row-bg: #1f1f1f;
   background: #1f1f1f;
 }
 
-html[data-theme-id='court'][data-color-scheme='dark'] .custom-titlebar.global-titlebar,
-html[data-theme-id='court'][data-color-scheme='dark'] .custom-titlebar[data-global-sidebar-titlebar-spacer] {
+html[data-theme-id='court'][data-color-scheme='dark'] .global-sidebar-team-card[aria-current='page'] .global-sidebar-team-status-dot {
+  border-color: #1f1f1f;
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] .custom-titlebar.global-titlebar {
   background-color: #0a0a0a;
 }

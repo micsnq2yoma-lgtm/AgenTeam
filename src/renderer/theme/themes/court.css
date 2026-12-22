@@ -52,6 +52,7 @@ html[data-theme-id='court'][data-color-scheme='light'] {
   --error-hover: #82002b;
   --error-subtle: rgb(155 0 51 / 0.08);
   --on-error: #ffffff;
+  --usage-critical: #9b0033;
   --warning: #8f3c1e;
   --warning-bg: #f9e8e0;
   --on-warning: #ffffff;
