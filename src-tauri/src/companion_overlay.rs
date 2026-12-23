@@ -280,12 +280,14 @@ pub fn compute_avoidance_plan(
         return AvoidancePlan::Clear { rect: current_rect };
     }
 
-    let mut best: Option<(i64, PhysicalRect)> = None;
+    let mut best_same_monitor: Option<(i64, PhysicalRect)> = None;
+    let mut best_other_monitor: Option<(i64, PhysicalRect)> = None;
     for monitor in monitors {
         if !monitor.work_rect.is_valid() {
             continue;
         }
         let work = monitor.work_rect;
+        let same_monitor = work.contains_rect(&current_rect);
         let inset = DEFAULT_CORNER_INSET_PX
             .min((work.width - current_rect.width).max(0) / 2)
             .min((work.height - current_rect.height).max(0) / 2);
@@ -309,6 +311,11 @@ pub fn compute_avoidance_plan(
             PhysicalRect::new(left_x, top_y, current_rect.width, current_rect.height),
         ];
 
+        let slot = if same_monitor {
+            &mut best_same_monitor
+        } else {
+            &mut best_other_monitor
+        };
         for candidate in candidates {
             if !candidate.is_valid()
                 || !work.contains_rect(&candidate)
@@ -318,13 +325,13 @@ pub fn compute_avoidance_plan(
                 continue;
             }
             let dist = current_rect.manhattan_distance_to(&candidate);
-            if best.is_none_or(|(best_dist, _)| dist < best_dist) {
-                best = Some((dist, candidate));
+            if slot.is_none_or(|(best_dist, _)| dist < best_dist) {
+                *slot = Some((dist, candidate));
             }
         }
     }
 
-    match best {
+    match best_same_monitor.or(best_other_monitor) {
         Some((_, rect)) => AvoidancePlan::Moved { rect },
         None => AvoidancePlan::Hidden {
             reason: HideReason::NoSafeCorner,
