@@ -115,3 +115,9 @@ describe('successfulTurnUsageReport', () => {
     expect(text).not.toMatch(/key|token"|secret|bearer|authorization/i);
   });
 });
+
+it.each(['builtin', 'claude-code', 'antigravity', 'codex'])('prices cache once for %s', runtime => {
+  const usage = { inputTokens: runtime === 'codex' ? 12000 : 1000, cacheReadTokens: 4000, cacheCreationTokens: 7000 };
+  expect(buildTurnModelUsage({ modelUsage: { m: usage } }, undefined, runtime))
+    .toEqual([{ model: 'm', inputTokens: 1000, cacheReadTokens: 4000, cacheWriteTokens: 7000 }]);
+});

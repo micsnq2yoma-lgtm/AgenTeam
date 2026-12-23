@@ -81,3 +81,9 @@ describe('usage cost breakdown', () => {
     expect(mocks.lookupModelPricing).toHaveBeenCalledWith('anthropic', 'claude-x');
   });
 });
+
+it('keeps absent subscription usage unmeasured and real zeros visible', () => {
+  const cost = computeUsageCost({ billingMode: 'subscription', tokens: { outputTokens: 0 } });
+  expect(cost.lineItems.input.tokens).toBeUndefined();
+  expect(cost.lineItems.output.tokens).toBe(0);
+});

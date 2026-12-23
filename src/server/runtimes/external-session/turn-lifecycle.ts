@@ -195,8 +195,8 @@ export type ExternalTurnOutcome = Readonly<{
   error?: string;
   durationMs?: number;
   usage?: {
-    inputTokens: number;
-    outputTokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
   };
 }>;
 

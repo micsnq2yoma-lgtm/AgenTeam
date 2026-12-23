@@ -26,8 +26,8 @@ export interface ModelUsageEntry {
  * Usage information for assistant messages
  */
 export interface MessageUsage {
-    inputTokens: number;
-    outputTokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
     cacheReadTokens?: number;
     cacheCreationTokens?: number;
     /** Reasoning/thinking output when the Runtime reports it separately. */

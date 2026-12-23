@@ -4474,14 +4474,15 @@ export default function TabProvider({
             completePayload?.cache_creation_tokens,
           );
           const hasUsagePayload =
+            Boolean(completePayload?.model) ||
             inputTokens !== undefined ||
             outputTokens !== undefined ||
             cacheReadTokens !== undefined ||
             cacheCreationTokens !== undefined;
           const completedUsage: Message['usage'] | undefined = hasUsagePayload
             ? {
-                inputTokens: inputTokens ?? 0,
-                outputTokens: outputTokens ?? 0,
+                inputTokens,
+                outputTokens,
                 cacheReadTokens,
                 cacheCreationTokens,
                 model: completePayload?.model,

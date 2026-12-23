@@ -1,3 +1,4 @@
+import { traceRuntimePhase, nowMs as benchmarkNow } from '../utils/perf-trace';
 import {
   ClientApp,
   ndJsonStream,
@@ -1207,6 +1208,7 @@ class AntigravitySession implements RuntimeProcess {
     const written = new Promise<void>((resolve, reject) => {
       this.dispatched = { resolve, reject };
     });
+    traceRuntimePhase("antigravity", "prompt_dispatched");
     void this.connection.agent
       .request<PromptResponse>("session/prompt", {
         sessionId: this.sessionId,
@@ -1220,8 +1222,11 @@ class AntigravitySession implements RuntimeProcess {
               // agy reports this prompt's Gemini counters. Cached input
               // and thinking are reported separately from regular tokens.
               semantics: "delta",
-              inputTokens: result.usage.inputTokens,
-              outputTokens: result.usage.outputTokens + (result.usage.thoughtTokens ?? 0),
+              inputTokens: result.usage.inputTokens ?? undefined,
+              outputTokens: result.usage.outputTokens == null
+                ? undefined
+                : result.usage.outputTokens + (result.usage.thoughtTokens ?? 0),
+              thinkingTokens: result.usage.thoughtTokens ?? undefined,
               cacheReadTokens: result.usage.cachedReadTokens ?? undefined,
               cacheCreationTokens: result.usage.cachedWriteTokens ?? undefined,
             });
@@ -1915,6 +1920,7 @@ export class AntigravityRuntime implements AgentRuntime {
       resolveAgenteamDataPath("skills"),
     ];
     const args = buildAntigravitySpawnArgs(path, trustedAdditionalDirs);
+    const spawnStart = benchmarkNow();
     const child = spawn(args, {
       env: { ...env, AGENTEAM_SESSION_ID: options.sessionId },
       cwd: effectiveCwd,
@@ -1923,6 +1929,7 @@ export class AntigravityRuntime implements AgentRuntime {
       stderr: "ignore",
       detached: process.platform !== "win32",
     });
+    traceRuntimePhase("antigravity", "process_spawn", spawnStart);
     if (child.pid) {
       const pid = child.pid;
       const registered = await registerExternalCliProcessOrTerminate(pid, () => {
@@ -1951,6 +1958,7 @@ export class AntigravityRuntime implements AgentRuntime {
     const agent = s.connection.agent;
     let phase = "initialize";
     try {
+      const handshakeStart = benchmarkNow();
       const hello = await agent.request(
         "initialize",
         {
@@ -1964,6 +1972,7 @@ export class AntigravityRuntime implements AgentRuntime {
         },
         rpcDeadline(),
       );
+      traceRuntimePhase("antigravity", "handshake", handshakeStart);
       if (hello.protocolVersion !== 1)
         throw new Error("Antigravity 需要 ACP v1");
       const caps = hello.agentCapabilities ?? {};

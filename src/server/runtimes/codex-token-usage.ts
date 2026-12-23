@@ -39,6 +39,8 @@ export interface MappedCodexUsage {
   /** 累计 input —— external watchdog 的 context-budget 超时估算依赖它（保持原语义）。 */
   runningTotalInputTokens: number;
   runningTotalOutputTokens: number;
+  runningTotalCacheReadTokens?: number;
+  runningTotalCacheWriteTokens?: number;
   /**
    * 当前 context 占用 = 最近一次调用的 input。Codex 是 OpenAI 系：`inputTokens` **已含**
    * `cachedInputTokens`，不再相加（否则双算）。无 `last` 时 undefined（让下游回落）。
@@ -58,6 +60,8 @@ export function mapCodexTokenUsage(
   return {
     runningTotalInputTokens: usage.total.inputTokens ?? 0,
     runningTotalOutputTokens: usage.total.outputTokens ?? 0,
+    runningTotalCacheReadTokens: requiredFiniteNonNegative(usage.total.cachedInputTokens) ?? undefined,
+    runningTotalCacheWriteTokens: requiredFiniteNonNegative(usage.total.cacheWriteInputTokens) ?? undefined,
     contextOccupiedTokens: typeof lastInput === 'number' && lastInput > 0 ? lastInput : undefined,
     runtimeContextWindow: typeof usage.modelContextWindow === 'number' ? usage.modelContextWindow : null,
   };
@@ -79,10 +83,10 @@ function requiredFiniteNonNegative(value: unknown): number | null {
 export function nonCachedCodexInputTokens(
   inputTokens: number | undefined,
   cachedInputTokens: number | undefined,
+  cacheWriteInputTokens?: number,
 ): number | undefined {
   if (inputTokens === undefined) return undefined;
-  if (cachedInputTokens === undefined) return inputTokens;
-  return Math.max(0, inputTokens - cachedInputTokens);
+  return Math.max(0, inputTokens - (cachedInputTokens ?? 0) - (cacheWriteInputTokens ?? 0));
 }
 
 /**

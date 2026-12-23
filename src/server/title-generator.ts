@@ -15,6 +15,7 @@
 
 import { randomUUID } from 'crypto';
 import { resolveAgenteamDataPath } from './utils/data-root';
+import { reportTurnUsage, terminalTurnUsageReport } from './usage/usage-reporter';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { resolveClaudeCodeCli, buildClaudeSessionEnv, startOneShotBridge } from './agent-session';
 import { modelSdkSettingSources, usesSdkModelBridge } from './egress-model-policy';
@@ -307,15 +308,31 @@ async function generateTitleInner(
     const queryPromise = (async (): Promise<string | null> => {
       for await (const message of titleQuery!) {
         const text = extractTitleTextFromSdkMessage(message);
-        if (!providerEnv?.endpointSource) { if (text) return text; continue; }
+        // Wait for the terminal usage even when assistant text arrived first.
         if (text) titleText = text;
         if (message.type === 'result') {
+          const usage = message.usage;
+          reportTurnUsage(terminalTurnUsageReport({
+            source: 'aux_title_gen', runtime: 'builtin', turnId: sessionId,
+            status: message.subtype === 'success' ? 'completed' : 'failed',
+            completedAt: new Date().toISOString(), providerId: providerEnv?.providerId ?? SUBSCRIPTION_PROVIDER_ID,
+            fallbackModel: model,
+            usage: {
+              inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens,
+              cacheReadTokens: usage?.cache_read_input_tokens ?? undefined,
+              cacheCreationTokens: usage?.cache_creation_input_tokens ?? undefined,
+              modelUsage: Object.fromEntries(Object.entries(message.modelUsage ?? {}).map(([name, row]) => [name, {
+                inputTokens: row.inputTokens, outputTokens: row.outputTokens,
+                cacheReadTokens: row.cacheReadInputTokens, cacheCreationTokens: row.cacheCreationInputTokens,
+              }])),
+            },
+          }));
           await prepared?.reportTerminal(message.subtype === 'success');
           return message.subtype === 'success' ? titleText : null;
         }
       }
       await prepared?.reportTerminal(false);
-      return null;
+      return providerEnv?.endpointSource ? null : titleText;
     })();
 
     titleText = await Promise.race([queryPromise, timeoutPromise]);
@@ -331,7 +348,7 @@ async function generateTitleInner(
     }
 
     const cleaned = cleanTitle(titleText);
-    console.log(`[title-generator] Generated title: "${cleaned}" (${Date.now() - startTime}ms, ${rounds.length} rounds)`);
+    console.log(`[title-generator] Generated title (${Date.now() - startTime}ms, ${rounds.length} rounds)`);
     return cleaned.length > 0 ? cleaned : null;
   } catch (err) {
     await prepared?.reportTerminal(false);
@@ -470,6 +487,8 @@ export async function generateTitleExternal(
   }
 
   let collected = '';
+  let titleModel = model;
+  let titleUsage: Parameters<typeof terminalTurnUsageReport>[0]['usage'];
   let handle: RuntimeProcess | null = null;
   let resolved = false;
   let settle: (val: string | null) => void = () => { /* placeholder replaced by promise ctor */ };
@@ -499,7 +518,12 @@ export async function generateTitleExternal(
   const startPromise = runtime.startSession(titleSessionOptions, (event) => {
     // Guard: events can still stream in after we've settled (timeout winner / late turn_complete).
     if (resolved) return;
-    if (event.kind === 'text_delta') {
+    if (event.kind === 'session_init' && event.model) {
+      titleModel = event.model;
+    } else if (event.kind === 'usage') {
+      // Fresh process per title. The final exact event supersedes running totals.
+      titleUsage = event;
+    } else if (event.kind === 'text_delta') {
       collected += event.text;
     } else if (event.kind === 'turn_complete') {
       outcome = collected ? 'ok' : 'empty';
@@ -553,6 +577,13 @@ export async function generateTitleExternal(
   });
   const titleText = await Promise.race([resultPromise, timeoutPromise]);
   clearTimeout(deadline!);
+  if (titleUsage) {
+    reportTurnUsage(terminalTurnUsageReport({
+      source: 'aux_title_gen', runtime: runtimeType, turnId: titleSessionId,
+      status: titleText ? 'completed' : 'failed', completedAt: new Date().toISOString(),
+      usage: titleUsage, fallbackModel: titleModel,
+    }));
+  }
 
   // #296 review (Codex C2): mark the attempt finished now. If the TIMEOUT won the
   // race, `settle()` was never called so `resolved` is still false — and the
@@ -591,6 +622,6 @@ export async function generateTitleExternal(
   }
 
   const cleaned = cleanTitle(titleText);
-  console.log(`[title-generator] Generated title via ${runtimeType}: "${cleaned}" (outcome=${outcome}, ${durationMs}ms, ${rounds.length} rounds)`);
+  console.log(`[title-generator] Generated title via ${runtimeType} (outcome=${outcome}, ${durationMs}ms, ${rounds.length} rounds)`);
   return cleaned.length > 0 ? cleaned : null;
 }

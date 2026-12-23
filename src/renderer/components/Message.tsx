@@ -95,8 +95,10 @@ function getTurnMetaLabel(message: MessageType, t: (key: string, options?: Recor
 
   const usage = message.usage;
   if (usage) {
-    const totalTokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
-    if (totalTokens > 0) {
+    if (usage.inputTokens == null || usage.outputTokens == null) {
+      parts.push('NA tokens');
+    } else {
+      const totalTokens = usage.inputTokens + usage.outputTokens;
       parts.push(`${hasCompletionTime ? formatTokens(totalTokens).replace('K', 'k') : formatTokens(totalTokens)} tokens`);
     }
   }
