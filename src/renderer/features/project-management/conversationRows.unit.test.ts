@@ -18,7 +18,7 @@ it('caps verified desktop rows', () => {
     lastActiveAt: '2026-12-22',
     agentDir: 'a',
   }));
-  expect(desktopRows(sessions as never).map((s) => s.id)).toEqual(['6', '7', '8', '9', '10']);
+  expect(desktopRows(sessions as never, new Set(sessions.slice(6).map(s => s.id))).map((s) => s.id)).toEqual(['6', '7', '8', '9', '10']);
 });
 it('keeps desktop ids out of quotes', () => {
   expect(desktopAnchor({ sourceKind: 'goal', goalId: 'g', sessionId: 's' })).toMatchObject({

@@ -1,7 +1,6 @@
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { MatterRecord, MatterSourceAnchor } from '../../../shared/types/matter';
 import { stripSystemWrapper } from '../../../shared/sessionTitle';
-import { excludedHistory } from './recovery';
 
 export interface Draft {
   title: string;
@@ -38,33 +37,9 @@ export function projectTitle(m: MatterRecord, roots: number, fallback = '') {
     return m.title;
   return cleanTitle(roots > 1 ? m.sourceAnchor.quote : m.title) || fallback;
 }
-export function safeDesktop(s: SessionMetadata) {
-  return (
-    !excludedHistory(s) &&
-    !s.cronTaskId &&
-    !s.systemMaintenanceKind &&
-    !s.sessionKind &&
-    (!s.source || s.source === 'desktop') &&
-    s.origin?.kind === 'desktop' &&
-    /^(launcher_input|agent_card|new_chat_button|assistant|agent_setup|floating_ball|session_fork|cmd_k)$/.test(
-      s.origin.surface,
-    ) &&
-    !/^\s*<(?:system-reminder|CRON_TASK|agenteam-session-event|heartbeat)/i.test(
-      s.lastMessagePreview || s.title,
-    )
-  );
-}
-export function desktopRows(rows: readonly SessionMetadata[]) {
+export function desktopRows(rows: readonly SessionMetadata[], admitted: ReadonlySet<string>) {
   return rows
-    .filter((s) => safeDesktop(s) && cleanTitle(s.title) && Number.isFinite(Date.parse(s.lastActiveAt)))
+    .filter((s) => admitted.has(s.id) && cleanTitle(s.title) && Number.isFinite(Date.parse(s.lastActiveAt)))
     .sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt))
     .slice(0, 5);
-}
-export function isLive(m: MatterRecord) {
-  return (
-    m.confidenceTier === 'candidate' &&
-    m.status === 'in_progress' &&
-    !m.hostBlocked &&
-    (m.hostGoalActive || (m.pendingDelegations ?? 0) > 0)
-  );
 }

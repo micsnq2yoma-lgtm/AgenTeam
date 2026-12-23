@@ -23,6 +23,11 @@ vi.mock('@tauri-apps/api/core', async (original) => ({
 vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn() }));
 
 const mockMatterApi = vi.hoisted(() => ({
+  evaluateMatterSessions: vi.fn(async () => [
+    {sessionId:'sess-recent-1', teamId:'team-1', admitted:true},
+    {sessionId:'sess-group-1', teamId:'team-1', admitted:false},
+    {sessionId:'cron', teamId:'team-1', admitted:false},
+  ]),
   matterStoreAvailable: vi.fn(() => true),
   matterList: vi.fn<() => Promise<MatterRecord[]>>(),
   matterCreate: vi.fn(),
@@ -81,16 +86,18 @@ vi.mock('@/hooks/useTaskCenterData', () => ({
   usePassiveWorkspaceSessions: () => ({
     sessions: [
       {
-        id: 'sess-recent-1', origin: {kind:'desktop', surface:'agent_card'},
+        id: 'sess-recent-1', cronTaskId:'old', source:'wechat_private', origin: {kind:'desktop', surface:'agent_card'},
         title: '整理季度发版复盘',
         agentDir: 'C:/work/team1',
         lastActiveAt: new Date().toISOString(),
       },
       {
+        id:'cron', title:'自动任务', agentDir:'C:/work/team1', lastActiveAt:new Date().toISOString(), origin:{kind:'automation'},
+      }, {
         id: 'sess-group-1',
         title: '群聊闲聊',
         agentDir: 'C:/work/team1',
-        source: 'im_group',
+        origin:{kind:'desktop', surface:'agent_card'},
         lastActiveAt: new Date().toISOString(),
       },
     ],
@@ -136,6 +143,50 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     vi.clearAllMocks();
     mockMatterApi.matterStoreAvailable.mockReturnValue(true);
     await i18n.changeLanguage('zh-CN');
+  });
+
+  it('keeps other turns of a tracked session eligible without opening transcripts on mount', async () => {
+    mockMatterApi.matterList.mockResolvedValue([makeRecord({
+      sourceAnchor: { ...makeRecord({}).sourceAnchor, sessionId: 'sess-recent-1', turnId: 'old' },
+    })]);
+    render(<ToastProvider><ProjectManagementPage /></ToastProvider>);
+    expect(await screen.findByText('整理季度发版复盘')).toBeInTheDocument();
+    expect(screen.queryByText('群聊闲聊')).toBeNull();
+    expect(screen.queryByText('自动任务')).toBeNull();
+    expect(getSessionDetails).not.toHaveBeenCalled();
+    await userEvent.click(screen.getAllByRole('button', { name: '找回近期成果' })[0]!);
+    expect(await screen.findByRole('checkbox')).toBeVisible();
+    expect(getSessionDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks private bindings before reading history', async () => {
+    mockMatterApi.matterList.mockResolvedValue([]);
+    render(<ToastProvider><ProjectManagementPage /></ToastProvider>);
+    await screen.findByText('整理季度发版复盘');
+    mockMatterApi.evaluateMatterSessions.mockResolvedValueOnce([]);
+    await userEvent.click(screen.getAllByRole('button', { name: '找回近期成果' })[0]!);
+    expect(getSessionDetails).not.toHaveBeenCalled();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('groups automatic items by owner and confirms or ignores the exact revision', async () => {
+    mockMatterApi.matterList.mockResolvedValue(Array.from({length:7}, (_,i) => makeRecord({
+      id:'auto'+i, title:'任务'+i, confidenceTier:'candidate', ownerEmployeeId:i===6?'emp-2':'emp-1',
+      hostBlocked:i===1, pendingDelegations:i===2?1:0, updatedAtMs:2000-i,
+    })));
+    render(<ToastProvider><ProjectManagementPage /></ToastProvider>);
+    const section = within((await screen.findByText('任务0')).closest('section')!);
+    expect(section.getAllByText('自动')).toHaveLength(6);
+    expect(section.queryByText('任务5')).toBeNull();
+    await userEvent.click(section.getByText('展开剩余 1 条'));
+    expect(section.getByText('任务5')).toBeVisible();
+    await userEvent.click(section.getByText('收起'));
+    expect(section.queryByText('任务5')).toBeNull();
+    const card = within(section.getByText('任务0').closest<HTMLElement>('[data-matter-candidate]')!);
+    await userEvent.click(card.getByText('确认纳入'));
+    expect(mockMatterApi.matterConfirmCandidate).toHaveBeenCalledWith({id:'auto0',expectedRevision:1});
+    await userEvent.click(card.getByText('忽略'));
+    expect(mockMatterApi.matterArchive).toHaveBeenCalledWith({id:'auto0',expectedRevision:1});
   });
 
   it('shows anchored history, reads a diff and submits an annotation and gate choice', async () => {
@@ -199,7 +250,7 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     } finally { tauri.mockRestore(); }
   });
 
-  it('renders 4-state layout with pinned needs_me deck, candidate section, zero hidden-automation banners, and zero Gantt', async () => {
+  it('renders 4-state layout with pinned needs_me deck, automatic rows, zero hidden-automation banners, and zero Gantt', async () => {
     const user = userEvent.setup();
     const onOpenSession = vi.fn();
 
@@ -303,8 +354,8 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     expect(within(needsSection).getByText('第二项审批')).toBeVisible();
     expect(screen.getByText('等别的')).toBeVisible();
     expect(screen.getByText(/等 1 个子任务/)).toBeVisible();
-    // Candidate section indicates no red badge
-    const candSection = document.querySelector('[data-matter-section="candidate"]') as HTMLElement;
+    // Automatic items share the in-progress section.
+    const candSection = document.querySelector('[data-matter-section="in_progress"]') as HTMLElement;
     expect(screen.queryByText(/不计入红点/)).toBeNull();
     expect(candSection).not.toBeNull();
     expect(within(candSection).getByText('中置信候选事项')).toBeVisible();
@@ -373,11 +424,11 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
         <ProjectManagementPage onOpenSession={jump} />
       </ToastProvider>,
     );
-    const section = within((await screen.findByText(/默认事项 · 协作中/)).closest('section')!);
+    const section = within((await screen.findByText(/默认事项/)).closest('section')!);
     await userEvent.click(section.getByText('回到对话'));
     expect(jump).toHaveBeenCalledWith('sess-1', undefined);
     expect(mockMatterApi.matterCreate).not.toHaveBeenCalled();
-    await userEvent.click(section.getByText('加入事项'));
+    await userEvent.click(section.getByText('确认纳入'));
     expect(mockMatterApi.matterCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         title: '整理季度目标',
@@ -431,7 +482,7 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     );
 
     await screen.findByText('暂无项目事项');
-    expect(screen.getByText('整理季度发版复盘')).toBeVisible();
+    expect(await screen.findByText('整理季度发版复盘')).toBeVisible();
     expect(getSessionDetails).not.toHaveBeenCalled();
     expect(mockMatterApi.matterCreate).not.toHaveBeenCalled();
     await user.click(screen.getAllByRole('button', { name: '找回近期成果' })[0]!);

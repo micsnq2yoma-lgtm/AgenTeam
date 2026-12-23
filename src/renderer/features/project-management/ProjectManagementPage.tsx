@@ -1,7 +1,7 @@
 import { normalizeWorkspacePathIdentity } from '../../../shared/workspacePath';
 import { AUTO_TITLE_MIN_ROUNDS } from '../../../shared/sessionTitle';
 import { getSessionGoal } from '@/api/sessionGoalClient';
-import { cleanTitle, desktopAnchor, desktopRows, isLive, projectTitle, safeDesktop, type Draft } from './conversationRows';
+import { cleanTitle, desktopAnchor, desktopRows, projectTitle, type Draft } from './conversationRows';
 import { useLivePlans } from './livePlans';
 import { useWaitingInbox, decisionKey, snooze } from './waitingInbox';
 import { subscribeMatterFocus } from './matterFocus';
@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
+  evaluateMatterSessions,
   matterAccept,
   matterAddDeliverable,
   matterArchive,
@@ -24,7 +25,7 @@ import {
   subscribeMatterChanged,
 } from '@/api/matterClient';
 import { getSessionDetails } from '@/api/sessionClient';
-import { excludedHistory, recoveryAnchor } from './recovery';
+import { recoveryAnchor } from './recovery';
 import { listProjectManagementItems } from '@/api/projectManagement';
 import { taskCenterAvailable, taskList } from '@/api/taskCenter';
 import CustomSelect from '@/components/CustomSelect';
@@ -251,7 +252,7 @@ export default function ProjectManagementPage({
     [filteredMatters],
   );
   const candidateMatters = useMemo(
-    () => filteredMatters.filter((m) => m.confidenceTier === 'candidate' && m.status !== 'archived' && !isLive(m)),
+    () => filteredMatters.filter((m) => m.confidenceTier === 'candidate' && m.status !== 'archived'),
     [filteredMatters],
   );
 
@@ -263,6 +264,23 @@ export default function ProjectManagementPage({
     );
     return matches.length === 1 ? matches[0] : undefined;
   };
+  // Reject stale replies when a workspace or session identity changes.
+  const request = JSON.stringify(!isActive ? [] : sessions.map(s => [
+    s.id, teamForPath(s.agentDir)?.agentId, s.agentDir, s.source, s.origin, s.cronTaskId,
+  ]));
+  const [admission, setAdmission] = useState<{ request: string; ids: Set<string> }>();
+  useEffect(() => {
+    let active = true;
+    const teams = new Map<string, string | null>(JSON.parse(request));
+    void evaluateMatterSessions([...teams.keys()]).then(rows => {
+      if (!active) return;
+      const ids = new Set(rows.filter(row => row.admitted && row.teamId &&
+        teams.get(row.sessionId) === row.teamId).map(row => row.sessionId));
+      setAdmission({ request, ids });
+    }).catch(() => { if (active) setAdmission(undefined); });
+    return () => { active = false; };
+  }, [request]);
+  const admitted = admission?.request === request ? admission.ids : new Set<string>();
   const matchesView = (team: string, text: string) =>
     (selectedTeamId === 'all' || selectedTeamId === team) &&
     text.toLowerCase().includes(searchQuery.trim().toLowerCase());
@@ -302,21 +320,23 @@ export default function ProjectManagementPage({
     [titles, selectedMatterId],
   );
 
-  // User-triggered 14-day desktop session candidates (excludes group chats & already-tracked sessions).
+  // User-triggered 14-day desktop session candidates (excludes group chats).
   const [recoverCandidates, setRecoverCandidates] = useState<RecentSessionBackfillCandidate[]>([]);
   const previewGeneration = useRef(0);
   async function loadPreview() {
     const generation = ++previewGeneration.current;
     setRecoverCandidates([]);
     setRecoverOpen(true);
-    const trackedSessionIds = new Set(matters.map((m) => m.sourceAnchor.sessionId));
     const cutoffMs = Date.now() - FOURTEEN_DAYS_MS;
 
+    // Channel bindings may change without a sessions.json update.
+    const fresh = await evaluateMatterSessions([...admitted]).catch(() => []);
+    if (previewGeneration.current !== generation) return;
+    const allowedTeams = new Map(fresh.filter(row => row.admitted).map(row => [row.sessionId, row.teamId]));
     const results: RecentSessionBackfillCandidate[] = [];
 
     for (const session of sessions) {
-      if (trackedSessionIds.has(session.id)) continue;
-      if (!safeDesktop(session) || excludedHistory(session)) continue;
+      if (!admitted.has(session.id)) continue;
       const updatedMs = session.lastActiveAt ? Date.parse(session.lastActiveAt) : 0;
       if (!Number.isFinite(updatedMs) || updatedMs < cutoffMs) continue;
       const title = cleanTitle(session.title);
@@ -326,11 +346,13 @@ export default function ProjectManagementPage({
         : undefined;
       if (!matchedProject) continue;
       const teamId = matchedProject.agentId ?? matchedProject.id;
+      if (allowedTeams.get(session.id) !== teamId) continue;
       const details = await getSessionDetails(session.id);
       if (previewGeneration.current !== generation) return;
       if (!details || details.id !== session.id || details.agentDir !== session.agentDir) continue;
       const anchor = recoveryAnchor(details);
-      if (!anchor) continue;
+      if (!anchor || matters.some(({ sourceAnchor: a }) => a.sessionId === session.id &&
+        (a.messageId === anchor.messageId || a.turnId === anchor.turnId))) continue;
       const owners=employees.filter(e=>e.teamAgentId===teamId && (!details.employeeId||e.id===details.employeeId));
       if(owners.length!==1)continue;
       const ownerEmp=owners[0]!;
@@ -604,7 +626,14 @@ export default function ProjectManagementPage({
 
   const migrated = new Set(matters.map((m) => m.sourceAnchor.legacyId));
   const legacyManualItems = legacyItems.filter((item) => !migrated.has(item.id));
-  const live = filteredMatters.filter(isLive);
+  const [expandedOwners, setExpandedOwners] = useState<Set<string>>(new Set());
+  const groups = new Map<string, MatterRecord[]>();
+  for (const matter of candidateMatters) {
+    const key = JSON.stringify([matter.teamId, matter.ownerEmployeeId || matter.sourceAnchor.sessionId]);
+    const group = groups.get(key) ?? [];
+    group.push(matter);
+    groups.set(key, group);
+  }
   const assigned = new Set(matters.map((m) => m.sourceAnchor.sessionId));
   const planRows = plans.flatMap((p, i) => {
     const session = sessions.find((s) => s.id === p.sessionId);
@@ -612,7 +641,7 @@ export default function ProjectManagementPage({
     if (
       !session ||
       !team ||
-      !safeDesktop(session) ||
+      !admitted.has(session.id) ||
       teamForPath(session.agentDir) !== team ||
       plans.findIndex((x) => x.sessionId === p.sessionId) !== i ||
       matters.some((m) => m.sourceAnchor.sessionId === p.sessionId && m.sourceAnchor.turnId === p.turnId)
@@ -628,20 +657,21 @@ export default function ProjectManagementPage({
   });
   const recent = desktopRows(
     sessions.filter((s) => {
-      if (!s.agentDir || !safeDesktop(s)) return false;
+      if (!s.agentDir) return false;
       const team = teamForPath(s.agentDir);
-      return (
-        team &&
-        matchesView(team.agentId || team.id, cleanTitle(s.title)) &&
-        !assigned.has(s.id) &&
-        !plans.some((p) => p.sessionId === s.id)
-      );
+      return team && matchesView(team.agentId || team.id, cleanTitle(s.title));
     }),
+    admitted,
   );
   const addSession = async (session: (typeof sessions)[number], title: string, turn?: string) => {
     const team = teamForPath(session.agentDir);
     if (!team) return;
     const teamId = team.agentId || team.id;
+    const current = await evaluateMatterSessions([session.id]).catch(() => []);
+    if (!current.some(row => row.sessionId === session.id && row.teamId === teamId && row.admitted)) {
+      toast.error(t('matter.decisionSessionUnavailable'));
+      return;
+    }
     const owners = employees.filter(
       (e) =>
         e.teamAgentId === teamId &&
@@ -658,8 +688,7 @@ export default function ProjectManagementPage({
           !data ||
           data.id !== session.id ||
           data.agentDir !== session.agentDir ||
-          !root ||
-          excludedHistory(data)
+          !root
         )
           throw Error();
         const source = recoveryAnchor({ ...data, messages: [root] });
@@ -710,7 +739,7 @@ export default function ProjectManagementPage({
       toast.error(t('matter.decisionSessionUnavailable'));
     }
   };
-  const chatRow = (id: string, session: string, label: string, add: () => void, ignore?: () => void) => (
+  const chatRow = (id: string, session: string, label: string, add: () => void) => (
     <div key={id} className="flex items-center gap-3 px-4 py-2 text-xs text-[var(--ink-secondary)]">
       <span className="min-w-0 flex-1 truncate">{label}</span>
       <button type="button" onClick={() => handleJumpToSource(session)}>
@@ -719,14 +748,10 @@ export default function ProjectManagementPage({
       <button type="button" disabled={busy} onClick={add}>
         {t('matter.addChat')}
       </button>
-      {ignore && (
-        <button type="button" disabled={busy} onClick={ignore}>
-          {t('matter.ignoreCandidate')}
-        </button>
-      )}
+
     </div>
   );
-  const running = inProgressMatters.length + live.length + planRows.length;
+  const running = inProgressMatters.length + candidateMatters.length + planRows.length;
   const isEmptyAll =
     !loading &&
     !legacyManualItems.length &&
@@ -1127,13 +1152,79 @@ export default function ProjectManagementPage({
                 <h2 className="text-xs font-semibold text-[var(--ink-secondary)]">
                   {t('matter.status.in_progress')} ({running})
                 </h2>
-                {live.map(m=>chatRow(m.id,m.sourceAnchor.sessionId,m.title+' · '+t('matter.collaborating'),()=>void addCandidate(m),()=>void handleArchive(m)))}
+                {Array.from(groups, ([key, rows]) => {
+                  const first = rows[0]!;
+                  const expanded = expandedOwners.has(key);
+                  return (
+                    <div key={key} className="space-y-2">
+                      <h3 className="text-xs font-medium text-[var(--ink-secondary)]">
+                        {teamNameById.get(first.teamId)} · {employeeNameById.get(first.ownerEmployeeId) ?? first.ownerEmployeeId}
+                      </h3>
+                      {(expanded ? rows : rows.slice(0, 5)).map((matter) => (
+                        <div
+                          key={matter.id}
+                          data-matter-candidate={matter.id}
+                          className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2.5"
+                        >
+                          <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink)]">
+                            {t('matter.automatic')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMatterId(matter.id)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="truncate text-sm font-medium text-[var(--ink)]">
+                              {matter.title}
+                            </div>
+                            <div className="truncate text-xs text-[var(--ink-muted)]">
+                              {matter.hostBlocked ? t('matter.blockedChat') : cleanTitle(matter.sourceAnchor.quote)}
+                            </div>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button type="button" className="text-xs text-[var(--ink-secondary)]"
+                              onClick={() => handleJumpToSource(matter.sourceAnchor.sessionId)}>
+                              {t('matter.backChat')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void addCandidate(matter)}
+                              className="rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] disabled:opacity-50"
+                            >
+                              {t('matter.confirmCandidate')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleArchive(matter)}
+                              className="rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] disabled:opacity-50"
+                            >
+                              {t('matter.ignoreCandidate')}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {rows.length > 5 && (
+                        <button type="button" aria-expanded={expanded} className="text-xs text-[var(--ink-secondary)]"
+                          onClick={() => setExpandedOwners(prev => {
+                            const next = new Set(prev);
+                            if (next.has(key)) next.delete(key);
+                            else next.add(key);
+                            return next;
+                          })}>
+                          {expanded ? t('matter.collapseGroup') : t('matter.expandGroup', { count: rows.length - 5 })}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
                 {planRows.map(p=>chatRow(p.sessionId,p.sessionId,p.name+' · '+p.progress,()=>void addSession(p.session,p.name,p.turnId)))}
                 {running === 0 ? (
                   <p className="rounded-2xl border border-dashed border-[var(--line)] px-4 py-6 text-center text-xs text-[var(--ink-muted)]">
                     {t('matter.noInProgress')}
                   </p>
-                ) : (
+                ) : inProgressMatters.length > 0 && (
                   <div className="divide-y divide-[var(--line)] overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)]">
                     {inProgressMatters.map((matter) => (
                       <div
@@ -1166,58 +1257,6 @@ export default function ProjectManagementPage({
                   </div>
                 )}
               </section>
-
-              {/* Medium-confidence candidate queue (no red badge, 7-day expiry) */}
-              {candidateMatters.length > 0 && (
-                <section data-matter-section="candidate" className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-semibold text-[var(--ink-muted)]">
-                      {t('matter.candidateTitle')} ({candidateMatters.length})
-                    </h2>
-
-                  </div>
-                  <div className="space-y-2">
-                    {candidateMatters.map((matter) => (
-                      <div
-                        key={matter.id}
-                        data-matter-candidate={matter.id}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-[var(--line-strong)] bg-[var(--paper-elevated)]/70 px-4 py-2.5"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setSelectedMatterId(matter.id)}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <div className="truncate text-sm font-medium text-[var(--ink)]">
-                            {matter.title}
-                          </div>
-                          <div className="truncate text-xs text-[var(--ink-muted)]">
-                            {matter.hostBlocked ? t('matter.blockedChat') : cleanTitle(matter.sourceAnchor.quote)}
-                          </div>
-                        </button>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void addCandidate(matter)}
-                            className="rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] disabled:opacity-50"
-                          >
-                            {t('matter.confirmCandidate')}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleArchive(matter)}
-                            className="rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] disabled:opacity-50"
-                          >
-                            {t('matter.ignoreCandidate')}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
 
               {/* 3. Recently Delivered */}
               {deliveredMatters.length > 0 && (

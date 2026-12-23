@@ -278,3 +278,16 @@ pub(crate) async fn cmd_matter_plan_source(session_id: String) -> Option<Value> 
     }
     Some(json!({"turnId":turn, "teamId":proof["teamId"]}))
 }
+
+/// Metadata only: never initialize MatterStore or read conversation bodies.
+#[tauri::command]
+pub(crate) async fn cmd_matter_evaluate_sessions(
+    session_ids: Vec<String>,
+) -> Result<Vec<Value>, String> {
+    let root = crate::app_dirs::agenteam_data_dir().ok_or("Missing app data directory")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::management_api::matter::evaluate_sessions(&root, &session_ids)
+    })
+    .await
+    .map_err(|_| "Session admission unavailable".to_string())
+}

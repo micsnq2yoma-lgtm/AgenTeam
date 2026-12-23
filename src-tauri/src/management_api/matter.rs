@@ -534,6 +534,7 @@ pub(crate) fn non_group(data: &std::path::Path, id: &str) -> Option<bool> {
     allowed(check_session(data, id, true))
 }
 
+#[cfg(test)]
 fn known_source(data: &std::path::Path, id: &str) -> Option<bool> {
     allowed(check_session(data, id, false))
 }
@@ -560,7 +561,8 @@ fn session_admission(
     allow_missing: bool,
     live: bool,
 ) -> Result<(), Reason> {
-    check_bindings(data, id)?;
+    let bindings = read_bindings(data)?;
+    let bound = binding_team(&bindings, id)?;
     let missing = || {
         if allow_missing {
             Ok(())
@@ -582,7 +584,15 @@ fn session_admission(
     if matches.next().is_some() {
         return Err(Reason::SessionAmbiguous);
     }
-    if row["origin"]["imGroup"] == true {
+    check_session_row(row, live, bound.is_some())
+}
+
+fn check_session_row(row: &Value, live: bool, bound_private: bool) -> Result<(), Reason> {
+    if row["origin"]["imGroup"] == true
+        || row["imGroup"] == true
+        || row["sourceType"] == "group"
+        || row["groupId"].as_str().is_some_and(|s| !s.is_empty())
+    {
         return Err(Reason::GroupChat);
     }
     if crate::session_visibility::is_system_maintenance_session(row) {
@@ -611,6 +621,7 @@ fn session_admission(
         return Err(Reason::ScheduledSession);
     }
     if crate::session_metadata::is_group_chat_session_record(row)
+        && !bound_private
         && !source.ends_with("_private")
         && row["origin"]["imGroup"] != false
     {
@@ -619,10 +630,13 @@ fn session_admission(
     Ok(())
 }
 
-fn check_bindings(data: &std::path::Path, id: &str) -> Result<(), Reason> {
+type Bindings = std::collections::HashMap<String, Vec<(String, Value)>>;
+
+fn read_bindings(data: &std::path::Path) -> Result<Bindings, Reason> {
+    let mut bindings = Bindings::new();
     let config = data.join("config.json");
     if !config.try_exists().map_err(|_| Reason::ChannelUnverified)? {
-        return Ok(());
+        return Ok(bindings);
     }
     for ch in config_store::read_channel_discovery_configs(&config)
         .map_err(|_| Reason::ChannelUnverified)?
@@ -638,7 +652,7 @@ fn check_bindings(data: &std::path::Path, id: &str) -> Result<(), Reason> {
         }
         let path = data
             .join("agents")
-            .join(team)
+            .join(&team)
             .join("channels")
             .join(ch.id)
             .join("state.json");
@@ -649,26 +663,93 @@ fn check_bindings(data: &std::path::Path, id: &str) -> Result<(), Reason> {
         };
         let state: Value = serde_json::from_str(crate::utils::bom::strip_bom(&raw))
             .map_err(|_| Reason::ChannelUnverified)?;
-        for binding in state["activeSessions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|b| b["sessionId"] == id)
-        {
-            match binding["sourceType"].as_str() {
-                Some("private") => (),
-                Some("group") => return Err(Reason::GroupChat),
-                _ => return Err(Reason::ChannelUnverified),
+        for binding in state["activeSessions"].as_array().into_iter().flatten() {
+            if let Some(id) = binding["sessionId"].as_str() {
+                bindings
+                    .entry(id.into())
+                    .or_default()
+                    .push((team.clone(), binding["sourceType"].clone()));
             }
         }
     }
-    Ok(())
+    Ok(bindings)
+}
+
+fn binding_team<'a>(bindings: &'a Bindings, id: &str) -> Result<Option<&'a str>, Reason> {
+    let mut owner = None;
+    for (team, kind) in bindings.get(id).into_iter().flatten() {
+        match kind.as_str() {
+            Some("private") => {
+                if owner.replace(team.as_str()).is_some_and(|old| old != team) {
+                    return Err(Reason::CrossTeam);
+                }
+            }
+            Some("group") => return Err(Reason::GroupChat),
+            _ => return Err(Reason::ChannelUnverified),
+        }
+    }
+    Ok(owner)
+}
+
+/// One read per metadata file, including channel state. No store recovery or transcript scans.
+pub(crate) fn evaluate_sessions(data: &std::path::Path, ids: &[String]) -> Vec<Value> {
+    let bindings = read_bindings(data);
+    let team_for = config_store::workspace_team_lookup(&data.join("projects.json"));
+    let rows = std::fs::read_to_string(data.join("sessions.json"))
+        .ok()
+        .and_then(|raw| {
+            serde_json::from_str::<Vec<Value>>(crate::utils::bom::strip_bom(&raw)).ok()
+        });
+    let mut index = std::collections::HashMap::new();
+    for row in rows.iter().flatten() {
+        if let Some(id) = row["id"].as_str() {
+            index
+                .entry(id)
+                .and_modify(|v| *v = Err(Reason::SessionAmbiguous))
+                .or_insert(Ok(row));
+        }
+    }
+    let mut teams = std::collections::HashMap::new();
+    let mut evaluate = |id: &str| -> Result<(String, &'static str), Reason> {
+        let bound = binding_team(bindings.as_ref().map_err(|e| *e)?, id)?;
+        if rows.is_none() {
+            return Err(Reason::SessionStoreUnreadable);
+        }
+        let row = (*index.get(id).ok_or(Reason::SessionUnknown)?)?;
+        check_session_row(row, false, bound.is_some())?;
+        let origin = row["origin"]["kind"].as_str();
+        let private = bound.is_some()
+            || row["source"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("_private"))
+            || (origin == Some("agent-channel") && row["origin"]["imGroup"] == false);
+        if !private
+            && origin != Some("desktop")
+            && !(origin.is_none() && row["source"] == "desktop")
+        {
+            return Err(Reason::SessionUnknown);
+        }
+        let path = row["agentDir"].as_str().ok_or(Reason::TeamUnresolved)?;
+        let team = teams
+            .entry(path)
+            .or_insert_with(|| team_for(path))
+            .clone()
+            .ok_or(Reason::TeamUnresolved)?;
+        if bound.is_some_and(|t| t != team) || row["teamId"].as_str().is_some_and(|t| t != team) {
+            return Err(Reason::CrossTeam);
+        }
+        Ok((team, if private { "im_private" } else { "desktop" }))
+    };
+    ids.iter().map(|id| match evaluate(id) {
+        Ok((team, channel)) => json!({"sessionId":id,"teamId":team,"admitted":true,"reason":null,"channelKind":channel}),
+        Err(reason) => json!({"sessionId":id,"teamId":null,"admitted":false,"reason":reason,"channelKind":null}),
+    }).collect()
 }
 
 /// Whether each session may carry matters at all, for lists that have no live
 /// turn to judge. `None` means yes.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn verdicts(data: &std::path::Path, ids: &[String]) -> Vec<Option<Reason>> {
+#[cfg(test)]
+fn verdicts(data: &std::path::Path, ids: &[String]) -> Vec<Option<Reason>> {
     ids.iter()
         .map(|id| check_session(data, id, false).err())
         .collect()
@@ -1128,8 +1209,11 @@ pub(crate) async fn verify_desktop(input: &Value) -> Option<()> {
     let a = &input["sourceAnchor"];
     let kind = a["sourceKind"].as_str().unwrap_or("chat");
     let session = a["sessionId"].as_str().unwrap_or_default();
-    if !session.is_empty() && !known_source(&crate::app_dirs::agenteam_data_dir()?, session)? {
-        return None;
+    if !session.is_empty() {
+        let verdict = evaluate_sessions(&crate::app_dirs::agenteam_data_dir()?, &[session.into()]).pop()?;
+        if verdict["admitted"] != true || verdict["teamId"] != team {
+            return None;
+        }
     }
     if kind == "chat" {
         if session.is_empty()

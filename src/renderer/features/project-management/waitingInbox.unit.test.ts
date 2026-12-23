@@ -79,3 +79,10 @@ it('absorbs deferred requests before filtering without delaying another decision
     ).alertCount,
   ).toBe(0);
 });
+
+it('counts only confirmed decisions alongside running, finished and blocked candidates', () => {
+  const candidates = [{pendingDelegations:1}, {hostGoalActive:false}, {hostBlocked:true}].map((flags,i) =>
+    ({...matter, ...flags, id:String(i), confidenceTier:'candidate'} as MatterRecord));
+  expect(buildInbox(candidates, [], new Map(), 0).alertCount).toBe(0);
+  expect(buildInbox([...candidates,matter], [], new Map(), 0).alertCount).toBe(1);
+});
