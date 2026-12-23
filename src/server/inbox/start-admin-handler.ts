@@ -1,5 +1,6 @@
 import { isProjectArchived, isProjectVisibleToUser } from '../../shared/config-types';
 import { cancellableFetch } from '../utils/cancellation';
+import { currentSessionActivityToken } from '../session-engine/activity-reporter';
 import { managementRequestHeaders } from '../utils/management-api-client';
 import {
   agentWorkspaceIdentityFailure,
@@ -198,13 +199,14 @@ export async function handleAdminSessionStart(
 
   const replyBack =
     sourceKind === 'external-cli' ? false : body.replyBack !== false;
+  const proof = sourceKind === 'internal-session' ? currentSessionActivityToken() : undefined;
   let response: Response;
   try {
     response = await cancellableFetch(
       `http://127.0.0.1:${managementPort}/api/inbox/start-session`,
       {
         method: 'POST',
-        headers: managementRequestHeaders(),
+        headers: { ...managementRequestHeaders(), ...(proof ? { 'X-AgenTeam-Session-Activity-Token': proof } : {}) },
         body: JSON.stringify({
           agentId,
           workspacePath: identity.workspacePath,

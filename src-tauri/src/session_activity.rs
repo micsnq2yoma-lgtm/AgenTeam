@@ -940,7 +940,12 @@ mod tests {
 #[derive(Clone, Debug)]
 pub(crate) enum InboxAuthority {
     Request(DelegationProvenance),
-    Receipt { team: String },
+    /// `child` answered `requests`, the message ids this session sent earlier.
+    Receipt {
+        team: String,
+        child: String,
+        requests: Vec<String>,
+    },
 }
 impl From<DelegationProvenance> for InboxAuthority {
     fn from(grant: DelegationProvenance) -> Self {

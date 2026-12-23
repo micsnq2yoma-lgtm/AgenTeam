@@ -790,15 +790,27 @@ impl SidecarManager {
     }
 
     pub(crate) fn active_receipt_team(&self, session: &str, generation: u64) -> Option<&str> {
+        match self.active_receipt(session, generation, None)? {
+            crate::session_activity::InboxAuthority::Receipt { team, .. } => Some(team),
+            crate::session_activity::InboxAuthority::Request(_) => None,
+        }
+    }
+
+    /// The authority the running receipt turn was delivered with.
+    pub(crate) fn active_receipt(
+        &self,
+        session: &str,
+        generation: u64,
+        expected_turn: Option<&str>,
+    ) -> Option<&crate::session_activity::InboxAuthority> {
         if !self.is_live(session, generation) { return None; }
         let binding = &self.sidecars.get(session)?.activity_binding;
         if binding.active_turn_origin != Some(crate::session_activity::TurnOriginKind::SessionInbox) {
             return None;
         }
-        match binding.pending_delegations.get(binding.active_turn_id.as_ref()?)? {
-            crate::session_activity::InboxAuthority::Receipt { team } => Some(team),
-            crate::session_activity::InboxAuthority::Request(_) => None,
-        }
+        let turn = binding.active_turn_id.as_deref()?;
+        if expected_turn.is_some_and(|id| id != turn) { return None; }
+        binding.pending_delegations.get(turn)
     }
 
     /// Bind Rust-authoritative delegation provenance to one exact inbox
@@ -3744,7 +3756,11 @@ mod completion_claim_tests {
         manager.insert_test_ready_frontend_sidecar("parent", 32011, SidecarOwner::Tab("tab".into()));
         let generation = manager.generation_for("parent").unwrap();
         let token = manager.sidecars["parent"].activity_binding.token;
-        let proof = InboxAuthority::Receipt { team: "team".into() };
+        let proof = InboxAuthority::Receipt {
+            team: "team".into(),
+            child: "child".into(),
+            requests: vec!["request-1".into()],
+        };
         assert!(manager.register_session_delegation("parent", generation, "receipt".into(), proof));
         assert!(manager.report_session_activity_with_context(&token, ActivityReport::Running,
             Some(TurnOriginKind::SessionInbox), Some("request")));
@@ -3752,6 +3768,10 @@ mod completion_claim_tests {
         assert!(manager.report_session_activity_with_context(&token, ActivityReport::Running,
             Some(TurnOriginKind::SessionInbox), Some("receipt")));
         assert_eq!(manager.active_receipt_team("parent", generation), Some("team"));
+        assert!(manager.active_receipt("parent", generation, Some("other")).is_none());
+        assert!(matches!(manager.active_receipt("parent", generation, Some("receipt")),
+            Some(InboxAuthority::Receipt { child, requests, .. })
+            if child == "child" && requests.as_slice() == ["request-1"]));
         assert_eq!(manager.active_receipt_team("parent", generation + 1), None);
         assert!(manager.report_session_activity_with_context(&token, ActivityReport::Complete, None, Some("receipt")));
         assert_eq!(manager.active_receipt_team("parent", generation), None);

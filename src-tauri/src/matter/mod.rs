@@ -768,3 +768,11 @@ impl MatterStore {
         row.projection(&self.root)
     }
 }
+
+/// Runs one host input against a store of its own, for tests of the callers.
+#[cfg(test)]
+pub(crate) fn admits(root: &Path, input: Value) -> Result<Value, String> {
+    MatterStore::open(root)?
+        .host_start(input, "reply:test", "child")
+        .map(|(row, ..)| row)
+}

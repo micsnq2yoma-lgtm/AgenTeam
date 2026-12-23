@@ -264,7 +264,7 @@ fn every_undeliverable_dispatch_shape_says_why() {
         std::fs::write(&sessions, rows.to_string()).unwrap();
     };
     let check = |msg: &crate::inbox::PendingInboxMessage| {
-        delegation_input(dir.path(), &grant("team"), msg).unwrap_err()
+        delegation_input(dir.path(), roster(dir.path()), &grant("team"), msg).unwrap_err()
     };
     write(json!({"id":"root","cronTaskId":"c"}));
     for (target, reason) in [
@@ -275,8 +275,6 @@ fn every_undeliverable_dispatch_shape_says_why() {
         ("nobody", Reason::TargetUnregistered),
         ("foreign", Reason::CrossTeam),
         ("shared", Reason::OwnerAmbiguous),
-        // This target is fine: the reason describes the sending session.
-        ("desk", Reason::ScheduledSession),
     ] {
         assert_eq!(check(&request(target)), reason, "{target}");
     }
@@ -290,7 +288,7 @@ fn every_undeliverable_dispatch_shape_says_why() {
     let mut far = grant("team");
     far.hop = 2;
     assert_eq!(
-        delegation_input(dir.path(), &far, &request("desk")).unwrap_err(),
+        delegation_input(dir.path(), roster(dir.path()), &far, &request("desk")).unwrap_err(),
         Reason::HopLimit
     );
 }
@@ -303,7 +301,7 @@ fn a_refused_dispatch_leaves_one_row_without_its_text() {
     own.matter_root = None;
     let mut msg = request("desk");
     let source = caller(Some(TurnOriginKind::Desktop), None);
-    assert!(dispatch(&msg, Some(&source), Some(&mut own)).is_none());
+    assert!(dispatch(&msg, Some(&source), Some(&mut own), None).is_none());
     assert!(own.matter_root.is_none());
     let seen = rows();
     assert_eq!(seen.as_array().unwrap().len(), 1);
@@ -314,7 +312,7 @@ fn a_refused_dispatch_leaves_one_row_without_its_text() {
     assert!(!seen.to_string().contains("private words"));
     // A reply is not a dispatch and leaves nothing.
     msg.kind = crate::inbox::InboxMessageKind::Reply;
-    assert!(dispatch(&msg, Some(&source), Some(&mut own)).is_none());
+    assert!(dispatch(&msg, Some(&source), Some(&mut own), None).is_none());
     assert_eq!(rows().as_array().unwrap().len(), 1);
 }
 
@@ -368,4 +366,329 @@ async fn a_goal_without_a_turn_says_why() {
     assert_eq!(seen[0]["mergeKey"], format!("goal:{}", goal.id));
     assert_eq!(seen[0]["turnId"], Value::Null);
     assert!(!seen.to_string().contains("private words"));
+}
+
+fn roster(dir: &std::path::Path) -> impl Fn(&str) -> Option<Roster> {
+    let dir = dir.to_owned();
+    move |_: &str| {
+        Some((
+            "project".into(),
+            crate::employee_store::read_employees_snapshot_in_dir(&dir),
+        ))
+    }
+}
+
+/// A data directory with one team around the session "root".
+struct World(tempfile::TempDir);
+
+impl World {
+    fn new(root: Value, words: &str) -> Self {
+        let world = Self(tempfile::tempdir().unwrap());
+        let employee = |id: &str, team: &str, session: &str| {
+            json!({"id":id,"teamAgentId":team,"name":id,"activeSessionId":session,
+                   "createdAt":"2026-12-22T00:00:00Z","updatedAt":"2026-12-22T00:00:00Z"})
+        };
+        world.write(
+            "employees.json",
+            json!({"version":1,"employees":[
+                employee("lead","team","root"), employee("dev","team","desk"),
+                employee("reviewer","team","review"), employee("guest","other","foreign"),
+            ]}),
+        );
+        world.write(
+            "sessions.json",
+            json!([root, {"id":"desk"}, {"id":"review"}, {"id":"foreign"}]),
+        );
+        world.say(words, json!({"source":"desktop"}));
+        world
+    }
+
+    fn path(&self) -> &std::path::Path {
+        self.0.path()
+    }
+
+    fn write(&self, file: &str, value: Value) {
+        let path = self.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, value.to_string()).unwrap();
+    }
+
+    fn say(&self, words: &str, metadata: Value) {
+        use sha2::{Digest, Sha256};
+        let at = "2026-12-22T00:00:00.000Z";
+        let header = json!({"kind":"session-transcript","version":2,"sessionId":"root",
+                            "generation":"g1","baseRevision":0,"baseline":false});
+        let body = json!({"id":"b1","mode":"delta","fromRevision":1,"revision":2,"operations":[
+            {"kind":"message-create","message":{"id":"u","role":"user","timestamp":at,
+                "content":words,"turnId":"t","metadata":metadata}},
+            {"kind":"turn-update","turn":{"id":"t","rootUserMessageId":"u","startedAt":at,
+                "status":"running"}}]})
+        .to_string();
+        let sum = Sha256::digest(body.as_bytes());
+        let dir = self.path().join("sessions-v2");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("root.jsonl"),
+            format!("{header}\n{{\"batch\":{body},\"checksum\":\"{sum:x}\"}}\n"),
+        )
+        .unwrap();
+    }
+
+    /// Everything the deliver route does before the message leaves.
+    fn send(
+        &self,
+        source: &SessionProcessSource,
+        msg: &crate::inbox::PendingInboxMessage,
+        receipt: Option<Chain>,
+    ) -> Result<Plan, String> {
+        let team = |_: &std::path::Path| Some("team".to_owned());
+        let mut grant =
+            super::super::mint_delegation_provenance_for_caller(msg, Some(source), |_| true, team);
+        let plan = dispatch_in(
+            Some(self.path()),
+            team,
+            roster(self.path()),
+            msg,
+            Some(source),
+            grant.as_mut(),
+            receipt,
+        );
+        if let Some((plan, _)) = plan {
+            return Ok(plan);
+        }
+        let seen = crate::matter::decision::diagnose("team")["decisions"].clone();
+        let key = format!("reply:{}", msg.message_id);
+        let row = seen
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["mergeKey"] == key)
+            .expect("a refusal must leave its reason");
+        assert_eq!(row["outcome"], "rejected");
+        Err(row["reason"].as_str().unwrap().into())
+    }
+
+    fn open(&self, text: &str) -> Value {
+        let mut msg = request("desk");
+        msg.text = text.into();
+        match self.send(&desktop(), &msg, None) {
+            Ok(Plan::Open(input)) => input,
+            other => panic!("expected a new card, got {other:?}"),
+        }
+    }
+
+    fn refused(&self, source: &SessionProcessSource, target: &str) -> String {
+        self.send(source, &request(target), None).unwrap_err()
+    }
+}
+
+fn desktop() -> SessionProcessSource {
+    caller(Some(TurnOriginKind::Desktop), Some("t"))
+}
+
+fn chain() -> Chain {
+    Chain {
+        session: "root".into(),
+        team: "team".into(),
+        child: "desk".into(),
+        requests: vec!["request-1".into()],
+    }
+}
+
+const WORDS: &str = "修好登录页的报错";
+
+#[test]
+fn a_person_in_a_once_scheduled_session_can_open_a_matter() {
+    for root in [
+        json!({"id":"root","cronTaskId":"c","origin":{"kind":"desktop"}}),
+        json!({"id":"root","cronTaskId":"c"}),
+    ] {
+        let input = World::new(root, WORDS).open("go");
+        assert_eq!(input["title"], WORDS);
+        assert_eq!(input["ownerEmployeeId"], "lead");
+        assert_eq!(input["sourceAnchor"]["turnId"], "t");
+    }
+}
+
+#[test]
+fn the_title_is_what_the_person_said() {
+    let root = json!({"id":"root","origin":{"kind":"desktop"}});
+    let wrapped = |words: &str| {
+        format!(
+            "<system-reminder>\n<CHANNEL_CONTEXT version=\"1\">\n\
+             The human is on a phone.\n</CHANNEL_CONTEXT>\n</system-reminder>\n{words}"
+        )
+    };
+    let input = World::new(root.clone(), &wrapped(WORDS)).open("go");
+    assert_eq!(input["title"], WORDS);
+    assert_eq!(input["sourceAnchor"]["quote"], WORDS);
+    // A bare answer names nothing, so the dispatched work does.
+    for short in ["A", "方案 B", "继续"] {
+        let world = World::new(root.clone(), &wrapped(short));
+        let input = world.open("## 重构登录模块并补测试\n细节");
+        assert_eq!(input["title"], "重构登录模块并补测试", "{short}");
+        assert_eq!(input["sourceAnchor"]["quote"], short);
+    }
+    // Neither says anything safe: the answer is still better than no card.
+    let input = World::new(root, "继续").open("https://example.org/?token=secret");
+    assert_eq!(input["title"], "继续");
+}
+
+#[test]
+fn turns_no_person_started_open_nothing() {
+    use TurnOriginKind::*;
+    let world = World::new(json!({"id":"root","origin":{"kind":"desktop"}}), WORDS);
+    for (origin, reason) in [
+        (Automation, "automation_turn"),
+        (ImGroup, "group_chat"),
+        (Unknown, "origin_unreported"),
+    ] {
+        let source = caller(Some(origin), Some("t"));
+        assert_eq!(world.refused(&source, "desk"), reason);
+        // Not even a receipt lets such a turn go on with a matter.
+        let held = world.send(&source, &request("desk"), Some(chain()));
+        assert_eq!(held.unwrap_err(), reason);
+    }
+    assert_eq!(world.refused(&desktop(), "foreign"), "cross_team");
+    let mut task = desktop();
+    task.active_task_id = Some("live-task".into());
+    assert_eq!(world.refused(&task, "desk"), "automation_turn");
+}
+
+#[test]
+fn a_group_session_stays_closed_to_its_desktop_user() {
+    let born = json!({"id":"root","origin":{"kind":"agent-channel","imGroup":true}});
+    let world = World::new(born, WORDS);
+    assert_eq!(world.refused(&desktop(), "desk"), "group_chat");
+
+    // Born on the desktop, handed to a group later. Only the channel knows.
+    let world = World::new(json!({"id":"root","origin":{"kind":"desktop"}}), WORDS);
+    world.open("go");
+    world.write(
+        "config.json",
+        json!({"agents":[{"id":"team","name":"team","channels":[{"id":"ch","type":"feishu"}]}]}),
+    );
+    let bind = |kind: &str| {
+        world.write(
+            "agents/team/channels/ch/state.json",
+            json!({"activeSessions":[{"sessionId":"root","sourceType":kind}]}),
+        )
+    };
+    bind("private");
+    world.open("go");
+    bind("group");
+    assert_eq!(world.refused(&desktop(), "desk"), "group_chat");
+    assert_eq!(
+        verdicts(world.path(), &["root".into(), "desk".into()]),
+        [Some(Reason::GroupChat), None]
+    );
+}
+
+#[test]
+fn a_message_that_hides_its_channel_opens_nothing() {
+    let world = World::new(json!({"id":"root"}), WORDS);
+    world.say(WORDS, json!({"sourceId":"chat-1","senderName":"someone"}));
+    let refused = crate::matter::admits(world.path(), world.open("go")).unwrap_err();
+    assert_eq!(
+        Reason::from_error(&refused, Reason::StoreError),
+        Reason::ChannelUnverified
+    );
+}
+
+#[test]
+fn a_receipt_turn_may_only_go_on_with_its_own_matter() {
+    let world = World::new(json!({"id":"root","origin":{"kind":"desktop"}}), WORDS);
+    let receipt = caller(Some(TurnOriginKind::SessionInbox), Some("t2"));
+    let send = |msg: &crate::inbox::PendingInboxMessage, chain| {
+        world.send(&receipt, msg, chain).map(|plan| match plan {
+            Plan::Continue(chain) => chain.requests,
+            Plan::Open(_) => panic!("a receipt turn opened a card"),
+        })
+    };
+    let ask = |target: &str| send(&request(target), Some(chain()));
+    assert_eq!(ask("review"), Ok(vec!["request-1".to_owned()]));
+    assert_eq!(ask("foreign"), Err("cross_team".into()));
+    assert_eq!(ask("root"), Err("self_target".into()));
+    assert_eq!(ask("stranger"), Err("target_unregistered".into()));
+    let mut silent = request("review");
+    silent.reply_back = false;
+    assert_eq!(
+        send(&silent, Some(chain())),
+        Err("no_reply_expected".into())
+    );
+    // Without a receipt that names a request there is nothing to go on with.
+    let mut watch = chain();
+    watch.requests.clear();
+    for held in [None, Some(watch)] {
+        assert_eq!(
+            send(&request("review"), held),
+            Err("internal_receipt".into())
+        );
+    }
+    let mut elsewhere = chain();
+    elsewhere.team = "other".into();
+    assert_eq!(
+        send(&request("review"), Some(elsewhere)),
+        Err("cross_team".into())
+    );
+}
+
+#[test]
+fn a_session_list_is_judged_by_birth() {
+    let dir = tempfile::tempdir().unwrap();
+    let rows = json!([
+        {"id":"attached","cronTaskId":"c","origin":{"kind":"desktop"}},
+        {"id":"born","cronTaskId":"c","origin":{"kind":"automation","surface":"cron"}},
+        {"id":"old","cronTaskId":"c"},
+        {"id":"beat","source":"heartbeat"},
+        {"id":"group","source":"feishu_group"},
+    ]);
+    std::fs::write(dir.path().join("sessions.json"), rows.to_string()).unwrap();
+    let ids = ["attached", "born", "old", "beat", "group", "gone"].map(str::to_owned);
+    assert_eq!(
+        verdicts(dir.path(), &ids),
+        [
+            None,
+            Some(Reason::ScheduledSession),
+            Some(Reason::ScheduledSession),
+            Some(Reason::AutomationTurn),
+            Some(Reason::GroupChat),
+            Some(Reason::SessionUnknown),
+        ]
+    );
+}
+
+#[test]
+fn a_channel_without_owner_control_waits_for_its_binding() {
+    let bind = |session: &str, platform: ImPlatform| {
+        INBOUND.lock().unwrap().push_back(Inbound {
+            nonce: session.into(),
+            channel: "ch".into(),
+            platform,
+            sender: "someone".into(),
+            owner: false,
+            bound: Some((session.into(), "t".into())),
+        });
+    };
+    bind("wx-private", ImPlatform::OpenClaw("weixin".into()));
+    bind("tg-private", ImPlatform::Telegram);
+    assert!(deferred("wx-private", "t"));
+    assert!(!deferred("wx-private", "another"));
+    assert!(!deferred("tg-private", "t"));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sessions.json"),
+        r#"[{"id":"wx-private","source":"weixin_private"}]"#,
+    )
+    .unwrap();
+    let refused = candidate_input(
+        dir.path(),
+        roster(dir.path()),
+        "team",
+        ("wx-private", "t"),
+        true,
+        None,
+        None,
+    );
+    assert_eq!(refused.unwrap_err(), Reason::PrivateDeferred);
 }

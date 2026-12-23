@@ -101,10 +101,67 @@ pub(super) fn bind_input(
 }
 
 pub(super) fn safe_excerpt(text: &str) -> Option<String> {
-    let clean = crate::privacy::project(text);
+    // Strip whole injected blocks before redaction. An unfinished block consumes the tail.
+    let lower = text.to_ascii_lowercase();
+    let mut visible = String::new();
+    let mut depth = 0usize;
+    let mut pos = 0;
+    while let Some(offset) = lower[pos..].find('<') {
+        let start = pos + offset;
+        if depth == 0 {
+            visible.push_str(&text[pos..start]);
+        }
+        let rest = &lower[start + 1..];
+        let closing = rest.starts_with('/');
+        let name = rest
+            .trim_start_matches('/')
+            .split([' ', '>', '/', '\n', '\t', '\r'])
+            .next()
+            .unwrap_or_default();
+        if matches!(
+            name,
+            "system-reminder"
+                | "channel_context"
+                | "agenteam-session-event"
+                | "quoted_message"
+                | "task-notification"
+                | "heartbeat"
+                | "user-request"
+        ) {
+            let Some(end) = rest.find('>') else {
+                pos = text.len();
+                break;
+            };
+            if name != "user-request" {
+                if closing {
+                    depth = depth.saturating_sub(1);
+                } else if !rest[..end].ends_with('/') {
+                    depth += 1;
+                }
+            }
+            visible.push('\n');
+            pos = start + end + 2;
+        } else {
+            if depth == 0 {
+                visible.push('<');
+            }
+            pos = start + 1;
+        }
+    }
+    if depth == 0 {
+        visible.push_str(&text[pos..]);
+    }
+    let clean = crate::privacy::project(&visible);
     clean
         .lines()
-        .map(str::trim)
+        .map(|s| {
+            s.trim()
+                .trim_start_matches(['#', '-', '*'])
+                .trim()
+                .split(['。', '！', '？'])
+                .next()
+                .unwrap_or_default()
+        })
         .filter(|s| !s.starts_with('<') && !s.starts_with('`'))
         .flat_map(|s| {
             s.split_whitespace()
@@ -151,6 +208,42 @@ pub(super) fn content(row: &Value) -> String {
 pub(super) fn check_anchor(root: &Path, anchor: &SourceAnchor, agent: bool) -> Result<(), String> {
     let row = message(root, &anchor.session_id, &anchor.message_id)?;
     let source = row["metadata"]["source"].as_str().unwrap_or_default();
+    if source.is_empty() {
+        let meta = &row["metadata"];
+        if [
+            "sourceId",
+            "senderName",
+            "senderId",
+            "channelId",
+            "imGroup",
+            "platform",
+            "source",
+        ]
+        .iter()
+        .any(|k| !meta[*k].is_null())
+            || anchor.channel_kind != "desktop"
+        {
+            return Err("Unverified message channel".into());
+        }
+        // Legacy desktop transcripts predate metadata.source. Never infer desktop for an IM session.
+        match std::fs::read_to_string(root.join("sessions.json")) {
+            Ok(raw) => {
+                let sessions: Vec<Value> = serde_json::from_str(crate::utils::bom::strip_bom(&raw))
+                    .map_err(|_| "Unverified message channel")?;
+                if sessions.iter().any(|r| {
+                    r["id"] == anchor.session_id
+                        && (r["origin"]["kind"] == "agent-channel"
+                            || r["source"].as_str().is_some_and(|s| s != "desktop"))
+                }) {
+                    return Err("Unverified message channel".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err("Unverified message channel".into()),
+        }
+    } else if source != "desktop" && !source.ends_with("_private") && !source.ends_with("_group") {
+        return Err("Unverified message channel".into());
+    }
     let channel = if source.ends_with("_group") {
         "im_group"
     } else if source.ends_with("_private") {
