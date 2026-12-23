@@ -327,13 +327,17 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     expect(segmentedRule).toContain('position: relative');
     expect(segmentedRule).toContain('padding: 3px');
     expect(segmentedRule).toContain('gap: 0');
-    expect(segmentedRule).toContain('height: 30px');
+    expect(segmentedRule).toContain('height: 36px');
+    expect(segmentedRule).toContain('border-radius: 10px');
     expect(segmentedRule).toContain('border: none');
     expect(rule('.global-sidebar-nav-row')).toContain('background: transparent');
 
     const sliderRule = rule('.global-sidebar-mode-seg-slider') ?? '';
     expect(sliderRule).toContain('position: absolute');
     expect(sliderRule).toContain('left: 3px');
+    expect(sliderRule).toContain('top: 3px');
+    expect(sliderRule).toContain('bottom: 3px');
+    expect(sliderRule).toContain('border-radius: 7px');
     expect(sliderRule).toContain('width: calc(50% - 3px)');
     expect(sliderRule).toContain('background: #fff');
     expect(rule('.global-sidebar-nav-dot-accent')).toContain('background: var(--error)');
@@ -344,6 +348,9 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     const segBtnRule = rule('.global-sidebar-mode-seg-btn') ?? '';
     expect(segBtnRule).toContain('background: transparent');
     expect(segBtnRule).toContain('position: relative');
+    expect(segBtnRule).toContain('border-radius: 7px');
+    expect(segBtnRule).toContain('align-items: center');
+    expect(segBtnRule).toContain('justify-content: center');
 
     const selectedBtnRule = rule(".global-sidebar-mode-seg-btn[aria-selected='true']") ?? '';
     expect(selectedBtnRule).toContain('color: var(--ink)');

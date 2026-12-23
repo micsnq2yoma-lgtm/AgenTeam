@@ -3613,8 +3613,8 @@ button.meeting-avatar:focus-visible {
    ========================================================================== */
 .global-sidebar-mode-segmented {
   position: relative;
-  height: 30px;
-  border-radius: 9px;
+  height: 36px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   border: none;
   display: grid;
