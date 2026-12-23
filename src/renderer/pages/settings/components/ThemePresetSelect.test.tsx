@@ -27,9 +27,10 @@ describe('ThemePresetSelect', () => {
     expect(swatches?.children[1]).toHaveStyle({ backgroundColor: '#ba5b3c' });
     expect(screen.getByRole('button', { name: 'AgenTeam Classic' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sage' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Claude' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '法庭' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Absolutely' })).not.toBeInTheDocument();
+    for (const removedName of ['Claude', 'Absolutely', 'Linear', 'Proof', 'Codex', 'Raycast']) {
+      expect(screen.queryByRole('button', { name: removedName })).not.toBeInTheDocument();
+    }
     expect(screen.queryByText('基准')).not.toBeInTheDocument();
     expect(screen.queryByText('社区 · PR #441')).not.toBeInTheDocument();
     expect(screen.getAllByRole('button')).toHaveLength(themeRegistry.getProductionIds().length + 1);
@@ -45,9 +46,9 @@ describe('ThemePresetSelect', () => {
     expect(indicator!.compareDocumentPosition(swatchGroup!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Raycast' }));
+      fireEvent.click(screen.getByRole('button', { name: '法庭' }));
     });
-    expect(onPersistTheme).toHaveBeenCalledWith('raycast');
+    expect(onPersistTheme).toHaveBeenCalledWith('court');
   });
 
   it('does not display an optimistic value and reports persistence failures', async () => {
@@ -63,7 +64,7 @@ describe('ThemePresetSelect', () => {
 
     const trigger = screen.getByRole('button', { name: /AgenTeam Classic/ });
     fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole('button', { name: 'Linear' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sage' }));
 
     expect(trigger).toHaveTextContent('AgenTeam Classic');
     await waitFor(() => expect(onPersistError).toHaveBeenCalledWith(failure));

@@ -83,6 +83,25 @@ describe('pre-React Theme bootstrap', () => {
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
   });
 
+  it.each([
+    'absolutely',
+    'linear',
+    'proof',
+    'codex',
+    'raycast',
+  ] as const)('falls back retired third-party Theme ID %s to agenteam-light before the first paint', (retiredId) => {
+    localStorage.setItem('agenteam:theme-bootstrap', JSON.stringify({
+      version: 2,
+      themeId: retiredId,
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    }));
+    runBootstrap();
+
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.colorScheme).toBe('dark');
+  });
+
   it('uses the current product default when the snapshot is not an explicit choice', () => {
     localStorage.setItem('agenteam:theme-bootstrap', JSON.stringify({
       version: 2,

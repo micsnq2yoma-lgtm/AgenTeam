@@ -24,16 +24,11 @@ import {
   type ThemeCssBlock,
 } from './stylesheet-contract';
 import type { ResolvedTheme, ThemeDefinition, ThemePreviewSwatches } from './types';
-import { absolutelyThemeManifest } from './themes/absolutely';
-import { codexThemeManifest } from './themes/codex';
 import { courtThemeManifest } from './themes/court';
 import { defaultBlackThemeManifest } from './themes/default-black';
-import { linearThemeManifest } from './themes/linear';
 import { agenTeamLightThemeManifest } from './themes/agenteam-light';
 import { agenTeamDefaultTheme } from './themes/agenteam-default';
 import { createPresetTheme, type PresetThemeManifest } from './themes/preset-theme';
-import { proofThemeManifest } from './themes/proof';
-import { raycastThemeManifest } from './themes/raycast';
 import { sageThemeManifest } from './themes/sage';
 
 export { REQUIRED_THEME_CSS_TOKENS, REQUIRED_WIDGET_CSS_VARIABLES } from './registry-contract';
@@ -743,11 +738,6 @@ export const themeRegistry = new ThemeRegistry(
     ...[
       agenTeamLightThemeManifest,
       sageThemeManifest,
-      absolutelyThemeManifest,
-      linearThemeManifest,
-      proofThemeManifest,
-      codexThemeManifest,
-      raycastThemeManifest,
       courtThemeManifest,
     ].map(presetFactory),
   ],
@@ -756,11 +746,6 @@ export const themeRegistry = new ThemeRegistry(
     agenTeamDefaultTheme.id,
     defaultBlackThemeManifest.id,
     sageThemeManifest.id,
-    absolutelyThemeManifest.id,
-    linearThemeManifest.id,
-    proofThemeManifest.id,
-    codexThemeManifest.id,
-    raycastThemeManifest.id,
     courtThemeManifest.id,
   ],
 );

@@ -193,7 +193,7 @@ try {
     waitUntil: "domcontentloaded",
     timeout: 120_000,
   });
-  await page.waitForFunction(() => window.audit?.themes.length === 9);
+  await page.waitForFunction(() => window.audit?.themes.length === 5);
   const results = [];
   for (const theme of await page.evaluate(() => window.audit.themes)) {
     for (const scheme of ["light", "dark"]) {

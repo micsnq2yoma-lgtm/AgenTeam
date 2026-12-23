@@ -48,7 +48,7 @@ fn normalize_theme_fields(config: &mut serde_json::Value) {
         .filter(|value| matches!(*value, "system" | "light" | "dark"));
     let appearance_mode = current_mode.or(legacy_mode).unwrap_or("system").to_owned();
 
-    // IDs saved under the upstream product name map to their current IDs;
+    // Legacy and retired Theme IDs map to their current IDs;
     // keep in step with LEGACY_THEME_IDS in src/shared/theme.ts.
     let stored_theme_id = object
         .get("themeId")
@@ -57,7 +57,9 @@ fn normalize_theme_fields(config: &mut serde_json::Value) {
         .filter(|value| !value.is_empty())
         .map(|value| match value {
             "myagents-default" => CANONICAL_THEME_ID,
-            "myagents-light" => DEFAULT_THEME_ID,
+            "myagents-light" | "absolutely" | "linear" | "proof" | "codex" | "raycast" => {
+                DEFAULT_THEME_ID
+            }
             other => other,
         })
         .map(str::to_owned);
@@ -391,6 +393,21 @@ mod theme_tests {
         normalize_theme_fields(&mut materialized);
         assert_eq!(materialized["themeId"], "agenteam-light");
         assert_eq!(materialized["themeSelectionExplicit"], false);
+    }
+
+    #[test]
+    fn retired_third_party_theme_ids_fall_back_to_default() {
+        for retired_id in ["absolutely", "linear", "proof", "codex", "raycast"] {
+            let mut config = json!({
+                "themeId": retired_id,
+                "themeSelectionExplicit": true,
+                "appearanceMode": "dark"
+            });
+            normalize_theme_fields(&mut config);
+            assert_eq!(config["themeId"], "agenteam-light");
+            assert_eq!(config["themeSelectionExplicit"], true);
+            assert_eq!(config["appearanceMode"], "dark");
+        }
     }
 
     #[test]

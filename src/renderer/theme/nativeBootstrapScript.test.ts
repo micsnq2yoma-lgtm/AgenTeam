@@ -87,6 +87,31 @@ describe('native Theme bootstrap script', () => {
     expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-default', themeSelectionExplicit: true });
   });
 
+  it.each([
+    'absolutely',
+    'linear',
+    'proof',
+    'codex',
+    'raycast',
+  ] as const)('falls back retired third-party Theme ID %s to agenteam-light without error', (retiredId) => {
+    const storage = new MemoryStorage();
+    storage.setItem(BOOTSTRAP_KEY, JSON.stringify({
+      version: 2,
+      themeId: retiredId,
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    }));
+
+    executeScript(storage, 'dark');
+
+    expect(readSnapshot(storage)).toEqual({
+      version: 2,
+      themeId: 'agenteam-light',
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    });
+  });
+
   it('reads a snapshot stored under the pre-rename key and rewrites it under the current key', () => {
     const storage = new MemoryStorage();
     storage.setItem('myagents:theme-bootstrap', JSON.stringify({

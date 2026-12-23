@@ -61,7 +61,7 @@ describe('Theme selection semantics', () => {
   it('maps Theme IDs saved under the upstream product name to their current IDs', () => {
     expect(migrateLegacyThemeId('myagents-default')).toBe('agenteam-default');
     expect(migrateLegacyThemeId('myagents-light')).toBe('agenteam-light');
-    expect(migrateLegacyThemeId('codex')).toBe('codex');
+    expect(migrateLegacyThemeId('partner-theme')).toBe('partner-theme');
     expect(normalizeThemeId(' myagents-light ')).toBe('agenteam-light');
     expect(normalizeThemeConfigRecord({ themeId: 'myagents-light', themeSelectionExplicit: true })).toMatchObject({
       themeId: 'agenteam-light',
@@ -71,6 +71,34 @@ describe('Theme selection semantics', () => {
     expect(normalizeThemeConfigRecord({ themeId: 'myagents-default' })).toMatchObject({
       themeId: DEFAULT_THEME_ID,
       themeSelectionExplicit: false,
+    });
+  });
+
+  it.each([
+    'absolutely',
+    'linear',
+    'proof',
+    'codex',
+    'raycast',
+  ] as const)('smoothly falls back retired third-party Theme ID %s to DEFAULT_THEME_ID', (retiredId) => {
+    expect(migrateLegacyThemeId(retiredId)).toBe(DEFAULT_THEME_ID);
+    expect(normalizeThemeId(retiredId)).toBe(DEFAULT_THEME_ID);
+    expect(normalizeThemeId(` ${retiredId} `)).toBe(DEFAULT_THEME_ID);
+    expect(normalizeThemeConfigRecord({
+      themeId: retiredId,
+      themeSelectionExplicit: true,
+      appearanceMode: 'dark',
+    })).toEqual({
+      themeId: DEFAULT_THEME_ID,
+      themeSelectionExplicit: true,
+      appearanceMode: 'dark',
+    });
+    expect(normalizeThemeConfigRecord({
+      themeId: retiredId,
+    })).toEqual({
+      themeId: DEFAULT_THEME_ID,
+      themeSelectionExplicit: true,
+      appearanceMode: DEFAULT_APPEARANCE_MODE,
     });
   });
 

@@ -1,22 +1,14 @@
 import { transformWithEsbuild } from 'vite';
 import { describe, expect, it } from 'vitest';
 
-import { absolutelyThemeManifest } from './absolutely';
-import { codexThemeManifest } from './codex';
+import { agenTeamLightThemeManifest } from './agenteam-light';
 import { courtThemeManifest } from './court';
-import { linearThemeManifest } from './linear';
 import { createPresetTheme } from './preset-theme';
-import { proofThemeManifest } from './proof';
-import { raycastThemeManifest } from './raycast';
 import { sageThemeManifest } from './sage';
 
 const manifests = [
+  agenTeamLightThemeManifest,
   sageThemeManifest,
-  absolutelyThemeManifest,
-  linearThemeManifest,
-  proofThemeManifest,
-  codexThemeManifest,
-  raycastThemeManifest,
   courtThemeManifest,
 ] as const;
 
@@ -65,16 +57,16 @@ describe('preset Theme construction', () => {
   });
 
   it('pairs light Prism colors with the Theme-owned light code surface', () => {
-    const definition = createPresetTheme(absolutelyThemeManifest);
+    const definition = createPresetTheme(agenTeamLightThemeManifest);
     const prism = definition.schemes.light.prism;
-    expect(prism['pre[class*="language-"]']?.color).toBe('#46453f');
-    expect(prism['code[class*="language-"]']?.color).toBe('#46453f');
+    expect(prism['pre[class*="language-"]']?.color).toBe('#3d3d3d');
+    expect(prism['code[class*="language-"]']?.color).toBe('#3d3d3d');
 
     for (const [selector, style] of Object.entries(prism)) {
       if (!style.color?.startsWith('#')) continue;
       expect(
-        contrast(style.color, '#f3f1ed'),
-        `Claude light Prism ${selector}`,
+        contrast(style.color, '#f7f7f7'),
+        `AgenTeam Light light Prism ${selector}`,
       ).toBeGreaterThanOrEqual(4.5);
     }
   });

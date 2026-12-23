@@ -102,12 +102,9 @@ describe('production Theme contrast', () => {
           // Fixed palette: pin the below-AA pairs to their measured contrast.
           const exceptions: Record<string, number> = {
             'usage-warning-text:#f5f5f5': 4.37, 'usage-warning-text:#f5f2ed': 4.26,
-            'usage-warning-text:#f1f5ee': 4.31, 'usage-warning-text:#f5f4f0': 4.32,
-            'usage-warning-text:#eef1f7': 4.21, 'usage-warning-text:#e5e8ed': 3.87,
-            'usage-warning-text:#f1f0ec': 4.17, 'usage-normal-text:#42413e': 4.42,
-            'usage-critical-text:#303030': 4.36, 'usage-critical-text:#3b3b3b': 3.70,
-            'usage-critical-text:#373633': 3.99, 'usage-critical-text:#42413e': 3.37,
-            'usage-critical-text:#2e3732': 4.06,
+            'usage-warning-text:#f1f5ee': 4.31, 'usage-warning-text:#eef1f7': 4.21,
+            'usage-warning-text:#e5e8ed': 3.87, 'usage-critical-text:#303030': 4.36,
+            'usage-critical-text:#3b3b3b': 3.70,
           };
           expect(contrast(color(key), bg), theme.id + key).toBeGreaterThanOrEqual(exceptions[key + ':' + bg] ?? 4.5);
           expect(contrast(color(key), composite(color('usage-track'), bg))).toBeGreaterThanOrEqual(3);
