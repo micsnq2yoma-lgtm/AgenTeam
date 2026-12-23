@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import { ToastProvider } from '@/components/Toast';
@@ -92,7 +92,7 @@ function renderSettings(
   );
 }
 
-describe('SettingsPage About ATM Assistant removal & compact General shortcuts', () => {
+describe('SettingsPage General settings and legacy shortcuts navigation', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await i18n.changeLanguage('zh-CN');
@@ -117,7 +117,7 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
     expect(screen.queryByText('CLI 工具注册表')).not.toBeInTheDocument();
   });
 
-  it('places compact shortcuts at the bottom of General, keeps showFloatingAssistant toggle, and hides standalone shortcuts nav', async () => {
+  it('keeps the floating assistant toggle and removes shortcut navigation and controls', async () => {
     renderSettings('general');
 
     await waitFor(() => {
@@ -131,28 +131,27 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
     // Floating ATM Assistant toggle in General is preserved
     expect(screen.getByRole('switch', { name: '显示悬浮 ATM 助理' })).toBeInTheDocument();
 
-    // Compact shortcuts section lives at the bottom of General
-    const shortcutsSection = document.getElementById('settings-general-shortcuts');
-    expect(shortcutsSection).not.toBeNull();
-    expect(within(shortcutsSection!).getByText('快捷按键')).toBeInTheDocument();
-
-    // Sending shortcut toggle works end-to-end
-    const modEnterBtn = within(shortcutsSection!).getByRole('button', { name: /Enter$/i, pressed: false });
-    fireEvent.click(modEnterBtn);
-    await waitFor(() => {
-      expect(settingsMocks.updateConfig).toHaveBeenCalledWith({ chatSendShortcut: 'modEnter' });
-    });
+    expect(document.getElementById('settings-general-shortcuts')).toBeNull();
+    for (const label of [
+      '快捷按键',
+      '发送快捷键',
+      '全局唤起快捷键',
+      '新建标签页',
+      '打开任务中心',
+      '打开设置',
+      '关闭当前标签页 / 关闭浮层',
+    ]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
   });
 
-  it('routes legacy initialSection="shortcuts" seamlessly to General with shortcuts section visible', async () => {
+  it('routes the legacy shortcuts section to General', async () => {
     renderSettings('shortcuts');
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: '通用设置' })).toBeInTheDocument();
     });
-    const shortcutsSection = document.getElementById('settings-general-shortcuts');
-    expect(shortcutsSection).not.toBeNull();
-    expect(within(shortcutsSection!).getByText('快捷按键')).toBeInTheDocument();
+    expect(document.getElementById('settings-general-shortcuts')).toBeNull();
   });
 
   it('scrolls to the actual default session mode row in General', async () => {
@@ -170,7 +169,7 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
     }
   });
 
-  it('scrolls to #settings-general-shortcuts exactly once even when host clears initialSection on onSectionChange', async () => {
+  it('does not scroll to a removed anchor when the host consumes the legacy intent', async () => {
     const scrollIntoViewSpy = vi.fn();
     const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
@@ -195,17 +194,8 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
         expect(handleSectionChange).toHaveBeenCalledTimes(1);
       });
 
-      await waitFor(() => {
-        expect(scrollIntoViewSpy).toHaveBeenCalledTimes(1);
-      });
-      expect(scrollIntoViewSpy).toHaveBeenCalledWith({
-        behavior: 'smooth',
-        block: 'start',
-      });
-
-      // Ensure no duplicate scroll fires on a subsequent frame
       await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
-      expect(scrollIntoViewSpy).toHaveBeenCalledTimes(1);
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     }
