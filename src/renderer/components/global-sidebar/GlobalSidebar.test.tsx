@@ -3753,10 +3753,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       }),
     );
     const updatedLeaderRow = screen.getByText('项目负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    const activeMemberRow = screen.getByText('智能体一号').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(updatedLeaderRow).not.toHaveAttribute('aria-current');
     expect(updatedLeaderRow).toHaveClass('h-8', 'global-sidebar-leader-row');
     expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-medium');
     expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('font-semibold');
+    expect(activeMemberRow).toHaveAttribute('aria-current', 'page');
+    expect(activeMemberRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-semibold');
     expect(updatedLeaderRow).toHaveAttribute('data-session-activity', 'running');
     expect(updatedLeaderRow.querySelector('[data-session-status-dot="idle"]')).toBeNull();
     expect(updatedLeaderRow.querySelector('[data-tab-activity-indicator]')).toBeNull();
@@ -4213,6 +4216,20 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     );
     expect(segBlock).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(segBlock).not.toContain('.global-sidebar-pm-icon');
+
+    // Plan A active session highlight: elevated card + 3px accent bar, calm unselected leader row, zero hardcoded hex.
+    const activeStart = indexCss.indexOf("[data-global-sidebar-session-row][aria-current='page'],");
+    expect(activeStart).toBeGreaterThan(-1);
+    const activeEnd = indexCss.indexOf('.global-sidebar-branches {', activeStart);
+    expect(activeEnd).toBeGreaterThan(activeStart);
+    const activeBlock = indexCss.slice(activeStart, activeEnd);
+    expect(activeBlock).toContain('--global-sidebar-row-bg: var(--paper-elevated);');
+    expect(activeBlock).toContain("[data-global-sidebar-session-row][aria-current='page']::before");
+    expect(activeBlock).toContain('width: 3px;');
+    expect(activeBlock).toContain('background-color: var(--accent);');
+    expect(activeBlock).toContain(":is(.dark, html[data-color-scheme='dark']) [data-global-sidebar-session-row][aria-current='page'],");
+    expect(activeBlock).toContain('.global-sidebar-leader-row {\n  --global-sidebar-row-bg: transparent;');
+    expect(activeBlock).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
 
     // Team card avatar status dot anchored to top-left corner (not bottom-right).
     const activitySlotIdx = indexCss.indexOf('.global-sidebar-team-activity-slot {');
