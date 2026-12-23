@@ -947,14 +947,42 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   --global-sidebar-row-bg: var(--paper-inset);
 }
 
-[data-global-sidebar-session-row][aria-current='page'] {
-  --global-sidebar-row-bg: var(--selected-bg);
+/* Plan A: Active session row stands out as the sole elevated card + 3px accent bar,
+   while unselected leader rows recede to a calm transparent surface (100% semantic tokens). */
+[data-global-sidebar-session-row][aria-current='page'],
+[data-global-sidebar-session-row][aria-current='page']:is(:hover, :focus-within, [data-menu-open='true']) {
+  --global-sidebar-row-bg: var(--paper-elevated);
+  background-color: var(--global-sidebar-row-bg);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--line-strong) 55%, transparent),
+    0 1px 3px color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+[data-global-sidebar-session-row][aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 3px;
+  border-radius: 999px;
+  background-color: var(--accent);
+  pointer-events: none;
+}
+
+:is(.dark, html[data-color-scheme='dark']) [data-global-sidebar-session-row][aria-current='page'],
+:is(.dark, html[data-color-scheme='dark']) [data-global-sidebar-session-row][aria-current='page']:is(:hover, :focus-within, [data-menu-open='true']) {
+  --global-sidebar-row-bg: color-mix(in srgb, var(--paper-elevated) 92%, var(--ink));
+  background-color: var(--global-sidebar-row-bg);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--line-strong) 72%, transparent),
+    0 1px 3px color-mix(in srgb, var(--paper-inset) 65%, transparent);
 }
 
 /* The branch axis sits 17.5px inside the leader. Each 32px row
    owns its elbow and the 2px gap above it, including during scrolling. */
 .global-sidebar-leader-row {
-  --global-sidebar-row-bg: color-mix(in srgb, var(--selected-bg) 50%, transparent);
+  --global-sidebar-row-bg: transparent;
   background-color: var(--global-sidebar-row-bg);
   transition: background-color var(--duration-fast) var(--ease-default);
 }
@@ -3926,19 +3954,27 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
 }
 
 :root {
-  --usage-warning: #92570b;
-  --usage-critical: #b83f3f;
+  --usage-normal: #2F7FE0;
+  --usage-warning: #D9733A;
+  --usage-critical: #E5232B;
+  --usage-normal-text: #1F67C2;
+  --usage-warning-text: #B35A26;
+  --usage-critical-text: #C81D24;
+  --usage-track: #EFE7DC;
+  --usage-gauge-track: #E6DCCF;
   --usage-muted: #646464;
-  --usage-rest: #11111180;
-  --usage-track: #00000017;
   --usage-tint: #0000000a;
 }
 html[data-color-scheme='dark'] {
-  --usage-warning: #efb655;
-  --usage-critical: #ff9696;
+  --usage-normal: #6AAEFF;
+  --usage-warning: #F0985C;
+  --usage-critical: #FF5C5C;
+  --usage-normal-text: #6AAEFF;
+  --usage-warning-text: #F0985C;
+  --usage-critical-text: #FF5C5C;
+  --usage-track: #3A332B;
+  --usage-gauge-track: #453D34;
   --usage-muted: #c1c1c1;
-  --usage-rest: #ffffff7a;
-  --usage-track: #ffffff21;
   --usage-tint: #ffffff0e;
 }
 

@@ -3754,10 +3754,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       }),
     );
     const updatedLeaderRow = screen.getByText('项目负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    const activeMemberRow = screen.getByText('智能体一号').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(updatedLeaderRow).not.toHaveAttribute('aria-current');
     expect(updatedLeaderRow).toHaveClass('h-8', 'global-sidebar-leader-row');
     expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-medium');
     expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('font-semibold');
+    expect(activeMemberRow).toHaveAttribute('aria-current', 'page');
+    expect(activeMemberRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-semibold');
     expect(updatedLeaderRow).toHaveAttribute('data-session-activity', 'running');
     expect(updatedLeaderRow.querySelector('[data-session-status-dot="idle"]')).toBeNull();
     expect(updatedLeaderRow.querySelector('[data-tab-activity-indicator]')).toBeNull();
@@ -4215,6 +4218,20 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(segBlock).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(segBlock).not.toContain('.global-sidebar-pm-icon');
 
+    // Plan A active session highlight: elevated card + 3px accent bar, calm unselected leader row, zero hardcoded hex.
+    const activeStart = indexCss.indexOf("[data-global-sidebar-session-row][aria-current='page'],");
+    expect(activeStart).toBeGreaterThan(-1);
+    const activeEnd = indexCss.indexOf('.global-sidebar-branches {', activeStart);
+    expect(activeEnd).toBeGreaterThan(activeStart);
+    const activeBlock = indexCss.slice(activeStart, activeEnd);
+    expect(activeBlock).toContain('--global-sidebar-row-bg: var(--paper-elevated);');
+    expect(activeBlock).toContain("[data-global-sidebar-session-row][aria-current='page']::before");
+    expect(activeBlock).toContain('width: 3px;');
+    expect(activeBlock).toContain('background-color: var(--accent);');
+    expect(activeBlock).toContain(":is(.dark, html[data-color-scheme='dark']) [data-global-sidebar-session-row][aria-current='page'],");
+    expect(activeBlock).toContain('.global-sidebar-leader-row {\n  --global-sidebar-row-bg: transparent;');
+    expect(activeBlock).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+
     // Team card avatar status dot anchored to top-left corner (not bottom-right).
     const activitySlotIdx = indexCss.indexOf('.global-sidebar-team-activity-slot {');
     expect(activitySlotIdx).toBeGreaterThan(-1);
@@ -4584,7 +4601,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     });
   });
 
-  it('uses Scheme C left running micro-anchor and whole-group right-tail flip with zero absolute overlap', () => {
+  it('keeps the running badge after the title in the Scheme C collapsible tail', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-scheme-c', name: 'SchemeC', path: '/work/scheme-c' });
     const now = Date.now();
@@ -4621,14 +4638,14 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expandAllTeamCards();
 
     const denseRow = screen.getByRole('button', { name: /管家负责人/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
-    const leftAnchor = denseRow.querySelector('[data-global-sidebar-running-anchor]') as HTMLElement;
     const titleEl = denseRow.querySelector('[data-global-sidebar-session-title]') as HTMLElement;
-    expect(leftAnchor).toBeInTheDocument();
-    expect(leftAnchor).toHaveAttribute('data-session-tag', 'background');
-    expect(leftAnchor).toHaveAttribute('data-session-tag-status', 'running');
-    expect(leftAnchor.querySelector('svg.app-icon-background-progress')).toHaveClass('animate-spin');
-    // Running micro-anchor sits strictly before title and is never duplicated in right tail.
-    expect(leftAnchor.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(denseRow.querySelector('[data-global-sidebar-running-anchor]')).toBeNull();
+    expect(denseRow.querySelector('button')?.firstElementChild).toBe(titleEl);
+    const bgBadge = denseRow.querySelector('[data-session-tag="background"]') as HTMLElement;
+    expect(bgBadge).toHaveAttribute('data-session-tag-status', 'running');
+    expect(bgBadge.querySelector('svg.app-icon-background-progress.animate-spin')).toBeInTheDocument();
+    expect(titleEl.compareDocumentPosition(bgBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bgBadge.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
     expect(denseRow.querySelectorAll('[data-session-tag="background"]')).toHaveLength(1);
 
     // Idle secondary tail items (pin, channel badge, time slot) are grouped for whole-group flip on hover/menu-open.

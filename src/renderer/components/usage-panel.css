@@ -1,9 +1,8 @@
 .usage-gauge {
-  color: var(--usage-rest);
   border-radius: 8px;
   transition: color 160ms ease-out, background-color 160ms ease-out;
 }
-.usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--ink); }
+.usage-gauge [data-level] { color: var(--level); transition: color 160ms ease-out; }
 .usage-gauge[aria-expanded=true] { background: var(--hover-bg); }
 .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-arc {
   animation: usage-draw 240ms cubic-bezier(.22,1,.36,1);
@@ -37,9 +36,10 @@
 .usage-context .usage-muted { white-space: nowrap; }
 .usage-panel button { flex: none; padding-block: 0; }
 .usage-panel .usage-muted { color: var(--usage-muted); font-size: 12px; }
-.usage-row strong { flex: none; min-width: 38px; text-align: right; color: var(--level, var(--ink)); }
-.usage-panel [data-level=warning] { --level: var(--usage-warning); }
-.usage-panel [data-level=critical] { --level: var(--usage-critical); }
+.usage-row strong { flex: none; min-width: 38px; text-align: right; color: var(--level-text, var(--ink)); transition: color 160ms ease-out; }
+:is(.usage-panel, .usage-gauge) [data-level=normal] { --level: var(--usage-normal); --level-text: var(--usage-normal-text); }
+:is(.usage-panel, .usage-gauge) [data-level=warning] { --level: var(--usage-warning); --level-text: var(--usage-warning-text); }
+:is(.usage-panel, .usage-gauge) [data-level=critical] { --level: var(--usage-critical); --level-text: var(--usage-critical-text); }
 .usage-bar {
   height: 3px;
   margin-top: 6px;
@@ -51,6 +51,7 @@
   height: 100%;
   border-radius: inherit;
   background: var(--level, var(--ink));
+  transition: background-color 160ms ease-out;
   transform-origin: left;
   animation: usage-grow 220ms 40ms cubic-bezier(.22,1,.36,1) backwards;
 }
@@ -61,6 +62,7 @@
 @keyframes usage-enter { from { opacity: 0; transform: translateY(5px); } }
 @keyframes usage-grow { from { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) {
+  .usage-gauge [data-level], .usage-row strong,
   .usage-gauge, .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-arc,
   .usage-panel, .usage-bar i { animation: none; transition: none; }
 }
