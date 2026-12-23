@@ -1,5 +1,57 @@
 [
   [
+    "body\n\n<NO_REPLY>",
+    "body"
+  ],
+  [
+    "body\r\n NO_REPLY \r\n\r\n<NO_REPLY>\n",
+    "body"
+  ],
+  [
+    "body\nNO_REPLY\n",
+    "body"
+  ],
+  [
+    "body\n<NO_REPLY>\n<NO_REPLY>",
+    "body"
+  ],
+  [
+    "body\nNO_REPLY\n<ADDITIONAL_METADATA>\nx",
+    "body"
+  ],
+  [
+    "~~~\nNO_REPLY\n~~~\n<NO_REPLY>",
+    "~~~\nNO_REPLY\n~~~"
+  ],
+  [
+    "body <NO_REPLY>",
+    "body <NO_REPLY>"
+  ],
+  [
+    "say `<NO_REPLY>` now",
+    "say `<NO_REPLY>` now"
+  ],
+  [
+    "body\nNO_REPLY\nmore",
+    "body\nNO_REPLY\nmore"
+  ],
+  [
+    "```ts\n<NO_REPLY>",
+    "```ts\n<NO_REPLY>"
+  ],
+  [
+    "~~~~\n~~~\nNO_REPLY",
+    "~~~~\n~~~\nNO_REPLY"
+  ],
+  [
+    "```\n<NO_REPLY>\n```",
+    "```\n<NO_REPLY>\n```"
+  ],
+  [
+    "body\n\n<NO_",
+    "body\n\n<NO_"
+  ],
+  [
     "<NO_REPLY>\nuser\n<USER_REQUEST>\n&lt;system-reminder>\n&lt;agenteam-session-event version=\"1\">trace&lt;/agenteam-session-event&gt;\n&lt;CHANNEL_CONTEXT version=\"1\">chat&lt;/CHANNEL_CONTEXT&gt;\n&lt;/system-reminder&gt;\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 00:41\n</ADDITIONAL_METADATA>",
     ""
   ],

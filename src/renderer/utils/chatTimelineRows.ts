@@ -5,6 +5,7 @@ import { hasRunningSubagentCall } from '@/components/tools/subagentActivity';
 import { isToolContentBlock } from './contentBlockDisplay';
 import { parseBackgroundTaskNotificationContent, parseBackgroundTaskNotificationMessage } from '@/utils/backgroundTaskStatus';
 import {
+  stripTrailingSilentReply,
   isSilentAssistantReplyPrefix,
   isSilentAssistantReplyText,
 } from '../../shared/silentReply';
@@ -45,7 +46,10 @@ export function visibleAssistantBlocks(blocks: Exclude<Message['content'], strin
   return blocks.flatMap((block, index) => {
     if (block.type !== 'text' || !block.text) return [block];
     const match = streaming && index === blocks.length - 1 ? isSilentAssistantReplyPrefix : isSilentAssistantReplyText;
-    if (!match(block.text)) return [block];
+    if (!match(block.text)) {
+      const text = stripTrailingSilentReply(block.text, streaming && index === blocks.length - 1);
+      return [text === block.text ? block : { ...block, text }];
+    }
     return block.asyncQuestions ? [{ ...block, text: '' }] : [];
   });
 }

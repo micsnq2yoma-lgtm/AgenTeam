@@ -33,6 +33,7 @@ import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
 import { buildReplyMarkdown, downloadMarkdown, localDateStr } from '@/utils/markdownExport';
 import { formatDuration, formatTokens } from '@/utils/formatTokens';
+import { stripTrailingSilentReply } from '../../shared/silentReply';
 import { userTimelineDisplay, silentRun, silentReplyDisplay, visibleAssistantBlocks } from '@/utils/chatTimelineRows';
 import { groupContentBlocksForDisplay, isToolContentBlock } from '@/utils/contentBlockDisplay';
 import { copyPlainText } from '@/utils/clipboard';
@@ -165,7 +166,7 @@ function formatLocalCommandOutput(content: string): string {
  * Only includes text blocks (excludes thinking/tool content).
  */
 function extractAssistantText(content: MessageType['content']): string {
-  if (typeof content === 'string') return content;
+  if (typeof content === 'string') return stripTrailingSilentReply(content);
   return visibleAssistantBlocks(content)
     .filter((b): b is ContentBlock & { type: 'text' } => b.type === 'text')
     .map(b => b.text || '')
@@ -729,13 +730,14 @@ const Message = memo(function Message({
     ? <AttachmentPreviewList attachments={attachmentItems(message)} compact onPreview={openPreview} />
     : null;
   if (typeof message.content === 'string' && !silent) {
-    const hasWidgets = hasWidgetTags(message.content);
+    const text = stripTrailingSilentReply(message.content, isLoading);
+    const hasWidgets = hasWidgetTags(text);
     return (
       <div className="flex justify-start w-full py-2 select-none" data-role="assistant" data-message-id={message.id}>
         <div className="w-full max-w-none">
           {hasWidgets ? (
             <div className="w-full space-y-3">
-              {renderWidgetSegments(message.content, isLoading, t('message.widgetUnclosed'), citationSources)}
+              {renderWidgetSegments(text, isLoading, t('message.widgetUnclosed'), citationSources)}
             </div>
           ) : (
             /* ai-message-content 标记 host prose 上下文；具体 16px/1.7、零字距和
@@ -745,7 +747,7 @@ const Message = memo(function Message({
               {/* Tail-fade only while text is the actively-streaming edge — `streamingTextActive`
                   clears on the text block's content-block-stop, so it doesn't linger during a
                   slow gap before the next block (string-content path). */}
-              <Markdown citationSources={citationSources} streaming={isLoading && !!message.streamingTextActive}>{message.content}</Markdown>
+              <Markdown citationSources={citationSources} streaming={isLoading && !!message.streamingTextActive}>{text}</Markdown>
             </div>
           )}
           {!isLoading ? (
