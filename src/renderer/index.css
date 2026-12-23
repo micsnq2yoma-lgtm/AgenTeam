@@ -274,7 +274,6 @@ html[data-font-size='xl'] {
 }
 
 .composer-tray {
-  --tray-focus: color-mix(in srgb, var(--accent) 45%, transparent);
   --tray-focus-shadow: 0 8px 28px rgb(0 0 0 / 7.5%), 0 1px 3px rgb(0 0 0 / 4%);
   --card-edge: rgb(0 0 0 / 9%);
   --card-shadow: 0 1px 3px rgb(0 0 0 / 3.5%);
@@ -286,7 +285,6 @@ html[data-font-size='xl'] {
 }
 
 html[data-color-scheme='dark'] .composer-tray {
-  --tray-focus: color-mix(in srgb, var(--accent) 55%, transparent);
   --tray-focus-shadow: 0 10px 30px rgb(0 0 0 / 48%);
   --card-edge: rgb(255 255 255 / 10.5%);
   --card-shadow: 0 2px 6px rgb(0 0 0 / 26%), inset 0 1px 0 rgb(255 255 255 / 4%);
@@ -310,7 +308,7 @@ html[data-color-scheme='dark'] .composer-tray {
 }
 
 .composer-tray > .composer-surface:focus-within {
-  border-color: var(--tray-focus);
+  border-color: var(--card-edge);
   box-shadow: var(--tray-focus-shadow);
 }
 

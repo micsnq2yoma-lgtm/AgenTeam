@@ -504,11 +504,31 @@ it('keeps the tray distinct and team, chevron, placeholder and toolbar readable'
   }
 });
 
-it('limits tray resting shadows to the unfocused inner card', () => {
+it('keeps launcher focus on the inner card with a neutral border and focus shadow', () => {
   const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
   const selectors: string[] = [];
-  css.walkRules(rule => { selectors.push(rule.selector); });
+  css.walkRules(rule => {
+    selectors.push(rule.selector);
+    if (rule.selector === '.composer-tray > .composer-surface:focus-within') {
+      expect(rule.toString()).toContain('border-color: var(--card-edge)');
+      expect(rule.toString()).toContain('box-shadow: var(--tray-focus-shadow)');
+    }
+  });
   expect(selectors).toContain('.composer-tray > .composer-surface:not(:focus-within)');
   expect(selectors).toContain('.composer-tray > .composer-surface:focus-within');
   expect(selectors).not.toContain('.composer-tray:focus-within');
+});
+
+it.each([
+  ['.composer-tray', 'rgb(0 0 0 / 9%)'],
+  ["html[data-color-scheme='dark'] .composer-tray", 'rgb(255 255 255 / 10.5%)'],
+])('keeps %s free of accent borders on focus', (selector, edge) => {
+  const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+  const declarations = new Map<string, string>();
+  css.walkRules(selector, rule => {
+    rule.walkDecls(decl => { declarations.set(decl.prop, decl.value); });
+  });
+  expect(declarations.get('--card-edge')).toBe(edge);
+  expect(declarations.has('--tray-focus')).toBe(false);
+  expect([...declarations.values()].join(' ')).not.toContain('var(--accent)');
 });
