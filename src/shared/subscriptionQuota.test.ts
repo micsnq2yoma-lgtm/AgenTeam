@@ -358,6 +358,13 @@ describe('readingsFromAntigravityUsage (Phase 0 PoC-5 schema)', () => {
   });
 });
 
+it('keeps overage flags from passive Claude events', () => {
+  for (const isUsingOverage of [true, false]) {
+    expect(readingFromClaudeRateLimit({ rateLimitType: 'five_hour', isUsingOverage }, 'claude-sdk', NOW))
+      .toMatchObject({ isUsingOverage });
+  }
+});
+
 describe('readingsFromClaudeUsage', () => {
   it('maps get_usage windows onto the passive window keys (0-100, ISO resets)', () => {
     const readings = readingsFromClaudeUsage({

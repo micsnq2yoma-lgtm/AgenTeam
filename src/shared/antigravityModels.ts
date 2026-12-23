@@ -96,7 +96,7 @@ export interface AntigravityReadinessReport {
 
 const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
 const DISPLAY_EFFORT_PARENS_RE = /\s*\((?:low|medium|high|extra|xhigh|max)\)\s*$/i;
-const AUTH_REQUIRED_RE = /not authenticated|authentication required|not logged in|sign in|login required|unauthenticated/i;
+const AUTH_REQUIRED_RE = /not authenticated|authentication required|not logged in|please sign in|sign in required|authentication failed|login required|unauthenticated/i;
 
 const EFFORT_ORDER: Readonly<Record<AntigravityReasoningEffort, number>> = {
   low: 0,

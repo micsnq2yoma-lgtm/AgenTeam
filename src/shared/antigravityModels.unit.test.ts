@@ -269,6 +269,7 @@ describe('antigravityModels (Phase 0 PoC-4 contract)', () => {
       acpHelpOutput: 'Usage: agy acp --stdio',
     }).state).toBe('protocol_outdated');
 
+    expect(isAntigravityAuthErrorText('sign in service unreachable')).toBe(false);
     expect(isAntigravityAuthErrorText('Error: authentication required, please sign in')).toBe(true);
     expect(evaluateAntigravityReadiness({
       installed: true,
