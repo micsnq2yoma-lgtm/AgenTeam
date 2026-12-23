@@ -46,6 +46,19 @@ describe('BlockGroup compact folding', () => {
     expect(screen.getByText(/REASON_1/)).toBeTruthy();
   });
 
+  it.each([2, 16, 128])('renders +%i as a neutral count with row hover feedback', count => {
+    const blocks = Array.from({ length: count + 2 }, (_, i) => task(i));
+    render(<BlockGroup blocks={blocks} isStreaming={false} />);
+    const badge = screen.getByText(`+${count}`);
+    expect(badge.closest('button')).toHaveClass('group/fold');
+    expect(badge).toHaveClass(
+      'rounded-[6px]', 'min-w-5', 'tabular-nums', 'border', 'border-[var(--line)]',
+      'bg-[var(--paper-elevated)]', 'text-[var(--ink-secondary)]', 'font-medium',
+      'group-hover/fold:text-[var(--ink)]', 'group-hover/fold:border-[var(--line-strong)]',
+    );
+    expect(badge.className).not.toMatch(/rounded-full|--accent/);
+  });
+
   it('folds 4 blocks into first + more + latest and expands all on demand', () => {
     const blocks = Array.from({ length: 4 }, (_, i) => task(i));
     const { container } = render(<BlockGroup blocks={blocks} isStreaming={false} />);
