@@ -56,6 +56,14 @@ describe('DirectoryPanel without bottom Agent Capabilities footer', () => {
     });
   });
 
+  it('workspace overlay keeps the shadow and hit testing on the rounded card', async () => {
+    const { container } = render(<DirectoryPanel agentDir="/workspace" isOverlay />);
+    await screen.findByRole('button', { name: 'report.html' });
+    for (const token of ['pointer-events-auto', 'shadow-lg', 'rounded-[14px]', 'border', 'bg-[var(--paper-elevated)]']) {
+      expect(container.firstElementChild!.classList.contains(token), token).toBe(true);
+    }
+  });
+
   it('encloses the workspace card and joins the toolbar rule to both edges', async () => {
     const { container } = render(<DirectoryPanel agentDir="/workspace" />);
     await screen.findByRole('button', { name: 'report.html' });

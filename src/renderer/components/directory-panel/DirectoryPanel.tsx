@@ -147,6 +147,7 @@ const DirectoryPanel = memo(
       provider: _provider,
       providers: _providers = [],
       onProviderChange: _onProviderChange,
+      isOverlay,
       onCollapse,
       onOpenConfig,
       refreshTrigger,
@@ -2938,7 +2939,7 @@ const DirectoryPanel = memo(
       <div
         ref={panelRef}
         tabIndex={0}
-        className={`flex flex-col overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--paper-elevated)] outline-none overscroll-none ${
+        className={`flex flex-col overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--paper-elevated)] outline-none overscroll-none ${isOverlay ? "pointer-events-auto shadow-lg" : ""} ${
           isNarrowMode && isCollapsed ? "h-12" : "h-full"
         }`}
       >

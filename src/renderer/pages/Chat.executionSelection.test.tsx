@@ -143,9 +143,15 @@ vi.mock("@/components/SimpleChatInput", async (importOriginal) => {
   });
   return { default: MockSimpleChatInput };
 });
+const desktop = vi.hoisted(() => ({
+  isMaximized: vi.fn(async () => false),
+  isFullscreen: vi.fn(async () => false),
+}));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => desktop }));
+
 vi.mock("@/components/DirectoryPanel", () => ({
-  default: ({ onCollapse }: { onCollapse: () => void }) => (
-    <button onClick={onCollapse}>Close workspace</button>
+  default: ({ onCollapse, isOverlay }: { onCollapse: () => void; isOverlay: boolean }) => (
+    <button data-overlay={isOverlay} onClick={onCollapse}>Close workspace</button>
   ),
 }));
 vi.mock("@/components/MessageList", () => ({ default: () => null }));
@@ -1552,4 +1558,62 @@ it("resizes the workspace card from its gap and releases all space on close", as
   fireEvent.click(screen.getByText("Close workspace"));
   expect(host.classList.contains("absolute")).toBe(true);
   await waitFor(() => expect(container.querySelector("[data-chat-workspace-panel]")).toBeNull());
+});
+
+function reopenWorkspace() {
+  fireEvent.click(screen.getByLabelText(/Expand project|展开项目|expandWorkspace/));
+  expect(screen.getByText("Close workspace")).toBeTruthy();
+}
+
+it("workspace overlay leaves its gutter transparent for the backdrop", async () => {
+  const { container } = render(<Harness />);
+  reopenWorkspace();
+  const host = container.querySelector("[data-chat-workspace-panel]")!;
+  expect(host.classList.contains("bg-transparent")).toBe(true);
+  expect(host.classList.contains("pointer-events-none")).toBe(true);
+  expect(host.classList.contains("shadow-lg")).toBe(false);
+  expect(host.classList.contains("bg-[var(--paper-elevated)]")).toBe(false);
+  expect(screen.getByText("Close workspace").dataset.overlay).toBe("true");
+  fireEvent.mouseDown(screen.getByText("Close workspace"));
+  expect(host.getAttribute("aria-hidden")).toBe("false");
+  fireEvent.mouseDown(container.querySelector("[data-overlay-backdrop]")!);
+  expect(host.getAttribute("data-chat-workspace-panel-motion")).toBe("collapse");
+  await waitFor(() => expect(host.isConnected).toBe(false));
+});
+
+it("workspace transition to overlay closes immediately and permits reopening", () => {
+  mocks.inlineWorkspace = true;
+  const view = render(<Harness />);
+  expect(screen.getByText("Close workspace")).toBeTruthy();
+  mocks.inlineWorkspace = false;
+  view.rerender(<Harness />);
+  expect(screen.queryByText("Close workspace")).toBeNull();
+  reopenWorkspace();
+  view.rerender(<Harness />);
+  expect(screen.getByText("Close workspace")).toBeTruthy();
+});
+
+it.each(["isMaximized", "isFullscreen"] as const)("workspace restore from %s closes once even on a wide screen", async (state) => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {
+    transformCallback: () => 1,
+    invoke: async () => 1,
+  });
+  vi.stubGlobal("__TAURI_EVENT_PLUGIN_INTERNALS__", { unregisterListener: vi.fn() });
+  try {
+    mocks.inlineWorkspace = true;
+    desktop[state].mockResolvedValue(true);
+    const view = render(<Harness />);
+    await waitFor(() => expect(desktop[state]).toHaveBeenCalled());
+    expect(screen.getByText("Close workspace")).toBeTruthy();
+    desktop[state].mockResolvedValue(false);
+    await act(async () => { fireEvent.resize(window); });
+    await waitFor(() => expect(screen.queryByText("Close workspace")).toBeNull());
+    reopenWorkspace();
+    await act(async () => { fireEvent.resize(window); });
+    expect(screen.getByText("Close workspace")).toBeTruthy();
+    view.unmount();
+  } finally {
+    desktop[state].mockResolvedValue(false);
+    vi.unstubAllGlobals();
+  }
 });

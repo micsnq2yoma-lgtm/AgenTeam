@@ -1149,7 +1149,9 @@ export default function Chat({
     clearWorkspacePanelUnmountTimer();
     dispatchWorkspacePanelDisclosure({ type: 'settle-layout' });
   }, [clearWorkspacePanelUnmountTimer]);
+  const workspaceOpenRevision = useRef(0);
   const handleExpandWorkspace = useCallback(() => {
+    workspaceOpenRevision.current += 1;
     defaultWorkspacePendingRef.current = false;
     clearWorkspacePanelUnmountTimer();
     dispatchWorkspacePanelDisclosure({ type: 'open' });
@@ -1297,11 +1299,53 @@ export default function Chat({
     browserPresented: browserUrl !== null && splitActiveView === 'browser',
     onResize: handleChatContainerResize,
   });
-  useLayoutEffect(() => {
-    if (!chatLayoutReady || !defaultWorkspacePendingRef.current) return;
+  const resetWorkspace = useCallback((visible: boolean) => {
     defaultWorkspacePendingRef.current = false;
-    dispatchWorkspacePanelDisclosure({ type: 'initialize', visible: workspacePanelMode === 'inline' });
-  }, [chatLayoutReady, workspacePanelMode]);
+    clearWorkspacePanelUnmountTimer();
+    dispatchWorkspacePanelDisclosure({ type: 'initialize', visible });
+  }, [clearWorkspacePanelUnmountTimer]);
+
+  const previousWorkspaceMode = useRef<typeof workspacePanelMode | null>(null);
+  useLayoutEffect(() => {
+    if (!chatLayoutReady) return;
+    const wasInline = previousWorkspaceMode.current === 'inline';
+    previousWorkspaceMode.current = workspacePanelMode;
+    if (defaultWorkspacePendingRef.current || (wasInline && workspacePanelMode === 'overlay')) {
+      resetWorkspace(workspacePanelMode === 'inline');
+    }
+  }, [chatLayoutReady, workspacePanelMode, resetWorkspace]);
+
+  // A restored window can still be wide enough for inline layout.
+  useEffect(() => {
+    if (!isActive || !('__TAURI_INTERNALS__' in window)) return;
+    let expanded = false;
+    let sequence = 0;
+    const sample = async () => {
+      const request = ++sequence;
+      const revision = workspaceOpenRevision.current;
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        if (request !== sequence) return;
+        const win = getCurrentWindow();
+        const [maximized, fullscreen] = await Promise.all([win.isMaximized(), win.isFullscreen()]);
+        if (request !== sequence) return;
+        const wasExpanded = expanded;
+        expanded = maximized || fullscreen;
+        // A manual open after this resize takes precedence over late IPC.
+        if (wasExpanded && !expanded && revision === workspaceOpenRevision.current) {
+          resetWorkspace(false);
+        }
+      } catch {
+        // Keep the last valid sample while the native window is unavailable.
+      }
+    };
+    void sample();
+    window.addEventListener('resize', sample);
+    return () => {
+      sequence++;
+      window.removeEventListener('resize', sample);
+    };
+  }, [isActive, resetWorkspace]);
 
   // Should the terminal component stay mounted? (for xterm.js state preservation)
   const terminalMounted =
@@ -7960,10 +8004,10 @@ export default function Chat({
             )}
             <div
               ref={directoryPanelContainerRef}
-              className={`flex flex-col bg-[var(--paper-elevated)] p-2 ${
+              className={`flex flex-col p-2 ${
                 shouldUseWorkspaceOverlay
-                  ? 'absolute bottom-0 right-0 top-0 z-50 w-[340px] max-w-[85%] shadow-lg'
-                  : `w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${
+                  ? 'absolute bottom-0 right-0 top-0 z-50 w-[340px] max-w-[85%] bg-transparent pointer-events-none'
+                  : `bg-[var(--paper-elevated)] w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${
                       showWorkspace
                         ? 'relative z-10 shrink-0'
                         : 'pointer-events-none absolute inset-y-0 right-0 z-20'
@@ -8004,6 +8048,7 @@ export default function Chat({
               )}
               <DirectoryPanel
                 ref={directoryPanelRef}
+                isOverlay={shouldUseWorkspaceOverlay}
                 agentDir={agentDir}
                 projectIcon={currentProject?.icon}
                 projectDisplayName={currentTeamDisplayName || undefined}
