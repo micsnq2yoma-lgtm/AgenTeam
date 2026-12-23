@@ -70,6 +70,7 @@ export type SessionTag =
     | { type: 'background'; status?: BackgroundTagStatus };
 
 export interface ComputeSessionTagsOptions {
+    now?: number;
     sessionActivity?: ReadonlyMap<string, SessionActivity>;
 }
 
@@ -186,14 +187,20 @@ export function computeSessionTagsMap(
             }
         }
     }
+    const now = options?.now ?? Date.now();
     const cronSessionIds = new Set<string>();
     const bgRunningSessionIds = new Set<string>();
     for (const t of cronTasks) {
         if (isManagedScheduledJob(t)) continue;
         const sid = t.internalSessionId || t.sessionId;
         if (t.status === 'running') {
-            if (t.schedule?.kind === 'at') bgRunningSessionIds.add(sid);
-            else cronSessionIds.add(sid);
+            // Scheduled reminders are already "running" while waiting for dispatch.
+            const { schedule } = t;
+            if (schedule && (schedule.kind !== 'at' || Date.parse(schedule.at) > now)) {
+                cronSessionIds.add(sid);
+            } else {
+                bgRunningSessionIds.add(sid);
+            }
         }
     }
     for (const sid of backgroundSessionIds) {
