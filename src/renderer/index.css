@@ -273,6 +273,41 @@ html[data-font-size='xl'] {
   box-shadow: 0 2px 6px rgb(0 0 0 / 6%), 0 6px 18px rgb(0 0 0 / 6%);
 }
 
+.composer-tray {
+  --tray-focus: color-mix(in srgb, var(--accent) 45%, transparent);
+  --tray-focus-shadow: 0 8px 28px rgb(0 0 0 / 7.5%), 0 1px 3px rgb(0 0 0 / 4%);
+  --card-edge: rgb(0 0 0 / 9%);
+  --card-shadow: 0 1px 3px rgb(0 0 0 / 3.5%);
+  padding: 0 5px 5px;
+  border: 1px solid rgb(0 0 0 / 11.5%);
+  border-radius: 16px;
+  background: var(--launcher-tray, var(--paper-inset));
+  box-shadow: 0 2px 10px rgb(0 0 0 / 3%);
+}
+
+html[data-color-scheme='dark'] .composer-tray {
+  --tray-focus: color-mix(in srgb, var(--accent) 55%, transparent);
+  --tray-focus-shadow: 0 10px 30px rgb(0 0 0 / 48%);
+  --card-edge: rgb(255 255 255 / 10.5%);
+  --card-shadow: 0 2px 6px rgb(0 0 0 / 26%), inset 0 1px 0 rgb(255 255 255 / 4%);
+  border-color: rgb(255 255 255 / 12%);
+}
+
+.composer-tray > .composer-surface {
+  background: var(--launcher-card, var(--paper-elevated));
+  transition: border-color min(140ms, var(--duration-normal)) ease, box-shadow min(180ms, var(--duration-normal)) ease;
+}
+
+.composer-tray > .composer-surface:not(:focus-within) {
+  border-color: var(--card-edge);
+  box-shadow: var(--card-shadow);
+}
+
+.composer-tray > .composer-surface:focus-within {
+  border-color: var(--tray-focus);
+  box-shadow: var(--tray-focus-shadow);
+}
+
 .composer-send {
   transition: background-color min(60ms, var(--duration-instant));
 }

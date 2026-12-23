@@ -2860,3 +2860,27 @@ describe('slash boundaries', () => {
     expect(screen.queryByText('/goal', { selector: 'span' })).not.toBeInTheDocument();
   });
 });
+
+describe('composer tray', () => {
+  it('keeps the team control outside the focused writing card', () => {
+    renderInput({ mode: 'launcher', contextHeader: <button>Team picker</button> });
+    const input = screen.getByRole('textbox');
+    const card = input.closest('.composer-surface')!;
+    const team = screen.getByText('Team picker');
+    expect(card.parentElement).toHaveClass('composer-tray');
+    expect(team.parentElement).toBe(card.parentElement);
+    expect(card).toHaveClass('rounded-[var(--radius-card)]');
+    expect(card).not.toHaveClass('border-t-0');
+    team.focus();
+    expect(card.contains(document.activeElement)).toBe(false);
+    input.focus();
+    expect(card.contains(document.activeElement)).toBe(true);
+  });
+
+  it('keeps plain chat on its original single surface', () => {
+    renderInput();
+    const input = screen.getByRole('textbox');
+    expect(input.closest('.composer-tray')).toBeNull();
+    expect(input.closest('.composer-surface')).toHaveClass('rounded-[var(--radius-composer)]');
+  });
+});

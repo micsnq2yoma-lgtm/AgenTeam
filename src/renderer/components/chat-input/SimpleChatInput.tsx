@@ -160,6 +160,24 @@ function isProviderWarning(
   return !!apiKeys[p.id] && verifyStatus[p.id]?.status === 'invalid';
 }
 
+function ComposerFrame({ header, hasStatusBar, children }: {
+  header: SimpleChatInputProps['contextHeader'];
+  hasStatusBar: boolean;
+  children: React.ReactNode;
+}) {
+  const corners = header
+    ? 'rounded-[var(--radius-card)]'
+    : hasStatusBar
+      ? 'rounded-b-[var(--radius-composer)] rounded-t-none border-t-0'
+      : 'rounded-[var(--radius-composer)]';
+  const card = (
+    <div className={`composer-surface relative border bg-[var(--paper-elevated)] ${corners}`}>
+      {children}
+    </div>
+  );
+  return header ? <div className="composer-tray">{header}{card}</div> : card;
+}
+
 const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputProps>(function SimpleChatInput({
   value: externalValue,
   onChange: _externalOnChange,
@@ -1827,16 +1845,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           />
         )}
 
-        <div className={`composer-surface relative border bg-[var(--paper-elevated)] ${
-          hasStatusBar
-            ? 'rounded-b-[var(--radius-composer)] rounded-t-none border-t-0'  // StatusBar visible: no top rounded, no top border
-            : 'rounded-[var(--radius-composer)]'  // Normal: fully rounded
-        }`}>
-          {/* Context header (Launcher: project + runtime). Outside the
-              click-to-focus area so clicking its labels never steals focus
-              from the picker that opens. */}
-          {contextHeader}
-
+        <ComposerFrame header={contextHeader} hasStatusBar={hasStatusBar}>
           {/* Clickable area for focus - covers input area but not toolbar */}
           <div
             className="cursor-text"
@@ -2720,7 +2729,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               )}
             </div>
           </div>
-        </div>
+        </ComposerFrame>
       </div>
     </div>
     {repetitionWarning && (

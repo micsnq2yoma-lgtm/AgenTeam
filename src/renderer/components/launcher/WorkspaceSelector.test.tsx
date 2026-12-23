@@ -13,15 +13,15 @@ const project = {
 describe('WorkspaceSelector (launcher variant)', () => {
   beforeEach(async () => { await i18n.changeLanguage('zh-CN'); });
 
-  it('shows a dropdown chevron and starts flush with the message text', () => {
+  it('shows a dropdown chevron and fits the tray header', () => {
     render(<WorkspaceSelector projects={[project]} selectedProject={project} onSelect={vi.fn()} />);
     const trigger = screen.getByTitle('/work/test');
     expect(trigger.querySelector('svg.rotate-180')).not.toBeNull();
-    expect(trigger).toHaveClass('-ml-1.5');
+    expect(trigger).toHaveClass('h-[26px]', 'rounded-[7px]', 'pl-[5px]', 'pr-2');
   });
 
   it('keeps the same alignment when there is no project yet', () => {
     render(<WorkspaceSelector projects={[]} selectedProject={null} onSelect={vi.fn()} onAddFolder={vi.fn()} />);
-    expect(screen.getByRole('button', { name: '选择团队' })).toHaveClass('-ml-1.5');
+    expect(screen.getByRole('button', { name: '选择团队' })).toHaveClass('h-[26px]', 'rounded-[7px]', 'pl-[5px]', 'pr-2');
   });
 });
