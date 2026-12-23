@@ -107,7 +107,7 @@ export default function AgentFunctionSettings({
         onRedetectAntigravity={redetectRuntimes}
         updateConfig={updateConfig}
       />
-      <div className="mt-4 flex items-center justify-between gap-4 border-t border-[var(--line)] pt-4">
+      <div id="settings-general-default-session-mode" className="mt-4 flex scroll-mt-4 items-center justify-between gap-4 border-t border-[var(--line)] pt-4">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-[var(--ink)]">{permissionModeLabel}</p>
         </div>

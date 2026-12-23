@@ -29,6 +29,4 @@ export interface ComposerPluginPickerConfig {
   canManageExtensions?: boolean;
   onToggle?: (pluginId: string, enabled: boolean) => Promise<ComposerPluginToggleResult>;
   onReset?: () => Promise<ComposerPluginToggleResult>;
-  /** Keeps the composer toolbar badge identical to the picker header count. */
-  onEnabledCountChange?: (count: number) => void;
 }

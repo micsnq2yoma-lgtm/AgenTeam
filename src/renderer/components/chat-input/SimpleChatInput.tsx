@@ -161,13 +161,6 @@ function isProviderWarning(
   return !!apiKeys[p.id] && verifyStatus[p.id]?.status === 'invalid';
 }
 
-function runtimeMcpServerId(toolName: string): string | null {
-  if (!toolName.startsWith('mcp__')) return null;
-  const remainder = toolName.slice('mcp__'.length);
-  const separator = remainder.indexOf('__');
-  return separator > 0 ? remainder.slice(0, separator) : null;
-}
-
 const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputProps>(function SimpleChatInput({
   value: externalValue,
   onChange: _externalOnChange,
@@ -198,8 +191,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   apiKeys = {},
   providerVerifyStatus = {},
   inputRef,
-  workspaceMcpEnabled = [],
-  globalMcpEnabled = [],
   officialTools = [],
   workspaceOfficialToolEnabled = [],
   globalOfficialToolEnabled = [],
@@ -208,11 +199,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   knowledgeBases = [],
   sessionKnowledgeBaseIds = [],
   onSessionKnowledgeBaseToggle,
-  mcpServers = [],
-  runtimeMcpTools = [],
-  mcpEffectiveSnapshot = null,
   onRefreshProviders,
-  onOpenAgentSettings,
   onWorkspaceRefresh,
   cronModeEnabled = false,
   cronConfig,
@@ -292,7 +279,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // without the three-site scan the prior duplicated ternary required.
   const effectiveMinLines = isLauncherMode ? LAUNCHER_MIN_LINES : CHAT_MIN_LINES;
   const isExternalRuntime = usesExternalRuntimeControls;
-  const usesProductMcp = !isExternalRuntime || runtime === 'antigravity';
   const overlayRootRef = useRef<HTMLDivElement>(null);
   const inputContainerRef = useRef<HTMLDivElement>(null);
   const attachmentSessionId = sessionId;
@@ -665,7 +651,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const modeMenuOpen = showModeMenu && !configControlsLocked;
   const modelMenuOpen = showModelMenu && !configControlsLocked;
   const toolMenuOpen = showToolMenu && !configControlsLocked;
-  const [unifiedPluginCount, setUnifiedPluginCount] = useState<number | null>(null);
   const visibleOfficialTools = useMemo(
     () => officialTools.filter(
       tool =>
@@ -681,45 +666,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     if (imageUnderstandingReady) return;
     toastRef.current.warning(t('input.attachments.imageUnderstandingNotReady'));
   }, [imageUnderstandingReady, t]);
-  const runtimeMcpServers = useMemo(() => {
-    const configuredServers = new Map(mcpServers.map(server => [server.id, server]));
-    const ids = [...new Set(runtimeMcpTools.map(runtimeMcpServerId).filter((id): id is string => id !== null))];
-    return ids.map(id => configuredServers.get(id) ?? { id, name: id });
-  }, [mcpServers, runtimeMcpTools]);
-  const externalMcpServers = useMemo(() => {
-    if (!isExternalRuntime || !mcpEffectiveSnapshot) return runtimeMcpServers;
-    const configuredServers = new Map(mcpServers.map(server => [server.id, server]));
-    return mcpEffectiveSnapshot.servers
-      .filter(server => server.desired)
-      .map(server => configuredServers.get(server.id) ?? { id: server.id, name: server.id });
-  }, [isExternalRuntime, mcpEffectiveSnapshot, mcpServers, runtimeMcpServers]);
-  const antigravityNativeMcpServers = runtime === 'antigravity'
-    ? runtimeMcpServers.filter(server => !mcpServers.some(configured => configured.id === server.id))
-    : [];
-  const enabledToolEntryCount = useMemo(() => {
-    const enabledMcpEntryCount = !usesProductMcp
-      ? externalMcpServers.length
-      : new Set(mcpServers
-        .filter(server => globalMcpEnabled.includes(server.id) && workspaceMcpEnabled.includes(server.id))
-        .map(server => server.id)).size;
-    const enabledOfficialEntryCount = visibleOfficialTools.filter(
-      tool => workspaceOfficialToolEnabled.includes(tool.id),
-    ).length;
-    const enabledKnowledgeCount = knowledgeBases.filter(
-      kb => sessionKnowledgeBaseIds.includes(kb.id),
-    ).length;
-    return enabledMcpEntryCount + enabledOfficialEntryCount + antigravityNativeMcpServers.length + enabledKnowledgeCount;
-  }, [antigravityNativeMcpServers.length, externalMcpServers.length, globalMcpEnabled, knowledgeBases, mcpServers, sessionKnowledgeBaseIds, usesProductMcp, visibleOfficialTools, workspaceMcpEnabled, workspaceOfficialToolEnabled]);
-  // Once the unified picker has loaded, its header count is authoritative for
-  // the toolbar badge too (the legacy estimate double-counts merged plugins).
-  const pluginPickerConfig = useMemo(
-    () => (pluginPicker
-      ? { ...pluginPicker, onEnabledCountChange: setUnifiedPluginCount }
-      : undefined),
-    [pluginPicker],
-  );
-  const pluginBadgeCount = unifiedPluginCount ?? enabledToolEntryCount;
-
   // null = this surface has no reasoning-effort knob (unknown or 0-tier Orchestrator) → right column collapsed.
   const fastModel = findRuntimeModel(
     managedCodexModels ?? (runtime === 'codex' ? runtimeModels : undefined),
@@ -2233,7 +2179,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 />
                 <span className="toolbar-label truncate" title={currentModeDisplay?.label}>{currentModeDisplay?.label}</span>
                 {permissionChangePending && <span className="text-xs">{t('input.permissionModePending')}</span>}
-                <ChevronUpIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               </button>
               <Popover
                 open={modeMenuOpen}
@@ -2247,13 +2192,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   selectedValue={permissionMode}
                   runtime={runtime}
                   header={t('input.permissionModeHeader')}
-                  headerAction={onOpenAgentSettings ? {
-                    label: t('input.agentSettings'),
+                  headerAction={{
+                    label: t('input.defaultSettings'),
                     onClick: () => {
                       setShowModeMenu(false);
-                      onOpenAgentSettings();
+                      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
+                        detail: { section: 'default-session-mode' },
+                      }));
                     },
-                  } : undefined}
+                  }}
                   onSelect={(value) => {
                     selectPermissionMode(value);
                     setShowModeMenu(false);
@@ -2286,20 +2233,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               >
                 <PluginIcon className="h-4 w-4 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
-                {pluginBadgeCount > 0 && (
-                  <span
-                    data-tool-count-badge
-                    className="text-xs font-medium leading-none tabular-nums text-[var(--ink-subtle)]"
-                  >
-                    {pluginBadgeCount}
-                  </span>
-                )}
               </button>
               <ComposerPluginPickerPopover
                 open={toolMenuOpen}
                 onClose={() => setShowToolMenu(false)}
                 anchorRef={toolBtnRef}
-                config={pluginPickerConfig}
+                config={pluginPicker}
                 knowledgeBases={knowledgeBases}
                 sessionKnowledgeBaseIds={sessionKnowledgeBaseIds}
                 onSessionKnowledgeBaseToggle={onSessionKnowledgeBaseToggle}

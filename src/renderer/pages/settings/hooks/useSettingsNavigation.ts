@@ -16,6 +16,7 @@ interface UseSettingsNavigationParams {
 
 const LEGACY_SECTION_ALIASES: Record<string, SettingsSection> = {
   shortcuts: 'general',
+  'default-session-mode': 'general',
 };
 
 function resolveRequestedSection(section?: string): SettingsSection | null {

@@ -558,7 +558,8 @@ describe('SimpleChatInput send paths', () => {
 
       await user.click(screen.getByTitle(triggerTitle));
       const menu = document.querySelector('.composer-toolbar-menu-enter') as HTMLElement;
-      const rows = within(menu).getAllByRole('button');
+      const [defaults, ...rows] = within(menu).getAllByRole('button');
+      expect(defaults).toHaveAccessibleName(/默认设置|Default Settings/);
       expect(rows).toHaveLength(4);
       expect(rows.map(row => row.querySelector('.text-xs')?.textContent)).toEqual(descriptions);
       for (const row of rows) {
@@ -1145,7 +1146,7 @@ describe('SimpleChatInput send paths', () => {
     });
 
     const toolsButton = screen.getByTitle('Use plugins');
-    expect(toolsButton).toHaveTextContent('2');
+    expect(toolsButton).toHaveTextContent(/^Plugins$/);
     await user.click(toolsButton);
 
     expect(await screen.findByText('Playwright')).toBeInTheDocument();

@@ -103,6 +103,22 @@ describe('Model trigger button display name consistency', () => {
     await i18n.changeLanguage('zh-CN');
   });
 
+  it('closes the mode menu and navigates to the default mode without an agent settings callback', () => {
+    const open = vi.fn();
+    window.addEventListener(CUSTOM_EVENTS.OPEN_SETTINGS, open);
+    try {
+      renderChatInput({ permissionMode: 'auto', onPermissionModeChange: vi.fn() });
+      fireEvent.click(screen.getByTitle('切换执行模式'));
+      const action = screen.getByRole('button', { name: '默认设置' });
+      expect(action).toHaveAttribute('title', '默认设置');
+      fireEvent.click(action);
+      expect(screen.queryByTitle('默认设置')).toBeNull();
+      expect(open).toHaveBeenCalledWith(expect.objectContaining({ detail: { section: 'default-session-mode' } }));
+    } finally {
+      window.removeEventListener(CUSTOM_EVENTS.OPEN_SETTINGS, open);
+    }
+  });
+
   it('formats cold Antigravity slug `gemini-4-neon-medium` as `Gemini 4 Neon` before catalog loads', () => {
     renderChatInput({
       runtime: 'antigravity',
@@ -234,12 +250,13 @@ describe('Model trigger button display name consistency', () => {
     const labels = within(trigger).getByText('Claude Opus 4.6').parentElement;
     expect(labels).toBe(within(trigger).getByText('High').parentElement);
     expect(labels).toHaveClass('items-baseline');
-    for (const button of [trigger, screen.getByTitle('切换执行模式')]) {
-      expect(button).toHaveClass('items-center');
-      const chevron = button.querySelector('.app-icon-chevron-up');
-      expect(chevron).toHaveClass('h-3.5', 'w-3.5', 'shrink-0');
-      expect(chevron).toHaveAttribute('stroke-width', '1.8');
-    }
+    const mode = screen.getByTitle('切换执行模式');
+    expect(mode).toHaveClass('items-center');
+    expect(mode.querySelector('.app-icon-chevron-up')).toBeNull();
+    expect(trigger).toHaveClass('items-center');
+    const chevron = trigger.querySelector('.app-icon-chevron-up');
+    expect(chevron).toHaveClass('h-3.5', 'w-3.5', 'shrink-0');
+    expect(chevron).toHaveAttribute('stroke-width', '1.8');
     expect(trigger.querySelector('.border-l')).toBeNull();
     unmount();
 
@@ -268,7 +285,7 @@ describe('Model trigger button display name consistency', () => {
     expect(button).not.toHaveClass('rounded-full');
   });
 
-  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons with inline plugin count, and send/stop controls', () => {
+  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons without inline plugin count, and send/stop controls', () => {
     const { rerender } = render(
       <ToastProvider>
         <ImagePreviewProvider>
@@ -322,18 +339,8 @@ describe('Model trigger button display name consistency', () => {
       fireEvent.click(btn);
     }
 
-    const toolBadge = toolBtn.querySelector('[data-tool-count-badge]');
-    expect(toolBadge).toBeInTheDocument();
-    expect(toolBadge?.tagName).toBe('SPAN');
-    expect(toolBadge).toHaveTextContent('2');
-    const badgeClass = toolBadge?.className ?? '';
-    expect(badgeClass).toContain('text-xs');
-    expect(badgeClass).not.toContain('font-mono');
-    expect(badgeClass).toContain('tabular-nums');
-    expect(badgeClass).toContain('text-[var(--ink-subtle)]');
-    expect(badgeClass).not.toContain('rounded-full');
-    expect(badgeClass).not.toContain('bg-[var(--accent)]/15');
-    expect(badgeClass).not.toMatch(/text-\[\d/);
+    expect(toolBtn.querySelector('[data-tool-count-badge]')).toBeNull();
+    expect(toolBtn).toHaveTextContent(/^插件$/);
 
     const sendBtn = screen.getByTitle(/发送/);
     expect(sendBtn.querySelector('.app-icon-arrow-up')).toBeInTheDocument();
