@@ -1058,7 +1058,7 @@ const MessageList = memo(function MessageList({
         // measurement fix without the clipping.
         return (
           <div
-            className="mx-auto max-w-3xl px-3 py-1 flow-root"
+            className={`mx-auto max-w-3xl py-1 flow-root ${message.role === 'user' ? 'w-full' : 'px-3'}`}
             data-chat-search-scope=""
             data-message-id={message.id}
           >

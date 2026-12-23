@@ -11,6 +11,14 @@ vi.mock('@/analytics', () => ({ track: vi.fn() }));
 import Message from './Message';
 import { channelPrefix } from '../../shared/__fixtures__/channelQuote';
 
+it.each(['desktop', 'weixin_private'] as const)('aligns the %s bubble flush with its row', source => {
+  const { container } = render(<Message message={userMsg('Hello', { metadata: { source } })} />);
+  const row = container.querySelector('[data-role="user"]');
+  expect(row).toHaveClass('flex', 'justify-end');
+  expect(row).not.toHaveClass('px-1');
+  expect(row?.querySelector('.user-message-bubble')).toHaveClass('px-4', 'py-3');
+});
+
 describe('channel badges', () => {
   it.each([
     ['openclaw-weixin_private', 'weixin'], ['openclaw:openclaw-weixin_private', 'weixin'], ['wechat_group', 'weixin'],

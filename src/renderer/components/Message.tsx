@@ -510,7 +510,7 @@ const Message = memo(function Message({
     const isImMessage = imSource && imSource !== 'desktop';
 
     return (
-      <div className="flex justify-end px-1 select-none"
+      <div className="flex justify-end select-none"
            data-role="user" data-message-id={message.id}>
         <div className="flex w-full flex-col items-end">
           {/* IM source indicator */}
