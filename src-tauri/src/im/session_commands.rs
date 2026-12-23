@@ -168,7 +168,9 @@ pub(crate) fn is_bindable_session_record(session: &Value, expected_workspace: &s
     {
         return false;
     }
-    if is_automation_or_maintenance_session(session) {
+    if crate::session_visibility::is_hidden_or_ephemeral(session)
+        || is_automation_or_maintenance_session(session)
+    {
         return false;
     }
     let expected = crate::cron_task::normalize_path(expected_workspace);
@@ -262,10 +264,8 @@ pub(crate) fn validate_bindable_session_from_file(
     else {
         return Err("目标对话不存在，请刷新后重试。".to_string());
     };
-    if record
-        .get("materializationState")
-        .and_then(Value::as_str)
-        == Some("prepared")
+    if crate::session_visibility::is_hidden_or_ephemeral(record)
+        || crate::session_visibility::is_prepared_session(record)
     {
         return Err("目标对话尚未就绪，暂不可绑定。".to_string());
     }
@@ -821,6 +821,9 @@ mod tests {
                 "lastActiveAt": "2026-12-06T04:00:00Z"
             },
             {
+                "id": "sess-private", "agentDir": ws_str, "hidden": true, "title": "Hidden"
+            },
+            {
                 "id": "sess-prepared",
                 "agentDir": ws_str,
                 "title": "预创建",
@@ -847,6 +850,7 @@ mod tests {
         assert!(validate_bindable_session_from_file(&sessions_path, &ws_str, "sess-automation-origin")
             .unwrap_err()
             .contains("定时任务"));
+        assert!(validate_bindable_session_from_file(&sessions_path, &ws_str, "sess-private").is_err());
         assert!(validate_bindable_session_from_file(&sessions_path, &ws_str, "sess-other-ws")
             .unwrap_err()
             .contains("不属于当前项目"));

@@ -35,6 +35,16 @@ function policyFor(ctx: Context) {
   }
 }
 
+// External adapters can edit without a host permission callback. Refuse writable
+// modes before dispatch instead of relying on the prompt or ACP approvals.
+export function assertCoordinatorRuntimePermission(ctx: Context, mode: string | undefined): void {
+  if (!ctx.runtime || ctx.runtime === 'builtin') return;
+  if (mode === (ctx.runtime === 'codex' ? 'suggest' : 'plan')) return;
+  if (policyFor(ctx)?.forbidDirectCodeWrites) {
+    throw new Error('COORDINATOR_WRITE_DENIED: select read-only mode or delegate via agenteam employee send.');
+  }
+}
+
 export function coordinatorInstructions(ctx: Context): string {
   const policy = policyFor(ctx);
   const builtin = !ctx.runtime || ctx.runtime === 'builtin';
@@ -45,7 +55,7 @@ export function coordinatorInstructions(ctx: Context): string {
       'The execution directory may be outside it. Delegate code changes via agenteam employee send.',
       builtin
         ? 'Builtin tool gate active. Use Write/Edit for documents. Run one simple inspection (git status/diff/log, gh pr view/checks/diff, gh issue view, rg, find, head, tail, wc, agenteam list/show commands) or agenteam employee/session send at a time.'
-        : 'External runtimes rely on this instruction and do not enforce the builtin tool gate.',
+        : 'External runtimes require read-only mode. Delegate writes.',
     ].join(' '),
     policy?.noWaitDispatch && 'Dispatch with agenteam employee send or agenteam session send --no-wait. Results return asynchronously by default. Never sleep or poll for completion.',
   ].filter(Boolean).join('\n');

@@ -165,3 +165,10 @@ describe('pre-query session draft visibility', () => {
         expect(store.isHistoryVisibleSession(meta)).toBe(true);
     });
 });
+
+it('excludes private sessions before checking transcript format', () => {
+    for (const marker of [{ hidden: true }, { sessionKind: 'ephemeral' }, { ephemeral: true }]) {
+        const row = { id: 'temporary', ...marker } as SessionMetadata;
+        expect(store.isHistoryVisibleSession(row)).toBe(false);
+    }
+});

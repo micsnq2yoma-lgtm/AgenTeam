@@ -1009,6 +1009,9 @@ fn collect_candidates_in(
         // Missing/malformed metadata fails open. A recent JSONL mtime also
         // fails open, covering a durable append whose metadata write failed.
         let metadata = Value::Object(session.other.clone());
+        if crate::session_visibility::is_hidden_or_ephemeral(&metadata) {
+            continue;
+        }
         if has_group_source(&metadata) {
             continue;
         }
@@ -1784,9 +1787,12 @@ mod tests {
             ("private", "telegram_private"),
             ("group", "feishu_group"),
             ("legacy", "desktop"),
+            ("hidden", "desktop"),
+            ("temp", "desktop"),
         ] {
             rows.push(
-                serde_json::json!({"id":id,"source":source,"lastActiveAt":at,"agentDir":"/ws"}),
+                serde_json::json!({"id":id,"source":source,"lastActiveAt":at,"agentDir":"/ws",
+                    "hidden":id == "hidden", "ephemeral":id == "temp"}),
             );
             let mut lines = vec![
                 serde_json::json!({"role":"user","content":"hello","timestamp":at})

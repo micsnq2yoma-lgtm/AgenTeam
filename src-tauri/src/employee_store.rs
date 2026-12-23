@@ -1104,7 +1104,7 @@ fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
     {
         return true;
     }
-    if session.get("hidden").and_then(Value::as_bool) == Some(true) {
+    if crate::session_visibility::is_hidden_or_ephemeral(session) {
         return true;
     }
     if matches!(
@@ -4112,7 +4112,10 @@ mod tests {
                 team_agent_id: "team-advisory".to_string(),
                 name: "GPT 高级顾问".to_string(),
                 role_title: Some("首席架构顾问".to_string()),
-                default_target: None,
+                default_target: Some(
+                    serde_json::from_value(serde_json::json!({"runtime":"codex","model":"pinned"}))
+                        .unwrap(),
+                ),
                 permission_mode: None,
                 coordinator_guardrails: None,
                 workdir_id: None,
@@ -4134,6 +4137,7 @@ mod tests {
                 },
                 {
                     "id": "sess-2",
+                    "runtime": "antigravity", "model": "temporary",
                     "agentId": "team-advisory",
                     "agentDir": "/work/advisory",
                     "title": "GPT 高级顾问",
@@ -4154,6 +4158,9 @@ mod tests {
 
         let employees = list_employees_in_dir(dir.path(), Some("team-advisory")).unwrap();
         assert_eq!(employees.len(), 1);
+        let target = employees[0].default_target.as_ref().unwrap();
+        assert_eq!(target.model.as_deref(), Some("pinned"));
+        assert_eq!(target.runtime.as_deref(), Some("codex"));
         assert_eq!(employees[0].id, "emp-gpt");
         assert_eq!(employees[0].name, "GPT 高级顾问");
         assert_eq!(employees[0].role_title.as_deref(), Some("首席架构顾问"));
@@ -4543,6 +4550,13 @@ mod tests {
                     "agentDir": "/home/user/.agenteam",
                     "title": "ATM Assistant 2",
                     "lastActiveAt": "2026-12-12T10:01:00.000Z"
+                },
+                {
+                    "id": "sess-ephemeral",
+                    "agentId": "team-visible",
+                    "agentDir": "/work/team-a",
+                    "sessionKind": "ephemeral",
+                    "title": "Temporary desk"
                 },
                 {
                     "id": "sess-assistant-kind",

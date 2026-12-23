@@ -94,6 +94,7 @@ export function mapPermissionModeAcrossRuntimes(
     case 'plan':
     case 'suggest':
       return planModeForRuntime(targetRuntime);
+    case 'ask':
     case 'auto-edit':
     case 'accept-edits':
     case 'acceptEdits':
@@ -123,12 +124,23 @@ export function getDefaultNewSessionPermissionMode(
   return getDefaultRuntimePermissionMode(runtime);
 }
 
+// Restricted foreign modes must never fall through to a more permissive runtime default.
+export function projectRestrictedPermission(value: string, runtime: RuntimeType): string | undefined {
+  const mode = value.trim();
+  if (mode === 'plan' || mode === 'suggest') return planModeForRuntime(runtime);
+  if (['accept-edits', 'acceptEdits', 'auto-edit', 'manual', 'default', 'dontAsk', 'ask'].includes(mode)) {
+    return mapPermissionModeAcrossRuntimes(mode, runtime);
+  }
+  return undefined;
+}
+
 export function coerceRuntimeBirthPermissionMode(
   value: string | null | undefined,
   runtime: RuntimeType,
 ): string | undefined {
   if (value === undefined || value === null) return undefined;
-  return coercePermissionModeForRuntime(value, runtime)
+  return projectRestrictedPermission(value, runtime)
+    ?? coercePermissionModeForRuntime(value, runtime)
     ?? getDefaultRuntimePermissionMode(runtime);
 }
 

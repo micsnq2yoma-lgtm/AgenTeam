@@ -18,8 +18,18 @@ pub fn is_prepared_session(session: &Value) -> bool {
         .is_some_and(|state| state == "prepared")
 }
 
+pub(crate) fn is_hidden_or_ephemeral(session: &Value) -> bool {
+    session["hidden"] == true
+        || session["ephemeral"] == true
+        || session["sessionKind"] == "ephemeral"
+        || session["source"] == "ephemeral"
+        || session["origin"]["kind"] == "ephemeral"
+        || session["origin"]["surface"] == "ephemeral"
+}
+
 pub fn is_history_visible_session(session: &Value, sessions_dir: &Path) -> bool {
-    !is_prepared_session(session)
+    !is_hidden_or_ephemeral(session)
+        && !is_prepared_session(session)
         && !is_system_maintenance_session(session)
         && !is_legacy_pre_query_managed_codex_draft(session, sessions_dir)
 }
@@ -536,5 +546,18 @@ mod tests {
         // Private data gate (`session_born_on_desktop`) stays strict for session-inbox.
         assert!(!session_born_on_desktop_from_json("local-emp", &content));
         assert!(!session_eligible_for_network_resume_from_json("desk", "not json"));
+    }
+
+    #[test]
+    fn private_sessions_stay_out_of_history() {
+        let dir = tempfile::tempdir().unwrap();
+        for row in [
+            serde_json::json!({"hidden":true}),
+            serde_json::json!({"sessionKind":"ephemeral"}),
+            serde_json::json!({"ephemeral":true}),
+            serde_json::json!({"origin":{"kind":"ephemeral"}}),
+        ] {
+            assert!(!is_history_visible_session(&row, dir.path()), "{row}");
+        }
     }
 }
