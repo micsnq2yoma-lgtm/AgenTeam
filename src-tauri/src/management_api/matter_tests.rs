@@ -692,3 +692,63 @@ fn a_channel_without_owner_control_waits_for_its_binding() {
     );
     assert_eq!(refused.unwrap_err(), Reason::PrivateDeferred);
 }
+
+#[test]
+fn desktop_projection_is_read_only_and_rejects_unknown_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let write = |name: &str, value: Value| {
+        let path = data.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, value.to_string()).unwrap();
+    };
+    write(
+        "projects.json",
+        json!([{"id":"p","agentId":"team","path":"/ws"}]),
+    );
+    write(
+        "config.json",
+        json!({"agents":[{"id":"team","name":"team","channels":[{"id":"ch","type":"feishu"}]}]}),
+    );
+    write(
+        "agents/team/channels/ch/state.json",
+        json!({"activeSessions":[
+            {"sessionId":"private","sourceType":"private"},{"sessionId":"group","sourceType":"group"}
+        ]}),
+    );
+    write(
+        "sessions.json",
+        json!([
+            {"id":"desk","agentDir":"/ws","origin":{"kind":"desktop"},"cronTaskId":"old"},
+            {"id":"private","agentDir":"/ws","origin":{"kind":"agent-channel","imGroup":false}},
+            {"id":"group","agentDir":"/ws","origin":{"kind":"desktop"}},
+            {"id":"cron","agentDir":"/ws","origin":{"kind":"automation","surface":"cron"}},
+            {"id":"unknown","agentDir":"/ws"},
+            {"id":"other","agentDir":"/ws","teamId":"other","origin":{"kind":"desktop"}}
+        ]),
+    );
+    let ids = ["desk", "private", "group", "cron", "unknown", "other"].map(String::from);
+    let result = evaluate_sessions(data, &ids);
+    assert_eq!(result[0]["admitted"], true);
+    assert_eq!(result[1]["channelKind"], "im_private");
+    assert_eq!(result[1]["teamId"], "team");
+    for (row, reason) in result[2..].iter().zip([
+        "group_chat",
+        "scheduled_session",
+        "session_unknown",
+        "cross_team",
+    ]) {
+        assert_eq!(row["admitted"], false);
+        assert_eq!(row["reason"], reason);
+    }
+    assert!(!data.join("matters").exists());
+    write("matters/wal.jsonl", json!({"sequence":1}));
+    write("matters/snapshot.json", json!({"sequence":0}));
+    let bytes = || {
+        ["wal.jsonl", "snapshot.json"]
+            .map(|name| std::fs::read(data.join("matters").join(name)).unwrap())
+    };
+    let before = bytes();
+    assert_eq!(evaluate_sessions(data, &ids), result);
+    assert_eq!(bytes(), before);
+}

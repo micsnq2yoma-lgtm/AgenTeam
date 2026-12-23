@@ -1076,6 +1076,12 @@ pub(crate) fn agent_id_for_project(project_id: &str) -> Option<String> {
 
 /// Resolve an unbound Session through the Project's explicit Agent identity.
 /// Resolved workspace paths also include legacy extras and are not authority.
+/// Resolve a batch against one immutable project snapshot.
+pub(crate) fn workspace_team_lookup(file: &std::path::Path) -> impl Fn(&str) -> Option<String> {
+    let projects = read_project_rows(file);
+    move |path| project_agent_for_workspace_with(&projects, path).ok().flatten()
+}
+
 pub(crate) fn project_agent_for_workspace(
     workspace: &std::path::Path,
 ) -> Result<Option<String>, String> {

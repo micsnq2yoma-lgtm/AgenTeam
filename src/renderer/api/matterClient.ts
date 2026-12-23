@@ -429,3 +429,16 @@ export async function matterArtifact(matter: MatterRecord, artifact: Record<stri
   }
   return result;
 }
+
+export interface MatterAdmission {
+  sessionId: string;
+  teamId: string | null;
+  admitted: boolean;
+  reason: string | null;
+  channelKind: 'desktop' | 'im_private' | null;
+}
+
+export async function evaluateMatterSessions(sessionIds: string[]): Promise<MatterAdmission[]> {
+  if (!sessionIds.length || !isTauriEnvironment()) return [];
+  return invoke('cmd_matter_evaluate_sessions', { sessionIds });
+}
