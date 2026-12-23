@@ -372,28 +372,47 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
   });
 
   it.each([
+    [78, 30, 'warning', 'normal'],
+    [95, 34, 'critical', 'normal'],
+    [43, 85, 'normal', 'warning'],
     [74, 85, 'normal', 'warning'],
     [75, 90, 'warning', 'critical'],
     [90, 30, 'critical', 'normal'],
-  ] as const)('colors quota %i and context %i independently', async (utilization, usedPercent, arc, needle) => {
+  ] as const)('colors the gauge by quota %i and keeps context %i independent in the popover', async (utilization, usedPercent, quotaLevel, contextLevel) => {
     mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
     mocks.invoke.mockResolvedValue({ readings: [quotaReading({ utilization, status: 'allowed' })] });
     render(<ContextUsageIndicator quotaProvider="claude" />);
     const button = await screen.findByRole('button', { name: /Claude/ });
-    expect(button.querySelector('.usage-arc')).toHaveAttribute('data-level', arc);
-    for (const part of ['needle', 'hub']) {
-      expect(button.querySelector('[data-gauge-' + part + ']')).toHaveAttribute('data-level', needle);
+    for (const part of ['arc', 'needle', 'hub']) {
+      expect(button.querySelector('[data-gauge-' + part + ']')).toHaveAttribute('data-level', quotaLevel);
     }
-    expect(button.querySelector('[data-gauge-dot]')).toHaveAttribute('fill', 'var(--usage-critical)');
+    const dot = button.querySelector('[data-gauge-dot]');
+    if (utilization >= 85 || usedPercent >= 85) {
+      expect(dot).toHaveAttribute('fill', 'var(--usage-critical)');
+    } else {
+      expect(dot).toBeNull();
+    }
     expect(button.querySelector('[data-gauge-track]')).toHaveAttribute('stroke', 'var(--usage-gauge-track)');
     fireEvent.click(button);
-    for (const [selector, level] of [['.usage-context', needle], ['.usage-quota li', arc]]) {
+    for (const [selector, level] of [['.usage-context', contextLevel], ['.usage-quota li', quotaLevel]]) {
       const row = document.querySelector(selector!);
       expect(row).toHaveAttribute('data-level', level);
       expect(row?.querySelector('strong')).toBeInTheDocument();
       expect(row?.querySelector('.usage-bar i')).toBeInTheDocument();
     }
   });
+
+  it.each([[74, 'normal'], [75, 'warning'], [90, 'critical']] as const)(
+    'colors the whole gauge by context %i without a subscription',
+    (usedPercent, level) => {
+      mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
+      render(<ContextUsageIndicator />);
+      const button = screen.getByRole('button');
+      for (const part of ['arc', 'needle', 'hub']) {
+        expect(button.querySelector('[data-gauge-' + part + ']')).toHaveAttribute('data-level', level);
+      }
+    },
+  );
 
   describe('speedometer gauge geometry and states', () => {
     it('renders open 250-degree arc and needle in normal, warning, and critical dual-metric states', async () => {

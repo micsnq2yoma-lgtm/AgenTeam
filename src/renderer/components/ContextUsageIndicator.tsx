@@ -4,7 +4,7 @@
  * 形态：model 选择器左侧唯一一个经典速度仪表盘（250° 开口表弧 + 动态指针，透明底融入工具栏）：
  * - 外弧：订阅额度（自动抓取当前会话 Provider 最紧窗口；无订阅额度时退化为上下文进度）。
  * - 动态指针 + 中心圆轴：有上下文时按上下文占用率在 -125°..+125° 平滑偏转；
- *   单指标模式（仅额度或仅上下文）下指针同步指向外弧进度并与主弧同色。
+ *   仅有额度时指针指向额度进度。指针与轴心始终与外弧同色。
  * - 悬停/点击：弹出 312px 白底卡片，上区上下文（含压缩），下区订阅额度（含换模型与多订阅摘要）。
  *
  * 关键约束：
@@ -84,6 +84,7 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
 }) {
   const clampedOuter = Math.min(100, Math.max(0, outerPercent));
   const clampedNeedle = Math.min(100, Math.max(0, needlePercent));
+  const gaugeLevel = contextLevel(clampedOuter);
   const dashOffset = GAUGE_ARC_LENGTH * (1 - clampedOuter / 100);
   const needleAngleDeg = GAUGE_START_DEG + (clampedNeedle / 100) * GAUGE_SWEEP_DEG;
   const needleTip = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_NEEDLE_LENGTH, needleAngleDeg);
@@ -115,7 +116,7 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
           strokeDasharray={GAUGE_ARC_LENGTH}
           strokeDashoffset={dashOffset}
           style={{ '--arc-length': GAUGE_ARC_LENGTH } as React.CSSProperties}
-          data-level={contextLevel(clampedOuter)}
+          data-level={gaugeLevel}
           data-gauge-arc
         />
       )}
@@ -127,7 +128,7 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
         stroke="currentColor"
         strokeWidth={1.7}
         strokeLinecap="round"
-        data-level={contextLevel(clampedNeedle)}
+        data-level={gaugeLevel}
         data-gauge-needle
       />
       <circle
@@ -135,7 +136,7 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
         cy={GAUGE_CY}
         r={1.8}
         fill="currentColor"
-        data-level={contextLevel(clampedNeedle)}
+        data-level={gaugeLevel}
         data-gauge-hub
       />
       {high && <circle data-gauge-dot cx={20} cy={4} r={2.5} fill="var(--usage-critical)" />}
