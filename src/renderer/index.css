@@ -1434,6 +1434,21 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
   animation: global-sidebar-rail-content-in var(--global-sidebar-motion-duration, var(--duration-normal)) var(--global-sidebar-motion-ease, cubic-bezier(0.165, 0.84, 0.44, 1)) both;
 }
 
+/* Keep drag-driven mode states free of click-style entrance replays once
+   resizing/settling attributes are cleared; button/shortcut toggles reset
+   motionSource back to 'button' so normal disclosure choreography plays. */
+.global-sidebar[data-global-sidebar-motion-source='drag'] [data-global-sidebar-workspace-region],
+.global-sidebar[data-global-sidebar-motion-source='drag'][data-global-sidebar-mode='rail'] [data-global-sidebar-workspace-region],
+.global-sidebar[data-global-sidebar-motion-source='drag'] [data-global-sidebar-workspace-rail] {
+  animation: none;
+}
+
+[data-app-shell]:not([data-sidebar-resizing='true']):not([data-sidebar-settling='true'])
+  .global-sidebar[data-global-sidebar-motion-source='drag'][data-global-sidebar-mode='rail']
+  [data-global-sidebar-workspace-region] {
+  visibility: hidden;
+}
+
 /* Expanded navigation places each 16px glyph at x=24px (12px section inset
    + 12px button inset). Rail buttons keep the same glyph coordinate by
    anchoring their 40px hit targets at x=12px instead of re-centering them in

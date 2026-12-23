@@ -442,6 +442,57 @@ describe('GlobalSidebar rail flyout', () => {
     expect(JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!).expandedWidth).toBe(256);
   });
 
+  it('keeps drag motionSource across settle release to prevent content flash and restores button motion on click', () => {
+    mocks.forcedRail = false;
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'rail',
+      expandedWidth: 256,
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+    const { container } = render(<div data-app-shell>{sidebar()}</div>);
+    const shell = container.querySelector('[data-app-shell]') as HTMLElement;
+    const navigation = screen.getByRole('complementary', { name: String(i18n.t('app:globalSidebar.navigation')) });
+    const handle = screen.getByRole('separator');
+    Element.prototype.setPointerCapture = vi.fn();
+    Element.prototype.hasPointerCapture = vi.fn(() => true);
+    Element.prototype.releasePointerCapture = vi.fn();
+
+    // 1. Snap-back drag from rail (< 115px) still marks motionSource='drag' so rail content does not replay entrance animation
+    fireEvent.pointerDown(handle, { clientX: 64, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 90, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(window, { clientX: 90, pointerId: 1, button: 0 });
+    act(() => { vi.advanceTimersByTime(260); });
+    expect(shell).not.toHaveAttribute('data-sidebar-resizing');
+    expect(shell).not.toHaveAttribute('data-sidebar-settling');
+    expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'rail');
+    expect(navigation).toHaveAttribute('data-global-sidebar-motion-source', 'drag');
+    expect(navigation).not.toHaveAttribute('data-global-sidebar-motion');
+
+    // 2. Drag expand past 115px -> settles to expanded, motionSource stays 'drag' after settle completes
+    fireEvent.pointerDown(handle, { clientX: 64, pointerId: 2, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 150, pointerId: 2, button: 0 });
+    fireEvent.pointerUp(window, { clientX: 150, pointerId: 2, button: 0 });
+    act(() => { vi.advanceTimersByTime(260); });
+    expect(shell).not.toHaveAttribute('data-sidebar-settling');
+    expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'expanded');
+    expect(navigation).toHaveAttribute('data-global-sidebar-motion-source', 'drag');
+    expect(navigation).not.toHaveAttribute('data-global-sidebar-motion');
+
+    // 3. Subsequent shortcut/button toggle restores button motion
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'rail');
+    expect(navigation).toHaveAttribute('data-global-sidebar-motion-source', 'button');
+    expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'collapse');
+
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
+    expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'expanded');
+    expect(navigation).toHaveAttribute('data-global-sidebar-motion-source', 'button');
+    expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'expand');
+  });
+
   it('keeps the new width in memory and reports a failed save, then permits retry', () => {
     mocks.forcedRail = false;
     renderSidebar();

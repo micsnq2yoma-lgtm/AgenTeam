@@ -861,7 +861,13 @@ export default memo(function GlobalSidebar({
   const [motionSource, setMotionSource] = useState<'button' | 'drag'>('button');
   const [isDragActive, setIsDragActive] = useState(false);
   const [expandedWorkspaceMounted, setExpandedWorkspaceMounted] = useState(expanded);
-  const handleResizeStart = useCallback(() => setSidebarMotion(null), []);
+  const handleResizeStart = useCallback(() => {
+    setMotionSource('drag');
+    setSidebarMotion(null);
+  }, []);
+  useEffect(() => {
+    if (forceRail) setMotionSource('button');
+  }, [forceRail]);
   const handleWidthCommit = useCallback((expandedWidth: number) => {
     const saved = updatePreference((current) => ({ ...current, expandedWidth }));
     if (!saved) toastRef.current.warning(t('globalSidebar.resizeSaveFailed'));

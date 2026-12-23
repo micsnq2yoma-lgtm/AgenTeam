@@ -16,7 +16,7 @@ const DRAG_COLLAPSE_THRESHOLD_PX = 155;
 const DRAG_FLICK_EXPAND_VELOCITY = 0.35;
 const DRAG_FLICK_COLLAPSE_VELOCITY = -0.35;
 const DRAG_FAST_COLLAPSE_VELOCITY = -0.55;
-const DRAG_SETTLE_DURATION_MS = 180;
+const DRAG_SETTLE_FALLBACK_MS = 240;
 
 interface SidebarResizeHandleProps {
   expanded: boolean;
@@ -276,6 +276,7 @@ export function SidebarResizeHandle({
       }
 
       if (shell && releaseWidth !== targetWidth && !prefersReducedMotion()) {
+        const aside = handleRef.current?.parentElement ?? handle.parentElement;
         shell.style.setProperty('--global-sidebar-drag-width', `${releaseWidth}px`);
         shell.style.setProperty('--global-sidebar-drag-progress', String(computeDragProgress(releaseWidth)));
         shell.setAttribute('data-sidebar-settling', 'true');
@@ -286,14 +287,16 @@ export function SidebarResizeHandle({
           shell.style.setProperty('--global-sidebar-drag-progress', targetExpanded ? '1' : '0');
         });
 
-        let settleTimer: number | null = window.setTimeout(() => {
-          settleTimer = null;
+        let settleTimer: number | null = null;
+        const onSettleTransitionEnd = (transitionEvent: TransitionEvent) => {
+          if (transitionEvent.target !== aside || transitionEvent.propertyName !== 'width') return;
           clearSettle();
-        }, DRAG_SETTLE_DURATION_MS + 16);
+        };
 
         const clearSettle = () => {
           if (clearSettleRef.current !== clearSettle) return;
           clearSettleRef.current = null;
+          aside?.removeEventListener('transitionend', onSettleTransitionEnd);
           if (settleFrame !== null) {
             cancelAnimationFrame(settleFrame);
             settleFrame = null;
@@ -307,7 +310,13 @@ export function SidebarResizeHandle({
           shell.style.removeProperty('--global-sidebar-drag-progress');
           callbacks.current.onDragActiveChange?.(false);
         };
+
         clearSettleRef.current = clearSettle;
+        aside?.addEventListener('transitionend', onSettleTransitionEnd);
+        settleTimer = window.setTimeout(() => {
+          settleTimer = null;
+          clearSettle();
+        }, DRAG_SETTLE_FALLBACK_MS);
       } else {
         shell?.removeAttribute('data-sidebar-settling');
         shell?.style.removeProperty('--global-sidebar-drag-width');

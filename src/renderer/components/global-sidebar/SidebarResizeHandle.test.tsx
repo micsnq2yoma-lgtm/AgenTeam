@@ -200,11 +200,71 @@ describe('sidebar width transaction', () => {
     expect(shell).not.toHaveAttribute('data-sidebar-resizing');
     expect(shell).toHaveAttribute('data-sidebar-settling', 'true');
 
-    // Settle cleans up after 180ms
-    act(() => vi.advanceTimersByTime(220));
+    // Settle cleans up via fallback timer when transitionend does not fire
+    act(() => vi.advanceTimersByTime(260));
     expect(shell).not.toHaveAttribute('data-sidebar-settling');
     expect(dragWidth()).toBe('');
     expect(dragProgress()).toBe('');
+  });
+
+  it('clears settling immediately on aside width transitionend while ignoring child or non-width events', () => {
+    const onDragExpand = vi.fn();
+    const onDragActiveChange = vi.fn();
+
+    function SettleFixture() {
+      const [expanded, setExpanded] = useState(false);
+      const [w, setW] = useState(256);
+      return (
+        <div data-testid="shell" data-app-shell>
+          <aside data-testid="sidebar-aside">
+            <div data-testid="sidebar-child" />
+            <SidebarResizeHandle
+              expanded={expanded}
+              width={w}
+              onStart={() => {}}
+              onCommit={(value) => setW(value)}
+              onDragExpand={(value) => { setExpanded(true); setW(value); onDragExpand(value); }}
+              onDragActiveChange={onDragActiveChange}
+            />
+          </aside>
+          <main />
+        </div>
+      );
+    }
+
+    render(<SettleFixture />);
+    const shell = screen.getByTestId('shell');
+    const aside = screen.getByTestId('sidebar-aside');
+    const child = screen.getByTestId('sidebar-child');
+    const handle = screen.getByRole('separator');
+
+    fireEvent.pointerDown(handle, pointer(64));
+    fireEvent.pointerMove(window, pointer(140));
+    act(() => vi.advanceTimersByTime(16));
+    fireEvent.pointerUp(window, pointer(140));
+    expect(onDragExpand).toHaveBeenCalledExactlyOnceWith(256);
+    expect(shell).toHaveAttribute('data-sidebar-settling', 'true');
+
+    // Child bubbled width transitionend must be ignored
+    const childEvent = new Event('transitionend', { bubbles: true });
+    Object.defineProperty(childEvent, 'propertyName', { value: 'width' });
+    act(() => { child.dispatchEvent(childEvent); });
+    expect(shell).toHaveAttribute('data-sidebar-settling', 'true');
+
+    // Aside non-width transitionend must be ignored
+    const opacityEvent = new Event('transitionend', { bubbles: true });
+    Object.defineProperty(opacityEvent, 'propertyName', { value: 'opacity' });
+    act(() => { aside.dispatchEvent(opacityEvent); });
+    expect(shell).toHaveAttribute('data-sidebar-settling', 'true');
+
+    // Aside width transitionend immediately finishes settling before fallback timeout
+    const widthEvent = new Event('transitionend', { bubbles: true });
+    Object.defineProperty(widthEvent, 'propertyName', { value: 'width' });
+    act(() => { aside.dispatchEvent(widthEvent); });
+    expect(shell).not.toHaveAttribute('data-sidebar-settling');
+    expect(dragWidth()).toBe('');
+    expect(dragProgress()).toBe('');
+    expect(onDragActiveChange).toHaveBeenLastCalledWith(false);
   });
 
   it('supports velocity flick expand from collapsed and snaps back when released below threshold slowly', () => {
@@ -239,7 +299,7 @@ describe('sidebar width transaction', () => {
     act(() => vi.advanceTimersByTime(120));
     fireEvent.pointerUp(window, pointer(95));
     expect(onDragExpand).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(220));
+    act(() => vi.advanceTimersByTime(260));
 
     // Fast right flick (64 -> 96 in 30ms => vx > 0.35 px/ms) -> expands even below 115px
     fireEvent.pointerDown(handle, pointer(64));
@@ -249,7 +309,7 @@ describe('sidebar width transaction', () => {
     fireEvent.pointerMove(window, pointer(96));
     fireEvent.pointerUp(window, pointer(96));
     expect(onDragExpand).toHaveBeenCalledExactlyOnceWith(256);
-    act(() => vi.advanceTimersByTime(220));
+    act(() => vi.advanceTimersByTime(260));
     expect(screen.getByTestId('shell')).not.toHaveAttribute('data-sidebar-settling');
   });
 
@@ -299,7 +359,7 @@ describe('sidebar width transaction', () => {
     expect(onDragCollapse).toHaveBeenCalledTimes(1);
     expect(onCommit).not.toHaveBeenCalled();
     expect(shell).not.toHaveAttribute('data-sidebar-resizing');
-    act(() => vi.advanceTimersByTime(220));
+    act(() => vi.advanceTimersByTime(260));
     expect(dragWidth()).toBe('');
 
     // Re-expand by dragging right past minWidth to 290px -> settles in place with zero bounce

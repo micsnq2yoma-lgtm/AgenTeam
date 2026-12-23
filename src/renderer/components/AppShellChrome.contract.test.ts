@@ -294,6 +294,12 @@ describe('App Shell chrome contract', () => {
       ".global-sidebar[data-global-sidebar-mode='rail']::before",
     );
     expect(styles).toContain(
+      ".global-sidebar[data-global-sidebar-motion-source='drag'] [data-global-sidebar-workspace-region]",
+    );
+    expect(styles).toContain(
+      ".global-sidebar[data-global-sidebar-motion-source='drag'] [data-global-sidebar-workspace-rail]",
+    );
+    expect(styles).toContain(
       "[data-global-sidebar-motion='collapse'] ~ [data-tab-workspace]",
     );
     expect(styles).toContain(
