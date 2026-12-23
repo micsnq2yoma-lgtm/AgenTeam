@@ -175,7 +175,12 @@ function ComposerFrame({ header, hasStatusBar, children }: {
       {children}
     </div>
   );
-  return header ? <div className="composer-tray">{header}{card}</div> : card;
+  return header ? (
+    <div className="composer-tray" data-attached={hasStatusBar ? 'true' : undefined}>
+      {header}
+      {card}
+    </div>
+  ) : card;
 }
 
 const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputProps>(function SimpleChatInput({
