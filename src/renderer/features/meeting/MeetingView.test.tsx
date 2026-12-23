@@ -36,21 +36,66 @@ describe('MeetingView', () => {
     expect(screen.getByTestId('meeting-input')).toHaveValue('@研发负责人 @公公（会议助理） ');
   });
 
-  it('aligns the stage with the composer and exposes only attach and send', () => {
-    render(<MeetingView messages={[]} employees={EMPLOYEES} teams={TEAMS} onSendRequest={vi.fn()} />);
-    const frame = screen.getByTestId('court-stage-canvas').parentElement!;
-    expect(frame).toHaveClass('w-full', 'max-w-3xl', 'mx-auto');
-    expect(screen.getByTestId('court-meeting-stage')).toHaveClass('px-4');
+  it('renders full-width edge-to-edge court stage and restores quick @ mentions and eunuch model selector in composer', () => {
+    const onSelectModel = vi.fn();
+    render(
+      <MeetingView
+        messages={[]}
+        employees={EMPLOYEES}
+        teams={TEAMS}
+        modelOptions={[
+          { id: 'global', label: 'Claude Sonnet', sub: '跟随全局默认模型', isGlobal: true },
+          { id: 'anthropic::opus', label: 'Claude Opus', sub: 'Anthropic', isGlobal: false, providerId: 'anthropic', model: 'opus' },
+        ]}
+        selectedModelId="global"
+        onSelectModel={onSelectModel}
+        onSendRequest={vi.fn()}
+      />,
+    );
+    const stage = screen.getByTestId('court-meeting-stage');
+    expect(stage).not.toHaveClass('px-4');
+    const frame = screen.getByTestId('court-stage-frame');
+    expect(frame).toHaveClass('w-full');
+    expect(frame).not.toHaveClass('max-w-3xl');
+
     const inner = screen.getByTestId('meeting-composer-inner');
     const add = within(inner).getByRole('button', { name: '添加图片' });
+    const allPill = within(inner).getByTestId('mention-option-all');
+    const eunuchPill = within(inner).getByTestId('mention-option-assistant');
+    const memberBtn = within(inner).getByTestId('meeting-mention-button');
+    const modelBtn = within(inner).getByTestId('eunuch-model-button');
+    const clearBtn = within(inner).getByTestId('meeting-clear-mentions');
     const send = screen.getByTestId('meeting-send-button');
-    expect(within(inner).getAllByRole('button')).toEqual([add, send]);
-    expect(send.parentElement).toHaveClass('justify-between');
+
+    expect(clearBtn).toBeDisabled();
+    expect(within(modelBtn).getByTestId('eunuch-model-global-badge')).toHaveTextContent('全局默认');
+    expect(send).toBeDisabled();
+
+    // Clicking quick @ pills syncs bidirectionally with textarea & mention chips; clear resets all.
+    fireEvent.click(eunuchPill);
+    expect(screen.getByTestId('meeting-input')).toHaveValue('@公公（会议助理） ');
+    expect(clearBtn).not.toBeDisabled();
+    fireEvent.click(allPill);
+    expect(screen.getByTestId('meeting-input')).toHaveValue('@公公（会议助理） @所有人 ');
+    fireEvent.click(clearBtn);
+    expect(screen.getByTestId('meeting-input')).toHaveValue('');
+    expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
+
+    // Eunuch model selector opens upward menu and invokes onSelectModel.
+    fireEvent.click(modelBtn);
+    const menu = screen.getByTestId('eunuch-model-menu');
+    fireEvent.click(within(menu).getByTestId('eunuch-model-option-anthropic::opus'));
+    expect(onSelectModel).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'anthropic::opus', providerId: 'anthropic', model: 'opus' }),
+    );
+    expect(screen.queryByTestId('eunuch-model-menu')).toBeNull();
+
+    // Attach image & @ member button remain intact.
     const click = vi.spyOn(inner.querySelector<HTMLInputElement>('input[type=file]')!, 'click');
     fireEvent.click(add);
     expect(click).toHaveBeenCalledOnce();
-    expect(send).toBeDisabled();
-    expect(inner).not.toHaveTextContent('Enter 发送');
+    fireEvent.click(memberBtn);
+    expect(screen.getByTestId('meeting-mention-picker')).toBeInTheDocument();
   });
 
   it('previews clipboard images and submits an image alone into the optimistic timeline', async () => {
@@ -875,7 +920,7 @@ describe('MeetingView', () => {
     expect(screen.queryByTestId('meeting-quote-bar')).toBeNull();
   });
 
-  it('centers message list and composer inner containers to max-w-3xl while keeping outer scroll container full-width (Plan 1)', () => {
+  it('centers message list and composer inner containers to max-w-5xl (1024px) while keeping outer scroll container full-width (Plan 1)', () => {
     render(
       <MeetingView
         title="智能体会议"
@@ -902,12 +947,12 @@ describe('MeetingView', () => {
 
     const scrollOuter = screen.getByTestId('meeting-message-list');
     expect(scrollOuter).toHaveClass('overflow-y-auto', 'px-4', 'pt-5');
-    expect(scrollOuter).not.toHaveClass('pb-36', 'max-w-3xl', 'px-6');
+    expect(scrollOuter).not.toHaveClass('pb-36', 'max-w-5xl', 'max-w-3xl', 'px-6');
     expect(scrollOuter).toHaveStyle({ paddingBottom: '144px' });
     expect(scrollOuter).toHaveAttribute('data-bottom-padding', '144');
 
     const msgInner = screen.getByTestId('meeting-message-list-inner');
-    expect(msgInner).toHaveClass('mx-auto', 'w-full', 'max-w-3xl', 'px-3');
+    expect(msgInner).toHaveClass('mx-auto', 'w-full', 'max-w-5xl', 'px-3');
 
     const composerOverlay = screen.getByTestId('meeting-composer-overlay');
     expect(composerOverlay).toHaveClass(
@@ -927,7 +972,7 @@ describe('MeetingView', () => {
     expect(fade.getAttribute('style') ?? '').not.toContain('transparent');
 
     const composerInner = screen.getByTestId('meeting-composer-inner');
-    expect(composerInner).toHaveClass('pointer-events-auto', 'relative', 'w-full', 'max-w-3xl');
+    expect(composerInner).toHaveClass('pointer-events-auto', 'relative', 'w-full', 'max-w-5xl');
     expect(screen.queryByTestId('meeting-selected-mentions')).toBeNull();
     expect(screen.queryByText(/未指定成员/)).toBeNull();
     expect(screen.queryByText(/本次发送给/)).toBeNull();

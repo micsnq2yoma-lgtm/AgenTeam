@@ -11,6 +11,15 @@ export interface MeetingEmployeeWithMeta extends MeetingRosterEmployee {
   defaultTarget?: EmployeeDefaultTarget;
 }
 
+export interface MeetingModelOption {
+  id: string;
+  label: string;
+  sub: string;
+  isGlobal?: boolean;
+  providerId?: string;
+  model?: string;
+}
+
 /** High-distinction 10-color warm-editorial palette for team dots (zero collisions for first 10 teams). */
 export const MEETING_TEAM_DOT_PALETTE = [
   '#c46644', // terracotta

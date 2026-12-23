@@ -412,7 +412,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
       data-testid="meeting-message-list"
     >
       <div
-        className="mx-auto flex w-full max-w-3xl flex-col px-3"
+        className="mx-auto flex w-full max-w-5xl flex-col px-3"
         data-testid="meeting-message-list-inner"
       >
 

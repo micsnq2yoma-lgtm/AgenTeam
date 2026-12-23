@@ -14,7 +14,7 @@ import { ALLOWED_IMAGE_MIME_TYPES } from '../../../shared/fileTypes';
 import type { MeetingImage } from '../../../shared/types/meeting';
 import { meetingDrafts as draftCache } from './meetingDrafts';
 import { MeetingImages, imagePreview, useMeetingImages } from './MeetingImages';
-import { PlusIcon, CheckIcon, CloseIcon, ArrowUpIcon } from '@/components/icons';
+import { PlusIcon, CheckIcon, ChevronDownIcon, CloseIcon, ArrowUpIcon } from '@/components/icons';
 
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
@@ -22,6 +22,7 @@ import { isLeaderEmployee } from '../../../shared/leaderEmployee';
 import {
   expandMeetingMentions,
   extractTextShortcutMentions,
+  MEETING_ALL_MENTION_TOKEN,
   MEETING_ASSISTANT_MENTION_TOKEN,
   MEETING_DISPATCH_CONFIRM_THRESHOLD,
   MEETING_EUNUCH_MENTION_TOKEN,
@@ -37,6 +38,7 @@ import {
   mentionTargetToken,
   resolveEmployeeMentionDisplayName,
   type MeetingEmployeeWithMeta,
+  type MeetingModelOption,
 } from './meetingHelpers';
 
 export interface MeetingComposerHandle {
@@ -51,6 +53,10 @@ export interface MeetingComposerProps {
   sending?: boolean;
   /** Optional key used to preserve draft text across tab switches. */
   draftKey?: string;
+  /** Available models for the Eunuch (meeting assistant) selector; first item should be global default. */
+  modelOptions?: readonly MeetingModelOption[];
+  selectedModelId?: string;
+  onSelectModel?: (option: MeetingModelOption) => void;
   quotedMessage?: MeetingQuoteTarget | null;
   onClearQuote?: () => void;
   /** Receives the rendered floating composer height so the message list can reserve scroll clearance. */
@@ -62,6 +68,10 @@ export interface MeetingComposerProps {
     mentions: MeetingMentionTarget[];
   }) => Promise<boolean | void> | void;
 }
+
+const DEFAULT_MODEL_OPTIONS: readonly MeetingModelOption[] = [
+  { id: 'global', label: '跟随全局', sub: '跟随全局默认模型', isGlobal: true },
+];
 
 // Picker sits 16px above the composer anchor; keep 4px breathing room below the container top.
 const MEETING_PICKER_ANCHOR_GAP_PX = 20;
@@ -121,6 +131,9 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
       teamFallbackMetaById,
       sending = false,
       draftKey,
+      modelOptions,
+      selectedModelId = 'global',
+      onSelectModel,
       quotedMessage = null,
       onClearQuote,
       onHeightChange,
@@ -138,6 +151,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
     const [pickerFocusCol, setPickerFocusCol] = useState<'teams' | 'members'>('members');
     const [pickerKbdIdx, setPickerKbdIdx] = useState(0);
+    const [modelMenuOpen, setModelMenuOpen] = useState(false);
     const [pendingConfirm, setPendingConfirm] = useState<{
       clientRequestId: string;
       text: string;
@@ -153,6 +167,12 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
     const submitting = useRef(false);
     const { images, setImages, reading, imageError, addFiles, dragHandlers, dragging } =
       useMeetingImages(initialDraft?.images, wrapperRef, sending);
+
+    const resolvedModelOptions = modelOptions && modelOptions.length > 0
+      ? modelOptions
+      : DEFAULT_MODEL_OPTIONS;
+    const currentModel = resolvedModelOptions.find((m) => m.id === selectedModelId)
+      ?? resolvedModelOptions[0]!;
 
     const resetAfterSend = useCallback(() => {
       setText('');
@@ -233,7 +253,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
 
     // Recompute popover headroom whenever a popover opens or the composer/container resizes.
     useLayoutEffect(() => {
-      if (!pickerOpen) return;
+      if (!pickerOpen && !modelMenuOpen) return;
       const root = wrapperRef.current;
       if (!root) return;
       syncPopoverAvailableHeight();
@@ -256,19 +276,20 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         window.removeEventListener('resize', syncPopoverAvailableHeight);
         observer?.disconnect();
       };
-    }, [findPopoverBoundary, pickerOpen, syncPopoverAvailableHeight]);
+    }, [findPopoverBoundary, modelMenuOpen, pickerOpen, syncPopoverAvailableHeight]);
 
     // Close popovers on outside click
     useEffect(() => {
-      if (!pickerOpen) return;
+      if (!pickerOpen && !modelMenuOpen) return;
       const handleOutside = (event: MouseEvent) => {
         if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
           setPickerOpen(false);
+          setModelMenuOpen(false);
         }
       };
       document.addEventListener('mousedown', handleOutside);
       return () => document.removeEventListener('mousedown', handleOutside);
-    }, [pickerOpen]);
+    }, [modelMenuOpen, pickerOpen]);
 
     const autoGrow = useCallback(() => {
       const el = textareaRef.current;
@@ -378,6 +399,16 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           setText((cur) => stripMentionTokensFromText(cur, target));
         }
         return prev.filter((item) => mentionTargetKey(item) !== key);
+      });
+      textareaRef.current?.focus();
+    }, []);
+
+    const clearAllMentions = useCallback(() => {
+      setSelectedMentions((prev) => {
+        if (prev.length > 0) {
+          setText((cur) => prev.reduce((acc, item) => stripMentionTokensFromText(acc, item), cur));
+        }
+        return [];
       });
       textareaRef.current?.focus();
     }, []);
@@ -627,7 +658,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         />
         <div
           ref={innerRef}
-          className="pointer-events-auto relative w-full max-w-3xl"
+          className="pointer-events-auto relative w-full max-w-5xl"
           data-testid="meeting-composer-inner"
         >
         {/* Two-column Model-Selector-Style @ Member Popover */}
@@ -866,16 +897,126 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
               data-testid="meeting-input"
             />
           </div>
-          <div className="flex items-center justify-between px-3 pb-2.5 pt-1.5">
-            <input hidden multiple type="file" ref={inputFile} accept={ALLOWED_IMAGE_MIME_TYPES.join(',')}
-              onChange={event => {
-                addFiles(Array.from(event.target.files ?? []));
-                event.target.value = '';
-              }} />
-            <button type="button" aria-label="添加图片" disabled={sending || reading}
-              className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] transition-colors text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]" onClick={() => inputFile.current?.click()}>
-              <PlusIcon className="h-4 w-4" />
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input hidden multiple type="file" ref={inputFile} accept={ALLOWED_IMAGE_MIME_TYPES.join(',')}
+                onChange={event => {
+                  addFiles(Array.from(event.target.files ?? []));
+                  event.target.value = '';
+                }} />
+              <button type="button" aria-label="添加图片" disabled={sending || reading}
+                className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] transition-colors text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]" onClick={() => inputFile.current?.click()}>
+                <PlusIcon className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => addMention({ kind: 'all_leaders', displayName: '所有人' })}
+                className={`meeting-q-pill meeting-q-pill--primary${
+                  selectedMentions.some((m) => m.kind === 'all_leaders') ? ' is-active' : ''
+                }`}
+                data-testid="mention-option-all"
+              >
+                {MEETING_ALL_MENTION_TOKEN}
+              </button>
+              <button
+                type="button"
+                onClick={() => addMention({ kind: 'assistant', displayName: '公公（会议助理）' })}
+                className={`meeting-q-pill${
+                  selectedMentions.some((m) => m.kind === 'assistant') ? ' is-active' : ''
+                }`}
+                data-testid="mention-option-assistant"
+              >
+                {MEETING_EUNUCH_MENTION_TOKEN}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPickerOpen((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setPickerFocusCol('members');
+                      setPickerKbdIdx(0);
+                    }
+                    return next;
+                  });
+                  setModelMenuOpen(false);
+                }}
+                aria-expanded={pickerOpen}
+                aria-label="提及智能体"
+                className={`meeting-q-pill${pickerOpen ? ' is-active' : ''}`}
+                data-testid="meeting-mention-button"
+              >
+                @ 成员
+              </button>
+              <div className="relative inline-flex items-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModelMenuOpen((prev) => !prev);
+                    setPickerOpen(false);
+                  }}
+                  aria-expanded={modelMenuOpen}
+                  aria-haspopup="listbox"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
+                  data-testid="eunuch-model-button"
+                >
+                  <span>公公模型</span>
+                  {currentModel.isGlobal && (
+                    <span
+                      className="rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]"
+                      data-testid="eunuch-model-global-badge"
+                    >
+                      全局默认
+                    </span>
+                  )}
+                  <span className="max-w-[160px] truncate">{currentModel.label}</span>
+                  <ChevronDownIcon className="h-3 w-3 opacity-60" />
+                </button>
+
+                {modelMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="公公模型选择"
+                    className="meeting-model-menu"
+                    data-testid="eunuch-model-menu"
+                  >
+                    {resolvedModelOptions.map((opt) => {
+                      const selected = opt.id === currentModel.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setModelMenuOpen(false);
+                            onSelectModel?.(opt);
+                          }}
+                          className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                            selected
+                              ? 'bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
+                              : 'text-[var(--ink)] hover:bg-[var(--paper-inset)]'
+                          }`}
+                          data-testid={`eunuch-model-option-${opt.id}`}
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          <span className="shrink-0 text-xs font-normal text-[var(--ink-muted)]">{opt.sub}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={clearAllMentions}
+                disabled={selectedMentions.length === 0}
+                className="meeting-q-pill meeting-q-pill--ghost disabled:opacity-45"
+                data-testid="meeting-clear-mentions"
+              >
+                清空 @
+              </button>
+            </div>
             <button
               type="button"
               disabled={(!text.trim() && !images.length) || sending || reading}

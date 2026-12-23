@@ -2924,36 +2924,58 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   transition:
     grid-template-rows 0.36s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.24s ease,
-    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
-    padding 0.36s cubic-bezier(0.22, 1, 0.36, 1);
-  padding-block: 10px 14px;
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  padding: 0;
   background-color: var(--paper-elevated);
 }
 
 .meeting-stage-shell.is-collapsed {
   grid-template-rows: 0fr;
-  padding-top: 0;
-  padding-bottom: 0;
+  padding: 0;
   opacity: 0;
   transform: translateY(-28px) scaleY(0.92);
   pointer-events: none;
 }
 
+/* Plan 1: Full-width edge-to-edge court stage backdrop with centered aspect-locked interactive canvas. */
 .meeting-stage-frame {
   position: relative;
-  /* Intrinsic canvas ratio sets height even in short windows. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
   container-type: inline-size;
-  border-radius: var(--radius-xl);
   overflow: hidden;
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--theme-shadow-xs);
-  background-color: var(--paper-elevated);
+  border-bottom: 1px solid var(--line);
+  background-color: var(--paper-inset);
+}
+
+.meeting-stage-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 45%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  filter: brightness(0.84);
+  pointer-events: none;
+  user-select: none;
+}
+
+.meeting-stage-canvas-wrap {
+  position: relative;
+  z-index: 2;
+  width: min(100%, calc(clamp(180px, 26vh, 250px) * 330 / 113));
+  aspect-ratio: 330 / 113;
+  flex-shrink: 0;
 }
 
 .meeting-stage-canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   cursor: pointer;
@@ -3418,6 +3440,67 @@ button.meeting-avatar:focus-visible {
   box-shadow: var(--theme-shadow-md);
   z-index: 40;
   overflow: hidden;
+}
+
+.meeting-model-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 245px;
+  max-height: max(0px, min(260px, 45vh, var(--meeting-picker-max-height, calc(100vh - var(--meeting-composer-height, 144px) - 24px))));
+  overflow-y: auto;
+  background-color: var(--paper-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--theme-shadow-md);
+  padding: 6px;
+}
+
+.meeting-q-pill {
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  color: var(--ink-secondary);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.meeting-q-pill:hover:not(:disabled) {
+  background-color: var(--paper-inset);
+  color: var(--ink);
+}
+
+.meeting-q-pill--primary {
+  background-color: var(--ink);
+  background-color: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  border-color: transparent;
+  color: var(--paper);
+}
+
+.meeting-q-pill--primary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--ink) 84%, var(--paper));
+  color: var(--paper);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .meeting-q-pill--primary {
+  background-color: color-mix(in srgb, var(--paper-elevated) 84%, var(--ink));
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.meeting-q-pill.is-active {
+  background-color: var(--accent-warm-subtle);
+  border-color: var(--accent-warm-muted);
+  color: var(--accent);
+}
+
+.meeting-q-pill--ghost {
+  color: var(--ink-muted);
+  font-weight: 500;
 }
 
 /* Right-side full roster panel (Plan B + Palette 3 + Native Sidebar Status Dots) */
