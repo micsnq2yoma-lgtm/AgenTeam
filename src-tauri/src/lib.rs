@@ -473,7 +473,8 @@ pub fn run() {
 
             // Also print a compact breadcrumb to stderr (captured by stderr-{pid}.log
             // in Windows release GUI builds).
-            eprintln!(
+            let _ = writeln!(
+                std::io::stderr(),
                 "[PANIC-HOOK] pid={} thread={} wrote {} ({})",
                 pid,
                 thread_name,
@@ -1202,8 +1203,11 @@ pub fn run() {
                     // them before declaring our targets or every native record
                     // is dispatched twice (#473).
                     .clear_targets()
-                    .target(Target::new(TargetKind::Stdout))
-                    .target(Target::new(TargetKind::LogDir { file_name: None }))
+                    .target(Target::new(TargetKind::Dispatch(logger::native::dispatch(
+                        app.path().app_log_dir().ok().map(|dir| {
+                            dir.join(&app.package_info().name).with_extension("log")
+                        }),
+                    ))))
                     .build(),
             )?;
 
