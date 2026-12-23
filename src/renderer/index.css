@@ -388,7 +388,7 @@ html[data-color-scheme='dark'] .composer-tray {
   --global-sidebar-rail-width: 64px;
   --global-sidebar-toggle-left: 84px;
   --global-sidebar-tabbar-toggle-inset: 60px;
-  --global-sidebar-brand-icon-size: 22px;
+  --global-sidebar-brand-icon-size: 36.1px;
   --global-sidebar-brand-icon-left: 22px;
   --global-sidebar-rail-button-left: 12px;
   --global-sidebar-action-inset: 16px;
@@ -645,15 +645,6 @@ html[data-color-scheme='dark'] {
   animation: none;
 }
 
-.global-sidebar[data-global-sidebar-mode='expanded'] .global-sidebar-brand {
-  --global-sidebar-brand-icon-size: 28px;
-  top: 0;
-  left: 14px;
-  right: 48px;
-  height: 32px;
-  column-gap: 8px;
-}
-
 .global-sidebar-brand {
   position: absolute;
   top: var(--space-2);
@@ -703,7 +694,7 @@ html[data-color-scheme='dark'] {
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  font-size: 18px;
+  font-size: clamp(21.66px, calc(28.12px - (256px - var(--global-sidebar-expanded-width)) * 0.1577), 28.12px);
   line-height: 1;
 }
 
@@ -735,8 +726,8 @@ html[data-color-scheme='dark'] .global-sidebar-brand [data-global-sidebar-brand-
   width: 100%;
   min-width: 0;
   align-items: center;
-  justify-content: flex-start;
-  letter-spacing: 0.085em;
+  justify-content: space-between;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 

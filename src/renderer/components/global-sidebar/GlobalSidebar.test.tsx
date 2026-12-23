@@ -1842,7 +1842,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
   });
 
-  it('keeps toggle, search and notification mounted across manual modes and replaces the rail website entry', () => {
+  it('keeps rail expand, search and notification mounted across manual modes and replaces the rail website entry', () => {
     mocks.forcedRail = false;
     mocks.isTauri = true;
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
@@ -1886,6 +1886,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(footerActions).toHaveClass('global-sidebar-rail-stack');
     expect(footerActions).not.toHaveClass('items-center', 'px-2', 'space-y-1', 'border-t', 'border-[var(--line-subtle)]');
     const expand = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) });
+    expect(navigation).toHaveAttribute('data-global-sidebar-toggle-visible', 'true');
     expect(expand).toHaveAttribute('data-global-sidebar-toggle');
     expect(expand).not.toHaveAttribute('title');
     const toggleSlot = expand.closest('.absolute');
@@ -1895,7 +1896,8 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByRole('tooltip', { name: String(i18n.t('app:globalSidebar.expand')) }))
       .toHaveClass('bg-[var(--button-dark-bg)]/90');
     fireEvent.click(expand);
-    expect(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) })).toBeVisible();
+    expect(navigation.querySelector('[data-global-sidebar-toggle]')).toBeNull();
+    expect(navigation).toHaveAttribute('data-global-sidebar-toggle-visible', 'false');
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
     expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'expanded');
     expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'expand');
@@ -1912,7 +1914,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('inert');
     expect(screen.getByRole('button', { name: '设置' })).toBe(settings);
     expect(navigation.querySelector('[data-global-sidebar-brand-row]')).toBe(brandRow);
-    expect(brandRow).toHaveClass('h-8');
+    expect(brandRow).toHaveClass('h-14');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).not.toHaveClass('global-sidebar-rail-stack');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).toHaveClass('px-3', 'pb-0', 'pt-0');
     expect(navigation.querySelector('[data-global-sidebar-nav-tray]')).toHaveClass('flex-col');
@@ -3390,7 +3392,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('centers the brand and toggle together below a compact Windows drag region', () => {
+  it('shows only the brand below a compact Windows drag region', () => {
     const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
     try {
       mocks.forcedRail = false;
@@ -3400,18 +3402,17 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       renderSidebar();
       const row = document.querySelector('[data-global-sidebar-brand-row]') as HTMLElement;
       expect(row.previousElementSibling).toHaveClass('h-3');
-      expect(row).toHaveClass('items-center', 'h-8');
+      expect(row).toHaveClass('items-center', 'h-14');
       expect(row.querySelector('[data-global-sidebar-brand]')).toHaveClass('items-center');
-      const toggle = row.querySelector('[data-global-sidebar-toggle]') as HTMLElement;
-      expect(toggle).toHaveClass('items-center', 'absolute');
-      fireEvent.click(toggle);
+      expect(row.querySelector('[data-global-sidebar-toggle]')).toBeNull();
+      fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
       expect(row.previousElementSibling).toHaveClass('h-11');
     } finally {
       platform.mockRestore();
     }
   });
 
-  it('places expanded collapse toggle on the brand row right edge and aligns symmetric footer toolbar with nav horizontal inset', () => {
+  it('keeps the expanded brand full width and aligns symmetric footer toolbar with nav horizontal inset', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
       version: 1,
@@ -3437,13 +3438,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(titlebarSpacer).not.toHaveClass('h-2');
     expect(titlebarSpacer).toHaveAttribute('data-tauri-drag-region');
     expect(header).toContainElement(brandRow);
-    const collapse = within(brandRow).getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) });
-    expect(collapse).toHaveAttribute('title', collapse.getAttribute('aria-label'));
-    expect(collapse).toHaveClass('h-7', 'w-7');
-    fireEvent.click(collapse);
-    expect(header.closest('[data-global-sidebar-mode]')).toHaveAttribute('data-global-sidebar-mode', 'rail');
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
-    expect(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) })).toBeVisible();
+    expect(header.querySelector('[data-global-sidebar-toggle]')).toBeNull();
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    expect(css).toContain('--global-sidebar-brand-icon-size: 36.1px;');
+    expect(css).not.toContain(".global-sidebar[data-global-sidebar-mode='expanded'] .global-sidebar-brand {");
+    expect(css).toMatch(/\.global-sidebar-brand\s*\{[^}]*left: var\(--global-sidebar-rail-button-left\);[^}]*right: var\(--global-sidebar-rail-button-left\);/);
+    expect(css).toMatch(/\.global-sidebar-brand-static-wordmark\s*\{[^}]*justify-content: space-between;[^}]*letter-spacing: 0;/);
+    expect(css).toContain('font-size: clamp(21.66px, calc(28.12px - (256px - var(--global-sidebar-expanded-width)) * 0.1577), 28.12px);');
     expect(brandRow).toHaveAttribute('data-tauri-drag-region');
     expect(footerActions).toHaveClass('px-3', 'pt-2', 'pb-2.5');
     expect(workspaceHeader).toHaveClass('pr-2');
