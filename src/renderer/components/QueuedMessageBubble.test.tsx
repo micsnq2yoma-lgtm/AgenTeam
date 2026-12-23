@@ -5,6 +5,17 @@ import { describe, expect, it, vi } from 'vitest';
 import QueuedMessagesPanel from './QueuedMessageBubble';
 
 describe('QueuedMessagesPanel', () => {
+  it('uses the same card radius as the adjacent Agents panel', () => {
+    const { container } = render(
+      <QueuedMessagesPanel
+        messages={[{ queueId: 'q', text: 'Waiting', timestamp: 1 }]}
+        onCancel={vi.fn()}
+        onForceExecute={vi.fn()}
+      />,
+    );
+    expect(container.firstElementChild).toHaveClass('rounded-[var(--radius-card)]');
+  });
+
   it('keeps the cancel button available for the in-flight head item', async () => {
     const onCancel = vi.fn();
     const onForceExecute = vi.fn();

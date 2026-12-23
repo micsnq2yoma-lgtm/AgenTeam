@@ -150,7 +150,7 @@ const AgentStatusPanel = memo(function AgentStatusPanel({ containerRef, onJumpTo
     <div
       aria-hidden={!opaque}
       inert={!opaque}
-      className={`flex w-[260px] flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)]/95 shadow-lg backdrop-blur-md transition-opacity duration-200 [&:not(:only-child)]:mr-auto ${
+      className={`flex w-[260px] flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)]/95 shadow-lg backdrop-blur-md transition-opacity duration-200 [&:not(:only-child)]:mr-auto ${
         opaque ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
       }`}
     >
