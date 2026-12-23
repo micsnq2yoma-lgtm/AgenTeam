@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+import { PUBLISHED_ADMIN_ROUTES } from '../cli/agenteam';
 import { EXTERNAL_CLI_PUBLIC_CAPABILITIES } from '../shared/externalCliCapabilities';
 import { KNOWLEDGE_COMMAND_FLAGS } from '../shared/knowledge/cli-contract';
+import { MATTER_COMMANDS } from '../shared/types/matter';
 import { MAIL_COMMANDS } from './admin-api';
 import {
   classifySidecarRequest,
@@ -33,6 +35,9 @@ function publishedAdminRoutes(): string[] {
   }
   if (source.includes("route.startsWith('mail/')")) {
     for (const command of MAIL_COMMANDS) routes.add(`mail/${command}`);
+  }
+  if (source.includes("route.startsWith('matter/')")) {
+    for (const command of MATTER_COMMANDS) routes.add(`matter/${command}`);
   }
   if (source.includes('isKnowledgeCommand(route)')) {
     for (const command of Object.keys(KNOWLEDGE_COMMAND_FLAGS)) routes.add(command);
@@ -184,6 +189,7 @@ describe('Sidecar production composition', () => {
     expect(routes).toContain('team/list');
     expect(routes).toContain('capability/install');
     expect(routes).toContain('mail/accounts');
+    expect(routes).toContain('matter/list');
     expect(routes).toContain('kb/search');
 
     const unowned = routes.filter(
@@ -231,6 +237,34 @@ describe('Sidecar production composition', () => {
       expect(response.status, route).toBe(200);
       expect(realHandler, route).toHaveBeenCalledExactlyOnceWith(cliRequest);
     }
+  });
+
+  it('admits every route the shipped CLI can send', () => {
+    // The CLI's own route table, so prefix-dispatched groups cannot be missed.
+    expect(PUBLISHED_ADMIN_ROUTES.size).toBeGreaterThan(150);
+    const unowned = [...PUBLISHED_ADMIN_ROUTES].filter(
+      route => classifySidecarRequest(request(`/api/admin/${route}`, 'POST')) === null,
+    );
+    expect(unowned).toEqual([]);
+  });
+
+  it.each(MATTER_COMMANDS)('keeps matter/%s on its Session owner', async command => {
+    const cliRequest = request(`/api/admin/matter/${command}`, 'POST');
+    const sessionHandler = vi.fn(async () => Response.json({ success: true }));
+    const globalHandler = vi.fn(async () => Response.json({ success: true }));
+
+    const sessionResponse = await composeSidecarRequestHandler(
+      resolveSidecarComposition('session', false), sessionHandler,
+    )(cliRequest);
+    const globalResponse = await composeSidecarRequestHandler(
+      resolveSidecarComposition('global', false), globalHandler,
+    )(cliRequest);
+
+    expect(classifySidecarRequest(cliRequest)).toBe('session');
+    expect(sessionResponse.status).toBe(200);
+    expect(sessionHandler).toHaveBeenCalledExactlyOnceWith(cliRequest);
+    expect(globalResponse.status).toBe(404);
+    expect(globalHandler).not.toHaveBeenCalled();
   });
 
   it('keeps Mail on its attended Session owner', async () => {

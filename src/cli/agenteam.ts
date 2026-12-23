@@ -3681,7 +3681,7 @@ export function buildRoute(group: string, action: string, rest: string[]): strin
   return `${group}/${action}`;
 }
 
-const PUBLISHED_ADMIN_ROUTES = new Set([
+export const PUBLISHED_ADMIN_ROUTES = new Set([
   ...Object.keys(KNOWLEDGE_COMMAND_FLAGS),
   'anydoc/convert', 'anydoc/status', 'anydoc/cancel', 'anydoc/list',
   'speech/transcribe', 'speech/status', 'speech/cancel', 'speech/list',
