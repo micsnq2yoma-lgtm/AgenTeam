@@ -360,6 +360,8 @@ jobs:
           # VC runtimes, matching the existing Windows build preparation.
           Copy-Item (Join-Path $env:WINDIR 'System32\vcruntime140.dll') src-tauri/resources/vcruntime140.dll
           Copy-Item (Join-Path $env:WINDIR 'System32\vcruntime140_1.dll') src-tauri/resources/vcruntime140_1.dll
+      - name: Test isolated Windows CUA diagnostic (no packaging)
+        run: cargo test --manifest-path crates/agenteam-cua-driver/Cargo.toml --locked
       - run: cargo check --manifest-path src-tauri/Cargo.toml --locked
       - name: Run native workspace and knowledge tests with Tauri's application manifest
         shell: pwsh
