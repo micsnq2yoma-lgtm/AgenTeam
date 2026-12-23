@@ -34,7 +34,7 @@ export interface UsageCostRates extends ModelPriceRates {
 }
 
 export interface UsageCostLine {
-  tokens: number;
+  tokens?: number;
   /** USD for this line; undefined when the rate is unknown or unbilled. */
   usd?: number;
 }
@@ -65,10 +65,10 @@ const TOKEN_FIELD: Record<UsageCostLineItem, keyof UsageCostTokens> = {
   thinking: 'thinkingTokens',
 };
 
-function tokenCount(value: number | undefined): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
+function tokenCount(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? Math.floor(value)
-    : 0;
+    : undefined;
 }
 
 function rateFor(
@@ -103,7 +103,7 @@ export function computeUsageCost(input: {
     const rate = billingMode === 'subscription'
       ? undefined
       : rateFor(lineItem, input.rates);
-    const usd = rate === undefined
+    const usd = tokens === undefined || rate === undefined
       ? undefined
       : (tokens / TOKENS_PER_MILLION) * rate;
     if (usd !== undefined) {

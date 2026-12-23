@@ -6,6 +6,7 @@
 // System prompt: --append-system-prompt-file (file-based; inline would be silently truncated by cmd.exe on Windows)
 // Session: --session-id / --resume
 
+import { traceRuntimePhase, nowMs as benchmarkNow } from '../utils/perf-trace';
 import { randomUUID } from 'node:crypto';
 import { readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../../shared/subscriptionQuota';
 import { spawn, type Subprocess } from '../utils/subprocess';
@@ -583,6 +584,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     const ccEnv = augmentedProcessEnv('claude-code', options.envPolicy);
     ccEnv.PWD = effectiveCwd;
     ccEnv.AGENTEAM_SESSION_ID = options.sessionId;
+    const spawnStart = benchmarkNow();
     const proc = spawn([resolveCommand('claude', ccEnv), ...args], {
       cwd: effectiveCwd,
       env: ccEnv,
@@ -592,6 +594,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       detached: process.platform !== 'win32',
       windowsHide: true,
     });
+    traceRuntimePhase('claude-code', 'process_spawn', spawnStart);
     if (proc.pid) {
       const pid = proc.pid;
       const registered = await registerExternalCliProcessOrTerminate(pid, () => {
@@ -619,6 +622,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         message: { role: 'user', content },
         parent_tool_use_id: null,
       };
+      traceRuntimePhase('claude-code', 'prompt_dispatched');
       await handle.writeLine(JSON.stringify(userMsg));
       console.log(`[claude-code] Initial message sent via stdin (${options.initialTurn.message.length} chars, ${options.initialTurn.images?.length ?? 0} images)`);
     }
@@ -676,6 +680,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       message: { role: 'user', content },
       parent_tool_use_id: null,
     };
+    traceRuntimePhase('claude-code', 'prompt_dispatched');
     await process.writeLine(JSON.stringify(userMsg));
   }
 
@@ -761,6 +766,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     onEvent: UnifiedEventCallback,
     handle: ClaudeCodeProcess,
   ): Promise<void> {
+    const handshakeStart = benchmarkNow();
     const reader = stdout.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -799,6 +805,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
                 const e = event as Record<string, unknown>;
                 switch (event.kind) {
                   case 'session_init':
+                    traceRuntimePhase('claude-code', 'handshake', handshakeStart);
                     detail = ` sessionId=${e.sessionId} model=${e.model} tools=${(e.tools as string[] || []).length}`;
                     break;
                   case 'session_complete':

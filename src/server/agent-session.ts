@@ -284,7 +284,7 @@ import {
   mcpConfigFingerprint,
   shouldDeferLiveMcpMutation,
 } from './session-core/mcp-sync-policy';
-import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
+import { elapsedMs, emitPerfTrace, nowMs, traceRuntimePhase } from './utils/perf-trace';
 import type { ImagePayload, ResolvedImagePayload } from './runtimes/types';
 import { messageAttachmentsFromImagePayloads, resolveImagePayloads } from './runtimes/image-payload';
 import { buildBuiltinMediaAttachments, saveExtractedToolResultAttachments } from './runtimes/builtin-media-attachments';
@@ -2776,6 +2776,7 @@ function reportBuiltinAdmissionPersistenceFailure(
 function emitBuiltinFirstDeltaTrace(delta: string): void {
   if (builtinFirstDeltaTraceEmitted || !builtinTurnTraceId) return;
   builtinFirstDeltaTraceEmitted = true;
+  emitBuiltinTurnTrace('first_text_delta');
   emitBuiltinTurnTrace('first_delta', {
     sizeBytes: Buffer.byteLength(delta, 'utf8'),
   });
@@ -12982,6 +12983,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       );
     }
 
+    const sdkSpawnStart = nowMs();
     let sdkQueryResumed = Boolean(resumeFrom);
     try {
       activeQuery = await createGuardedSdkQuery(claudeCodeExecutable, () => query({
@@ -13024,6 +13026,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       }
     }
 
+    traceRuntimePhase('builtin', 'process_spawn', sdkSpawnStart);
     // The SDK reports cumulative modelUsage. A control turn can own usage
     // without an assistant, so prefer the last Product turn snapshot. Fresh
     // native sessions begin at zero even if Product history was retained.
@@ -13105,7 +13108,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     if (activeQuery) {
       const localQuery = activeQuery;
       const initStartT = Date.now();
+      const handshakeStart = nowMs();
       void localQuery.initializationResult().then((initResult) => {
+        traceRuntimePhase('builtin', 'handshake', handshakeStart);
         if (!isCurrentQueryAuthority(activeQueryAuthority)) {
           // Stale: a session swap happened while initialize was in flight.
           // The new pre-warm will fire its own initializationResult().
@@ -15798,6 +15803,7 @@ async function* messageGenerator(
     console.log(`[messageGenerator] Yielding message, wasQueued=${item.wasQueued}, queueId=${item.id}, requestId=${item.requestId ?? '-'} summary=${JSON.stringify(summarizeSensitiveSdkMessage({ type: 'user', message: yieldedMessage }))}`);
     if (rewindInputGate) rewoundTurnYielded = true;
     traceBuiltinInputProgress('sdk-yield', inputTrace);
+    traceRuntimePhase('builtin', 'prompt_dispatched');
     yield {
       type: 'user' as const,
       message: yieldedMessage,

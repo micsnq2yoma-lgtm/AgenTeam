@@ -255,8 +255,8 @@ export function replaceCurrentTurnUsage(next: BuiltinTurnUsage): void {
 export function accumulateCurrentTurnUsage(next: import('../types/session').MessageUsage): void {
   currentTurnUsage = {
     ...currentTurnUsage,
-    inputTokens: currentTurnUsage.inputTokens + next.inputTokens,
-    outputTokens: currentTurnUsage.outputTokens + next.outputTokens,
+    inputTokens: currentTurnUsage.inputTokens + (next.inputTokens ?? 0),
+    outputTokens: currentTurnUsage.outputTokens + (next.outputTokens ?? 0),
     cacheReadTokens: currentTurnUsage.cacheReadTokens + (next.cacheReadTokens ?? 0),
     cacheCreationTokens: currentTurnUsage.cacheCreationTokens + (next.cacheCreationTokens ?? 0),
   };
@@ -268,15 +268,15 @@ export function accumulateCurrentTurnUsage(next: import('../types/session').Mess
 export function updateCurrentTurnModelUsage(id: string, next: Partial<import('../types/session').MessageUsage>): void {
   const previous = currentModelUsage.get(id) ?? { inputTokens: 0, outputTokens: 0 };
   const merged = { ...previous, ...next,
-    inputTokens: Math.max(previous.inputTokens, next.inputTokens ?? 0),
-    outputTokens: Math.max(previous.outputTokens, next.outputTokens ?? 0),
+    inputTokens: Math.max(previous.inputTokens ?? 0, next.inputTokens ?? 0),
+    outputTokens: Math.max(previous.outputTokens ?? 0, next.outputTokens ?? 0),
     cacheReadTokens: Math.max(previous.cacheReadTokens ?? 0, next.cacheReadTokens ?? 0),
     cacheCreationTokens: Math.max(previous.cacheCreationTokens ?? 0, next.cacheCreationTokens ?? 0),
   };
   currentModelUsage.set(id, merged);
   accumulateCurrentTurnUsage({
-    inputTokens: merged.inputTokens - previous.inputTokens,
-    outputTokens: merged.outputTokens - previous.outputTokens,
+    inputTokens: merged.inputTokens - (previous.inputTokens ?? 0),
+    outputTokens: merged.outputTokens - (previous.outputTokens ?? 0),
     cacheReadTokens: (merged.cacheReadTokens ?? 0) - (previous.cacheReadTokens ?? 0),
     cacheCreationTokens: (merged.cacheCreationTokens ?? 0) - (previous.cacheCreationTokens ?? 0),
   });

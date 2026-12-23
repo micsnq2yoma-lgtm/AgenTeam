@@ -33,6 +33,13 @@ function userMsg(): MessageType {
 }
 
 describe('Message — assistant turn meta footer', () => {
+  it('distinguishes unavailable token totals from measured zero', () => {
+    const { rerender } = render(<Message message={assistantMsg({ usage: { outputTokens: 2 } })} />);
+    expect(screen.getByText('NA tokens')).toBeInTheDocument();
+    rerender(<Message message={assistantMsg({ usage: { inputTokens: 0, outputTokens: 0 } })} />);
+    expect(screen.getByText('0 tokens')).toBeInTheDocument();
+  });
+
   it('renders the successful completion instant in local time with duration and tokens', () => {
     const completed = new Date(2026, 2, 4, 12, 33, 10);
     render(<Message message={assistantMsg({ completedAt: completed.toISOString(), durationMs: 5_000,

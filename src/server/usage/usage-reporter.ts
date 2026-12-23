@@ -34,7 +34,7 @@ export interface TurnUsageReport {
   runtime: string;
   providerId?: string;
   completedAtMs: number;
-  source: 'builtin-sdk-result' | 'external-turn';
+  source: 'builtin-sdk-result' | 'external-turn' | 'aux_title_gen';
   status: UsageTurnStatus;
   models: ModelTokenUsage[];
 }
@@ -64,7 +64,7 @@ function toModelTokens(
   // Codex (OpenAI Responses) reports cached tokens inside inputTokens; the
   // ledger prices them as separate line items and must not double count.
   const input = runtime === 'codex'
-    ? nonCachedCodexInputTokens(rawInput, cacheRead)
+    ? nonCachedCodexInputTokens(rawInput, cacheRead, cacheWrite)
     : rawInput;
   return {
     model,

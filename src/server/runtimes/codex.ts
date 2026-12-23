@@ -1,3 +1,4 @@
+import { traceRuntimePhase, nowMs as benchmarkNow } from '../utils/perf-trace';
 import { readingsFromCodexRateLimits, type SubscriptionQuotaReading } from '../../shared/subscriptionQuota';
 import { parseAsyncQuestionSet } from '../../shared/asyncUserQuestions';
 // CodexRuntime — drives the Codex CLI as a subprocess via app-server (v0.1.60)
@@ -3916,6 +3917,7 @@ export class CodexRuntime implements AgentRuntime {
     const additionalWritableRoots = (options.additionalDirectories ?? []).filter(
       (dir): dir is string => typeof dir === 'string' && dir.trim().length > 0,
     );
+    const spawnStart = benchmarkNow();
     let proc: Subprocess;
     try {
       proc = spawn(launchConfig.args, {
@@ -3936,6 +3938,7 @@ export class CodexRuntime implements AgentRuntime {
         detached: process.platform !== 'win32',
         windowsHide: true,
       });
+      traceRuntimePhase('codex', 'process_spawn', spawnStart);
       if (proc.pid) {
         const pid = proc.pid;
         const registered = await registerExternalCliProcessOrTerminate(pid, () => {
@@ -4349,7 +4352,9 @@ export class CodexRuntime implements AgentRuntime {
       // stable handshake surface.
       const enableManagedRawEvents = runtimeSource === 'managed-provider'
         && !options.resumeSessionId;
+      const handshakeStart = benchmarkNow();
       await initializeCodexRpc(codexProc.rpc, 15_000, enableManagedRawEvents);
+      traceRuntimePhase('codex', 'handshake', handshakeStart);
       const skillProjection = await configureCodexSkillExtraRoots(
         codexProc.rpc,
         options.workspacePath,
@@ -4493,6 +4498,7 @@ export class CodexRuntime implements AgentRuntime {
         }
         this.beginRootTurnAdmission(codexProc, clientUserMessageId);
         const input = buildCodexInput(options.initialTurn.message, options.initialTurn.images);
+        traceRuntimePhase('codex', 'prompt_dispatched');
         const turnResult = await codexProc.rpc.call('turn/start', buildCodexTurnStartParams({
           threadId: codexProc.threadId,
           input,
@@ -4586,6 +4592,7 @@ export class CodexRuntime implements AgentRuntime {
     const admission = codexProc.activeRootTurnAdmission!;
     const startedAt = Date.now();
     try {
+      traceRuntimePhase('codex', 'prompt_dispatched');
       const turnResult = await codexProc.rpc.call('turn/start', buildCodexTurnStartParams({
         threadId: codexProc.threadId,
         input,
@@ -5376,8 +5383,8 @@ export class CodexRuntime implements AgentRuntime {
             kind: 'usage' as const,
             inputTokens: exactUsage.inputTokens,
             outputTokens: exactUsage.outputTokens,
-            cacheReadTokens: exactUsage.cacheReadTokens || undefined,
-            cacheCreationTokens: exactUsage.cacheCreationTokens || undefined,
+            cacheReadTokens: exactUsage.cacheReadTokens,
+            cacheCreationTokens: exactUsage.cacheCreationTokens,
             thinkingTokens: exactUsage.thinkingTokens || undefined,
             semantics: 'delta' as const,
           }] : []),
@@ -6055,6 +6062,8 @@ export class CodexRuntime implements AgentRuntime {
           kind: 'usage',
           inputTokens: mapped.runningTotalInputTokens,
           outputTokens: mapped.runningTotalOutputTokens,
+          cacheReadTokens: mapped.runningTotalCacheReadTokens,
+          cacheCreationTokens: mapped.runningTotalCacheWriteTokens,
           semantics: 'running_total',
           contextOccupiedTokens: mapped.contextOccupiedTokens,
           runtimeContextWindow: mapped.runtimeContextWindow,

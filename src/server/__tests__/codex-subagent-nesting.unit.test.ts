@@ -1117,6 +1117,8 @@ describe('applyCodexSubAgentActivity (Codex 0.144.1 multi-agent v2)', () => {
       kind: 'usage',
       inputTokens: 1_100,
       outputTokens: 110,
+      cacheReadTokens: 900,
+      cacheCreationTokens: 50,
       semantics: 'running_total',
       contextOccupiedTokens: 100,
       runtimeContextWindow: 272_000,

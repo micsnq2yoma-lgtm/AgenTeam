@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as reporter from './usage/usage-reporter';
 import { CodexRuntime } from './runtimes/codex';
 import type { RuntimeProcess, UnifiedEventCallback } from './runtimes/types';
 import { generateTitleExternal } from './title-generator';
@@ -43,12 +44,14 @@ describe('Codex title lifecycle', () => {
 
   it('returns the completed title and releases its temporary process', async () => {
     const process = { exited: false } as RuntimeProcess;
+    const report = vi.spyOn(reporter, 'reportTurnUsage').mockImplementation(() => {});
     let onEvent: UnifiedEventCallback;
     vi.spyOn(CodexRuntime.prototype, 'startSession').mockImplementation(async (_options, callback) => {
       onEvent = callback;
       return process;
     });
     vi.spyOn(CodexRuntime.prototype, 'sendMessage').mockImplementation(async () => {
+      onEvent({ kind: 'usage', inputTokens: 12, outputTokens: 1, cacheReadTokens: 5 });
       onEvent({ kind: 'text_delta', text: 'Codex 超时修复' });
       onEvent({ kind: 'turn_complete', status: 'success' });
     });
@@ -56,6 +59,9 @@ describe('Codex title lifecycle', () => {
     await expect(generateTitleExternal([{ user: 'question', assistant: 'answer' }], 'codex', 'fixture', '/fixture'))
       .resolves.toBe('Codex 超时修复');
     expect(stop).toHaveBeenCalledWith(process);
+    expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      source: 'aux_title_gen', runtime: 'codex', models: [{ model: 'fixture', inputTokens: 7, outputTokens: 1, cacheReadTokens: 5 }],
+    }));
     expect(vi.getTimerCount()).toBe(0);
   });
 });

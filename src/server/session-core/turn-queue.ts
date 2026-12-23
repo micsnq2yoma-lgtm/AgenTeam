@@ -93,8 +93,8 @@ export type TurnTerminalOutcome = {
   error?: string;
   durationMs?: number;
   usage?: {
-    inputTokens: number;
-    outputTokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
   };
 };
 

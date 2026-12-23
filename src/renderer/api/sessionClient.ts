@@ -40,8 +40,8 @@ export interface SessionStats {
 }
 
 export interface MessageUsage {
-    inputTokens: number;
-    outputTokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
     cacheReadTokens?: number;
     cacheCreationTokens?: number;
     providerId?: string;

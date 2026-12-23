@@ -522,7 +522,7 @@ it("keeps the prompt usage delta independent from native context-window telemetr
   await runtime.sendMessage(processHandle, "usage");
   await expect.poll(() => events.find((event) => event.kind === "turn_complete")?.status).toBe("completed");
   expect(events).toContainEqual({
-    kind: "usage", inputTokens: 100, outputTokens: 25, cacheReadTokens: 30,
+    kind: "usage", inputTokens: 100, outputTokens: 25, thinkingTokens: 5, cacheReadTokens: 30,
     cacheCreationTokens: undefined, semantics: "delta",
   });
   expect(events.some((event) => event.kind === "context_update")).toBe(false);

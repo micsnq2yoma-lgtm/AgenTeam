@@ -40,23 +40,27 @@ export function normalizeUsage(
 ): MessageUsage | null {
   if (!usage) return null;
 
-  const inputTokens = usage.inputTokens ?? 0;
-  const outputTokens = usage.outputTokens ?? 0;
-  const cacheReadTokens = usage.cacheReadTokens ?? 0;
-  const cacheCreationTokens = usage.cacheCreationTokens ?? 0;
-  const thinkingTokens = usage.thinkingTokens ?? 0;
+  const inputTokens = usage.inputTokens ?? undefined;
+  const outputTokens = usage.outputTokens ?? undefined;
+  const cacheReadTokens = usage.cacheReadTokens ?? undefined;
+  const cacheCreationTokens = usage.cacheCreationTokens ?? undefined;
+  const thinkingTokens = usage.thinkingTokens ?? undefined;
   const modelUsage = cloneModelUsage(usage.modelUsage);
   const model = usage.model ?? getPrimaryModel(modelUsage);
 
   return {
     inputTokens,
     outputTokens,
-    cacheReadTokens: cacheReadTokens || undefined,
-    cacheCreationTokens: cacheCreationTokens || undefined,
-    thinkingTokens: thinkingTokens || undefined,
+    cacheReadTokens,
+    cacheCreationTokens,
+    thinkingTokens,
     model,
     modelUsage,
   };
+}
+
+function sumMeasured(left?: number, right?: number): number | undefined {
+  return left == null && right == null ? undefined : (left ?? 0) + (right ?? 0);
 }
 
 export function addUsageTotals(
@@ -95,14 +99,21 @@ export function addUsageTotals(
     ?? getPrimaryModel(modelUsage);
 
   return {
-    inputTokens: (normalizedBase?.inputTokens ?? 0) + (normalizedDelta?.inputTokens ?? 0),
-    outputTokens: (normalizedBase?.outputTokens ?? 0) + (normalizedDelta?.outputTokens ?? 0),
-    cacheReadTokens: ((normalizedBase?.cacheReadTokens ?? 0) + (normalizedDelta?.cacheReadTokens ?? 0)) || undefined,
-    cacheCreationTokens: ((normalizedBase?.cacheCreationTokens ?? 0) + (normalizedDelta?.cacheCreationTokens ?? 0)) || undefined,
-    thinkingTokens: ((normalizedBase?.thinkingTokens ?? 0) + (normalizedDelta?.thinkingTokens ?? 0)) || undefined,
+    inputTokens: sumMeasured(normalizedBase?.inputTokens, normalizedDelta?.inputTokens),
+    outputTokens: sumMeasured(normalizedBase?.outputTokens, normalizedDelta?.outputTokens),
+    cacheReadTokens: sumMeasured(normalizedBase?.cacheReadTokens, normalizedDelta?.cacheReadTokens),
+    cacheCreationTokens: sumMeasured(normalizedBase?.cacheCreationTokens, normalizedDelta?.cacheCreationTokens),
+    thinkingTokens: sumMeasured(normalizedBase?.thinkingTokens, normalizedDelta?.thinkingTokens),
     model,
     modelUsage,
   };
+}
+
+// A restored legacy thread may have input history but no cache baseline.
+// Its first observed cumulative cache count cannot be attributed to this turn.
+function cacheDelta(previous: MessageUsage | null, key: 'cacheReadTokens' | 'cacheCreationTokens', next?: number) {
+  if (next == null || (previous?.[key] == null && (previous?.inputTokens ?? 0) > 0)) return undefined;
+  return Math.max(0, next - (previous?.[key] ?? 0));
 }
 
 export function diffUsageTotals(
@@ -151,11 +162,11 @@ export function diffUsageTotals(
   const model = next.model ?? getPrimaryModel(modelUsage) ?? previous?.model;
 
   return {
-    inputTokens: Math.max(0, next.inputTokens - (previous?.inputTokens ?? 0)),
-    outputTokens: Math.max(0, next.outputTokens - (previous?.outputTokens ?? 0)),
-    cacheReadTokens: Math.max(0, (next.cacheReadTokens ?? 0) - (previous?.cacheReadTokens ?? 0)) || undefined,
-    cacheCreationTokens: Math.max(0, (next.cacheCreationTokens ?? 0) - (previous?.cacheCreationTokens ?? 0)) || undefined,
-    thinkingTokens: Math.max(0, (next.thinkingTokens ?? 0) - (previous?.thinkingTokens ?? 0)) || undefined,
+    inputTokens: next.inputTokens == null ? undefined : Math.max(0, next.inputTokens - (previous?.inputTokens ?? 0)),
+    outputTokens: next.outputTokens == null ? undefined : Math.max(0, next.outputTokens - (previous?.outputTokens ?? 0)),
+    cacheReadTokens: cacheDelta(previous, 'cacheReadTokens', next.cacheReadTokens),
+    cacheCreationTokens: cacheDelta(previous, 'cacheCreationTokens', next.cacheCreationTokens),
+    thinkingTokens: next.thinkingTokens == null ? undefined : Math.max(0, next.thinkingTokens - (previous?.thinkingTokens ?? 0)),
     model,
     modelUsage,
   };

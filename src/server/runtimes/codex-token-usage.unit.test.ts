@@ -43,14 +43,14 @@ describe('mapCodexTokenUsage', () => {
     expect(mapped!.contextOccupiedTokens).toBe(80_000);
   });
 
-  it('does not expose cumulative cache totals as a per-turn fallback baseline', () => {
+  it('preserves thread cache totals for differencing, independently of last-call occupancy', () => {
     const mapped = mapCodexTokenUsage({
       total: breakdown(200_000, 70_000, 3_000, 12_000),
       last: breakdown(80_000, 40_000, 1_000, 2_000),
       modelContextWindow: 272_000,
     });
-    expect(mapped).not.toHaveProperty('runningTotalCacheReadTokens');
-    expect(mapped).not.toHaveProperty('runningTotalCacheCreationTokens');
+    expect(mapped?.runningTotalCacheReadTokens).toBe(70_000);
+    expect(mapped?.runningTotalCacheWriteTokens).toBe(12_000);
   });
 
   it('returns null modelContextWindow when the runtime does not report one', () => {

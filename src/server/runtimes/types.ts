@@ -450,8 +450,8 @@ export type UnifiedEvent = (
   // === Metadata ===
   | {
     kind: 'usage';
-    inputTokens: number;
-    outputTokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
     cacheReadTokens?: number;
     cacheCreationTokens?: number;
     thinkingTokens?: number;

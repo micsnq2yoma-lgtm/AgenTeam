@@ -2849,12 +2849,7 @@ function consumeExternalTurnUsage(): MessageUsage | undefined {
     getPrimaryModel(currentTurnUsage?.modelUsage);
 
   if (!currentTurnUsage) {
-    if (!fallbackModel) return undefined;
-    return {
-      inputTokens: 0,
-      outputTokens: 0,
-      model: fallbackModel,
-    };
+    return fallbackModel ? { model: fallbackModel } : undefined;
   }
 
   const normalizedCurrent = normalizeUsage({
@@ -2868,13 +2863,7 @@ function consumeExternalTurnUsage(): MessageUsage | undefined {
       diffUsageTotals(getLastPersistedRuntimeUsageTotals(), normalizedCurrent),
     );
     setLastPersistedRuntimeUsageTotals(normalizedCurrent);
-    return (
-      delta ?? {
-        inputTokens: 0,
-        outputTokens: 0,
-        model: fallbackModel,
-      }
-    );
+    return delta ?? undefined;
   }
 
   setLastPersistedRuntimeUsageTotals(
