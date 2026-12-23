@@ -78,6 +78,7 @@
     "createProject": "新建团队",
     "permissionModeTitle": "切换执行模式",
     "permissionModeHeader": "会话模式",
+    "defaultSettings": "默认设置",
     "agentSettings": "团队设置",
     "autonomyWarning": "自主行动已启用：Agent 可能做出不可挽回的操作，请谨慎使用",
     "antigravityAutonomyWarning": "完全自主允许 Antigravity 在当前账户权限范围内操作文件和使用网络，无需审批。",

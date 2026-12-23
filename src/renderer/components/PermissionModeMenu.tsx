@@ -115,6 +115,8 @@ export function PermissionModeMenuContent({
         {headerAction && (
           <button
             type="button"
+            title={headerAction.label}
+            aria-label={headerAction.label}
             onClick={(event) => {
               event.stopPropagation();
               headerAction.onClick();

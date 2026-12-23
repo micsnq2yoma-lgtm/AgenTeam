@@ -78,6 +78,7 @@
     "createProject": "New Team",
     "permissionModeTitle": "Switch execution mode",
     "permissionModeHeader": "Session mode",
+    "defaultSettings": "Default Settings",
     "agentSettings": "Team settings",
     "autonomyWarning": "Autonomous mode is enabled. The Agent may perform irreversible actions.",
     "antigravityAutonomyWarning": "Full Auto allows Antigravity to use files and the network with your account’s permissions, without approval.",

@@ -157,6 +157,10 @@ describe('ComposerPluginPickerPopover', () => {
     await waitFor(() => expect(within(panel).getByText('Office 文档生成')).toBeVisible());
     expect(within(panel).getByText('插件（当前会话）')).toBeVisible();
 
+    const count = within(panel).getByText(/^\d+ 已启用$/);
+    expect(count).toHaveClass('bg-[var(--paper-elevated)]', 'border', 'border-[var(--line)]', 'text-[var(--ink-secondary)]');
+    expect(count.className).not.toContain('success');
+    expect(count.querySelector('i')).toHaveClass('bg-[var(--success)]');
     const rail = within(panel).getByRole('toolbar', { name: '插件分类' });
     expect(within(rail).getByRole('button', { name: /全部/ })).toHaveTextContent('5');
     expect(within(rail).getByRole('button', { name: /官方插件/ })).toHaveTextContent('2');

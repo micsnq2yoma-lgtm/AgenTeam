@@ -120,7 +120,6 @@ export interface SimpleChatInputProps {
   sessionKnowledgeBaseIds?: string[];
   onSessionKnowledgeBaseToggle?: (kbId: string, enabled: boolean) => void;
   onRefreshProviders?: () => void;
-  onOpenAgentSettings?: () => void;
   /** Open the active Runtime's authoritative exact permission-rule inspector. */
   onWorkspaceRefresh?: () => void;
   cronModeEnabled?: boolean;

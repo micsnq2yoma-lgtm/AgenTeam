@@ -7906,7 +7906,6 @@ export default function Chat({
                       await refreshProviders();
                       setWorkspaceRefreshTrigger((value) => value + 1);
                     }}
-              onOpenAgentSettings={handleOpenAgentSettings}
               onWorkspaceRefresh={triggerWorkspaceRefresh}
               // Cron task props - the non-blocking status bar is rendered inside SimpleChatInput.
               cronModeEnabled={cronState.isEnabled}

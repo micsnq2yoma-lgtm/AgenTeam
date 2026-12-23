@@ -187,7 +187,6 @@ export function ComposerPluginPickerPopover({
   const toast = useToast();
   const [plugins, setPlugins] = useState<UnifiedPluginView[]>([]);
   const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [activeCategory, setActiveCategory] = useState<CategoryId>('all');
@@ -214,7 +213,6 @@ export function ComposerPluginPickerPopover({
     if (!open) return;
     let cancelled = false;
     setLoading(true);
-    setLoaded(false);
     setError(null);
     if (!agentId && !workspacePath) {
       setPlugins([]);
@@ -235,7 +233,6 @@ export function ComposerPluginPickerPopover({
           return;
         }
         setPlugins(response.plugins);
-        setLoaded(true);
       })
       .catch((reason) => {
         if (cancelled) return;
@@ -305,11 +302,6 @@ export function ComposerPluginPickerPopover({
   );
 
   const overriddenIds = useMemo(() => overrideKeySet(overrides), [overrides]);
-
-  useEffect(() => {
-    if (!open || !loaded || error) return;
-    config?.onEnabledCountChange?.(enabledCount);
-  }, [config, enabledCount, error, loaded, open]);
 
   const handleToggle = async (plugin: UnifiedPluginView, enabled: boolean) => {
     if (!config?.onToggle || pendingId) return;
@@ -482,8 +474,8 @@ export function ComposerPluginPickerPopover({
               {mode === 'session' ? t('input.toolsHeader') : t('input.pluginPicker.title')}
             </span>
             <span className="flex shrink-0 items-center gap-2.5">
-              <span className="inline-flex h-[21px] items-center gap-1.5 rounded-full bg-[var(--success)]/10 px-2 text-xs font-semibold tabular-nums text-[var(--success)]">
-                <i aria-hidden="true" className="h-1 w-1 rounded-full bg-current" />
+              <span className="inline-flex h-[21px] items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--paper-elevated)] px-2 text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
+                <i aria-hidden="true" className="h-1 w-1 rounded-full bg-[var(--success)]" />
                 {t('input.pluginPicker.enabledCount', { count: enabledCount })}
               </span>
               <button

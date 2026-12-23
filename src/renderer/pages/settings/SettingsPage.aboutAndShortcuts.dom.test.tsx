@@ -24,7 +24,8 @@ vi.mock('@/components/WorkspaceConfigPanel', () => ({ default: () => null }));
 vi.mock('@/components/GlobalPluginsPanel', () => ({ default: () => null }));
 vi.mock('@/components/dev/CronTaskDebugPanel', () => ({ default: () => null }));
 vi.mock('@/components/ImSettings', () => ({ BotPlatformRegistry: () => null }));
-vi.mock('./sections/AgentFunctionSettings', () => ({ default: () => null }));
+vi.mock('./sections/DefaultModelSetting', () => ({ DefaultModelSetting: () => null }));
+vi.mock('@/components/RuntimeSelector', () => ({ default: () => null }));
 vi.mock('@/utils/debug', async () => {
   const actual = await vi.importActual<typeof import('@/utils/debug')>('@/utils/debug');
   return {
@@ -101,7 +102,7 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
       chatSendShortcut: 'enter',
     };
     settingsMocks.updateConfig.mockResolvedValue(undefined);
-    settingsMocks.invoke.mockResolvedValue(undefined);
+    settingsMocks.invoke.mockImplementation(async (command: string) => command === 'cmd_detect_runtimes' ? { antigravity: { installed: false } } : undefined);
   });
 
   it('removes the ATM Assistant and Lab cards from About while keeping the version section', async () => {
@@ -152,6 +153,21 @@ describe('SettingsPage About ATM Assistant removal & compact General shortcuts',
     const shortcutsSection = document.getElementById('settings-general-shortcuts');
     expect(shortcutsSection).not.toBeNull();
     expect(within(shortcutsSection!).getByText('快捷按键')).toBeInTheDocument();
+  });
+
+  it('scrolls to the actual default session mode row in General', async () => {
+    const original = HTMLElement.prototype.scrollIntoView;
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      renderSettings('default-session-mode');
+      await waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+      const row = document.getElementById('settings-general-default-session-mode');
+      expect(row).toHaveTextContent('默认会话模式');
+      expect(scroll.mock.contexts[0]).toBe(row);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
   });
 
   it('scrolls to #settings-general-shortcuts exactly once even when host clears initialSection on onSectionChange', async () => {
