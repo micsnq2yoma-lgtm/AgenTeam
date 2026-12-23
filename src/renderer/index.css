@@ -967,12 +967,30 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   top: -4px;
 }
 
-.global-sidebar-capsule {
-  transition: margin-inline-end var(--duration-fast) var(--ease-default);
+/* Scheme C: Right-tail whole-group flip on hover / focus-within / menu-open.
+ * Idle secondary tail items (pin, channel/cron badges, time slot, and passive
+ * working / waiting_agents / waiting_external capsules) collapse out of flow
+ * while the compact [more][star] pair appears in-flow with zero overlap;
+ * high-priority capsules (needs_you / error / waiting) stay visible alongside
+ * the actions in the same flex row with bounded truncation. */
+[data-global-sidebar-session-row] [data-global-sidebar-session-action-overlay] {
+  display: none;
 }
 
-[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true']) .global-sidebar-capsule {
-  margin-inline-end: calc(2 * var(--global-sidebar-action-size) + var(--space-2));
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
+  [data-global-sidebar-session-action-overlay] {
+  display: inline-flex;
+}
+
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
+  .global-sidebar-session-idle-tail,
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
+  .global-sidebar-capsule[data-capsule-status='working'],
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
+  .global-sidebar-capsule[data-capsule-status='waiting_agents'],
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
+  .global-sidebar-capsule[data-capsule-status='waiting_external'] {
+  display: none;
 }
 
 /* Primary top navigation (v0.8.10 high-contrast meeting hero + 3-col width-adaptive row via CSS Container Query). */
@@ -1409,10 +1427,6 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
   border-radius: 10px;
   border: 1px solid var(--line);
   background-color: color-mix(in srgb, var(--paper-inset) 55%, var(--global-sidebar-surface));
-}
-
-[data-global-sidebar-session-action-overlay] {
-  right: calc(var(--global-sidebar-action-inset) - var(--space-2));
 }
 
 .global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-copy {

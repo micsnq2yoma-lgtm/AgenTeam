@@ -6,6 +6,7 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
   AlertIcon,
+  BackgroundProgressIcon,
   MemoryBrainIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -3793,6 +3794,16 @@ function SessionRow({
     () => resolveSessionTagsWithActivity(tags, activity),
     [tags, activity],
   );
+  const backgroundRunningTag = useMemo(
+    () => resolvedTags.find((tag) => tag.type === 'background'),
+    [resolvedTags],
+  );
+  const trailingTags = useMemo(
+    () => resolvedTags.filter((tag) => tag.type !== 'background'),
+    [resolvedTags],
+  );
+  const showLeftRunningAnchor = Boolean(backgroundRunningTag) || capsule?.status === 'working';
+  const runningAnchorLabel = t('sessionTags.backgroundRunning', { defaultValue: '后台运行中' });
   const waiting = activity === 'waiting_for_user';
   const statusLabel = activity
     ? t(`globalSidebar.activity.${activity}`)
@@ -3939,14 +3950,27 @@ function SessionRow({
         }}
         aria-description={statusLabel}
         title={statusLabel}
-        className="flex h-full w-full min-w-0 flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+        className="flex h-full w-full min-w-[44px] flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
       >
+        {showLeftRunningAnchor && (
+          <span
+            role="img"
+            aria-label={runningAnchorLabel}
+            title={runningAnchorLabel}
+            data-global-sidebar-running-anchor
+            data-session-tag="background"
+            data-session-tag-status={backgroundRunningTag?.status ?? 'running'}
+            className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center"
+          >
+            <BackgroundProgressIcon size={12} className="animate-spin motion-reduce:animate-none" />
+          </span>
+        )}
         <OverflowNameTooltip
           label={displayTitle}
           tooltipLabel={fullTitle}
           contentIsTruncated={displayTitle !== fullTitle}
           delayMs={1_000}
-          className={`global-sidebar-label min-w-0 flex-1 truncate text-sm ${
+          className={`global-sidebar-label min-w-[44px] flex-1 truncate text-sm ${
             isLeader
               ? active || waiting
                 ? 'font-semibold'
@@ -3957,22 +3981,26 @@ function SessionRow({
           }`}
           data-global-sidebar-session-title
         />
-        {session.pinnedAt && (
-          <PinIcon
-            role="img"
-            aria-label={tLauncher('rightRail.pinned')}
-            className="h-3 w-3 shrink-0 text-[var(--ink-muted)]"
-            data-global-sidebar-session-pinned
-          />
+        {(session.pinnedAt || trailingTags.length > 0) && (
+          <span className="global-sidebar-session-idle-tail inline-flex shrink-0 items-center gap-1.5">
+            {session.pinnedAt && (
+              <PinIcon
+                role="img"
+                aria-label={tLauncher('rightRail.pinned')}
+                className="h-3 w-3 shrink-0 text-[var(--ink-muted)]"
+                data-global-sidebar-session-pinned
+              />
+            )}
+            {trailingTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
+          </span>
         )}
-        {resolvedTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
         {!capsule && <span
-          className={`ml-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] transition-opacity group-hover/session:opacity-0 group-focus-within/session:opacity-0 ${menuOpen ? 'opacity-0' : ''}`}
+          className={`ml-auto inline-flex items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] ${waiting ? 'min-w-0 max-w-[72px] shrink' : 'shrink-0 global-sidebar-session-idle-tail'}`}
           data-global-sidebar-session-date
           title={statusLabel}
         >
           {waiting ? (
-            <span className="rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
+            <span className="block truncate rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
               {t('globalSidebar.activity.waitingLabel')}
             </span>
           ) : unreadNotificationCount > 0 ? (
@@ -3993,7 +4021,7 @@ function SessionRow({
       </button>
       <EmployeeCapsule capsule={capsule} onSession={onOpen} onMatter={onMatter} />
       <div
-        className="pointer-events-none absolute inset-y-0 right-1 flex items-center justify-end gap-0.5"
+        className="shrink-0 items-center justify-end gap-0.5"
         data-global-sidebar-session-action-overlay
       >
         <Tip label={tLauncher('rightRail.more')} align="end" disabled={menuOpen}>
@@ -4001,11 +4029,7 @@ function SessionRow({
             ref={menuRef}
             type="button"
             onClick={() => setMenu(!menuOpen)}
-            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-opacity hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${
-              menuOpen
-                ? 'pointer-events-auto opacity-100'
-                : 'pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/session:pointer-events-auto group-hover/session:opacity-100 group-focus-within/session:pointer-events-auto group-focus-within/session:opacity-100'
-            }`}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-label={tLauncher('rightRail.more')}
           >
             <MoreIcon className="h-3.5 w-3.5" />
@@ -4021,11 +4045,8 @@ function SessionRow({
             onClick={onToggleFavorite}
             aria-pressed={Boolean(session.favorite)}
             aria-label={session.favorite ? tLauncher('rightRail.unfavorite') : tLauncher('rightRail.favorite')}
-            className={`global-sidebar-action-button flex items-center justify-center rounded-md transition-opacity hover:bg-[var(--paper-inset)] ${
+            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--paper-inset)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
               session.favorite ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-            } ${menuOpen
-              ? 'pointer-events-auto opacity-100'
-              : 'pointer-events-none opacity-0 group-hover/session:pointer-events-auto group-hover/session:opacity-100 group-focus-within/session:pointer-events-auto group-focus-within/session:opacity-100'
             }`}
             data-global-sidebar-session-favorite
           >
