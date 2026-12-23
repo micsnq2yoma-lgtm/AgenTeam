@@ -60,10 +60,11 @@ describe('MessageList — task notification records', () => {
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
   });
 
-  it('aligns user rows with the composer while retaining assistant gutters and flow roots', () => {
+  it('aligns both roles with the composer while retaining flow roots', () => {
     const { container } = renderList([msg('u', 'hello', 'user'), msg('a', 'reply')]);
     const [user, assistant] = container.querySelectorAll('[data-chat-search-scope]');
-    expect(assistant).toHaveClass('mx-auto', 'max-w-3xl', 'px-3', 'py-1', 'flow-root');
+    expect(assistant).toHaveClass('mx-auto', 'max-w-3xl', 'w-full', 'py-1', 'flow-root');
+    expect(assistant).not.toHaveClass('px-3');
     expect(user).not.toHaveClass('px-3');
     expect(user).toHaveClass('mx-auto', 'w-full', 'max-w-3xl', 'py-1', 'flow-root');
   });

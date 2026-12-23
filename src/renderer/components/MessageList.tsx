@@ -249,7 +249,7 @@ const StatusTimer = memo(function StatusTimer({
   return (
     <div
       data-chat-status-row=""
-      className="flex items-center gap-2 overflow-hidden px-3 py-1.5 text-xs text-[var(--ink-muted)]"
+      className="flex items-center gap-2 overflow-hidden py-1.5 text-xs text-[var(--ink-muted)]"
       style={{ height: STATUS_ROW_HEIGHT_PX }}
       title={displayText}
     >
@@ -273,7 +273,7 @@ const InteractionWaitingStatus = memo(function InteractionWaitingStatus({
     <div
       data-chat-status-row=""
       data-chat-waiting-for-interaction=""
-      className="flex items-center gap-2 overflow-hidden px-3 py-1.5 text-xs text-[var(--ink-muted)]"
+      className="flex items-center gap-2 overflow-hidden py-1.5 text-xs text-[var(--ink-muted)]"
       style={{ height: STATUS_ROW_HEIGHT_PX }}
       title={message}
     >
@@ -298,7 +298,7 @@ const SystemNoticeRow = memo(function SystemNoticeRow({
   const isWarning = notice.level === 'warning';
   const Icon = isError || isWarning ? AlertIcon : SuccessIcon;
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-[var(--ink-muted)]">
+    <div className="flex items-center gap-2 py-1.5 text-xs text-[var(--ink-muted)]">
       <Icon className={`h-3 w-3 flex-shrink-0 ${isError ? 'text-[var(--error)]' : isWarning ? 'text-[var(--ink-muted)]' : 'text-[var(--success)]'}`} />
       <span className="flex-1">{notice.message}</span>
       {onDismiss && (
@@ -597,7 +597,7 @@ const VirtuosoFooter = memo(function VirtuosoFooter({
 }: FooterProps) {
   const spacerHeight = resolveChatBottomSpacerPx(bottomSpacerPx);
   return (
-    <div className="mx-auto max-w-3xl px-3">
+    <div className="mx-auto w-full max-w-3xl">
       {pendingPermission && onPermissionDecision && (
         <div className="py-2">
           <PermissionPrompt
@@ -653,7 +653,7 @@ function MessageListFooter({ context }: { context?: MessageListContext }) {
   return context ? <VirtuosoFooter {...context.footer} /> : null;
 }
 function MessageListHeader({ context }: { context?: MessageListContext }) {
-  return context?.header ? <div className="mx-auto max-w-3xl px-3">{context.header}</div> : null;
+  return context?.header ? <div className="mx-auto w-full max-w-3xl">{context.header}</div> : null;
 }
 const VIRTUOSO_COMPONENTS = { Header: MessageListHeader, Footer: MessageListFooter };
 
@@ -1058,7 +1058,7 @@ const MessageList = memo(function MessageList({
         // measurement fix without the clipping.
         return (
           <div
-            className={`mx-auto max-w-3xl py-1 flow-root ${message.role === 'user' ? 'w-full' : 'px-3'}`}
+            className="mx-auto w-full max-w-3xl py-1 flow-root"
             data-chat-search-scope=""
             data-message-id={message.id}
           >

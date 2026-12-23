@@ -64,12 +64,31 @@ function userMessage(content: string): MessageType {
     };
 }
 
-it('centers the width-limited assistant article inside a wider message row', () => {
+it('uses the full composer width for process cards and assistant prose', () => {
     const { container } = render(
         <Message message={assistantMessage([{ type: 'text', text: 'Hello' }])} />
     );
     const article = container.querySelector('[data-role="assistant"] article');
-    expect(article?.classList.contains('mx-auto')).toBe(true);
+    expect(article).toHaveClass('w-full', 'py-2');
+    expect(article?.className).not.toMatch(/mx-auto|max-w-|px-/);
+    expect(article?.querySelector('.ai-message-content')?.parentElement).not.toHaveClass('px-1');
+});
+
+it('keeps assistant actions aligned with the message', () => {
+    const { container } = render(<Message message={assistantMessage([{ type: 'text', text: 'Hello' }])} />);
+    expect(container.querySelector('[class~="group/actions"]')).not.toHaveClass('px-4');
+});
+
+it('keeps system card padding inside the border', () => {
+    const { container } = render(<Message message={userMessage('<local-command-stdout>cost</local-command-stdout>')} />);
+    const card = container.querySelector('.border.p-4');
+    expect(card).toBeInTheDocument();
+    expect(card?.parentElement).not.toHaveClass('px-4');
+});
+
+it('aligns plain text fallback with the same edge', () => {
+    const { container } = render(<Message message={assistantMessage('Hello')} />);
+    expect(container.querySelector('[data-role="assistant"]')).not.toHaveClass('px-4');
 });
 
 describe('assistant 正文 prose 上下文接线（ai-message-content）', () => {
