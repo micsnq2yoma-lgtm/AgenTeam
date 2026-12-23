@@ -246,10 +246,12 @@ describe('Model trigger button display name consistency', () => {
     });
     const trigger = screen.getByTitle('切换模型');
     expect(trigger.querySelector('[data-vendor="claude"]')).toBeInTheDocument();
+    expect(trigger.querySelector('[data-vendor]')).toHaveClass('translate-y-0.5');
     expect(trigger).toHaveTextContent('Claude Opus 4.6');
     const labels = within(trigger).getByText('Claude Opus 4.6').parentElement;
     expect(labels).toBe(within(trigger).getByText('High').parentElement);
-    expect(labels).toHaveClass('items-baseline');
+    expect(labels).toHaveClass('items-baseline', 'translate-y-px');
+    expect(trigger.parentElement).toHaveClass('[&_[data-gauge=speedometer]]:translate-y-[2.5px]');
     const mode = screen.getByTitle('切换执行模式');
     expect(mode).toHaveClass('items-center');
     expect(mode.querySelector('.app-icon-chevron-up')).toBeNull();
@@ -282,6 +284,11 @@ describe('Model trigger button display name consistency', () => {
       ? container.querySelector('.composer-send')
       : screen.getByTitle(i18n.t(`chat:input.${state}`));
     expect(button).toHaveClass('size-7', 'shrink-0', 'rounded-[8px]');
+    expect(button?.className).not.toMatch(/translate-y/);
+    if (state === 'send' || state === 'systemBusy') {
+      expect(button?.querySelector('svg')).toHaveClass('translate-y-[0.75px]');
+    }
+    expect(button?.closest('.toolbar-menus')).toHaveClass('py-2');
     expect(button).not.toHaveClass('rounded-full');
   });
 

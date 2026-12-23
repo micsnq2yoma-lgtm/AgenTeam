@@ -2052,7 +2052,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               In thought mode (PRD §4.2) the left-side action strip collapses so
               the input reads as a pure note-taking box; the right-side send
               button remains so users can commit the thought with a click. */}
-          <div className="toolbar-menus flex items-center px-3 pb-2.5 pt-1.5 flex-nowrap min-w-0" style={{ containerType: 'inline-size' }}>
+          <div className="toolbar-menus flex items-center px-3 py-2 flex-nowrap min-w-0" style={{ containerType: 'inline-size' }}>
             {/* Left side - action buttons (hidden in thought mode). Uses
                 `ml-auto` on the right group instead of `justify-between` so
                 the send button stays right-aligned even when the left strip
@@ -2292,7 +2292,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
             </div>
 
             {/* Right side - model selector + send/stop button */}
-            <div className="ml-auto flex min-w-0 items-center gap-2" onKeyDown={event => {
+            <div className="ml-auto flex min-w-0 items-center gap-2 [&_[data-gauge=speedometer]]:translate-y-[2.5px]" onKeyDown={event => {
               if (modelMenuOpen && event.key === 'Escape' && !isImeComposingEvent(event)) {
                 event.stopPropagation();
                 dismissModelMenuLayer();
@@ -2364,9 +2364,9 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                             : `${provider?.vendor ?? ''} ${provider?.name ?? ''}`))
                   }
                   modelName={currentModelName}
-                  className="h-[15px] w-[15px] shrink-0"
+                  className="h-[15px] w-[15px] shrink-0 translate-y-0.5"
                 />
-                <span className="inline-flex min-w-0 items-baseline gap-1.5">
+                <span className="inline-flex min-w-0 translate-y-px items-baseline gap-1.5">
                   <span className="max-w-[180px] truncate">{currentModelName}</span>
                   {effortChoices !== null && reasoningEffort !== REASONING_EFFORT_DEFAULT && (
                     <span className="shrink-0 text-xs font-medium text-[var(--accent)]">
@@ -2669,7 +2669,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   onClick={() => onCodexFastModeChange(!codexFastMode)}
                   className={`-ml-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--hover-bg)] ${codexFastMode ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}
                 >
-                  <TablerBoltIcon fill={codexFastMode ? 'currentColor' : 'none'} aria-hidden="true" className="h-4 w-4" />
+                  <TablerBoltIcon fill={codexFastMode ? 'currentColor' : 'none'} aria-hidden="true" className="h-4 w-4 translate-y-px" />
                 </button>
               )}
 
@@ -2692,7 +2692,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]/60"
                   title={t('input.systemBusy')}
                 >
-                  <ArrowUpIcon className="h-4 w-4" />
+                  <ArrowUpIcon className="h-4 w-4 translate-y-[0.75px]" />
                 </button>
               ) : isLoading && sessionState === 'stopping' ? (
                 // Stop in progress - waiting for confirmation
@@ -2729,7 +2729,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     ? (providerUnavailableMessage ?? t(managedModelSelectionMissing ? 'input.selectModel' : 'input.providerUnavailableDefault'))
                     : `${t('input.send')} (${sendKeyHint(sendShortcut, isMac).shortcut})`}
                 >
-                  <ArrowUpIcon className="h-4 w-4" />
+                  <ArrowUpIcon className="h-4 w-4 translate-y-[0.75px]" />
                 </button>
               )}
             </div>
