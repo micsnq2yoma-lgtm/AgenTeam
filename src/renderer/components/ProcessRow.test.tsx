@@ -202,6 +202,23 @@ describe('ProcessRow Codex CollabAgent activity', () => {
 });
 
 describe('ProcessRow tool body layout ownership', () => {
+  it('aligns Edit, filename and change counts on the text baseline inside a centered header', () => {
+    const input = { file_path: '/tmp/example.ts', old_string: 'old', new_string: 'new' };
+    const block = { type: 'tool_use', tool: {
+      id: 'edit-baseline', name: 'Edit', input, parsedInput: input, inputJson: JSON.stringify(input), streamIndex: 0,
+    } } as ContentBlock;
+    render(<ProcessRow block={block} index={0} totalBlocks={1} />);
+    const header = screen.getByRole('button', { expanded: false });
+    const file = screen.getByText(/example[.]ts/);
+    const row = file.parentElement!;
+    expect(header).toHaveClass('items-center');
+    expect(row).toHaveClass('items-baseline');
+    expect(row.firstElementChild).toHaveClass('whitespace-nowrap', 'overflow-clip', 'text-ellipsis');
+    expect(file).toHaveClass('whitespace-nowrap', 'overflow-clip', 'text-ellipsis');
+    expect(row.lastElementChild).toHaveTextContent('+1');
+    expect(row.lastElementChild).not.toHaveClass('leading-none');
+  });
+
   it('gives only Edit/Write the full-width body while preserving header expansion semantics', () => {
     const editBlock = {
       type: 'tool_use',
@@ -303,7 +320,7 @@ describe('ProcessRow tool input and output', () => {
     const header = screen.getByRole('button', { expanded: false });
     expect(header).toHaveTextContent('运行命令');
     expect(header).not.toHaveTextContent('long-command-');
-    expect(screen.getByText('Print fixture output')).toHaveClass('truncate');
+    expect(screen.getByText('Print fixture output')).toHaveClass('whitespace-nowrap', 'overflow-clip', 'text-ellipsis');
     expectRunningIcon(container, getToolBadgeConfig('Bash').icon);
   });
 

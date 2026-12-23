@@ -379,8 +379,8 @@ const ProcessRow = memo(function ProcessRow({
                 </div>
 
                 {/* Main Label */}
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span className={`min-w-0 truncate text-sm leading-snug ${isThinking
+                <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                    <span className={`min-w-0 overflow-clip text-ellipsis whitespace-nowrap text-sm leading-snug ${isThinking
                         ? 'text-[var(--ink-secondary)]'
                         : 'text-[var(--ink)] font-medium'
                         }`}>
@@ -391,13 +391,13 @@ const ProcessRow = memo(function ProcessRow({
                         <span
                             data-provider-owned="true"
                             data-provider-outcome={providerOutcome}
-                            className="rounded-full bg-[var(--accent)]/10 px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]"
+                            className="self-center rounded-full bg-[var(--accent)]/10 px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]"
                         >
                             {t('shell.toolChrome.common.providerOwned')} · {t(`shell.toolChrome.common.providerOutcome.${providerOutcome ?? 'unknown'}`)}
                         </span>
                     )}
                     {isTaskTool && isBackgroundSubagentTool(block.tool) && (
-                        <span className="rounded-full bg-[var(--accent)]/10 px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]">
+                        <span className="self-center rounded-full bg-[var(--accent)]/10 px-1.5 py-0.5 text-xs font-medium text-[var(--accent)]">
                             {t('shell.toolChrome.common.background')}
                         </span>
                     )}
@@ -418,19 +418,19 @@ const ProcessRow = memo(function ProcessRow({
                         </span>
                     )}
                     {subLabel && subLabel !== mainLabel && (
-                        <span className="max-w-[60%] min-w-0 truncate font-mono text-xs text-[var(--ink-muted)]">
+                        <span className="max-w-[60%] min-w-0 overflow-clip text-ellipsis whitespace-nowrap font-mono text-xs text-[var(--ink-muted)]">
                             {subLabel}
                         </span>
                     )}
                     {/* #293 — process-media badge: screenshots live inside this fold;
                         the badge is the collapsed-state affordance that they exist. */}
                     {processAttachments.length > 0 && (
-                        <span className="flex shrink-0 items-center gap-0.5 text-xs text-[var(--ink-muted)]">
+                        <span className="flex shrink-0 self-center items-center gap-0.5 text-xs text-[var(--ink-muted)]">
                             <ImageIcon className="size-3" />
                             {processAttachments.length > 1 ? `×${processAttachments.length}` : ''}
                         </span>
                     )}
-                    {summaryNode && <span className="shrink-0 text-xs leading-none">{summaryNode}</span>}
+                    {summaryNode && <span className="shrink-0 text-xs">{summaryNode}</span>}
                 </div>
 
                 {/* Chevron */}
