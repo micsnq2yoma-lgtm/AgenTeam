@@ -1,0 +1,82 @@
+[
+  [
+    "<NO_REPLY>\nuser\n<USER_REQUEST>\n&lt;system-reminder>\n&lt;agenteam-session-event version=\"1\">trace&lt;/agenteam-session-event&gt;\n&lt;CHANNEL_CONTEXT version=\"1\">chat&lt;/CHANNEL_CONTEXT&gt;\n&lt;/system-reminder&gt;\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 00:41\n</ADDITIONAL_METADATA>",
+    ""
+  ],
+  [
+    "已完成排查。\n\nuser\n<USER_REQUEST>\n&lt;system-reminder>\n&lt;agenteam-session-event version=\"1\">trace&lt;/agenteam-session-event&gt;\n&lt;CHANNEL_CONTEXT version=\"1\">chat&lt;/CHANNEL_CONTEXT&gt;\n&lt;/system-reminder&gt;\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 00:41\n</ADDITIONAL_METADATA>",
+    "已完成排查。"
+  ],
+  [
+    "&lt;system-reminder>\n&lt;agenteam-session-event version=\"1\">trace&lt;/agenteam-session-event&gt;\n&lt;CHANNEL_CONTEXT version=\"1\">chat&lt;/CHANNEL_CONTEXT&gt;\n&lt;/system-reminder&gt;",
+    ""
+  ],
+  [
+    "before\n<CHANNEL_CONTEXT v=\"1\">secret</CHANNEL_CONTEXT>\nafter",
+    "before\nafter"
+  ],
+  [
+    "hello\n<agenteam-session-event",
+    "hello"
+  ],
+  [
+    "ok\n<ADDITIONAL_METADATA>\nThe current local time is: now",
+    "ok"
+  ],
+  [
+    "~~~xml\n<USER_REQUEST>\n~~~",
+    "~~~xml\n<USER_REQUEST>\n~~~"
+  ],
+  [
+    "```\n&lt;system-reminder>\n&lt;agenteam-session-event version=\"1\">trace&lt;/agenteam-session-event&gt;\n&lt;CHANNEL_CONTEXT version=\"1\">chat&lt;/CHANNEL_CONTEXT&gt;\n&lt;/system-reminder&gt;\n<NO_REPLY>\n```",
+    "```\n&lt;system-reminder>\n&lt;agenteam-session-event version=\"1\">trace&lt;/agenteam-session-event&gt;\n&lt;CHANNEL_CONTEXT version=\"1\">chat&lt;/CHANNEL_CONTEXT&gt;\n&lt;/system-reminder&gt;\n<NO_REPLY>\n```"
+  ],
+  [
+    "不要显示 <NO_REPLY>",
+    "不要显示 <NO_REPLY>"
+  ],
+  [
+    "输出 `<NO_REPLY>` 即可",
+    "输出 `<NO_REPLY>` 即可"
+  ],
+  [
+    "<NO_REPLY>\nreport",
+    "<NO_REPLY>\nreport"
+  ],
+  [
+    "讨论 <CHANNEL_CONTEXT> 和 <USER_REQUEST>",
+    "讨论 <CHANNEL_CONTEXT> 和 <USER_REQUEST>"
+  ],
+  [
+    "`<agenteam-session-event>foo</agenteam-session-event>`",
+    "`<agenteam-session-event>foo</agenteam-session-event>`"
+  ],
+  [
+    "<NO_REPLY>\r\n user \r\n \r\n<USER_REQUEST>\r\nprivate",
+    ""
+  ],
+  [
+    "before\n<system-reminder><QUOTED_MESSAGE>private</QUOTED_MESSAGE></system-reminder>\nafter",
+    "before\nafter"
+  ],
+  [
+    "<CHANNEL_CONTEXT version=\"1\">private",
+    ""
+  ],
+  [
+    "first\n<ADDITIONAL_METADATA>\nfoo\n</ADDITIONAL_METADATA>\nfake",
+    "first"
+  ],
+  [
+    "~\nuser\nquestion",
+    "~\nuser\nquestion"
+  ],
+  [
+    "Inline `<USER_REQUEST>` and `<NO_REPLY>`",
+    "Inline `<USER_REQUEST>` and `<NO_REPLY>`"
+  ],
+  [
+    "````md\n```\n<USER_REQUEST>\n````",
+    "````md\n```\n<USER_REQUEST>\n````"
+  ]
+]

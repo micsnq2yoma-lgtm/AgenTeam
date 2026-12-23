@@ -691,7 +691,11 @@ impl HeartbeatRunner {
                 true
             }
             "content" => {
-                if let Some(text) = &result.text {
+                let cleaned = result
+                    .text
+                    .as_deref()
+                    .map(super::outbound_sanitize::channel_body);
+                if let Some(text) = cleaned.as_ref().filter(|s| !s.trim().is_empty()) {
                     let is_cron_triggered = !pending_snapshot.is_empty();
                     let mut last_push = self.last_push_text.lock().await;
 
@@ -770,7 +774,7 @@ impl HeartbeatRunner {
                 true
             }
             "error" => {
-                ulog_warn!("[heartbeat] Heartbeat returned error: {:?}", result.text);
+                ulog_warn!("[heartbeat] Heartbeat returned error");
                 *self.last_error_text.lock().await = result.text.clone();
                 false
             }

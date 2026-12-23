@@ -128,10 +128,12 @@ fn same_session_notification_plan(
             "Channel delivery mode is tool_only; automatic notification suppressed".into(),
         );
     }
-    let trimmed = result.trim();
-    if super::session_delivery::is_silent_assistant_reply_text(trimmed) {
+    let body = super::outbound_sanitize::channel_body(result);
+    if !result.trim().is_empty() && body.trim().is_empty() {
         return SameSessionNotificationPlan::Suppress("Silent reply token suppressed".into());
     }
+    let result = body.as_str();
+    let trimmed = result.trim();
     let text = if status_only {
         if trimmed.is_empty() {
             title.trim().to_string()

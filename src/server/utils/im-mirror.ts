@@ -30,7 +30,7 @@ import { parseLeadingSystemReminder, stripLeadingSystemReminder } from '../../sh
 import type { ResolvedImagePayload } from '../runtimes/types';
 import { cancellableFetch } from './cancellation';
 import { managementRequestHeaders } from './management-api-client';
-import { isSilentAssistantChannelText } from '../session-core/channel-delivery';
+import { assistantChannelBody } from '../session-core/channel-delivery';
 
 export interface MirrorImage {
     mimeType: string;
@@ -120,8 +120,8 @@ export async function mirrorIfChannelBound(payload: MirrorPayload): Promise<void
     const port = process.env.AGENTEAM_MANAGEMENT_PORT;
     if (!port) return;
 
-    const text = payload.role === 'assistant' && payload.text && isSilentAssistantChannelText(payload.text)
-        ? '' : payload.text;
+    const text = payload.role === 'assistant' && payload.text
+        ? assistantChannelBody(payload.text) : payload.text;
     const hasText = Boolean(text?.trim());
     const hasImages = !!(payload.images && payload.images.length > 0);
     if (!hasText && !hasImages) return;

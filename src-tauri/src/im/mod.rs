@@ -34,6 +34,7 @@ pub mod reply_router;
 pub mod router;
 pub mod runtime_change;
 pub(crate) mod session_commands;
+pub(crate) mod outbound_sanitize;
 pub(crate) mod session_delivery;
 pub(crate) mod state;
 pub(crate) mod channel_peers;

@@ -155,6 +155,36 @@ describe('IM desktop mirror projection', () => {
     warnSpy.mockRestore();
   });
 
+  it('keeps assistant protocol continuations out of mirrors and terminal payloads', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '19999';
+    const { default: cases } = await import('../../shared/assistantChannelCases.json');
+    const { buildImCompletePayload } = await import('./im-terminal-payload');
+    const sent: unknown[] = [];
+    _setGeneralFetchTransportForTests(async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response('{"mirrored":true}');
+    });
+    for (const [input, expected] of cases) {
+      await mirrorIfChannelBound({ sessionId: 's', role: 'assistant', text: input });
+      expect(sent.splice(0)).toMatchObject(expected ? [{ text: expected }] : []);
+      expect(buildImCompletePayload(input).finalPayloads).toEqual(expected ? [{ text: expected }] : []);
+    }
+  });
+
+  it('logs only the suppression reason and lengths', async () => {
+    const { buildImCompletePayload } = await import('./im-terminal-payload');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const raw = 'OK\nuser\n<USER_REQUEST>\nprivate message';
+      buildImCompletePayload(raw);
+      expect(warn.mock.calls).toEqual([['[im-outbound]', {
+        reason: 'protocol_removed', before: raw.length, after: 2,
+      }]]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('does not forward repeated control tokens to OpenClaw final payloads', async () => {
     const { buildImCompletePayload } = await import('./im-terminal-payload');
     expect(buildImCompletePayload('<NO_REPLY>\nNO_REPLY').finalPayloads).toEqual([]);

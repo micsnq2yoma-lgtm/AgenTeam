@@ -1,4 +1,4 @@
-import { isSilentAssistantReplyText } from '../../shared/silentReply';
+import { isSilentAssistantReplyText, sanitizeAssistantChannelText } from '../../shared/silentReply';
 
 /**
  * Per-turn ownership of user/assistant delivery to a Session's bound IM channel.
@@ -55,6 +55,17 @@ export function injectedTurnChannelDelivery(
 
 /** Match a whole block (including repeated tokens) before combining channel output. */
 export const isSilentAssistantChannelText = isSilentAssistantReplyText;
+
+export function assistantChannelBody(text: string): string {
+  const cleaned = sanitizeAssistantChannelText(text);
+  const body = isSilentAssistantReplyText(cleaned) ? '' : cleaned;
+  if (body !== text) {
+    console.warn('[im-outbound]', {
+      reason: body ? 'protocol_removed' : 'suppressed', before: text.length, after: body.length,
+    });
+  }
+  return body;
+}
 
 /**
  * A realtime message joins an already-running turn. A new request/caller owner

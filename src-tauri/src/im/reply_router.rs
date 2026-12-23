@@ -75,7 +75,41 @@ fn is_silent_or_empty_reply_text(text: &str) -> bool {
     trimmed.is_empty() || is_no_reply_text(trimmed)
 }
 
+// Do not publish a partial control token. Once a possible envelope begins,
+// wait for block-end or complete, where the original block can be parsed
+// with its Markdown context. Ordinary deltas still stream immediately.
 fn could_be_no_reply_prefix(text: &str) -> bool {
+    const TAGS: [&str; 5] = [
+        "USER_REQUEST",
+        "system-reminder",
+        "agenteam-session-event",
+        "CHANNEL_CONTEXT",
+        "ADDITIONAL_METADATA",
+    ];
+    let last_line = text
+        .trim_end()
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if !last_line.is_empty() && "user".starts_with(last_line) {
+        return true;
+    }
+    if text.match_indices(['<', '&']).any(|(pos, _)| {
+        let suffix = &text[pos..];
+        if "&lt;".starts_with(suffix) {
+            return true;
+        }
+        suffix
+            .strip_prefix('<')
+            .or_else(|| suffix.strip_prefix("&lt;"))
+            .is_some_and(|name| {
+                TAGS.iter()
+                    .any(|tag| tag.starts_with(name) || name.starts_with(tag))
+            })
+    }) {
+        return true;
+    }
     let mut parts = text.split_whitespace().rev();
     let Some(last) = parts.next() else {
         return false;
@@ -592,6 +626,49 @@ impl ReplyRouter {
             return None;
         }
 
+        let mut filtered;
+        let event = if matches!(event_type, "block-end" | "complete" | "error" | "cancelled") {
+            let slot = self.slots.get_mut(&request_id)?;
+            filtered = event.clone();
+            if event_type == "block-end" {
+                if let Some(full) = event["data"].as_str().filter(|s| !s.is_empty()) {
+                    slot.block_text = full.to_owned();
+                    filtered["data"] = json!("");
+                }
+            }
+            if !slot.block_text.is_empty() {
+                let clean = super::outbound_sanitize::channel_body(&slot.block_text);
+                slot.block_text = if clean.is_empty() {
+                    "NO_REPLY".into()
+                } else {
+                    clean
+                };
+            }
+            if let Some(items) = filtered
+                .pointer_mut("/data/finalPayloads")
+                .and_then(Value::as_array_mut)
+            {
+                items.retain_mut(|item| {
+                    let Some(text) = item["text"].as_str() else {
+                        return true;
+                    };
+                    let clean = super::outbound_sanitize::channel_body(text);
+                    if clean.is_empty()
+                        && !text.is_empty()
+                        && item.get("mediaUrl").is_none()
+                        && item.get("mediaUrls").is_none()
+                    {
+                        return false;
+                    }
+                    item["text"] = json!(clean);
+                    true
+                });
+            }
+            &filtered
+        } else {
+            event
+        };
+
         // The producer's explicit empty terminal is a lifecycle receipt, for
         // example an IM input merged into an already replying runtime turn.
         // Do not manufacture a second "No response"/error/cancelled message.
@@ -794,11 +871,13 @@ impl ReplyRouter {
                     return None;
                 }
                 slot.block_text.push_str(chunk);
+                if could_be_no_reply_prefix(&slot.block_text) {
+                    return None;
+                }
 
                 let draft_source = if !slot.any_text_sent
                     && !slot.banner_prepended
                     && !is_silent_or_empty_reply_text(&slot.block_text)
-                    && !could_be_no_reply_prefix(&slot.block_text)
                 {
                     if let Some(ref banner) = banner_text {
                         prepend_context_banner(banner, &slot.block_text)
@@ -813,7 +892,6 @@ impl ReplyRouter {
                 if adapter.supports_edit()
                     && slot.draft_id.is_none()
                     && !slot.block_text.trim().is_empty()
-                    && !could_be_no_reply_prefix(&slot.block_text)
                     && has_sentence_boundary(&slot.block_text)
                 {
                     let display = format_draft_text(&draft_source, adapter.max_message_length());
@@ -1229,6 +1307,7 @@ impl ReplyRouter {
                 if could_be_no_reply_prefix(&slot.block_text) {
                     return None;
                 }
+
                 let partial_text = if !slot.any_text_sent && !slot.block_text.trim().is_empty() {
                     if let Some(ref banner) = banner_text {
                         prepend_context_banner(banner, &slot.block_text)
@@ -1533,11 +1612,13 @@ impl ReplyRouter {
                     return None;
                 }
                 slot.block_text.push_str(chunk);
+                if could_be_no_reply_prefix(&slot.block_text) {
+                    return None;
+                }
 
                 let should_prepend_first = !slot.any_text_sent
                     && !slot.banner_prepended
-                    && !is_silent_or_empty_reply_text(&slot.block_text)
-                    && !could_be_no_reply_prefix(&slot.block_text);
+                    && !is_silent_or_empty_reply_text(&slot.block_text);
                 let stream_text = if should_prepend_first {
                     if let Some(ref banner) = banner_text {
                         prepend_context_banner(banner, &slot.block_text)
@@ -1550,7 +1631,6 @@ impl ReplyRouter {
 
                 if slot.stream_id.is_none()
                     && !slot.block_text.trim().is_empty()
-                    && !could_be_no_reply_prefix(&slot.block_text)
                     && has_sentence_boundary(&slot.block_text)
                 {
                     if let Ok(sid) = adapter.start_stream(&chat_id, &stream_text).await {
@@ -2100,6 +2180,58 @@ mod tests {
 
     use crate::im::adapter::{AdapterResult, ImAdapter, ImStreamAdapter};
     use crate::im::types::{ImDeliveryProtocol, ImSourceType};
+
+    #[tokio::test]
+    async fn protocol_leak_stream() {
+        for protocol in [None, Some(ImDeliveryProtocol::OpenClawReply)] {
+            let mut router = ReplyRouter::new(Default::default(), Default::default());
+            let adapter = RecordingAdapter::default();
+            router.register(
+                "r".into(),
+                "chat".into(),
+                "m".into(),
+                ImSourceType::Private,
+                None,
+                None,
+                protocol,
+            );
+            let raw = "<NO_REPLY>\nuser\n<USER_REQUEST>\n<system-reminder>\nsecret.";
+            for chunk in [
+                "<NO_REPLY>\n",
+                "user\n",
+                "<USER_",
+                "REQUEST>\n<system-reminder>\nsecret.",
+            ] {
+                router
+                    .dispatch(
+                        &json!({"requestId":"r","type":"delta","data":chunk}),
+                        &adapter,
+                        0,
+                    )
+                    .await;
+                // A dispatch lease is internal. No visible stream operation may start.
+                assert!(adapter
+                    .reply_operations()
+                    .iter()
+                    .all(|op| op["kind"] == "start"));
+                assert!(adapter.sent_messages().is_empty());
+            }
+            let out = router.dispatch(&json!({"requestId":"r","type":"complete","data":{"finalPayloads":[{"text":raw}]}}), &adapter, 0).await.unwrap();
+            assert!(out.silent);
+            assert!(adapter.sent_messages().is_empty());
+            assert!(adapter.reply_operations().iter().all(|op| {
+                op["kind"] == "start"
+                    || (op["kind"] == "complete" && op["finalPayloads"] == json!([]))
+            }));
+        }
+    }
+
+    #[test]
+    fn protocol_leak_prefix() {
+        assert!(super::could_be_no_reply_prefix(
+            "<NO_REPLY>\nuser\n<USER_REQUEST>"
+        ));
+    }
 
     #[test]
     fn repeated_silent_stream_prefix_waits_for_real_text() {
@@ -4150,6 +4282,35 @@ mod tests {
         }
 
         let adapter = StreamingRecordingAdapter::default();
+        let mut probe = ReplyRouter::new(Default::default(), Default::default());
+        probe.register(
+            "leak".into(),
+            "c".into(),
+            "m".into(),
+            ImSourceType::Private,
+            None,
+            None,
+            None,
+        );
+        for chunk in ["<NO_REPLY>\n", "user\n", "<USER_REQUEST>\nsecret."] {
+            probe
+                .dispatch(
+                    &json!({"requestId":"leak","type":"delta","data":chunk}),
+                    &adapter,
+                    0,
+                )
+                .await;
+        }
+        let outcome = probe
+            .dispatch(
+                &json!({"requestId":"leak","type":"complete","data":{}}),
+                &adapter,
+                0,
+            )
+            .await
+            .unwrap();
+        assert!(outcome.silent);
+        assert!(adapter.events.lock().unwrap().is_empty());
         let mut router = ReplyRouter::new(Default::default(), Default::default());
         let ctx = AnnouncedReplyContext {
             project_id: "proj-a".into(),

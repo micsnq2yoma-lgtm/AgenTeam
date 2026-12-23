@@ -6,6 +6,8 @@
  * (`chatTimelineRows.ts`, `MessageList.tsx`). Keep semantics identical to Rust
  * `im::session_delivery::is_silent_assistant_reply_text`.
  */
+export { sanitizeAssistantChannelText } from './assistantChannelText';
+
 export const SILENT_REPLY_TOKENS = ['NO_REPLY', '<NO_REPLY>'] as const;
 
 function matchesTokens(text: string, streaming: boolean): boolean {

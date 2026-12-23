@@ -6390,6 +6390,14 @@ fn maybe_notify_mirror_failure(notice: MirrorFailureNotice<'_>) {
 /// - Skips WeChat user-role mirrors (matching live mirror quota policy).
 /// - Skips silent/empty replies (`<NO_REPLY>`, `NO_REPLY`, whitespace) when no
 ///   images are attached so silent replies never surface spurious failure badges.
+fn mirror_body(role: &str, text: &str) -> String {
+    if role == "assistant" {
+        im::outbound_sanitize::channel_body(text)
+    } else {
+        text.to_owned()
+    }
+}
+
 fn should_record_offline_channel_failure(
     is_weixin: bool,
     role: &str,
@@ -6415,6 +6423,8 @@ fn build_offline_channel_failure_record(
     body: &str,
     has_images: bool,
 ) -> Option<im::delivery_receipts::DeliveryRecordInput> {
+    let body = mirror_body(role, body);
+    let body = body.as_str();
     let is_weixin = im::weixin_quota::is_weixin_platform_str(&binding.platform);
     if !should_record_offline_channel_failure(is_weixin, role, body, has_images) {
         return None;
@@ -6544,7 +6554,7 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
     //     event" — landing as a plain bubble is the desired visual
     //     (confirmed by dogfood: the user said the user-mirror bubble was
     //     correct, only the assistant-mirror needed CardKit treatment).
-    let body = req.text.unwrap_or_default();
+    let body = mirror_body(&req.role, req.text.as_deref().unwrap_or_default());
     let has_images = req.images.as_ref().is_some_and(|imgs| !imgs.is_empty());
     if should_skip_silent_assistant_mirror(&req.role, &body, has_images) {
         return Json(serde_json::json!({
@@ -6837,7 +6847,7 @@ fn should_skip_desktop_user_mirror(is_weixin: bool, role: &str) -> bool {
 }
 
 fn should_skip_silent_assistant_mirror(role: &str, text: &str, has_images: bool) -> bool {
-    role == "assistant" && !has_images && im::session_delivery::is_silent_assistant_reply_text(text)
+    role == "assistant" && !has_images && mirror_body(role, text).trim().is_empty()
 }
 
 /// Standalone base64 decoder — keeps mirror handler dependency-free of any
@@ -8534,6 +8544,28 @@ mod tests {
             enabled: false,
         };
 
+        let cases: Vec<(String, String)> =
+            serde_json::from_str(include_str!("../../src/shared/assistantChannelCases.json"))
+                .unwrap();
+        for (input, expected) in cases {
+            let record = build_offline_channel_failure_record(
+                "s",
+                "m",
+                &wx_disabled,
+                "assistant",
+                &input,
+                false,
+            );
+            if expected.is_empty() {
+                assert!(record.is_none());
+            } else {
+                assert_eq!(
+                    record.unwrap().retry_text.as_deref(),
+                    Some(expected.as_str())
+                );
+            }
+        }
+
         // Substantive assistant replies record retryable Failed receipts on all platforms.
         let wx_rec = build_offline_channel_failure_record(
             "sess-1",
@@ -8610,6 +8642,19 @@ mod tests {
             false,
         )
         .is_some());
+    }
+
+    #[test]
+    fn protocol_leak_offline() {
+        let cases: Vec<(String, String)> =
+            serde_json::from_str(include_str!("../../src/shared/assistantChannelCases.json"))
+                .unwrap();
+        for (input, expected) in cases {
+            assert_eq!(
+                should_record_offline_channel_failure(true, "assistant", &input, false),
+                !expected.is_empty()
+            );
+        }
     }
 
     #[test]
