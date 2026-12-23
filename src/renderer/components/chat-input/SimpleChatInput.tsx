@@ -2278,7 +2278,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
             </div>
 
             {/* Right side - model selector + send/stop button */}
-            <div className="ml-auto flex min-w-0 items-center gap-2" onKeyDown={event => {
+            <div className="ml-auto flex min-w-0 items-center gap-2 [&_[data-gauge=speedometer]]:translate-y-[2.5px]" onKeyDown={event => {
               if (modelMenuOpen && event.key === 'Escape' && !isImeComposingEvent(event)) {
                 event.stopPropagation();
                 dismissModelMenuLayer();
@@ -2350,9 +2350,9 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                             : `${provider?.vendor ?? ''} ${provider?.name ?? ''}`))
                   }
                   modelName={currentModelName}
-                  className="h-[15px] w-[15px] shrink-0"
+                  className="h-[15px] w-[15px] shrink-0 translate-y-0.5"
                 />
-                <span className="inline-flex min-w-0 items-baseline gap-1.5">
+                <span className="inline-flex min-w-0 translate-y-px items-baseline gap-1.5">
                   <span className="max-w-[180px] truncate">{currentModelName}</span>
                   {effortChoices !== null && reasoningEffort !== REASONING_EFFORT_DEFAULT && (
                     <span className="shrink-0 text-xs font-medium text-[var(--accent)]">
@@ -2655,11 +2655,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   onClick={() => onCodexFastModeChange(!codexFastMode)}
                   className={`-ml-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--hover-bg)] ${codexFastMode ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'}`}
                 >
-                  <TablerBoltIcon fill={codexFastMode ? 'currentColor' : 'none'} aria-hidden="true" className="h-4 w-4" />
+                  <TablerBoltIcon fill={codexFastMode ? 'currentColor' : 'none'} aria-hidden="true" className="h-4 w-4 translate-y-px" />
                 </button>
               )}
 
-              {/* Button states:
+              {/* Align the 28px action's bottom edge with the toolbar text, not the 30px hit areas.
+                  Button states:
                   - genuinely-uninterruptible system task (compacting…) → disabled Send
                   - stop in progress → disabled spinner
                   - AI responding OR api_retry backoff → Stop (interruptible — abort
@@ -2675,7 +2676,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   disabled
-                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]/60"
+                  className="inline-flex size-7 shrink-0 -translate-y-1.5 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]/60"
                   title={t('input.systemBusy')}
                 >
                   <ArrowUpIcon className="h-4 w-4" />
@@ -2685,7 +2686,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   disabled
-                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]"
+                  className="inline-flex size-7 shrink-0 -translate-y-1.5 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]"
                   title={t('input.stopping')}
                 >
                   <LoaderIcon className="h-4 w-4 animate-spin" />
@@ -2700,7 +2701,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   onClick={onStop}
-                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85"
+                  className="inline-flex size-7 shrink-0 -translate-y-1.5 items-center justify-center rounded-[8px] bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85"
                   title={systemStatus?.startsWith('api_retry:') ? t('input.stopRetry') : t('input.stop')}
                 >
                   <span aria-hidden="true" data-stop-square className="h-2.5 w-2.5 rounded-[2px] bg-current" />
@@ -2710,7 +2711,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   type="button"
                   onClick={handleSend}
                   disabled={!canSendMessage || (!inputValue.trim() && images.length === 0)}
-                  className="composer-send inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--send-cta-bg)] text-[var(--button-primary-text)] enabled:hover:bg-[var(--send-cta-hover)] disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60"
+                  className="composer-send inline-flex size-7 shrink-0 -translate-y-1.5 items-center justify-center rounded-[8px] bg-[var(--send-cta-bg)] text-[var(--button-primary-text)] enabled:hover:bg-[var(--send-cta-hover)] disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60"
                   title={!canSendMessage
                     ? (providerUnavailableMessage ?? t(managedModelSelectionMissing ? 'input.selectModel' : 'input.providerUnavailableDefault'))
                     : `${t('input.send')} (${sendKeyHint(sendShortcut, isMac).shortcut})`}
