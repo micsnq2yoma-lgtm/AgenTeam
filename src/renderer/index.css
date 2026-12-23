@@ -501,9 +501,8 @@ html[data-color-scheme='dark'] {
   position: absolute;
   top: 44px;
   bottom: 0;
-  /* Keep the entire hit region outside the sidebar's native scrollbar lane. */
-  right: -6px;
-  width: 6px;
+  right: -4px;
+  width: 8px;
   z-index: 60;
   cursor: col-resize;
   touch-action: none;
@@ -514,15 +513,16 @@ html[data-color-scheme='dark'] {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
+  left: 3px;
   width: 2px;
   border-radius: 2px;
   content: '';
   background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .global-sidebar-resize-handle:is(:hover, :focus-visible)::after,
-[data-sidebar-resizing] .global-sidebar-resize-handle::after {
+[data-sidebar-resizing='true'] .global-sidebar-resize-handle::after {
   background: var(--accent);
 }
 
@@ -531,41 +531,79 @@ html[data-color-scheme='dark'] {
   outline-offset: 1px;
 }
 
-.global-sidebar-edge-expand-handle {
-  position: fixed;
-  top: 44px;
-  bottom: 0;
-  left: 0;
-  width: 6px;
-  z-index: 65;
-  cursor: col-resize;
-  touch-action: none;
-  -webkit-app-region: no-drag;
-}
-
-.global-sidebar-edge-expand-handle::after {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 2px;
-  border-radius: 2px;
-  content: '';
-  background: transparent;
-  transition: background-color var(--duration-fast) var(--ease-default);
-}
-
-.global-sidebar-edge-expand-handle:hover::after {
-  background: var(--accent);
-}
-
-[data-sidebar-resizing] .global-sidebar::before,
-[data-sidebar-resizing] .global-sidebar-copy,
-[data-sidebar-resizing] .global-sidebar-brand,
-[data-sidebar-resizing] .global-sidebar-search-slot,
-[data-sidebar-resizing] .global-sidebar-notification-slot,
-[data-sidebar-resizing] [data-chat-workspace-motion] {
+[data-sidebar-resizing='true'] .global-sidebar {
+  width: var(--global-sidebar-drag-width);
+  overflow: hidden;
   transition: none;
+}
+
+[data-sidebar-resizing='true'] .global-sidebar::before {
+  width: var(--global-sidebar-drag-width);
+  clip-path: inset(0 0 0 0);
+  transition: none;
+}
+
+[data-sidebar-resizing='true'] .global-sidebar-copy,
+[data-sidebar-resizing='true'] .global-sidebar-brand,
+[data-sidebar-resizing='true'] .global-sidebar-search-slot,
+[data-sidebar-resizing='true'] .global-sidebar-notification-slot,
+[data-sidebar-resizing='true'] [data-chat-workspace-motion] {
+  transition: none;
+  animation: none;
+}
+
+[data-sidebar-resizing='true'] [data-global-sidebar-workspace-region],
+[data-sidebar-resizing='true'] [data-global-sidebar-workspace-rail],
+[data-sidebar-resizing='true'] [data-tab-workspace] > .custom-titlebar,
+[data-sidebar-resizing='true'] [data-tab-workspace] > [data-tab-content-workspace] {
+  animation: none;
+}
+
+[data-sidebar-resizing='true'] .global-sidebar[data-global-sidebar-mode='expanded'] [data-global-sidebar-primary-nav],
+[data-sidebar-resizing='true'] .global-sidebar[data-global-sidebar-mode='expanded'] [data-global-sidebar-footer-actions] {
+  min-width: var(--global-sidebar-expanded-width);
+  opacity: var(--global-sidebar-drag-progress, 1);
+}
+
+[data-sidebar-resizing='true'] .global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-brand [data-global-sidebar-brand-name] {
+  display: flex;
+}
+
+[data-sidebar-resizing='true'] .global-sidebar-copy {
+  opacity: var(--global-sidebar-drag-progress, 1);
+  clip-path: none;
+  transform: none;
+}
+
+[data-sidebar-resizing='true'] [data-global-sidebar-workspace-region] {
+  opacity: var(--global-sidebar-drag-progress, 1);
+  clip-path: none;
+  transform: none;
+  pointer-events: none;
+}
+
+[data-sidebar-resizing='true'] [data-global-sidebar-workspace-rail] {
+  opacity: calc(1 - var(--global-sidebar-drag-progress, 0));
+  pointer-events: none;
+}
+
+[data-sidebar-settling='true'] .global-sidebar {
+  width: var(--global-sidebar-drag-width);
+  overflow: hidden;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-sidebar-settling='true'] .global-sidebar::before {
+  width: var(--global-sidebar-drag-width);
+  clip-path: inset(0 0 0 0);
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-sidebar-settling='true'] [data-global-sidebar-workspace-region],
+[data-sidebar-settling='true'] [data-global-sidebar-workspace-rail],
+[data-sidebar-settling='true'] [data-tab-workspace] > .custom-titlebar,
+[data-sidebar-settling='true'] [data-tab-workspace] > [data-tab-content-workspace] {
+  animation: none;
 }
 
 .global-sidebar-brand {
@@ -1396,6 +1434,21 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
   animation: global-sidebar-rail-content-in var(--global-sidebar-motion-duration, var(--duration-normal)) var(--global-sidebar-motion-ease, cubic-bezier(0.165, 0.84, 0.44, 1)) both;
 }
 
+/* Keep drag-driven mode states free of click-style entrance replays once
+   resizing/settling attributes are cleared; button/shortcut toggles reset
+   motionSource back to 'button' so normal disclosure choreography plays. */
+.global-sidebar[data-global-sidebar-motion-source='drag'] [data-global-sidebar-workspace-region],
+.global-sidebar[data-global-sidebar-motion-source='drag'][data-global-sidebar-mode='rail'] [data-global-sidebar-workspace-region],
+.global-sidebar[data-global-sidebar-motion-source='drag'] [data-global-sidebar-workspace-rail] {
+  animation: none;
+}
+
+[data-app-shell]:not([data-sidebar-resizing='true']):not([data-sidebar-settling='true'])
+  .global-sidebar[data-global-sidebar-motion-source='drag'][data-global-sidebar-mode='rail']
+  [data-global-sidebar-workspace-region] {
+  visibility: hidden;
+}
+
 /* Expanded navigation places each 16px glyph at x=24px (12px section inset
    + 12px button inset). Rail buttons keep the same glyph coordinate by
    anchoring their 40px hit targets at x=12px instead of re-centering them in
@@ -1573,6 +1626,8 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  [data-sidebar-settling='true'] .global-sidebar,
+  [data-sidebar-settling='true'] .global-sidebar::before,
   .global-sidebar::before,
   .global-sidebar-copy,
   .global-sidebar-brand,

@@ -859,8 +859,15 @@ export default memo(function GlobalSidebar({
   const expanded = effectiveMode === 'expanded';
   const [sidebarMotion, setSidebarMotion] = useState<'expand' | 'collapse' | null>(null);
   const [motionSource, setMotionSource] = useState<'button' | 'drag'>('button');
+  const [isDragActive, setIsDragActive] = useState(false);
   const [expandedWorkspaceMounted, setExpandedWorkspaceMounted] = useState(expanded);
-  const handleResizeStart = useCallback(() => setSidebarMotion(null), []);
+  const handleResizeStart = useCallback(() => {
+    setMotionSource('drag');
+    setSidebarMotion(null);
+  }, []);
+  useEffect(() => {
+    if (forceRail) setMotionSource('button');
+  }, [forceRail]);
   const handleWidthCommit = useCallback((expandedWidth: number) => {
     const saved = updatePreference((current) => ({ ...current, expandedWidth }));
     if (!saved) toastRef.current.warning(t('globalSidebar.resizeSaveFailed'));
@@ -868,7 +875,7 @@ export default memo(function GlobalSidebar({
   const handleDragCollapse = useCallback(() => {
     if (forceRail) return;
     setMotionSource('drag');
-    setSidebarMotion('collapse');
+    setSidebarMotion(null);
     updatePreference((current) => (
       current.preferredMode === 'rail' ? current : { ...current, preferredMode: 'rail' }
     ));
@@ -876,7 +883,7 @@ export default memo(function GlobalSidebar({
   const handleDragExpand = useCallback((expandedWidth: number) => {
     if (forceRail) return;
     setMotionSource('drag');
-    setSidebarMotion('expand');
+    setSidebarMotion(null);
     updatePreference((current) => ({
       ...current,
       preferredMode: 'expanded',
@@ -885,7 +892,7 @@ export default memo(function GlobalSidebar({
   }, [forceRail, updatePreference]);
 
   useEffect(() => {
-    if (expanded) {
+    if (expanded || isDragActive) {
       setExpandedWorkspaceMounted(true);
       return;
     }
@@ -900,7 +907,7 @@ export default memo(function GlobalSidebar({
       setExpandedWorkspaceMounted(false);
     }, durationMs);
     return () => window.clearTimeout(timeout);
-  }, [expanded, motionSource]);
+  }, [expanded, isDragActive, motionSource]);
 
   const clearFlyoutTimers = useCallback(() => {
     if (openTimerRef.current) clearTimeout(openTimerRef.current);
@@ -1831,6 +1838,7 @@ export default memo(function GlobalSidebar({
           onStart={handleResizeStart}
           onDragCollapse={handleDragCollapse}
           onDragExpand={handleDragExpand}
+          onDragActiveChange={setIsDragActive}
         />
         <div className="relative shrink-0" data-global-sidebar-header>
           <div

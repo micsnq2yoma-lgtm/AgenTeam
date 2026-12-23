@@ -68,6 +68,7 @@ export const LEGACY_CHAT_AUTOMATION_HISTORY_KEY = 'agenteam.chat.showAutomationH
 export const LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY = LEGACY_STORAGE_KEY_RENAMES.find(
   ([, current]) => current === LEGACY_CHAT_AUTOMATION_HISTORY_KEY,
 )?.[0] ?? '';
+export const GLOBAL_SIDEBAR_RAIL_WIDTH = 64;
 export const GLOBAL_SIDEBAR_DEFAULT_WIDTH = 256;
 export const GLOBAL_SIDEBAR_MIN_WIDTH = 224;
 export const GLOBAL_SIDEBAR_MAX_WIDTH = 480;
