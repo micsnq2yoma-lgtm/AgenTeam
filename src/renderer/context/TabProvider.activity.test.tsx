@@ -13,6 +13,7 @@ import {
 import { useTabState } from './TabContext';
 import { acceptedAsyncQuestionReplies } from './AsyncQuestionContext';
 import type { Message } from '@/types/chat';
+import ChatMessage from '@/components/Message';
 import { ToastProvider } from '@/components/Toast';
 import SimpleChatInput, { type SimpleChatInputHandle } from '@/components/SimpleChatInput';
 import { ImagePreviewProvider } from '@/context/ImagePreviewContext';
@@ -514,6 +515,31 @@ describe('TabProvider session activity ownership', () => {
     tauriHarness.proxyFetch.mockRejectedValue(new Error('Unexpected proxyFetch call'));
     tauriHarness.isTauri = false;
     tauriHarness.listeners.clear();
+  });
+
+  it.each([
+    ['partial', { output_tokens: 2 }, 'NA tokens'],
+    ['model only', {}, 'NA tokens'],
+    ['measured zero', { input_tokens: 0, output_tokens: 0 }, '0 tokens'],
+  ] as const)('renders SSE completion usage for %s', async (_label, counters, expected) => {
+    function CompletedReply() {
+      const { historyMessages } = useTabState();
+      const reply = historyMessages.at(-1);
+      return reply ? <ChatMessage message={reply} /> : null;
+    }
+
+    render(
+      <ImagePreviewProvider>
+        <TabProvider tabId="agy-usage" agentDir="/tmp/workspace" sessionId="pending-agy-usage" claimSessionOpeningTransition={allowSessionOpening}>
+          <CompletedReply />
+        </TabProvider>
+      </ImagePreviewProvider>,
+    );
+    await waitFor(() => expect(sseHarness.state.eventHandler).not.toBeNull());
+    emit('chat:status', { sessionState: 'running' });
+    emit('chat:message-chunk', 'Answer');
+    emit('chat:message-complete', { model: 'agy-test-model', ...counters });
+    expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
   it.each(['chat:message-complete', 'chat:message-stopped', 'chat:message-error'])(
