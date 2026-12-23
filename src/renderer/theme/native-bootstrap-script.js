@@ -48,15 +48,15 @@
       return;
     }
 
-    let themeId = 'agenteam-light';
+    let themeId = 'agenteam-warm';
     // Legacy and retired Theme IDs (LEGACY_THEME_IDS in src/shared/theme.ts).
     const legacyThemeIds = {
       'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light',
-      absolutely: 'agenteam-light',
-      linear: 'agenteam-light',
-      proof: 'agenteam-light',
-      codex: 'agenteam-light',
-      raycast: 'agenteam-light',
+      absolutely: 'agenteam-warm',
+      linear: 'agenteam-warm',
+      proof: 'agenteam-warm',
+      codex: 'agenteam-warm',
+      raycast: 'agenteam-warm',
     };
     let themeSelectionExplicit = false;
     // Runs before the renderer moves pre-rename keys (legacyStorageMigration).

@@ -50,6 +50,7 @@ describe('ThemeRegistry', () => {
     }
   });
   const productionThemeIds = [
+    'agenteam-warm',
     'agenteam-light',
     'agenteam-default',
     'default-black',
@@ -65,10 +66,11 @@ describe('ThemeRegistry', () => {
     'raycast',
   ] as const;
 
-  it('ships five complete production Themes in product order without removed third-party presets', () => {
+  it('ships six complete production Themes in product order without removed third-party presets', () => {
     expect(themeRegistry.getProductionIds()).toEqual(productionThemeIds);
     const displayNames = themeRegistry.getAcceptedDefinitions().map(definition => definition.displayName);
     expect(displayNames).toEqual([
+      'AgenTeam Warm',
       'AgenTeam Light',
       'AgenTeam Classic',
       'AgenTeam Classic2',
@@ -85,7 +87,7 @@ describe('ThemeRegistry', () => {
   });
 
   it.each(removedThirdPartyThemeIds)(
-    'smoothly falls back retired third-party Theme ID %s to agenteam-light without warning',
+    'smoothly falls back retired third-party Theme ID %s to agenteam-warm without warning',
     (retiredId) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {
@@ -93,11 +95,11 @@ describe('ThemeRegistry', () => {
         const dark = themeRegistry.resolve(retiredId, 'dark', false);
         const system = themeRegistry.resolve(retiredId, 'system', true);
 
-        expect(light.themeId).toBe('agenteam-light');
+        expect(light.themeId).toBe('agenteam-warm');
         expect(light.resolvedColorScheme).toBe('light');
-        expect(dark.themeId).toBe('agenteam-light');
+        expect(dark.themeId).toBe('agenteam-warm');
         expect(dark.resolvedColorScheme).toBe('dark');
-        expect(system.themeId).toBe('agenteam-light');
+        expect(system.themeId).toBe('agenteam-warm');
         expect(system.resolvedColorScheme).toBe('dark');
         expect(warn).not.toHaveBeenCalled();
       } finally {
@@ -107,7 +109,7 @@ describe('ThemeRegistry', () => {
   );
 
   it('resolves an omitted preference to the current product default', () => {
-    expect(themeRegistry.resolve(undefined, 'light', false).themeId).toBe('agenteam-light');
+    expect(themeRegistry.resolve(undefined, 'light', false).themeId).toBe('agenteam-warm');
   });
 
   it('registers every production Theme on WebViews without color-mix support', () => {

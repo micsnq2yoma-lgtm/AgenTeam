@@ -2142,6 +2142,10 @@ pre code {
 
 /* Opaque composites keep the collapsed-text fade on the same surface. */
 :where(html) {
+  --chat-surface: var(--paper-elevated);
+  --chat-surface-a0: var(--paper-elevated-a0);
+  --workspace-panel-bg: var(--paper-elevated);
+  --accent-text: var(--accent);
   --user-bubble-bg: color-mix(in srgb, var(--ink) 5%, var(--paper));
 }
 
@@ -2212,6 +2216,45 @@ pre code {
 
 .user-message-bubble .user-message-content .markdown-code-block {
   border-color: var(--user-bubble-line);
+}
+
+html[data-theme-id='agenteam-warm'] .process-group {
+  background-color: var(--process-surface);
+}
+
+html[data-theme-id='agenteam-warm'] .user-message-bubble {
+  --user-bubble-ink: inherit;
+  --user-bubble-link: inherit;
+  --ink: var(--user-bubble-ink);
+  --ink-secondary: var(--user-quote-author);
+  --ink-muted: var(--user-quote-excerpt);
+  --ink-subtle: var(--ink-muted);
+  --line: rgb(255 245 235 / 0.22);
+  --line-strong: rgb(255 245 235 / 0.38);
+  --hover-bg: rgb(255 245 235 / 0.10);
+  --selected-bg: rgb(255 245 235 / 0.16);
+  --paper: var(--user-bubble-bg);
+  --paper-inset: var(--channel-badge-bg);
+  --paper-elevated: var(--channel-badge-bg);
+  --code-bg: var(--user-bubble-bg);
+  --code-header-bg: var(--channel-badge-bg);
+  --code-text: var(--ink);
+  --user-bubble-selection-bg: rgb(255 245 235 / 0.22);
+  --user-bubble-accent-bg: var(--hover-bg);
+  --tw-shadow: var(--user-bubble-shadow);
+  box-shadow: var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+}
+
+html[data-theme-id='agenteam-warm'] .user-message-bubble .message-quote {
+  --quote-rule: var(--ink-muted);
+  --quote-rule-hover: var(--ink);
+}
+
+/* Prism writes inline token colors for the page scheme, even on dark bubbles. */
+html[data-theme-id='agenteam-warm'] .user-message-bubble pre,
+html[data-theme-id='agenteam-warm'] .user-message-bubble pre * {
+  color: var(--user-bubble-ink) !important;
+  background: var(--code-bg) !important;
 }
 
 /* User message bubble */
@@ -3772,6 +3815,10 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
   background: #38383d;
 }
 
+html[data-theme-id='agenteam-warm'] .global-sidebar-mode-seg-slider {
+  background: var(--mode-slider-bg);
+}
+
 .global-sidebar-mode-seg-btn {
   position: relative;
   z-index: 1;
@@ -3872,7 +3919,7 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
 }
 
 .global-sidebar-nav-meta[data-global-sidebar-create-target] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .global-sidebar-nav-dot {

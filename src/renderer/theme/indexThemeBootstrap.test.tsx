@@ -28,7 +28,7 @@ describe('pre-React Theme bootstrap', () => {
     localStorage.setItem('agenteam:theme-bootstrap', '{');
     runBootstrap();
 
-    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-warm');
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
     expect(document.documentElement).toHaveClass('dark');
     expect(document.documentElement.style.colorScheme).toBe('dark');
@@ -40,7 +40,7 @@ describe('pre-React Theme bootstrap', () => {
     });
     runBootstrap();
 
-    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-warm');
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
   });
 
@@ -89,7 +89,7 @@ describe('pre-React Theme bootstrap', () => {
     'proof',
     'codex',
     'raycast',
-  ] as const)('falls back retired third-party Theme ID %s to agenteam-light before the first paint', (retiredId) => {
+  ] as const)('falls back retired third-party Theme ID %s to agenteam-warm before the first paint', (retiredId) => {
     localStorage.setItem('agenteam:theme-bootstrap', JSON.stringify({
       version: 2,
       themeId: retiredId,
@@ -98,7 +98,7 @@ describe('pre-React Theme bootstrap', () => {
     }));
     runBootstrap();
 
-    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-warm');
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
   });
 
@@ -111,7 +111,7 @@ describe('pre-React Theme bootstrap', () => {
     }));
     runBootstrap();
 
-    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-warm');
     expect(document.documentElement.dataset.colorScheme).toBe('light');
   });
 });

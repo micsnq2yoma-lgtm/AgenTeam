@@ -7201,7 +7201,7 @@ export default function Chat({
           onQuoteSelection={handleQuoteFileSelection}
           onRevealInTree={handleRevealInTree}
         >
-    <div ref={chatLayoutRef} data-chat-layout className="relative flex h-full flex-row overflow-hidden overscroll-none bg-[var(--paper-elevated)] text-[var(--ink)]">
+    <div ref={chatLayoutRef} data-chat-layout className="relative flex h-full flex-row overflow-hidden overscroll-none bg-[var(--chat-surface)] text-[var(--ink)]">
       {/* Left side: chat area (+ side workspace when wide) */}
       <div
         className={`relative flex min-w-0 flex-row overflow-hidden ${!isDraggingSplit ? 'transition-[width] duration-300 ease-in-out' : ''}`}
@@ -7223,7 +7223,7 @@ export default function Chat({
         >
           {/* Compact header - single row */}
           {!hideHeader && (
-          <div className="relative z-10 flex h-12 flex-shrink-0 items-center justify-between bg-[var(--paper-elevated)] px-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-gradient-to-b after:from-[var(--paper-elevated)] after:to-[var(--paper-elevated-a0)]">
+          <div className="relative z-10 flex h-12 flex-shrink-0 items-center justify-between bg-[var(--chat-surface)] px-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-gradient-to-b after:from-[var(--chat-surface)] after:to-[var(--chat-surface-a0)]">
             <div className="flex min-w-0 items-center gap-2">
               {/* Project name */}
               {currentTeamDisplayName && (
@@ -8024,7 +8024,7 @@ export default function Chat({
               className={`flex flex-col p-2 ${
                 shouldUseWorkspaceOverlay
                   ? 'absolute bottom-0 right-0 top-0 z-50 w-[340px] max-w-[85%] bg-transparent pointer-events-none'
-                  : `bg-[var(--paper-elevated)] w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${
+                  : `bg-[var(--workspace-panel-bg)] w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${
                       showWorkspace
                         ? 'relative z-10 shrink-0'
                         : 'pointer-events-none absolute inset-y-0 right-0 z-20'
@@ -8140,7 +8140,7 @@ export default function Chat({
               ].filter(Boolean).length;
               return activeViews >= 2;
             })() && (
-              <div className="flex h-9 flex-shrink-0 items-center gap-0.5 border-b border-[var(--line)] bg-[var(--paper-elevated)] px-2">
+              <div className="flex h-9 flex-shrink-0 items-center gap-0.5 border-b border-[var(--line)] bg-[var(--workspace-panel-bg)] px-2">
                 {/* File tab + its own × */}
                 {splitFile && (
                   <button
@@ -8261,7 +8261,7 @@ export default function Chat({
             {/* File preview view */}
             {splitFile && (
               <div
-                className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--paper-elevated)] ${splitActiveView !== 'file' ? 'hidden' : ''}`}
+                className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--workspace-panel-bg)] ${splitActiveView !== 'file' ? 'hidden' : ''}`}
               >
                 <Suspense
                   fallback={

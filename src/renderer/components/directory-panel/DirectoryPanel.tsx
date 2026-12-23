@@ -2939,7 +2939,7 @@ const DirectoryPanel = memo(
       <div
         ref={panelRef}
         tabIndex={0}
-        className={`flex flex-col overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--paper-elevated)] outline-none overscroll-none ${isOverlay ? "pointer-events-auto shadow-lg" : ""} ${
+        className={`flex flex-col overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--workspace-panel-bg)] outline-none overscroll-none ${isOverlay ? "pointer-events-auto shadow-lg" : ""} ${
           isNarrowMode && isCollapsed ? "h-12" : "h-full"
         }`}
       >

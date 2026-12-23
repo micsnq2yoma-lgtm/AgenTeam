@@ -168,6 +168,20 @@ describe('production Theme contrast', () => {
     }
   });
 
+  it.each(['light', 'dark'] as const)('keeps Warm %s bubble and accent text readable', scheme => {
+    const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-warm')!;
+    const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
+    const dark = scheme === 'dark';
+    expect(tokens.get('--user-bubble-bg')).toBe(dark ? '#120f0d' : '#2a2521');
+    expect(tokens.get('--file-icon-folder')).toBe(dark ? '#ae9f8d' : '#968571');
+    for (const key of ['--user-bubble-ink', '--user-quote-author', '--user-quote-excerpt', '--user-bubble-link']) {
+      expect(contrast(tokens.get(key)!, tokens.get('--user-bubble-bg')!)).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(tokens.get('--channel-badge-text')!, tokens.get('--channel-badge-bg')!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(tokens.get('--accent-text')!, tokens.get('--paper')!)).toBeGreaterThanOrEqual(5);
+    expect(contrast(tokens.get('--accent-text')!, tokens.get('--global-sidebar-bg')!)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('keeps media controls dark with readable foreground and activity in every scheme', () => {
     for (const definition of themeRegistry.getAcceptedDefinitions()) {
       for (const scheme of ['light', 'dark'] as const) {
@@ -291,7 +305,12 @@ describe('production Theme contrast', () => {
         } else {
           expect(sidebar).toBeLessThan(paper);
         }
-        expect(sidebar, `${definition.id}.${scheme} sidebar vs inset`).toBeGreaterThan(inset);
+        if (definition.id === 'agenteam-warm' && scheme === 'dark') {
+          expect(sidebar).toBeLessThan(inset);
+          expect(inset).toBeLessThan(paper);
+        } else {
+          expect(sidebar, `${definition.id}.${scheme} sidebar vs inset`).toBeGreaterThan(inset);
+        }
         expect(tokens.get('--global-sidebar-bg'), `${definition.id}.${scheme} sidebar identity`)
           .not.toBe(tokens.get('--paper-elevated'));
       }

@@ -47,7 +47,7 @@ const BlockGroup = memo(function BlockGroup({
   // is already stable when folding triggers, enabling smooth CSS Grid transition.
   if (blocks.length > VISIBLE_HEAD + VISIBLE_TAIL) {
     return (
-      <div className="my-3 overflow-hidden rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)]/30 transition-all select-none">
+      <div className="process-group my-3 overflow-hidden rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)]/30 transition-all select-none">
         <div className="flex flex-col">
           {/* Head: first block — always visible */}
           {blocks.slice(0, VISIBLE_HEAD).map((block, i) => (
@@ -142,7 +142,7 @@ const BlockGroup = memo(function BlockGroup({
 
   // Flat layout for small block groups (≤2 blocks)
   return (
-    <div className="my-3 overflow-hidden rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)]/30 transition-all select-none">
+    <div className="process-group my-3 overflow-hidden rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)]/30 transition-all select-none">
       <div className="flex flex-col">
         {blocks.map((block, index) => (
           <ProcessBlockErrorBoundary key={index} messageId={messageId} block={block}>

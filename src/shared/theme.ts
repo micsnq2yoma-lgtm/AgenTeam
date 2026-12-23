@@ -13,7 +13,7 @@
 export const CANONICAL_THEME_ID = 'agenteam-default';
 
 /** Product default for users who have never explicitly selected a Theme. */
-export const DEFAULT_THEME_ID = 'agenteam-light';
+export const DEFAULT_THEME_ID = 'agenteam-warm';
 
 /**
  * Legacy and retired Theme IDs mapped on read across every reader (this module,
@@ -23,7 +23,7 @@ export const DEFAULT_THEME_ID = 'agenteam-light';
  */
 export const LEGACY_THEME_IDS: Readonly<Record<string, ThemeId>> = {
   'myagents-default': CANONICAL_THEME_ID,
-  'myagents-light': DEFAULT_THEME_ID,
+  'myagents-light': 'agenteam-light',
   absolutely: DEFAULT_THEME_ID,
   linear: DEFAULT_THEME_ID,
   proof: DEFAULT_THEME_ID,

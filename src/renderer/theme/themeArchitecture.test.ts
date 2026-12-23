@@ -69,7 +69,7 @@ describe('Theme architecture guardrails', () => {
 
   it('keeps every optional package scoped, side-effect free, and independent from Space', () => {
     const optionalThemeIds = [
-      'agenteam-light', 'default-black', 'sage', 'court',
+      'agenteam-warm', 'agenteam-light', 'default-black', 'sage', 'court',
     ];
     for (const themeId of optionalThemeIds) {
       const manifest = source(`src/renderer/theme/themes/${themeId}.ts`);
@@ -334,7 +334,7 @@ describe('Theme architecture guardrails', () => {
     const sharedTheme = source('src/shared/theme.ts');
     const registry = source('src/renderer/theme/registry.ts');
     expect(sharedTheme).toContain("CANONICAL_THEME_ID = 'agenteam-default'");
-    expect(sharedTheme).toContain("DEFAULT_THEME_ID = 'agenteam-light'");
+    expect(sharedTheme).toContain("DEFAULT_THEME_ID = 'agenteam-warm'");
     expect(sharedTheme).toContain('themeSelectionExplicit');
     expect(registry).toContain('this.definitions.get(CANONICAL_THEME_ID)');
     expect(source('src/renderer/theme/bootstrap.ts')).toContain('THEME_BOOTSTRAP_VERSION = 2');
