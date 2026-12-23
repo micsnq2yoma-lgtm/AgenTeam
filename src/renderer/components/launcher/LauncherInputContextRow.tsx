@@ -10,7 +10,7 @@
 // Why inside the composer: the previous floating chips below the input read as
 // loose parts, and "AgenTeam" alone did not tell users it was the current
 // project. An explicit label plus placement inside the frame make the row read
-// as "where this message goes". The trigger has no chevron; the name itself is
+// as "where this message goes". The name and chevron form
 // the click target that opens the existing picker list. The runtime picker
 // lives inside the model picker popover header so the toolbar stays uncluttered.
 //
@@ -50,7 +50,7 @@ export default memo(function LauncherInputContextRow({
   return (
     <div
       data-testid="launcher-context-header"
-      className="flex h-[35px] min-w-0 items-center px-[7px]"
+      className="launcher-composer-band flex h-[38px] min-w-0 items-center border-b px-3"
     >
       <div role="group" aria-label={projectLabel} className="flex min-w-0 items-center gap-1">
         <WorkspaceSelector

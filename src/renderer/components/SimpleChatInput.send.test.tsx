@@ -2861,24 +2861,24 @@ describe('slash boundaries', () => {
   });
 });
 
-describe('composer tray', () => {
-  it('keeps the team control outside the focused writing card', () => {
+describe('launcher composer band', () => {
+  it('places the team control first inside a single writing card', () => {
     renderInput({ mode: 'launcher', contextHeader: <button>Team picker</button> });
     const input = screen.getByRole('textbox');
     const card = input.closest('.composer-surface')!;
     const team = screen.getByText('Team picker');
-    expect(card.parentElement).toHaveClass('composer-tray');
-    expect(card.parentElement).not.toHaveAttribute('data-attached');
-    expect(team.parentElement).toBe(card.parentElement);
-    expect(card).toHaveClass('rounded-[var(--radius-card)]');
-    expect(card).not.toHaveClass('border-t-0');
+    expect(input.closest('.composer-tray')).toBeNull();
+    expect(card).toHaveClass('launcher-composer', 'rounded-[var(--radius-composer)]');
+    expect(card).not.toHaveAttribute('data-attached');
+    expect(card.firstElementChild).toBe(team);
+    expect(card).not.toHaveClass('overflow-hidden');
     team.focus();
-    expect(card.contains(document.activeElement)).toBe(false);
+    expect(card.contains(document.activeElement)).toBe(true);
     input.focus();
     expect(card.contains(document.activeElement)).toBe(true);
   });
 
-  it.each(['cron', 'goal'] as const)('joins the launcher tray to the %s bar without opening the inner card', async kind => {
+  it.each(['cron', 'goal'] as const)('joins the single launcher card to the %s bar', async kind => {
     await i18n.changeLanguage('en-US');
     renderInput({
       mode: 'launcher',
@@ -2890,15 +2890,15 @@ describe('composer tray', () => {
     });
     expect(screen.getByText(kind === 'cron' ? 'Run every 30 minutes' : 'Goal Mode')).toBeInTheDocument();
     const card = screen.getByRole('textbox').closest('.composer-surface')!;
-    expect(card.parentElement).toHaveAttribute('data-attached', 'true');
-    expect(card).toHaveClass('rounded-[var(--radius-card)]');
-    expect(card).not.toHaveClass('border-t-0');
+    expect(card).toHaveAttribute('data-attached', 'true');
+    expect(card).toHaveClass('rounded-t-none', 'border-t-0');
   });
 
   it('keeps plain chat on its original single surface', () => {
     renderInput();
     const input = screen.getByRole('textbox');
     expect(input.closest('.composer-tray')).toBeNull();
+    expect(input.closest('.launcher-composer')).toBeNull();
     expect(input.closest('.composer-surface')).toHaveClass('rounded-[var(--radius-composer)]');
   });
 });

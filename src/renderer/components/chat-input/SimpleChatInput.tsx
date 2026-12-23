@@ -165,22 +165,18 @@ function ComposerFrame({ header, hasStatusBar, children }: {
   hasStatusBar: boolean;
   children: React.ReactNode;
 }) {
-  const corners = header
-    ? 'rounded-[var(--radius-card)]'
-    : hasStatusBar
-      ? 'rounded-b-[var(--radius-composer)] rounded-t-none border-t-0'
-      : 'rounded-[var(--radius-composer)]';
-  const card = (
-    <div className={`composer-surface relative border bg-[var(--paper-elevated)] ${corners}`}>
+  const corners = hasStatusBar
+    ? 'rounded-b-[var(--radius-composer)] rounded-t-none border-t-0'
+    : 'rounded-[var(--radius-composer)]';
+  return (
+    <div
+      className={`composer-surface relative border bg-[var(--paper-elevated)] ${corners}${header ? ' launcher-composer' : ''}`}
+      data-attached={header && hasStatusBar ? 'true' : undefined}
+    >
+      {header}
       {children}
     </div>
   );
-  return header ? (
-    <div className="composer-tray" data-attached={hasStatusBar ? 'true' : undefined}>
-      {header}
-      {card}
-    </div>
-  ) : card;
 }
 
 const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputProps>(function SimpleChatInput({

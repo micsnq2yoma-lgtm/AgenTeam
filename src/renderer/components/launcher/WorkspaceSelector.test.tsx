@@ -13,15 +13,15 @@ const project = {
 describe('WorkspaceSelector (launcher variant)', () => {
   beforeEach(async () => { await i18n.changeLanguage('zh-CN'); });
 
-  it('shows a dropdown chevron and fits the tray header', () => {
+  it('shows a dropdown chevron and fits the launcher band', () => {
     render(<WorkspaceSelector projects={[project]} selectedProject={project} onSelect={vi.fn()} />);
     const trigger = screen.getByTitle('/work/test');
     expect(trigger.querySelector('svg.rotate-180')).not.toBeNull();
-    expect(trigger).toHaveClass('h-[26px]', 'rounded-[7px]', 'pl-[5px]', 'pr-2');
+    expect(trigger).toHaveClass('h-7', 'rounded-lg', 'pl-1.5', 'pr-2', 'hover:bg-[var(--hover-bg)]', 'focus-visible:outline-2');
   });
 
   it('keeps the same alignment when there is no project yet', () => {
     render(<WorkspaceSelector projects={[]} selectedProject={null} onSelect={vi.fn()} onAddFolder={vi.fn()} />);
-    expect(screen.getByRole('button', { name: '选择团队' })).toHaveClass('h-[26px]', 'rounded-[7px]', 'pl-[5px]', 'pr-2');
+    expect(screen.getByRole('button', { name: '选择团队' })).toHaveClass('h-7', 'rounded-lg', 'pl-1.5', 'pr-2', 'hover:bg-[var(--hover-bg)]', 'focus-visible:outline-2');
   });
 });

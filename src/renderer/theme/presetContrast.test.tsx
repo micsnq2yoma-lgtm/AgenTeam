@@ -539,7 +539,7 @@ describe('production Theme contrast', () => {
   });
 });
 
-it('keeps the tray distinct and team, chevron, placeholder and toolbar readable', () => {
+it('keeps the launcher band distinct and team, chevron, placeholder and toolbar readable', () => {
   for (const theme of themeRegistry.getAcceptedDefinitions()) {
     for (const scheme of ['light', 'dark'] as const) {
       const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
@@ -557,24 +557,26 @@ it('keeps the tray distinct and team, chevron, placeholder and toolbar readable'
   }
 });
 
-it('keeps launcher focus on the inner card with a neutral border and focus shadow', () => {
+it('uses a single neutral launcher surface with an inset header and unclipped menus', () => {
   const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
-  const selectors: string[] = [];
-  css.walkRules(rule => {
-    selectors.push(rule.selector);
-    if (rule.selector === '.composer-tray > .composer-surface:focus-within') {
-      expect(rule.toString()).toContain('border-color: var(--card-edge)');
-      expect(rule.toString()).toContain('box-shadow: var(--tray-focus-shadow)');
-    }
-  });
-  expect(selectors).toContain('.composer-tray > .composer-surface:not(:focus-within)');
-  expect(selectors).toContain('.composer-tray > .composer-surface:focus-within');
-  expect(selectors).not.toContain('.composer-tray:focus-within');
+  const rules = new Map<string, string>();
+  css.walkRules(rule => { rules.set(rule.selector, rule.toString()); });
+  expect(rules.has('.composer-tray')).toBe(false);
+  expect(rules.get('.launcher-composer-band')).toContain('background: var(--launcher-tray, var(--paper-inset))');
+  expect(rules.get('.launcher-composer-band')).toContain('border-color: var(--card-edge)');
+  expect(rules.get(".launcher-composer[data-attached='true'] .launcher-composer-band")).toContain('border-radius: 0');
+  const card = rules.get('.composer-surface.launcher-composer');
+  expect(card).toContain('background: var(--launcher-card, var(--paper-elevated))');
+  expect(card).not.toContain('overflow: hidden');
+  for (const selector of ['.composer-surface.launcher-composer', '.composer-surface.launcher-composer:focus-within']) {
+    expect(rules.get(selector)).toContain('border-color: var(--card-edge)');
+    expect(rules.get(selector)).not.toContain('var(--accent)');
+  }
 });
 
 it.each([
-  ['.composer-tray', 'rgb(0 0 0 / 9%)'],
-  ["html[data-color-scheme='dark'] .composer-tray", 'rgb(255 255 255 / 10.5%)'],
+  ['.composer-surface.launcher-composer', 'rgb(0 0 0 / 9%)'],
+  ["html[data-color-scheme='dark'] .composer-surface.launcher-composer", 'rgb(255 255 255 / 10.5%)'],
 ])('keeps %s free of accent borders on focus', (selector, edge) => {
   const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
   const declarations = new Map<string, string>();
