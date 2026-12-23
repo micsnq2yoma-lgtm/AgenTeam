@@ -1024,3 +1024,42 @@ describe('MessageList — freeze data while inactive (Virtuoso cache-poisoning r
     expect(scrollTo).not.toHaveBeenCalled();
   });
 });
+
+describe('MessageList viewport diagnostics', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([0, 640])('logs only geometry once across both samples with padding %i', padding => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const view = renderList({ messages: [msg('private-id', 'private text', 'user')],
+      sessionId: 'private-session-' + padding, isLoading: true });
+    const el = screen.getByTestId('virtuoso');
+    Object.defineProperties(el, { clientHeight: { value: 600 }, scrollHeight: { value: 2000 } });
+    const list = el.appendChild(document.createElement('div'));
+    list.dataset.testid = 'virtuoso-item-list';
+    list.style.paddingBottom = padding + 'px';
+    const row = list.appendChild(document.createElement('div'));
+    row.dataset.index = '7';
+    row.getBoundingClientRect = () => new DOMRect(0, padding ? 500 : -100, 200, 40);
+    const footer = el.appendChild(document.createElement('div'));
+    footer.getBoundingClientRect = () => new DOMRect(0, 580, 200, 20);
+    act(() => lastData().scrollerRef?.(el));
+    act(() => vi.advanceTimersByTime(1499));
+    expect(warn).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(warn.mock.calls).toEqual([['[MessageList] viewport anomaly', {
+      reason: padding ? 'abnormal_padding_bottom' : 'blank_above_footer',
+      dataLen: 1, firstItemIndex: 1000000, mountedRows: 1, visibleAboveFooterRows: padding ? 1 : 0,
+      zeroHeightRows: 0, scrollTop: 0, scrollHeight: 2000, clientHeight: 600, bottomGap: 1400,
+      paddingTopPx: 0, paddingBottomPx: padding, footerTopRel: 580, lastRowBottomRel: padding ? 540 : -60,
+      isLoading: true, isStreaming: false, showStatus: true, viewportPhase: 'renderable',
+      visibilityStyle: 'visible', mountedItemIndicesRange: [7, 7],
+    }]]);
+    act(() => vi.advanceTimersByTime(3500));
+    expect(warn).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+});
