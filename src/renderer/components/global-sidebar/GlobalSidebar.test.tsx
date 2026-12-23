@@ -429,7 +429,9 @@ describe('GlobalSidebar rail flyout', () => {
     const saved = JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!);
     expect(saved.expandedWidth).toBe(480);
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
-    expect(screen.queryByRole('separator')).toBeNull();
+    const collapsedHandle = screen.getByRole('separator');
+    expect(collapsedHandle).toBeVisible();
+    expect(collapsedHandle.tabIndex).toBe(-1);
     expect(JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!).expandedWidth).toBe(480);
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
     expect(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '480');
