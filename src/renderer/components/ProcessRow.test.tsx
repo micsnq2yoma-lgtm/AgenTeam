@@ -11,6 +11,9 @@ import { cleanup, screen, fireEvent } from '@testing-library/react';
 
 import { renderWithTheme as render } from '@/test/renderWithTheme';
 
+import type { ReactNode } from 'react';
+import { BrainIcon } from '@/components/icons';
+import { getToolBadgeConfig } from './tools/toolBadgeConfig';
 import ProcessRow from './ProcessRow';
 import type { ContentBlock } from '@/types/chat';
 
@@ -30,6 +33,24 @@ it('shows a completed open child handle without a running indicator', () => {
   const { container } = render(<ProcessRow block={block} index={0} totalBlocks={1} isStreaming={false} />);
   expect(screen.getByText('已完成，可继续')).toBeTruthy();
   expect(container.querySelector('.animate-spin')).toBeNull();
+});
+
+function expectRunningIcon(container: HTMLElement, icon: ReactNode) {
+  const dot = container.querySelector('[data-process-status-dot="running"]');
+  expect(dot).toHaveClass('animate-pulse', 'bg-[var(--status-running)]');
+  expect(container.querySelector('.animate-spin')).toBeNull();
+  const expected = render(<>{icon}</>).container.querySelector('svg');
+  expect(expected).not.toBeNull();
+  expect(dot?.nextElementSibling?.querySelector('svg')).toEqual(expected);
+}
+
+it('keeps the Task icon for a parallel running task before the last block (#175)', () => {
+  const block: ContentBlock = {
+    type: 'tool_use',
+    tool: { id: 'parallel', name: 'Task', streamIndex: 0, input: {}, isLoading: true },
+  };
+  const { container } = render(<ProcessRow block={block} index={0} totalBlocks={2} isStreaming />);
+  expectRunningIcon(container, getToolBadgeConfig('Task').icon);
 });
 
 function thinkingBlock(overrides: Partial<ContentBlock> = {}): ContentBlock {
@@ -80,10 +101,8 @@ describe('ProcessRow status indicator dot colors', () => {
     const { container } = render(
       <ProcessRow block={thinkingBlock()} index={0} totalBlocks={1} isStreaming />,
     );
-    const dot = container.querySelector('[data-process-status-dot="running"]');
-    expect(dot).not.toBeNull();
-    expect(dot?.className).toContain('bg-[var(--status-running)]');
-    expect(dot?.className).toContain('animate-pulse');
+    expect(screen.getByText(/思考中/)).toBeInTheDocument();
+    expectRunningIcon(container, <BrainIcon className="size-4" />);
   });
 
   it('uses the success green token when thinking completes normally', () => {
@@ -172,7 +191,7 @@ describe('ProcessRow Codex CollabAgent activity', () => {
 
     expect(screen.getByText('子 Agent')).toBeInTheDocument();
     expect(screen.getByText('Agent 消息')).toBeInTheDocument();
-    expect(container.querySelector('.animate-spin')).not.toBeNull();
+    expectRunningIcon(container, getToolBadgeConfig('CollabAgent').icon);
     expect(container.querySelector('.animate-pulse')).not.toBeNull();
   });
 });
@@ -280,7 +299,7 @@ describe('ProcessRow tool input and output', () => {
     expect(header).toHaveTextContent('运行命令');
     expect(header).not.toHaveTextContent('long-command-');
     expect(screen.getByText('Print fixture output')).toHaveClass('truncate');
-    expect(container.querySelector('.animate-spin')).not.toBeNull();
+    expectRunningIcon(container, getToolBadgeConfig('Bash').icon);
   });
 
   it('distinguishes a pending tool and a declined command from a running tool', () => {
@@ -314,7 +333,8 @@ describe('ProcessRow Provider tool ownership', () => {
     } as ContentBlock;
     const { container } = render(<ProcessRow block={block} index={0} totalBlocks={2} isStreaming={streaming} />);
     expect(container.querySelector(`[data-provider-outcome="${outcome}"]`)).toHaveTextContent(label);
-    expect(Boolean(container.querySelector('.animate-spin'))).toBe(outcome === 'running');
+    expect(container.querySelector('.animate-spin')).toBeNull();
+    if (outcome === 'running') expectRunningIcon(container, getToolBadgeConfig('vendor_tool').icon);
   });
 
   it('labels server tool activity as Provider-owned', () => {

@@ -4,7 +4,6 @@ import {
   BrainIcon,
   ChevronDownIcon,
   ImageIcon,
-  LoaderIcon,
   XCircleIcon,
   StopCircleIcon,
   CopyIcon,
@@ -287,7 +286,7 @@ const ProcessRow = memo(function ProcessRow({
             mainLabel = elapsedSec > 0 ?
                 t('shell.toolChrome.thinking.activeWithSeconds', { seconds: elapsedSec })
                 : t('shell.toolChrome.thinking.active');
-            icon = <LoaderIcon className="size-4 animate-spin" />;
+            icon = <BrainIcon className="size-4" />;
         } else if (block.isFailed) {
             mainLabel = durationSec > 0 ?
                 t('shell.toolChrome.thinking.failedWithSeconds', { seconds: durationSec })
@@ -310,11 +309,7 @@ const ProcessRow = memo(function ProcessRow({
         subLabel = toolLabel !== mainLabel ? toolLabel : '';
 
         if (isToolActive || isTaskRunning) {
-            // (issue #175) Same pit-of-success treatment as the green dot
-            // above: parallel Task/Agent dispatches that aren't the last
-            // block also need the spinner so the icon stays coherent with
-            // the dot and the detail panel's "Agent is running" badge.
-            icon = <LoaderIcon className="size-4 animate-spin" />;
+            icon = config.icon;
         } else if (subagentLifecycleStatus === 'failed' || block.tool.isFailed) {
             icon = <XCircleIcon className="size-4 text-[var(--error)]" />;
         } else if (subagentLifecycleStatus === 'interrupted' || block.tool.isStopped) {
