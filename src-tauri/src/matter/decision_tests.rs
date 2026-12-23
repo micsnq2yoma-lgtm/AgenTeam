@@ -214,3 +214,16 @@ fn the_miss_counts_stay_bounded() {
     assert_eq!(log.misses(Some(&id(0))), 0);
     assert_eq!(log.misses(Some(&id(TEAMS as u32))), 1);
 }
+
+#[test]
+fn a_standalone_session_is_a_legitimate_target() {
+    for reason in [Reason::TargetUnregistered, Reason::OwnerMissing] {
+        let mut log = Log::new();
+        for _ in 0..ALARM_AFTER {
+            assert!(!log.push(miss_in("team", reason)).unwrap().1, "{reason:?}");
+        }
+        let report = log.report("team");
+        assert_eq!(report["consecutiveMisses"], 0, "{reason:?}");
+        assert_eq!(report["reasonCounts"][code(&reason)], ALARM_AFTER);
+    }
+}

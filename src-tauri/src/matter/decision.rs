@@ -56,6 +56,9 @@ pub(crate) enum Reason {
     SourceExpired,
     SourceSuppressed,
     SystemSession,
+    // A standalone session has no employee, yet may send and receive requests.
+    OwnerMissing,
+    TargetUnregistered,
     // The request never reached its target.
     DeliveryFailed,
     // The host lost track of work it should have been able to register.
@@ -69,7 +72,6 @@ pub(crate) enum Reason {
     NoTitle,
     OriginUnreported,
     OwnerAmbiguous,
-    OwnerMissing,
     SenderMismatch,
     SessionAmbiguous,
     SessionStoreUnreadable,
@@ -78,7 +80,6 @@ pub(crate) enum Reason {
     SourceTurnMissing,
     StoreError,
     StoreUnavailable,
-    TargetUnregistered,
     TeamUnresolved,
     TranscriptUnreadable,
     TurnMissing,
