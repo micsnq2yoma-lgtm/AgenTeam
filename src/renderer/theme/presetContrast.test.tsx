@@ -485,3 +485,30 @@ describe('production Theme contrast', () => {
     }
   });
 });
+
+it('keeps the tray distinct and team, chevron, placeholder and toolbar readable', () => {
+  for (const theme of themeRegistry.getAcceptedDefinitions()) {
+    for (const scheme of ['light', 'dark'] as const) {
+      const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
+      const tray = tokens.get('--launcher-tray') ?? tokens.get('--paper-inset')!;
+      const card = tokens.get('--launcher-card') ?? tokens.get('--paper-elevated')!;
+      if (theme.id === 'agenteam-light') {
+        expect([tray, card]).toEqual(scheme === 'light' ? ['#f2f2f0', '#ffffff'] : ['#202020', '#2c2c2c']);
+      }
+      expect(tray).not.toBe(tokens.get('--paper'));
+      expect(tray).not.toBe(card);
+      for (const [bg, key] of [[tray, '--ink'], [tray, '--ink-secondary'], [card, '--ink-muted']] as const) {
+        expect(contrast(resolvedColorToken(tokens, key), bg), [theme.id, scheme, key].join(' ')).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  }
+});
+
+it('limits tray resting shadows to the unfocused inner card', () => {
+  const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+  const selectors: string[] = [];
+  css.walkRules(rule => { selectors.push(rule.selector); });
+  expect(selectors).toContain('.composer-tray > .composer-surface:not(:focus-within)');
+  expect(selectors).toContain('.composer-tray > .composer-surface:focus-within');
+  expect(selectors).not.toContain('.composer-tray:focus-within');
+});

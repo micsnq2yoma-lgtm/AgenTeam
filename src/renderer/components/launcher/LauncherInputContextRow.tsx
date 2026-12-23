@@ -50,7 +50,7 @@ export default memo(function LauncherInputContextRow({
   return (
     <div
       data-testid="launcher-context-header"
-      className="flex min-w-0 items-center border-b border-[var(--line-subtle)] px-4 py-1.5"
+      className="flex h-[35px] min-w-0 items-center px-[7px]"
     >
       <div role="group" aria-label={projectLabel} className="flex min-w-0 items-center gap-1">
         <WorkspaceSelector
