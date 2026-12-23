@@ -228,6 +228,8 @@ pub enum HideReason {
     InvalidGeometry,
     NoSafeCorner,
     EmergencyStop,
+    StaleGeneration,
+    NativeError,
     NativeTimeout,
 }
 
@@ -360,6 +362,8 @@ pub enum OverlayActionOutcome {
     Clear,
     Moved,
     Hidden,
+    Rejected,
+    Failed,
 }
 
 /// Synchronous acknowledgment returned by the native overlay thread.
@@ -518,9 +522,16 @@ enum NativeCommand {
         req: AvoidanceRequest,
         reply: SyncSender<OverlayActionAck>,
     },
+    SetEnabled {
+        enabled: bool,
+        reply: SyncSender<Result<OverlayActionAck, String>>,
+    },
     EmergencyStop {
         source: CompanionStopSource,
         reply: SyncSender<OverlayActionAck>,
+    },
+    ResumeAfterStop {
+        reply: SyncSender<u64>,
     },
     Shutdown,
 }
@@ -540,6 +551,7 @@ fn elapsed_mono_ns(origin: Instant) -> u64 {
 /// generation counter, and single-authority emergency stop.
 pub struct CompanionOverlayController {
     enabled: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     mode: Arc<Mutex<CompanionOverlayMode>>,
     last_stop_source: Arc<Mutex<Option<CompanionStopSource>>>,
@@ -557,6 +569,7 @@ impl CompanionOverlayController {
     ) -> Result<Self, String> {
         let (tx, rx) = mpsc::sync_channel::<NativeCommand>(32);
         let enabled = Arc::new(AtomicBool::new(config.enabled));
+        let stopped = Arc::new(AtomicBool::new(false));
         let generation = Arc::new(AtomicU64::new(1));
         let mode = Arc::new(Mutex::new(if config.enabled {
             CompanionOverlayMode::Idle
@@ -567,6 +580,7 @@ impl CompanionOverlayController {
         let mono_origin = Instant::now();
 
         let thread_enabled = Arc::clone(&enabled);
+        let thread_stopped = Arc::clone(&stopped);
         let thread_mode = Arc::clone(&mode);
         let thread_stop = Arc::clone(&last_stop_source);
         let thread_gen = Arc::clone(&generation);
@@ -582,8 +596,13 @@ impl CompanionOverlayController {
                     };
                     // SAFETY: Locks this dedicated worker thread to PMv2 so all
                     // Win32 physical coordinates stay unscaled across monitors.
-                    unsafe {
-                        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                    let prev_dpi = unsafe {
+                        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+                    };
+                    if prev_dpi.is_null() {
+                        crate::ulog_warn!(
+                            "[companion_overlay] SetThreadDpiAwarenessContext(PMv2) returned null"
+                        );
                     }
                 }
 
@@ -593,9 +612,60 @@ impl CompanionOverlayController {
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
                         NativeCommand::AvoidOrHide { req, reply } => {
+                            let active_gen = thread_gen.load(Ordering::Acquire);
+                            let is_stopped = thread_stopped.load(Ordering::Acquire);
+                            if is_stopped || req.generation != active_gen {
+                                if !is_hidden {
+                                    if sink.hide_window().is_err() {
+                                        let ack = OverlayActionAck {
+                                            generation: active_gen,
+                                            step_seq: req.step_seq,
+                                            layout_version: req.layout_version,
+                                            outcome: OverlayActionOutcome::Failed,
+                                            applied_rect: None,
+                                            hide_reason: Some(HideReason::NativeError),
+                                            settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                            settled_at_unix_ms: now_unix_ms(),
+                                        };
+                                        let _ = reply.send(ack);
+                                        continue;
+                                    }
+                                    is_hidden = true;
+                                }
+                                let ack = OverlayActionAck {
+                                    generation: active_gen,
+                                    step_seq: req.step_seq,
+                                    layout_version: req.layout_version,
+                                    outcome: OverlayActionOutcome::Rejected,
+                                    applied_rect: None,
+                                    hide_reason: Some(if is_stopped {
+                                        HideReason::EmergencyStop
+                                    } else {
+                                        HideReason::StaleGeneration
+                                    }),
+                                    settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                    settled_at_unix_ms: now_unix_ms(),
+                                };
+                                let _ = reply.send(ack);
+                                continue;
+                            }
+
                             if !thread_enabled.load(Ordering::Acquire) {
                                 if !is_hidden {
-                                    let _ = sink.hide_window();
+                                    if sink.hide_window().is_err() {
+                                        let ack = OverlayActionAck {
+                                            generation: req.generation,
+                                            step_seq: req.step_seq,
+                                            layout_version: req.layout_version,
+                                            outcome: OverlayActionOutcome::Failed,
+                                            applied_rect: None,
+                                            hide_reason: Some(HideReason::NativeError),
+                                            settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                            settled_at_unix_ms: now_unix_ms(),
+                                        };
+                                        let _ = reply.send(ack);
+                                        continue;
+                                    }
                                     is_hidden = true;
                                 }
                                 let ack = OverlayActionAck {
@@ -624,21 +694,54 @@ impl CompanionOverlayController {
                             let ack = match plan {
                                 AvoidancePlan::Clear { rect } => {
                                     if is_hidden {
-                                        let _ = sink.move_no_activate(rect);
-                                        is_hidden = false;
-                                    }
-                                    if let Ok(mut m) = thread_mode.lock() {
-                                        *m = CompanionOverlayMode::Working;
-                                    }
-                                    OverlayActionAck {
-                                        generation: req.generation,
-                                        step_seq: req.step_seq,
-                                        layout_version: req.layout_version,
-                                        outcome: OverlayActionOutcome::Clear,
-                                        applied_rect: Some(rect),
-                                        hide_reason: None,
-                                        settled_at_mono_ns: elapsed_mono_ns(mono_origin),
-                                        settled_at_unix_ms: now_unix_ms(),
+                                        let show_ok = sink.move_no_activate(rect).is_ok()
+                                            && sink.verify_clickthrough_styles();
+                                        if !show_ok {
+                                            let _ = sink.hide_window();
+                                            is_hidden = true;
+                                            if let Ok(mut m) = thread_mode.lock() {
+                                                *m = CompanionOverlayMode::Hidden;
+                                            }
+                                            OverlayActionAck {
+                                                generation: req.generation,
+                                                step_seq: req.step_seq,
+                                                layout_version: req.layout_version,
+                                                outcome: OverlayActionOutcome::Failed,
+                                                applied_rect: None,
+                                                hide_reason: Some(HideReason::NativeError),
+                                                settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                                settled_at_unix_ms: now_unix_ms(),
+                                            }
+                                        } else {
+                                            is_hidden = false;
+                                            if let Ok(mut m) = thread_mode.lock() {
+                                                *m = CompanionOverlayMode::Working;
+                                            }
+                                            OverlayActionAck {
+                                                generation: req.generation,
+                                                step_seq: req.step_seq,
+                                                layout_version: req.layout_version,
+                                                outcome: OverlayActionOutcome::Clear,
+                                                applied_rect: Some(rect),
+                                                hide_reason: None,
+                                                settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                                settled_at_unix_ms: now_unix_ms(),
+                                            }
+                                        }
+                                    } else {
+                                        if let Ok(mut m) = thread_mode.lock() {
+                                            *m = CompanionOverlayMode::Working;
+                                        }
+                                        OverlayActionAck {
+                                            generation: req.generation,
+                                            step_seq: req.step_seq,
+                                            layout_version: req.layout_version,
+                                            outcome: OverlayActionOutcome::Clear,
+                                            applied_rect: Some(rect),
+                                            hide_reason: None,
+                                            settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                            settled_at_unix_ms: now_unix_ms(),
+                                        }
                                     }
                                 }
                                 AvoidancePlan::Moved { rect } => {
@@ -661,7 +764,38 @@ impl CompanionOverlayController {
                                             settled_at_unix_ms: now_unix_ms(),
                                         }
                                     } else {
-                                        let _ = sink.hide_window();
+                                        let hide_ok = sink.hide_window().is_ok();
+                                        if hide_ok {
+                                            is_hidden = true;
+                                        }
+                                        if let Ok(mut m) = thread_mode.lock() {
+                                            *m = CompanionOverlayMode::Hidden;
+                                        }
+                                        OverlayActionAck {
+                                            generation: req.generation,
+                                            step_seq: req.step_seq,
+                                            layout_version: req.layout_version,
+                                            outcome: OverlayActionOutcome::Failed,
+                                            applied_rect: None,
+                                            hide_reason: Some(HideReason::NativeError),
+                                            settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                            settled_at_unix_ms: now_unix_ms(),
+                                        }
+                                    }
+                                }
+                                AvoidancePlan::Hidden { reason } => {
+                                    if sink.hide_window().is_err() {
+                                        OverlayActionAck {
+                                            generation: req.generation,
+                                            step_seq: req.step_seq,
+                                            layout_version: req.layout_version,
+                                            outcome: OverlayActionOutcome::Failed,
+                                            applied_rect: None,
+                                            hide_reason: Some(HideReason::NativeError),
+                                            settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                            settled_at_unix_ms: now_unix_ms(),
+                                        }
+                                    } else {
                                         is_hidden = true;
                                         if let Ok(mut m) = thread_mode.lock() {
                                             *m = CompanionOverlayMode::Hidden;
@@ -672,53 +806,105 @@ impl CompanionOverlayController {
                                             layout_version: req.layout_version,
                                             outcome: OverlayActionOutcome::Hidden,
                                             applied_rect: None,
-                                            hide_reason: Some(HideReason::InvalidGeometry),
+                                            hide_reason: Some(reason),
                                             settled_at_mono_ns: elapsed_mono_ns(mono_origin),
                                             settled_at_unix_ms: now_unix_ms(),
                                         }
                                     }
                                 }
-                                AvoidancePlan::Hidden { reason } => {
-                                    let _ = sink.hide_window();
-                                    is_hidden = true;
-                                    if let Ok(mut m) = thread_mode.lock() {
-                                        *m = CompanionOverlayMode::Hidden;
-                                    }
-                                    OverlayActionAck {
-                                        generation: req.generation,
-                                        step_seq: req.step_seq,
-                                        layout_version: req.layout_version,
-                                        outcome: OverlayActionOutcome::Hidden,
-                                        applied_rect: None,
-                                        hide_reason: Some(reason),
-                                        settled_at_mono_ns: elapsed_mono_ns(mono_origin),
-                                        settled_at_unix_ms: now_unix_ms(),
-                                    }
-                                }
                             };
                             let _ = reply.send(ack);
                         }
+                        NativeCommand::SetEnabled { enabled, reply } => {
+                            thread_enabled.store(enabled, Ordering::Release);
+                            let cur_gen = thread_gen.load(Ordering::Acquire);
+                            if !enabled {
+                                match sink.hide_window() {
+                                    Ok(()) => {
+                                        is_hidden = true;
+                                        if let Ok(mut m) = thread_mode.lock() {
+                                            *m = CompanionOverlayMode::Hidden;
+                                        }
+                                        let _ = reply.send(Ok(OverlayActionAck {
+                                            generation: cur_gen,
+                                            step_seq: 0,
+                                            layout_version: 0,
+                                            outcome: OverlayActionOutcome::Hidden,
+                                            applied_rect: None,
+                                            hide_reason: Some(HideReason::PilotDisabled),
+                                            settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                            settled_at_unix_ms: now_unix_ms(),
+                                        }));
+                                    }
+                                    Err(err) => {
+                                        let _ = reply.send(Err(err));
+                                    }
+                                }
+                            } else {
+                                if !thread_stopped.load(Ordering::Acquire) {
+                                    if let Ok(mut m) = thread_mode.lock() {
+                                        *m = CompanionOverlayMode::Idle;
+                                    }
+                                }
+                                let _ = reply.send(Ok(OverlayActionAck {
+                                    generation: cur_gen,
+                                    step_seq: 0,
+                                    layout_version: 0,
+                                    outcome: OverlayActionOutcome::Clear,
+                                    applied_rect: None,
+                                    hide_reason: None,
+                                    settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                    settled_at_unix_ms: now_unix_ms(),
+                                }));
+                            }
+                        }
                         NativeCommand::EmergencyStop { source, reply } => {
                             let next_gen = thread_gen.fetch_add(1, Ordering::AcqRel) + 1;
-                            let _ = sink.hide_window();
-                            is_hidden = true;
+                            thread_stopped.store(true, Ordering::Release);
                             if let Ok(mut s) = thread_stop.lock() {
                                 *s = Some(source);
                             }
                             if let Ok(mut m) = thread_mode.lock() {
                                 *m = CompanionOverlayMode::Paused;
                             }
-                            let ack = OverlayActionAck {
-                                generation: next_gen,
-                                step_seq: 0,
-                                layout_version: 0,
-                                outcome: OverlayActionOutcome::Hidden,
-                                applied_rect: None,
-                                hide_reason: Some(HideReason::EmergencyStop),
-                                settled_at_mono_ns: elapsed_mono_ns(mono_origin),
-                                settled_at_unix_ms: now_unix_ms(),
+                            let ack = match sink.hide_window() {
+                                Ok(()) => {
+                                    is_hidden = true;
+                                    OverlayActionAck {
+                                        generation: next_gen,
+                                        step_seq: 0,
+                                        layout_version: 0,
+                                        outcome: OverlayActionOutcome::Hidden,
+                                        applied_rect: None,
+                                        hide_reason: Some(HideReason::EmergencyStop),
+                                        settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                        settled_at_unix_ms: now_unix_ms(),
+                                    }
+                                }
+                                Err(_) => OverlayActionAck {
+                                    generation: next_gen,
+                                    step_seq: 0,
+                                    layout_version: 0,
+                                    outcome: OverlayActionOutcome::Failed,
+                                    applied_rect: None,
+                                    hide_reason: Some(HideReason::NativeError),
+                                    settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                    settled_at_unix_ms: now_unix_ms(),
+                                },
                             };
                             let _ = reply.send(ack);
+                        }
+                        NativeCommand::ResumeAfterStop { reply } => {
+                            thread_stopped.store(false, Ordering::Release);
+                            let cur_gen = thread_gen.load(Ordering::Acquire);
+                            if let Ok(mut m) = thread_mode.lock() {
+                                *m = if thread_enabled.load(Ordering::Acquire) {
+                                    CompanionOverlayMode::Idle
+                                } else {
+                                    CompanionOverlayMode::Hidden
+                                };
+                            }
+                            let _ = reply.send(cur_gen);
                         }
                         NativeCommand::Shutdown => break,
                     }
@@ -728,6 +914,7 @@ impl CompanionOverlayController {
 
         Ok(Self {
             enabled,
+            stopped,
             generation,
             mode,
             last_stop_source,
@@ -740,15 +927,36 @@ impl CompanionOverlayController {
         self.enabled.load(Ordering::Acquire)
     }
 
-    pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Release);
-        if let Ok(mut m) = self.mode.lock() {
-            *m = if enabled {
-                CompanionOverlayMode::Idle
-            } else {
-                CompanionOverlayMode::Hidden
-            };
-        }
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Toggle the pilot gate synchronously on the native thread.
+    /// Turning off (`enabled = false`) immediately hides the native window and
+    /// propagates any Win32 hide error (fail-closed).
+    pub fn set_enabled(&self, enabled: bool) -> Result<OverlayActionAck, String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(NativeCommand::SetEnabled {
+                enabled,
+                reply: reply_tx,
+            })
+            .map_err(|_| "companion overlay native thread is unavailable".to_string())?;
+        reply_rx
+            .recv_timeout(Duration::from_millis(250))
+            .map_err(|_| "companion overlay set_enabled timed out".to_string())?
+    }
+
+    /// Explicitly clear emergency-stop lock after human approval/takeover and
+    /// return the active generation required for subsequent requests.
+    pub fn resume_after_stop(&self) -> Result<u64, String> {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(NativeCommand::ResumeAfterStop { reply: reply_tx })
+            .map_err(|_| "companion overlay native thread is unavailable".to_string())?;
+        reply_rx
+            .recv_timeout(Duration::from_millis(250))
+            .map_err(|_| "companion overlay resume_after_stop timed out".to_string())
     }
 
     pub fn current_generation(&self) -> u64 {
@@ -1166,5 +1374,196 @@ mod tests {
                 && !raw.contains("allow-emit"),
             "companion overlay capability must never grant write/command/focus/emit permissions"
         );
+    }
+
+    struct RecordingOverlaySink {
+        move_calls: Arc<AtomicU64>,
+        hide_calls: Arc<AtomicU64>,
+        fail_move: Arc<AtomicBool>,
+        fail_hide: Arc<AtomicBool>,
+    }
+
+    impl NativeOverlaySink for RecordingOverlaySink {
+        fn move_no_activate(&mut self, _rect: PhysicalRect) -> Result<(), String> {
+            self.move_calls.fetch_add(1, Ordering::AcqRel);
+            if self.fail_move.load(Ordering::Acquire) {
+                return Err("injected move failure".to_string());
+            }
+            Ok(())
+        }
+
+        fn hide_window(&mut self) -> Result<(), String> {
+            self.hide_calls.fetch_add(1, Ordering::AcqRel);
+            if self.fail_hide.load(Ordering::Acquire) {
+                return Err("injected hide failure".to_string());
+            }
+            Ok(())
+        }
+
+        fn verify_clickthrough_styles(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn stale_or_stopped_request_after_emergency_stop_never_reshows_overlay() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let initial = PhysicalRect::new(1684, 836, 220, 188);
+        let move_calls = Arc::new(AtomicU64::new(0));
+        let hide_calls = Arc::new(AtomicU64::new(0));
+        let sink = RecordingOverlaySink {
+            move_calls: Arc::clone(&move_calls),
+            hide_calls: Arc::clone(&hide_calls),
+            fail_move: Arc::new(AtomicBool::new(false)),
+            fail_hide: Arc::new(AtomicBool::new(false)),
+        };
+
+        let ctrl = CompanionOverlayController::spawn(
+            CompanionOverlayConfig { enabled: true },
+            initial,
+            sink,
+        )
+        .expect("spawn controller");
+
+        // Trigger emergency stop: generation increments 1 -> 2, overlay hidden & stopped.
+        let stop_ack = ctrl.request_emergency_stop(CompanionStopSource::HostTray);
+        assert_eq!(stop_ack.outcome, OverlayActionOutcome::Hidden);
+        assert_eq!(stop_ack.generation, 2);
+        assert!(ctrl.is_stopped());
+        assert_eq!(hide_calls.load(Ordering::Acquire), 1);
+
+        // Stale in-flight generation 1 request MUST be rejected without calling move_no_activate.
+        let stale_ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 1,
+            layout_version: 1,
+            target_rect: Some(PhysicalRect::new(100, 100, 100, 100)),
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors: monitors.clone(),
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(stale_ack.outcome, OverlayActionOutcome::Rejected);
+        assert_eq!(stale_ack.hide_reason, Some(HideReason::EmergencyStop));
+        assert_eq!(move_calls.load(Ordering::Acquire), 0);
+        assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Paused);
+
+        // Even a request with generation 2 is blocked until explicit resume_after_stop().
+        let blocked_ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 2,
+            step_seq: 2,
+            layout_version: 1,
+            target_rect: Some(PhysicalRect::new(100, 100, 100, 100)),
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors: monitors.clone(),
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(blocked_ack.outcome, OverlayActionOutcome::Rejected);
+        assert_eq!(move_calls.load(Ordering::Acquire), 0);
+
+        // After explicit resume, stale generation 1 is STILL rejected, while active gen 2 works.
+        let resumed_gen = ctrl.resume_after_stop().expect("resume after stop");
+        assert_eq!(resumed_gen, 2);
+        assert!(!ctrl.is_stopped());
+
+        let stale_after_resume = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 3,
+            layout_version: 1,
+            target_rect: Some(PhysicalRect::new(100, 100, 100, 100)),
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors: monitors.clone(),
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(stale_after_resume.outcome, OverlayActionOutcome::Rejected);
+        assert_eq!(stale_after_resume.hide_reason, Some(HideReason::StaleGeneration));
+        assert_eq!(move_calls.load(Ordering::Acquire), 0);
+
+        let valid_ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: resumed_gen,
+            step_seq: 4,
+            layout_version: 1,
+            target_rect: Some(PhysicalRect::new(100, 100, 100, 100)),
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors,
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(valid_ack.outcome, OverlayActionOutcome::Clear);
+        assert_eq!(move_calls.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn hide_and_show_failures_are_never_swallowed_and_set_enabled_false_hides_immediately() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let initial = PhysicalRect::new(1684, 836, 220, 188);
+        let move_calls = Arc::new(AtomicU64::new(0));
+        let hide_calls = Arc::new(AtomicU64::new(0));
+        let fail_move = Arc::new(AtomicBool::new(false));
+        let fail_hide = Arc::new(AtomicBool::new(true));
+
+        let sink = RecordingOverlaySink {
+            move_calls: Arc::clone(&move_calls),
+            hide_calls: Arc::clone(&hide_calls),
+            fail_move: Arc::clone(&fail_move),
+            fail_hide: Arc::clone(&fail_hide),
+        };
+
+        let ctrl = CompanionOverlayController::spawn(
+            CompanionOverlayConfig { enabled: true },
+            initial,
+            sink,
+        )
+        .expect("spawn controller");
+
+        // Fullscreen capture hide MUST fail closed if native hide fails.
+        let failed_hide = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 1,
+            layout_version: 1,
+            target_rect: None,
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors: monitors.clone(),
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: true,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(failed_hide.outcome, OverlayActionOutcome::Failed);
+        assert_eq!(failed_hide.hide_reason, Some(HideReason::NativeError));
+        assert_eq!(hide_calls.load(Ordering::Acquire), 1);
+
+        // set_enabled(false) propagates native hide failure instead of swallowing it.
+        assert!(ctrl.set_enabled(false).is_err());
+        assert_eq!(hide_calls.load(Ordering::Acquire), 2);
+
+        // Once native hide succeeds, set_enabled(false) immediately hides the native window.
+        fail_hide.store(false, Ordering::Release);
+        let disable_ack = ctrl.set_enabled(false).expect("set_enabled(false) succeeds");
+        assert_eq!(disable_ack.outcome, OverlayActionOutcome::Hidden);
+        assert_eq!(disable_ack.hide_reason, Some(HideReason::PilotDisabled));
+        assert_eq!(hide_calls.load(Ordering::Acquire), 3);
+
+        // Re-enable and verify reshow failure during Clear is also fail-closed.
+        ctrl.set_enabled(true).expect("set_enabled(true)");
+        fail_move.store(true, Ordering::Release);
+        let failed_show = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 2,
+            layout_version: 1,
+            target_rect: Some(PhysicalRect::new(100, 100, 100, 100)),
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors,
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(failed_show.outcome, OverlayActionOutcome::Failed);
+        assert_eq!(failed_show.hide_reason, Some(HideReason::NativeError));
     }
 }

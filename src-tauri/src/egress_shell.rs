@@ -102,6 +102,12 @@ pub fn guard_invoke(
     handler: impl Fn(Invoke<tauri::Wry>) -> bool,
 ) -> impl Fn(Invoke<tauri::Wry>) -> bool {
     move |invoke| {
+        if let Some(reason) =
+            companion_overlay_invoke_rejection(invoke.message.webview_ref().label())
+        {
+            invoke.resolver.reject(reason);
+            return true;
+        }
         let always_allowed = matches!(
             invoke.message.command(),
             "cmd_get_egress_restriction"
@@ -121,6 +127,15 @@ pub fn guard_invoke(
         }
         handler(invoke)
     }
+}
+
+/// Hard-reject ALL business IPC commands originating from the least-privilege
+/// `companion-overlay` webview regardless of egress whitelist status.
+fn companion_overlay_invoke_rejection(webview_label: &str) -> Option<&'static str> {
+    if webview_label == crate::companion_overlay::COMPANION_OVERLAY_WINDOW_LABEL {
+        return Some("companion_overlay_ipc_forbidden");
+    }
+    None
 }
 
 /// Fail-closed admission for every non-whitelisted IPC command. `Checking`
@@ -562,5 +577,17 @@ mod tests {
             retired,
             vec!["s-agy".to_string(), "s-builtin-raw".to_string()]
         );
+    }
+
+    #[test]
+    fn companion_overlay_webview_rejects_all_business_ipc_commands() {
+        assert_eq!(
+            companion_overlay_invoke_rejection(
+                crate::companion_overlay::COMPANION_OVERLAY_WINDOW_LABEL
+            ),
+            Some("companion_overlay_ipc_forbidden")
+        );
+        assert_eq!(companion_overlay_invoke_rejection("main"), None);
+        assert_eq!(companion_overlay_invoke_rejection("chat-popout-1"), None);
     }
 }
