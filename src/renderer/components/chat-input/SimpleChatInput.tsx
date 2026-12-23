@@ -54,7 +54,7 @@ import QueuedMessagesPanel from '../QueuedMessageBubble';
 import CronTaskStatusBar from '../cron/CronTaskStatusBar';
 import GoalStatusBar from '../goal/GoalStatusBar';
 import { useUndoStack } from '@/hooks/useUndoStack';
-import { useEmployees } from '@/hooks/useEmployees';
+import { useDeletedEmployeeSessions, useEmployees } from '@/hooks/useEmployees';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { IMAGE_UNDERSTANDING_TOOL_ID } from '../../../shared/official-tools';
 import { reasoningEffortChoices, REASONING_EFFORT_DESCRIPTIONS, REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
@@ -517,6 +517,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // reads the latest value without re-binding (its deps are intentionally pinned).
   const { config, projects, managedCodexModelCatalogStatus } = useConfigData();
   const mentionEmployees = useEmployees();
+  const deletedEmployeeSessions = useDeletedEmployeeSessions();
   const { localWorkspaceIcons, sessionWorkspaces } = useMemo(() => {
     const projections = resolveAgentWorkspaceProjections(projects, config.agents ?? []).agentProjections;
     const icons = Object.fromEntries(
@@ -770,6 +771,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     sessionId,
     sessionWorkspaces,
     mentionEmployees,
+    deletedEmployeeSessions,
   );
   const mentionAutoHidden =
     mentionPicker.hasNoMatches &&
