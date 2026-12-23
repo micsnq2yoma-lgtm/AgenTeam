@@ -16,6 +16,8 @@ const ALLOWED = new Set([
   'components/launcher/WorkspaceIcon.tsx',
   // Official AgenTeam brand mark (`assets/brand/agenteam-mark.svg`) with CSS blink layers.
   'components/AnimatedBrandMark.tsx',
+  // ISS-038 V1 desktop companion mascot illustration (not a UI icon).
+  'components/companion/V1CompanionMascot.tsx',
   // Data visualisations, not icons.
   'components/UsageStatsPanel.tsx',
   'components/ContextUsageIndicator.tsx',

@@ -11,6 +11,7 @@ pub mod browser_resource;
 pub mod browser_runtime_authority;
 pub mod brief_sources;
 pub mod cli;
+pub mod companion_overlay;
 pub mod qa_sandbox;
 pub mod cliproxy;
 mod commands;

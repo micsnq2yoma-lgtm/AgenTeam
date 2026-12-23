@@ -1,0 +1,1163 @@
+//! ISS-038 Wave 0-1 Track 3: Least-privilege, permanently click-through,
+//! non-activating V1 desktop companion overlay foundation.
+//!
+//! Security & architecture invariants (per ISS-038 advisory consensus):
+//! - Default hidden pilot gate (`enabled = false`): never auto-shows until
+//!   explicitly enabled by the host.
+//! - Permanent click-through & non-activating window styles on Windows:
+//!   `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`, verified by
+//!   re-reading `GWL_EXSTYLE` after `SetWindowPos(..., SWP_NOACTIVATE)`.
+//! - Single stop authority: stop/revoke flows exclusively through Host Tray,
+//!   Host Main UI, or session-scoped Global Emergency Hotkey. The overlay
+//!   window itself never intercepts pointer/focus or renders hover buttons.
+//! - Dedicated native OS thread (`companion-overlay-native`, PMv2 DPI aware on
+//!   Windows) executes signed `i32` virtual-desktop physical coordinate
+//!   avoidance / hiding without waiting on JS animations or holding locks across
+//!   callbacks, returning monotonic settle timestamps so fullscreen captures can
+//!   discard stale frames.
+
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+/// Dedicated Tauri window label bound to `capabilities/companion-overlay.json`.
+pub const COMPANION_OVERLAY_WINDOW_LABEL: &str = "companion-overlay";
+
+/// Read-only event emitted by the Rust host to update the V1 companion view.
+pub const EVENT_COMPANION_STATE: &str = "companion-overlay:state";
+
+/// Query route rendered by the lightweight `CompanionOverlayApp` entry.
+pub const COMPANION_OVERLAY_URL_QUERY: &str = "index.html?companionOverlay=1";
+
+/// Default logical size of the compact V1 single-protagonist workstation overlay.
+pub const COMPANION_OVERLAY_WIDTH: i32 = 220;
+pub const COMPANION_OVERLAY_HEIGHT: i32 = 188;
+
+/// Default safety margin (physical pixels) around an active target rectangle.
+pub const DEFAULT_AVOIDANCE_MARGIN_PX: i32 = 24;
+
+/// Default inset (physical pixels) from a monitor work-area corner.
+pub const DEFAULT_CORNER_INSET_PX: i32 = 16;
+
+/// Win32 extended window style bits that MUST remain locked on the overlay HWND:
+/// - `WS_EX_TRANSPARENT` (0x0000_0020): permanently click-through
+/// - `WS_EX_TOOLWINDOW`  (0x0000_0080): excluded from taskbar / Alt-Tab
+/// - `WS_EX_NOACTIVATE`  (0x0800_0000): never steals foreground focus
+pub const WIN32_WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+pub const WIN32_WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+pub const WIN32_WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+pub const REQUIRED_WIN32_EX_STYLES: u32 =
+    WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_TOOLWINDOW | WIN32_WS_EX_NOACTIVATE;
+
+/// Verify that a read-back `GWL_EXSTYLE` bitmask contains every mandatory
+/// permanent click-through / non-activating / toolwindow bit.
+pub fn verify_required_ex_styles(actual_ex_style: u32) -> bool {
+    (actual_ex_style & REQUIRED_WIN32_EX_STYLES) == REQUIRED_WIN32_EX_STYLES
+}
+
+/// Pilot configuration gate. Defaults to hidden (`enabled = false`) so normal
+/// desktop sessions are completely unaffected until explicitly opted in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionOverlayConfig {
+    pub enabled: bool,
+}
+
+/// The only authorized host sources that may trigger an immediate stop/revoke.
+/// The overlay window itself is intentionally NOT a variant here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanionStopSource {
+    HostTray,
+    HostMainUi,
+    GlobalEmergencyHotkey,
+}
+
+/// Visual state of the V1 companion overlay.
+///
+/// Per ISS-038 decision `5A`, sensitive input and general pause share a single
+/// unified `Paused` posture ("已暂停 · 等待接管") without a separate eye-cover
+/// branch or any field/password metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanionOverlayMode {
+    Hidden,
+    Idle,
+    Working,
+    Dodging,
+    Paused,
+}
+
+/// Minimal read-only visual snapshot pushed from Rust to the companion WebView.
+/// Contains zero user text, window titles, keystrokes, or field metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionVisualSnapshot {
+    pub mode: CompanionOverlayMode,
+    pub generation: u64,
+    pub layout_version: u64,
+    pub updated_at_ms: i64,
+}
+
+/// Signed Win32 Per-Monitor-V2 (`PMv2`) physical pixel rectangle.
+/// Supports negative `x` / `y` coordinates on left or top secondary monitors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhysicalRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl PhysicalRect {
+    pub const fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Reject zero/negative extents or i32 overflow. A degenerate `(0,0,0,0)`
+    /// rect is strictly invalid and never allowed to fall back to origin `(0,0)`.
+    pub fn is_valid(&self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.x.checked_add(self.width).is_some()
+            && self.y.checked_add(self.height).is_some()
+    }
+
+    pub fn right(&self) -> Option<i32> {
+        self.x.checked_add(self.width)
+    }
+
+    pub fn bottom(&self) -> Option<i32> {
+        self.y.checked_add(self.height)
+    }
+
+    pub fn intersects(&self, other: &Self) -> bool {
+        if !self.is_valid() || !other.is_valid() {
+            return false;
+        }
+        let (Some(r1), Some(b1), Some(r2), Some(b2)) =
+            (self.right(), self.bottom(), other.right(), other.bottom())
+        else {
+            return false;
+        };
+        self.x < r2 && r1 > other.x && self.y < b2 && b1 > other.y
+    }
+
+    pub fn expanded(&self, margin: i32) -> Option<Self> {
+        if !self.is_valid() || margin < 0 {
+            return None;
+        }
+        let x = self.x.saturating_sub(margin);
+        let y = self.y.saturating_sub(margin);
+        let double = margin.saturating_mul(2);
+        let width = self.width.saturating_add(double);
+        let height = self.height.saturating_add(double);
+        let rect = Self {
+            x,
+            y,
+            width,
+            height,
+        };
+        rect.is_valid().then_some(rect)
+    }
+
+    pub fn contains_rect(&self, inner: &Self) -> bool {
+        if !self.is_valid() || !inner.is_valid() {
+            return false;
+        }
+        let (Some(r1), Some(b1), Some(r2), Some(b2)) =
+            (self.right(), self.bottom(), inner.right(), inner.bottom())
+        else {
+            return false;
+        };
+        inner.x >= self.x && inner.y >= self.y && r2 <= r1 && b2 <= b1
+    }
+
+    pub fn manhattan_distance_to(&self, other: &Self) -> i64 {
+        (i64::from(self.x) - i64::from(other.x)).abs()
+            + (i64::from(self.y) - i64::from(other.y)).abs()
+    }
+}
+
+/// One monitor work area in signed `PMv2` physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorWorkArea {
+    pub work_rect: PhysicalRect,
+    pub dpi_scale: f32,
+}
+
+/// Virtual desktop bounding box in signed `PMv2` physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VirtualDesktopBounds {
+    pub rect: PhysicalRect,
+}
+
+impl VirtualDesktopBounds {
+    pub fn is_valid(&self) -> bool {
+        self.rect.is_valid()
+    }
+}
+
+/// Deterministic pure avoidance plan computed before any Win32 move/hide call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AvoidancePlan {
+    /// Current overlay placement does not intersect the expanded target rect.
+    Clear { rect: PhysicalRect },
+    /// Move overlay atomically to a non-overlapping physical coordinate rect.
+    Moved { rect: PhysicalRect },
+    /// Hide overlay (e.g., fullscreen capture, invalid bounds, or no safe corner).
+    Hidden { reason: HideReason },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HideReason {
+    PilotDisabled,
+    FullscreenCapture,
+    InvalidGeometry,
+    NoSafeCorner,
+    EmergencyStop,
+    NativeTimeout,
+}
+
+/// Pure `PMv2` signed-coordinate avoidance planner.
+///
+/// Guarantees:
+/// - Never fabricates a `(0, 0)` fallback when target or virtual bounds are invalid.
+/// - Fully supports negative `x`/`y` coordinates on left or upper secondary monitors.
+/// - Prefers staying put (`Clear`) when safe; otherwise picks the nearest safe
+///   corner inside a monitor work area; otherwise returns `Hidden`.
+pub fn compute_avoidance_plan(
+    current_rect: PhysicalRect,
+    target_rect: Option<PhysicalRect>,
+    margin_px: i32,
+    monitors: &[MonitorWorkArea],
+    virtual_bounds: VirtualDesktopBounds,
+    force_hide_for_fullscreen: bool,
+) -> AvoidancePlan {
+    if force_hide_for_fullscreen {
+        return AvoidancePlan::Hidden {
+            reason: HideReason::FullscreenCapture,
+        };
+    }
+    if !current_rect.is_valid() || !virtual_bounds.is_valid() || monitors.is_empty() {
+        return AvoidancePlan::Hidden {
+            reason: HideReason::InvalidGeometry,
+        };
+    }
+    let Some(target) = target_rect else {
+        if virtual_bounds.rect.contains_rect(&current_rect) {
+            return AvoidancePlan::Clear { rect: current_rect };
+        }
+        return AvoidancePlan::Hidden {
+            reason: HideReason::InvalidGeometry,
+        };
+    };
+    if !target.is_valid() {
+        return AvoidancePlan::Hidden {
+            reason: HideReason::InvalidGeometry,
+        };
+    }
+    let Some(guarded_target) = target.expanded(margin_px.max(0)) else {
+        return AvoidancePlan::Hidden {
+            reason: HideReason::InvalidGeometry,
+        };
+    };
+
+    if virtual_bounds.rect.contains_rect(&current_rect) && !current_rect.intersects(&guarded_target)
+    {
+        return AvoidancePlan::Clear { rect: current_rect };
+    }
+
+    let mut best: Option<(i64, PhysicalRect)> = None;
+    for monitor in monitors {
+        if !monitor.work_rect.is_valid() {
+            continue;
+        }
+        let work = monitor.work_rect;
+        let inset = DEFAULT_CORNER_INSET_PX
+            .min((work.width - current_rect.width).max(0) / 2)
+            .min((work.height - current_rect.height).max(0) / 2);
+
+        let (Some(work_r), Some(work_b)) = (work.right(), work.bottom()) else {
+            continue;
+        };
+        let left_x = work.x.saturating_add(inset);
+        let right_x = work_r
+            .saturating_sub(current_rect.width)
+            .saturating_sub(inset);
+        let top_y = work.y.saturating_add(inset);
+        let bottom_y = work_b
+            .saturating_sub(current_rect.height)
+            .saturating_sub(inset);
+
+        let candidates = [
+            PhysicalRect::new(right_x, bottom_y, current_rect.width, current_rect.height),
+            PhysicalRect::new(left_x, bottom_y, current_rect.width, current_rect.height),
+            PhysicalRect::new(right_x, top_y, current_rect.width, current_rect.height),
+            PhysicalRect::new(left_x, top_y, current_rect.width, current_rect.height),
+        ];
+
+        for candidate in candidates {
+            if !candidate.is_valid()
+                || !work.contains_rect(&candidate)
+                || !virtual_bounds.rect.contains_rect(&candidate)
+                || candidate.intersects(&guarded_target)
+            {
+                continue;
+            }
+            let dist = current_rect.manhattan_distance_to(&candidate);
+            if best.is_none_or(|(best_dist, _)| dist < best_dist) {
+                best = Some((dist, candidate));
+            }
+        }
+    }
+
+    match best {
+        Some((_, rect)) => AvoidancePlan::Moved { rect },
+        None => AvoidancePlan::Hidden {
+            reason: HideReason::NoSafeCorner,
+        },
+    }
+}
+
+/// Request sent by Track 2 (action gate / capture coordinator) before a physical
+/// desktop action or fullscreen capture.
+#[derive(Debug, Clone)]
+pub struct AvoidanceRequest {
+    pub generation: u64,
+    pub step_seq: u64,
+    pub layout_version: u64,
+    pub target_rect: Option<PhysicalRect>,
+    pub margin_px: i32,
+    pub monitors: Vec<MonitorWorkArea>,
+    pub virtual_bounds: VirtualDesktopBounds,
+    pub force_hide_for_fullscreen: bool,
+    pub timeout: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayActionOutcome {
+    Clear,
+    Moved,
+    Hidden,
+}
+
+/// Synchronous acknowledgment returned by the native overlay thread.
+///
+/// Fullscreen capture callers MUST discard any frame whose capture timestamp
+/// is earlier than `settled_at_mono_ns` when `outcome == Hidden`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayActionAck {
+    pub generation: u64,
+    pub step_seq: u64,
+    pub layout_version: u64,
+    pub outcome: OverlayActionOutcome,
+    pub applied_rect: Option<PhysicalRect>,
+    pub hide_reason: Option<HideReason>,
+    pub settled_at_mono_ns: u64,
+    pub settled_at_unix_ms: i64,
+}
+
+/// Native window operation sink injected into the dedicated OS worker thread.
+/// Production Windows uses real Win32 `SetWindowPos` / `ShowWindow` + style check;
+/// unit tests inject a deterministic mock sink without requiring a live HWND.
+pub trait NativeOverlaySink: Send + 'static {
+    fn move_no_activate(&mut self, rect: PhysicalRect) -> Result<(), String>;
+    fn hide_window(&mut self) -> Result<(), String>;
+    fn verify_clickthrough_styles(&self) -> bool;
+}
+
+/// No-op native sink used when the pilot overlay window has not been spawned yet
+/// (or on non-Windows targets).
+#[derive(Debug, Default)]
+pub struct HeadlessOverlaySink {
+    pub last_rect: Option<PhysicalRect>,
+    pub hidden: bool,
+}
+
+impl NativeOverlaySink for HeadlessOverlaySink {
+    fn move_no_activate(&mut self, rect: PhysicalRect) -> Result<(), String> {
+        self.last_rect = Some(rect);
+        self.hidden = false;
+        Ok(())
+    }
+
+    fn hide_window(&mut self) -> Result<(), String> {
+        self.hidden = true;
+        Ok(())
+    }
+
+    fn verify_clickthrough_styles(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub struct Win32OverlaySink {
+    hwnd_raw: isize,
+}
+
+#[cfg(target_os = "windows")]
+impl Win32OverlaySink {
+    pub fn new(hwnd_raw: isize) -> Result<Self, String> {
+        if hwnd_raw == 0 {
+            return Err("invalid null HWND".to_string());
+        }
+        let sink = Self { hwnd_raw };
+        sink.enforce_styles()?;
+        Ok(sink)
+    }
+
+    pub fn enforce_styles(&self) -> Result<(), String> {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        let hwnd = self.hwnd_raw as HWND;
+        // SAFETY: `hwnd` is a verified non-null overlay window handle owned by
+        // this process; setting `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
+        // WS_EX_TOOLWINDOW` and reading back `GWL_EXSTYLE` is standard Win32.
+        unsafe {
+            let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let desired = current | REQUIRED_WIN32_EX_STYLES;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired as isize);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+            );
+            let verified = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if !verify_required_ex_styles(verified) {
+                return Err(format!(
+                    "overlay ex-style verification failed: expected mask {REQUIRED_WIN32_EX_STYLES:#x}, got {verified:#x}"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl NativeOverlaySink for Win32OverlaySink {
+    fn move_no_activate(&mut self, rect: PhysicalRect) -> Result<(), String> {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        };
+        if !rect.is_valid() {
+            return Err("refusing to move overlay to invalid rect".to_string());
+        }
+        self.enforce_styles()?;
+        let hwnd = self.hwnd_raw as HWND;
+        // SAFETY: `hwnd` is non-null; `SWP_NOACTIVATE` guarantees focus is never stolen.
+        let ok = unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        };
+        if ok == 0 {
+            return Err("SetWindowPos failed while moving companion overlay".to_string());
+        }
+        Ok(())
+    }
+
+    fn hide_window(&mut self) -> Result<(), String> {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        let hwnd = self.hwnd_raw as HWND;
+        // SAFETY: `hwnd` is non-null; `SW_HIDE` hides the overlay without activating it.
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+        Ok(())
+    }
+
+    fn verify_clickthrough_styles(&self) -> bool {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE};
+        let hwnd = self.hwnd_raw as HWND;
+        // SAFETY: read-only Win32 style inspection on a valid process HWND.
+        let actual = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 };
+        verify_required_ex_styles(actual)
+    }
+}
+
+enum NativeCommand {
+    AvoidOrHide {
+        req: AvoidanceRequest,
+        reply: SyncSender<OverlayActionAck>,
+    },
+    EmergencyStop {
+        source: CompanionStopSource,
+        reply: SyncSender<OverlayActionAck>,
+    },
+    Shutdown,
+}
+
+fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn elapsed_mono_ns(origin: Instant) -> u64 {
+    origin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+}
+
+/// Host controller managing the dedicated native overlay thread, pilot gate,
+/// generation counter, and single-authority emergency stop.
+pub struct CompanionOverlayController {
+    enabled: Arc<AtomicBool>,
+    generation: Arc<AtomicU64>,
+    mode: Arc<Mutex<CompanionOverlayMode>>,
+    last_stop_source: Arc<Mutex<Option<CompanionStopSource>>>,
+    tx: SyncSender<NativeCommand>,
+    mono_origin: Instant,
+}
+
+impl CompanionOverlayController {
+    /// Spawn the dedicated native OS thread for PMv2 coordinate avoidance and
+    /// hiding. Never waits on JS animations and never holds locks across callbacks.
+    pub fn spawn<S: NativeOverlaySink>(
+        config: CompanionOverlayConfig,
+        initial_rect: PhysicalRect,
+        mut sink: S,
+    ) -> Result<Self, String> {
+        let (tx, rx) = mpsc::sync_channel::<NativeCommand>(32);
+        let enabled = Arc::new(AtomicBool::new(config.enabled));
+        let generation = Arc::new(AtomicU64::new(1));
+        let mode = Arc::new(Mutex::new(if config.enabled {
+            CompanionOverlayMode::Idle
+        } else {
+            CompanionOverlayMode::Hidden
+        }));
+        let last_stop_source = Arc::new(Mutex::new(None));
+        let mono_origin = Instant::now();
+
+        let thread_enabled = Arc::clone(&enabled);
+        let thread_mode = Arc::clone(&mode);
+        let thread_stop = Arc::clone(&last_stop_source);
+        let thread_gen = Arc::clone(&generation);
+
+        std::thread::Builder::new()
+            .name("companion-overlay-native".to_string())
+            .spawn(move || {
+                #[cfg(target_os = "windows")]
+                {
+                    use windows_sys::Win32::UI::HiDpi::{
+                        SetThreadDpiAwarenessContext,
+                        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                    };
+                    // SAFETY: Locks this dedicated worker thread to PMv2 so all
+                    // Win32 physical coordinates stay unscaled across monitors.
+                    unsafe {
+                        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                    }
+                }
+
+                let mut current_rect = initial_rect;
+                let mut is_hidden = !thread_enabled.load(Ordering::Acquire);
+
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        NativeCommand::AvoidOrHide { req, reply } => {
+                            if !thread_enabled.load(Ordering::Acquire) {
+                                if !is_hidden {
+                                    let _ = sink.hide_window();
+                                    is_hidden = true;
+                                }
+                                let ack = OverlayActionAck {
+                                    generation: req.generation,
+                                    step_seq: req.step_seq,
+                                    layout_version: req.layout_version,
+                                    outcome: OverlayActionOutcome::Hidden,
+                                    applied_rect: None,
+                                    hide_reason: Some(HideReason::PilotDisabled),
+                                    settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                    settled_at_unix_ms: now_unix_ms(),
+                                };
+                                let _ = reply.send(ack);
+                                continue;
+                            }
+
+                            let plan = compute_avoidance_plan(
+                                current_rect,
+                                req.target_rect,
+                                req.margin_px,
+                                &req.monitors,
+                                req.virtual_bounds,
+                                req.force_hide_for_fullscreen,
+                            );
+
+                            let ack = match plan {
+                                AvoidancePlan::Clear { rect } => {
+                                    if is_hidden {
+                                        let _ = sink.move_no_activate(rect);
+                                        is_hidden = false;
+                                    }
+                                    if let Ok(mut m) = thread_mode.lock() {
+                                        *m = CompanionOverlayMode::Working;
+                                    }
+                                    OverlayActionAck {
+                                        generation: req.generation,
+                                        step_seq: req.step_seq,
+                                        layout_version: req.layout_version,
+                                        outcome: OverlayActionOutcome::Clear,
+                                        applied_rect: Some(rect),
+                                        hide_reason: None,
+                                        settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                        settled_at_unix_ms: now_unix_ms(),
+                                    }
+                                }
+                                AvoidancePlan::Moved { rect } => {
+                                    let move_ok = sink.move_no_activate(rect).is_ok()
+                                        && sink.verify_clickthrough_styles();
+                                    if move_ok {
+                                        current_rect = rect;
+                                        is_hidden = false;
+                                        if let Ok(mut m) = thread_mode.lock() {
+                                            *m = CompanionOverlayMode::Dodging;
+                                        }
+                                        OverlayActionAck {
+                                            generation: req.generation,
+                                            step_seq: req.step_seq,
+                                            layout_version: req.layout_version,
+                                            outcome: OverlayActionOutcome::Moved,
+                                            applied_rect: Some(rect),
+                                            hide_reason: None,
+                                            settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                            settled_at_unix_ms: now_unix_ms(),
+                                        }
+                                    } else {
+                                        let _ = sink.hide_window();
+                                        is_hidden = true;
+                                        if let Ok(mut m) = thread_mode.lock() {
+                                            *m = CompanionOverlayMode::Hidden;
+                                        }
+                                        OverlayActionAck {
+                                            generation: req.generation,
+                                            step_seq: req.step_seq,
+                                            layout_version: req.layout_version,
+                                            outcome: OverlayActionOutcome::Hidden,
+                                            applied_rect: None,
+                                            hide_reason: Some(HideReason::InvalidGeometry),
+                                            settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                            settled_at_unix_ms: now_unix_ms(),
+                                        }
+                                    }
+                                }
+                                AvoidancePlan::Hidden { reason } => {
+                                    let _ = sink.hide_window();
+                                    is_hidden = true;
+                                    if let Ok(mut m) = thread_mode.lock() {
+                                        *m = CompanionOverlayMode::Hidden;
+                                    }
+                                    OverlayActionAck {
+                                        generation: req.generation,
+                                        step_seq: req.step_seq,
+                                        layout_version: req.layout_version,
+                                        outcome: OverlayActionOutcome::Hidden,
+                                        applied_rect: None,
+                                        hide_reason: Some(reason),
+                                        settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                        settled_at_unix_ms: now_unix_ms(),
+                                    }
+                                }
+                            };
+                            let _ = reply.send(ack);
+                        }
+                        NativeCommand::EmergencyStop { source, reply } => {
+                            let next_gen = thread_gen.fetch_add(1, Ordering::AcqRel) + 1;
+                            let _ = sink.hide_window();
+                            is_hidden = true;
+                            if let Ok(mut s) = thread_stop.lock() {
+                                *s = Some(source);
+                            }
+                            if let Ok(mut m) = thread_mode.lock() {
+                                *m = CompanionOverlayMode::Paused;
+                            }
+                            let ack = OverlayActionAck {
+                                generation: next_gen,
+                                step_seq: 0,
+                                layout_version: 0,
+                                outcome: OverlayActionOutcome::Hidden,
+                                applied_rect: None,
+                                hide_reason: Some(HideReason::EmergencyStop),
+                                settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                settled_at_unix_ms: now_unix_ms(),
+                            };
+                            let _ = reply.send(ack);
+                        }
+                        NativeCommand::Shutdown => break,
+                    }
+                }
+            })
+            .map_err(|e| format!("failed to spawn companion-overlay-native thread: {e}"))?;
+
+        Ok(Self {
+            enabled,
+            generation,
+            mode,
+            last_stop_source,
+            tx,
+            mono_origin,
+        })
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Release);
+        if let Ok(mut m) = self.mode.lock() {
+            *m = if enabled {
+                CompanionOverlayMode::Idle
+            } else {
+                CompanionOverlayMode::Hidden
+            };
+        }
+    }
+
+    pub fn current_generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    pub fn current_mode(&self) -> CompanionOverlayMode {
+        self.mode
+            .lock()
+            .map(|m| *m)
+            .unwrap_or(CompanionOverlayMode::Hidden)
+    }
+
+    pub fn last_stop_source(&self) -> Option<CompanionStopSource> {
+        self.last_stop_source.lock().ok().and_then(|s| *s)
+    }
+
+    pub fn visual_snapshot(&self, layout_version: u64) -> CompanionVisualSnapshot {
+        CompanionVisualSnapshot {
+            mode: self.current_mode(),
+            generation: self.current_generation(),
+            layout_version,
+            updated_at_ms: now_unix_ms(),
+        }
+    }
+
+    /// Synchronous Track-2 hook: avoid target rectangle or hide for fullscreen
+    /// capture on the dedicated native thread with bounded timeout.
+    pub fn request_avoid_or_hide(&self, req: AvoidanceRequest) -> OverlayActionAck {
+        let timeout = req.timeout;
+        let gen_id = req.generation;
+        let step_seq = req.step_seq;
+        let layout_version = req.layout_version;
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+
+        if self
+            .tx
+            .send(NativeCommand::AvoidOrHide {
+                req,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return OverlayActionAck {
+                generation: gen_id,
+                step_seq,
+                layout_version,
+                outcome: OverlayActionOutcome::Hidden,
+                applied_rect: None,
+                hide_reason: Some(HideReason::NativeTimeout),
+                settled_at_mono_ns: elapsed_mono_ns(self.mono_origin),
+                settled_at_unix_ms: now_unix_ms(),
+            };
+        }
+
+        match reply_rx.recv_timeout(timeout) {
+            Ok(ack) => ack,
+            Err(_) => OverlayActionAck {
+                generation: gen_id,
+                step_seq,
+                layout_version,
+                outcome: OverlayActionOutcome::Hidden,
+                applied_rect: None,
+                hide_reason: Some(HideReason::NativeTimeout),
+                settled_at_mono_ns: elapsed_mono_ns(self.mono_origin),
+                settled_at_unix_ms: now_unix_ms(),
+            },
+        }
+    }
+
+    /// Single-authority emergency stop invoked only by Host Tray, Host Main UI,
+    /// or session-scoped Global Emergency Hotkey.
+    pub fn request_emergency_stop(&self, source: CompanionStopSource) -> OverlayActionAck {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        if self
+            .tx
+            .send(NativeCommand::EmergencyStop {
+                source,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            let next_gen = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+            return OverlayActionAck {
+                generation: next_gen,
+                step_seq: 0,
+                layout_version: 0,
+                outcome: OverlayActionOutcome::Hidden,
+                applied_rect: None,
+                hide_reason: Some(HideReason::EmergencyStop),
+                settled_at_mono_ns: elapsed_mono_ns(self.mono_origin),
+                settled_at_unix_ms: now_unix_ms(),
+            };
+        }
+        reply_rx
+            .recv_timeout(Duration::from_millis(120))
+            .unwrap_or_else(|_| OverlayActionAck {
+                generation: self.current_generation(),
+                step_seq: 0,
+                layout_version: 0,
+                outcome: OverlayActionOutcome::Hidden,
+                applied_rect: None,
+                hide_reason: Some(HideReason::EmergencyStop),
+                settled_at_mono_ns: elapsed_mono_ns(self.mono_origin),
+                settled_at_unix_ms: now_unix_ms(),
+            })
+    }
+}
+
+impl Drop for CompanionOverlayController {
+    fn drop(&mut self) {
+        let _ = self.tx.send(NativeCommand::Shutdown);
+    }
+}
+
+/// Build the least-privilege, permanently click-through, non-activating
+/// companion overlay WebviewWindow.
+///
+/// Strictly follows `webview_policy.rs` (`scroll_bar_style` + QA sandbox UDF
+/// isolation) and remains hidden by default (`visible(false)`, `focused(false)`).
+pub fn build_companion_overlay_window<R: Runtime>(
+    app: &AppHandle<R>,
+    config: CompanionOverlayConfig,
+) -> Result<Option<WebviewWindow<R>>, String> {
+    if !config.enabled {
+        return Ok(None);
+    }
+    if let Some(existing) = app.get_webview_window(COMPANION_OVERLAY_WINDOW_LABEL) {
+        return Ok(Some(existing));
+    }
+
+    let url = WebviewUrl::App(COMPANION_OVERLAY_URL_QUERY.into());
+    let builder = WebviewWindowBuilder::new(app, COMPANION_OVERLAY_WINDOW_LABEL, url)
+        .title("AgenTeam Companion")
+        .inner_size(f64::from(COMPANION_OVERLAY_WIDTH), f64::from(COMPANION_OVERLAY_HEIGHT))
+        .transparent(true)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .focused(false)
+        .visible(false)
+        .scroll_bar_style(crate::webview_policy::scroll_bar_style());
+    let builder =
+        crate::webview_policy::apply_qa_sandbox_window_builder(builder, Some("AgenTeam Companion"));
+
+    let window = builder
+        .build()
+        .map_err(|e| format!("failed to build companion overlay window: {e}"))?;
+
+    if let Err(err) = window.set_ignore_cursor_events(true) {
+        crate::ulog_warn!("[companion_overlay] set_ignore_cursor_events failed: {err}");
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let hwnd = window
+            .hwnd()
+            .map_err(|e| format!("failed to read companion overlay HWND: {e}"))?;
+        let sink = Win32OverlaySink::new(hwnd.0 as isize)?;
+        if !sink.verify_clickthrough_styles() {
+            return Err("companion overlay failed Win32 click-through style self-check".to_string());
+        }
+    }
+
+    Ok(Some(window))
+}
+
+/// Emit a read-only visual state update to the companion overlay window if open.
+pub fn emit_visual_snapshot<R: Runtime>(
+    app: &AppHandle<R>,
+    snapshot: &CompanionVisualSnapshot,
+) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(COMPANION_OVERLAY_WINDOW_LABEL) {
+        window
+            .emit(EVENT_COMPANION_STATE, snapshot)
+            .map_err(|e| format!("failed to emit companion overlay state: {e}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn dual_monitors_with_negative_left_and_top() -> (Vec<MonitorWorkArea>, VirtualDesktopBounds) {
+        let left_secondary = MonitorWorkArea {
+            work_rect: PhysicalRect::new(-1920, -1080, 1920, 1040),
+            dpi_scale: 1.25,
+        };
+        let primary = MonitorWorkArea {
+            work_rect: PhysicalRect::new(0, 0, 1920, 1040),
+            dpi_scale: 1.5,
+        };
+        let bounds = VirtualDesktopBounds {
+            rect: PhysicalRect::new(-1920, -1080, 3840, 2120),
+        };
+        (vec![left_secondary, primary], bounds)
+    }
+
+    #[test]
+    fn pilot_gate_defaults_to_hidden() {
+        let cfg = CompanionOverlayConfig::default();
+        assert!(!cfg.enabled);
+    }
+
+    #[test]
+    fn pmv2_negative_secondary_monitor_avoids_intersecting_target() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        // Overlay currently sits in bottom-right of the negative-coordinate left/top monitor.
+        let current = PhysicalRect::new(-236, -244, 220, 188);
+        // Target overlaps current position on the negative secondary monitor.
+        let target = PhysicalRect::new(-300, -260, 180, 120);
+
+        let plan = compute_avoidance_plan(
+            current,
+            Some(target),
+            DEFAULT_AVOIDANCE_MARGIN_PX,
+            &monitors,
+            bounds,
+            false,
+        );
+
+        match plan {
+            AvoidancePlan::Moved { rect } => {
+                assert!(rect.is_valid());
+                assert!(rect.x < 0, "should stay on negative secondary monitor when closest");
+                assert!(rect.y < 0, "should preserve negative y virtual desktop coordinates");
+                let guarded = target.expanded(DEFAULT_AVOIDANCE_MARGIN_PX).unwrap();
+                assert!(!rect.intersects(&guarded));
+                assert!(bounds.rect.contains_rect(&rect));
+            }
+            other => panic!("expected Moved on negative monitor, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_intersecting_target_stays_clear_without_moving() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let current = PhysicalRect::new(1684, 836, 220, 188);
+        let target = PhysicalRect::new(100, 100, 240, 140);
+
+        let plan = compute_avoidance_plan(
+            current,
+            Some(target),
+            DEFAULT_AVOIDANCE_MARGIN_PX,
+            &monitors,
+            bounds,
+            false,
+        );
+        assert_eq!(plan, AvoidancePlan::Clear { rect: current });
+    }
+
+    #[test]
+    fn invalid_or_zero_origin_target_never_falls_back_to_origin_and_hides() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let current = PhysicalRect::new(1684, 836, 220, 188);
+        let degenerate = PhysicalRect::new(0, 0, 0, 0);
+
+        let plan = compute_avoidance_plan(
+            current,
+            Some(degenerate),
+            DEFAULT_AVOIDANCE_MARGIN_PX,
+            &monitors,
+            bounds,
+            false,
+        );
+        assert_eq!(
+            plan,
+            AvoidancePlan::Hidden {
+                reason: HideReason::InvalidGeometry
+            }
+        );
+    }
+
+    #[test]
+    fn fullscreen_target_or_explicit_capture_flag_hides_overlay() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let current = PhysicalRect::new(1684, 836, 220, 188);
+
+        let forced = compute_avoidance_plan(
+            current,
+            Some(PhysicalRect::new(100, 100, 100, 100)),
+            DEFAULT_AVOIDANCE_MARGIN_PX,
+            &monitors,
+            bounds,
+            true,
+        );
+        assert_eq!(
+            forced,
+            AvoidancePlan::Hidden {
+                reason: HideReason::FullscreenCapture
+            }
+        );
+
+        // Target covering entire virtual desktop leaves no safe corner.
+        let covered = compute_avoidance_plan(
+            current,
+            Some(bounds.rect),
+            DEFAULT_AVOIDANCE_MARGIN_PX,
+            &monitors,
+            bounds,
+            false,
+        );
+        assert_eq!(
+            covered,
+            AvoidancePlan::Hidden {
+                reason: HideReason::NoSafeCorner
+            }
+        );
+    }
+
+    #[test]
+    fn native_thread_avoidance_hide_and_emergency_stop_return_monotonic_timestamps() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let initial = PhysicalRect::new(-236, -244, 220, 188);
+        let ctrl = CompanionOverlayController::spawn(
+            CompanionOverlayConfig { enabled: true },
+            initial,
+            HeadlessOverlaySink::default(),
+        )
+        .expect("spawn native overlay controller");
+
+        let ack_move = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 10,
+            layout_version: 3,
+            target_rect: Some(PhysicalRect::new(-300, -260, 180, 120)),
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors: monitors.clone(),
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(ack_move.outcome, OverlayActionOutcome::Moved);
+        assert_eq!(ack_move.generation, 1);
+        assert_eq!(ack_move.step_seq, 10);
+        assert_eq!(ack_move.layout_version, 3);
+        assert!(ack_move.applied_rect.is_some());
+        assert!(ack_move.settled_at_mono_ns > 0);
+        assert!(ack_move.settled_at_unix_ms > 0);
+
+        let ack_hide = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 11,
+            layout_version: 3,
+            target_rect: None,
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors,
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: true,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(ack_hide.outcome, OverlayActionOutcome::Hidden);
+        assert_eq!(ack_hide.hide_reason, Some(HideReason::FullscreenCapture));
+        assert!(ack_hide.settled_at_mono_ns >= ack_move.settled_at_mono_ns);
+
+        let ack_stop = ctrl.request_emergency_stop(CompanionStopSource::GlobalEmergencyHotkey);
+        assert_eq!(ack_stop.outcome, OverlayActionOutcome::Hidden);
+        assert_eq!(ack_stop.hide_reason, Some(HideReason::EmergencyStop));
+        assert_eq!(ack_stop.generation, 2);
+        assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Paused);
+        assert_eq!(
+            ctrl.last_stop_source(),
+            Some(CompanionStopSource::GlobalEmergencyHotkey)
+        );
+    }
+
+    #[test]
+    fn win32_ex_style_self_check_requires_all_three_bits() {
+        assert!(verify_required_ex_styles(REQUIRED_WIN32_EX_STYLES));
+        assert!(verify_required_ex_styles(
+            REQUIRED_WIN32_EX_STYLES | 0x0008_0000 // WS_EX_LAYERED
+        ));
+        assert!(!verify_required_ex_styles(
+            WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_TOOLWINDOW
+        ));
+        assert!(!verify_required_ex_styles(
+            WIN32_WS_EX_NOACTIVATE | WIN32_WS_EX_TOOLWINDOW
+        ));
+        assert!(!verify_required_ex_styles(
+            WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_NOACTIVATE
+        ));
+    }
+
+    #[test]
+    fn companion_overlay_capability_is_strictly_read_only_event_subscription() {
+        let cap_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("capabilities")
+            .join("companion-overlay.json");
+        let raw = std::fs::read_to_string(&cap_path)
+            .expect("companion-overlay.json capability file must exist");
+        let doc: serde_json::Value =
+            serde_json::from_str(&raw).expect("valid companion-overlay.json");
+
+        assert_eq!(doc["identifier"], "companion-overlay");
+        assert_eq!(doc["windows"], serde_json::json!([COMPANION_OVERLAY_WINDOW_LABEL]));
+
+        let perms: Vec<&str> = doc["permissions"]
+            .as_array()
+            .expect("permissions array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(perms, vec!["core:event:allow-listen", "core:event:allow-unlisten"]);
+        assert!(
+            !raw.contains("fs:")
+                && !raw.contains("shell:")
+                && !raw.contains("dialog:")
+                && !raw.contains("process:")
+                && !raw.contains("allow-set-focus")
+                && !raw.contains("allow-start-dragging")
+                && !raw.contains("allow-emit"),
+            "companion overlay capability must never grant write/command/focus/emit permissions"
+        );
+    }
+}

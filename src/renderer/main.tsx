@@ -24,6 +24,7 @@ import { isBrowserDevMode } from './utils/browserMock';
 
 import { attachMainRenderer } from './utils/mainRenderer';
 import { parsePopoutWindowParams } from './utils/popoutWindow';
+import { isCompanionOverlayRoute } from './components/companion/types';
 import { describeRendererError as describeBootError, reportRendererBootEvent as reportBootEvent } from './utils/rendererDiagnostics';
 
 import './i18n';
@@ -112,13 +113,18 @@ function renderWindow(content: React.ReactNode) {
   );
 }
 
-const popoutParams = parsePopoutWindowParams(window.location.search);
+const companionOverlayMode = isCompanionOverlayRoute(window.location.search);
+const CompanionOverlayApp = companionOverlayMode
+  ? React.lazy(() => import('./components/companion/CompanionOverlayApp'))
+  : null;
+
+const popoutParams = companionOverlayMode ? null : parsePopoutWindowParams(window.location.search);
 
 const PopoutSessionApp = popoutParams
   ? React.lazy(() => import('./components/popout/PopoutSessionApp'))
   : null;
 
-const App = popoutParams
+const App = companionOverlayMode || popoutParams
   ? null
   : React.lazy(async () => {
       const [module, rendererAttachment] = await Promise.all([
@@ -128,21 +134,30 @@ const App = popoutParams
     });
 // Note: React.StrictMode removed to prevent double-rendering of SSE effects in development
 // StrictMode causes useEffect to run twice, which duplicates SSE events and thinking blocks
-renderWindow(
-  <ConfigProvider>
-    <ConfiguredThemeRuntime>
-      <I18nLanguageSync />
-      <ToastProvider>
-        <ImagePreviewProvider>
-          <React.Suspense fallback={null}>
-            {popoutParams && PopoutSessionApp ? (
-              <PopoutSessionApp params={popoutParams} windowLabel={tauriWindowLabel} />
-            ) : (
-              App && <App />
-            )}
-          </React.Suspense>
-        </ImagePreviewProvider>
-      </ToastProvider>
-    </ConfiguredThemeRuntime>
-  </ConfigProvider>
-);
+if (companionOverlayMode && CompanionOverlayApp) {
+  // Least-privilege read-only companion overlay: never boots ConfigProvider / main App.
+  root.render(
+    <React.Suspense fallback={null}>
+      <CompanionOverlayApp />
+    </React.Suspense>
+  );
+} else {
+  renderWindow(
+    <ConfigProvider>
+      <ConfiguredThemeRuntime>
+        <I18nLanguageSync />
+        <ToastProvider>
+          <ImagePreviewProvider>
+            <React.Suspense fallback={null}>
+              {popoutParams && PopoutSessionApp ? (
+                <PopoutSessionApp params={popoutParams} windowLabel={tauriWindowLabel} />
+              ) : (
+                App && <App />
+              )}
+            </React.Suspense>
+          </ImagePreviewProvider>
+        </ToastProvider>
+      </ConfiguredThemeRuntime>
+    </ConfigProvider>
+  );
+}
