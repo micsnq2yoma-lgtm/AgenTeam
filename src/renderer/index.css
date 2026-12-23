@@ -3930,18 +3930,26 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
 }
 
 :root {
-  --usage-warning: #92570b;
-  --usage-critical: #b83f3f;
+  --usage-normal: #2F7FE0;
+  --usage-warning: #D9733A;
+  --usage-critical: #E5232B;
+  --usage-normal-text: #1F67C2;
+  --usage-warning-text: #B35A26;
+  --usage-critical-text: #C81D24;
+  --usage-track: #EFE7DC;
+  --usage-gauge-track: #E6DCCF;
   --usage-muted: #646464;
-  --usage-rest: #11111180;
-  --usage-track: #00000017;
   --usage-tint: #0000000a;
 }
 html[data-color-scheme='dark'] {
-  --usage-warning: #efb655;
-  --usage-critical: #ff9696;
+  --usage-normal: #6AAEFF;
+  --usage-warning: #F0985C;
+  --usage-critical: #FF5C5C;
+  --usage-normal-text: #6AAEFF;
+  --usage-warning-text: #F0985C;
+  --usage-critical-text: #FF5C5C;
+  --usage-track: #3A332B;
+  --usage-gauge-track: #453D34;
   --usage-muted: #c1c1c1;
-  --usage-rest: #ffffff7a;
-  --usage-track: #ffffff21;
   --usage-tint: #ffffff0e;
 }
