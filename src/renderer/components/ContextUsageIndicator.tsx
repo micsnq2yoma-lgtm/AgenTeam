@@ -100,7 +100,7 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
       <path
         d={GAUGE_ARC_PATH}
         fill="none"
-        stroke="currentColor" opacity={0.32}
+        stroke="var(--usage-gauge-track)"
         strokeWidth={2.2}
         strokeLinecap="round"
         data-gauge-track
@@ -115,6 +115,7 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
           strokeDasharray={GAUGE_ARC_LENGTH}
           strokeDashoffset={dashOffset}
           style={{ '--arc-length': GAUGE_ARC_LENGTH } as React.CSSProperties}
+          data-level={contextLevel(clampedOuter)}
           data-gauge-arc
         />
       )}
@@ -126,6 +127,7 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
         stroke="currentColor"
         strokeWidth={1.7}
         strokeLinecap="round"
+        data-level={contextLevel(clampedNeedle)}
         data-gauge-needle
       />
       <circle
@@ -133,9 +135,10 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
         cy={GAUGE_CY}
         r={1.8}
         fill="currentColor"
+        data-level={contextLevel(clampedNeedle)}
         data-gauge-hub
       />
-      {high && <circle data-gauge-dot cx={20} cy={4} r={2.5} fill="var(--usage-warning)" />}
+      {high && <circle data-gauge-dot cx={20} cy={4} r={2.5} fill="var(--usage-critical)" />}
     </svg>
   );
 }
@@ -149,7 +152,7 @@ function QuotaWindowBarRow({ reading, now }: { reading: SubscriptionQuotaReading
   const stale = severity === 'stale';
   const value = percent ?? (cleanReading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse'));
   return (
-    <li data-level={severity}>
+    <li data-level={stale || cleanReading.utilization === null ? severity : contextLevel(cleanReading.utilization)}>
       <div className="usage-row">
         <span className="mr-auto">{quotaWindowLabel(reading, t)}</span>
         <span className="usage-muted text-right">{stale ? t('subscriptionQuota.staleWindow') : resetAt !== null && formatResetIn(resetAt, now, t)}</span>
