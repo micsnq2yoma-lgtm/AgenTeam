@@ -77,6 +77,12 @@ pub(super) enum SourceKind {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(super) struct HostTrace {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_turn_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggested_merge_matter_ids: Vec<String>,
     pub pending: BTreeMap<String, String>,
     pub finished: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

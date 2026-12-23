@@ -26,6 +26,7 @@ pub(crate) enum Signal {
 pub(crate) enum Outcome {
     Created,
     Attached,
+    Suggested,
     Rejected,
     Suppressed,
     Failed,
@@ -65,6 +66,7 @@ pub(crate) enum Reason {
     DeliveryFailed,
     // The host lost track of work it should have been able to register.
     AlreadyLinked,
+    AmbiguousMerge,
     AnchorMismatch,
     CallerUnresolved,
     GoalUnavailable,
@@ -207,7 +209,10 @@ impl Row {
     }
 
     fn landed(&self) -> bool {
-        matches!(self.outcome, Outcome::Created | Outcome::Attached)
+        matches!(
+            self.outcome,
+            Outcome::Created | Outcome::Attached | Outcome::Suggested
+        )
     }
 }
 
@@ -232,7 +237,9 @@ fn opaque(id: &str) -> String {
 
 fn opaque_key(key: &str) -> String {
     match key.split_once(':') {
-        Some((kind @ ("reply" | "goal"), id)) => format!("{kind}:{}", opaque(id)),
+        Some((kind @ ("reply" | "goal" | "artifact" | "pr"), id)) => {
+            format!("{kind}:{}", opaque(id))
+        }
         _ => opaque(key),
     }
 }

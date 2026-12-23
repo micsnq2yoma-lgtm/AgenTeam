@@ -7030,6 +7030,7 @@ async fn inbox_deliver_handler(
             trace,
             req.message.message_id.clone(),
             req.message.to_session_id.clone(),
+            crate::matter::ownership::extract(&req.message.text),
         )
     });
     let delegation = delegation
@@ -7063,10 +7064,10 @@ async fn inbox_deliver_handler(
             delegation,
         )
         .await;
-        if let Some((plan, trace, id, target)) = candidate {
+        if let Some((plan, trace, id, target, keys)) = candidate {
             let delivered = matches!(&outcome,
                 crate::inbox::deliver::DeliverOutcome::Delivered { message_id } if message_id == &id);
-            matter::dispatched(plan, &trace, &id, &target, delivered);
+            matter::dispatched(plan, &trace, &id, &target, delivered, &keys);
         }
         outcome
     })
@@ -7104,6 +7105,7 @@ async fn inbox_start_session_handler(
         }));
     };
     let (mut trace, plan) = matter::fresh_session(&headers, &req);
+    let keys = crate::matter::ownership::extract(&req.prompt);
     let outcome = match tauri::async_runtime::spawn(async move {
         crate::inbox::deliver::start_fresh_session(app_handle, manager, req).await
     })
@@ -7120,7 +7122,7 @@ async fn inbox_start_session_handler(
     trace.merge_key = format!("reply:{}", outcome.message_id);
     if outcome.status == "accepted" {
         match plan {
-            Ok(plan) => matter::dispatched(plan, &trace, &outcome.message_id, &outcome.session_id, true),
+            Ok(plan) => matter::dispatched(plan, &trace, &outcome.message_id, &outcome.session_id, true, &keys),
             Err(reason) => trace.reject(reason),
         }
     } else {

@@ -706,6 +706,7 @@ pub(crate) async fn deliver_with_resume_and_delegation(
         Ok(claimed) => claimed,
         Err(()) => return DeliverOutcome::Delivered { message_id: message.message_id },
     };
+    let reply_keys = claimed.as_ref().map(|_| crate::matter::ownership::extract(&message.text)).unwrap_or_default();
     let receipt = crate::session_goal::dependencies::Receipt::capture(&message);
     let tracked = record_inbox_work_before_dispatch(&message, resume_workspace_path.as_ref());
     let outcome = deliver_with_resume_policy(
@@ -722,7 +723,7 @@ pub(crate) async fn deliver_with_resume_and_delegation(
     if let Some(request) = claimed {
         // Management API delivery is detached from the sender process. Even
         // if it dies mid-push, the normal Outbox now owns retries.
-        super::retirement::finish_reply(&request, &outcome);
+        super::retirement::finish_reply(&request, &outcome, &reply_keys);
     }
     if let Some(receipt) = receipt { receipt.settle(&outcome).await; }
     outcome

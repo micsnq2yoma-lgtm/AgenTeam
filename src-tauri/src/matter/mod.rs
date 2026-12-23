@@ -5,6 +5,7 @@ mod evidence;
 mod interaction;
 pub(crate) mod ipc;
 pub(crate) mod lifecycle;
+pub(crate) mod ownership;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -132,6 +133,9 @@ impl MatterRecord {
         out.as_object_mut().unwrap().remove("watcherGenerations");
         out["awaitingAcceptance"] = json!(self.awaiting_acceptance(root));
         if let Some(trace) = &self.host_trace {
+            if !trace.suggested_merge_matter_ids.is_empty() {
+                out["suggestedMergeMatterIds"] = json!(trace.suggested_merge_matter_ids);
+            }
             out["hostRequests"] = json!(trace
                 .pending
                 .iter()
@@ -282,7 +286,7 @@ impl MatterStore {
         state: &mut State,
         mut input: Create,
         caller: Option<&Caller>,
-        host: Option<(&str, &str)>,
+        mut host: Option<(&str, &str, &mut ownership::Evidence<'_>)>,
     ) -> Result<Value, String> {
         let a = &mut input.source_anchor;
         if a.source_kind != SourceKind::Chat {
@@ -358,14 +362,19 @@ impl MatterStore {
                 return Err("Source is outside this turn".into());
             }
         }
-        if let Some(mut existing) = lifecycle::find(state, &input)? {
+        let existing =
+            lifecycle::find(state, &input)?.or_else(|| host.as_mut()?.2.resolve(state, &input));
+        if let Some(mut existing) = existing {
             if !existing.visible(caller) || existing.status == Status::Archived {
                 return Err("Matter not found".into());
             }
-            if let Some((key, target)) = host {
+            if let Some((key, target, proof)) = host {
                 if existing.track(key, target, false)? {
                     if a.goal_id.is_some() {
                         existing.source_anchor.goal_id = a.goal_id.clone();
+                    }
+                    if let Some(t) = existing.host_trace.as_mut() {
+                        t.register(proof.keys, &a.turn_id);
                     }
                     existing.bump();
                     state.save(&existing)?;
@@ -414,8 +423,12 @@ impl MatterStore {
                 after: BTreeMap::new(),
             }],
         };
-        if let Some((key, target)) = host {
+        if let Some((key, target, proof)) = host {
             row.track(key, target, true)?;
+            if let Some(t) = row.host_trace.as_mut() {
+                t.register(proof.keys, &row.source_anchor.turn_id);
+                t.suggested_merge_matter_ids = proof.suggestions.clone();
+            }
         }
         state.save(&row)?;
         row.projection(&self.root)
