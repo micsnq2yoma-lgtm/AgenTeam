@@ -2321,15 +2321,17 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-date]')).toHaveClass('ml-auto');
     const dateText = firstSessionRow?.querySelector('[data-global-sidebar-session-date-text]');
     expect(dateText).toHaveClass('inline-block', 'whitespace-nowrap', 'text-right', 'min-w-[38px]');
-    expect(firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]')).toHaveClass('absolute', 'justify-end');
-    expect(firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]')).toHaveClass('pointer-events-none');
+    const actionOverlay = firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]');
+    expect(actionOverlay).not.toHaveClass('absolute');
+    expect(actionOverlay).toHaveClass('shrink-0', 'items-center');
     const sessionDate = firstSessionRow?.querySelector('[data-global-sidebar-session-date]');
-    expect(sessionDate).toHaveClass('text-xs');
+    expect(sessionDate).toHaveClass('text-xs', 'global-sidebar-session-idle-tail');
     const sessionMore = within(firstSessionRow as HTMLElement).getByRole('button', { name: String(i18n.t('launcher:rightRail.more')) });
-    expect(sessionDate).not.toHaveClass('opacity-0');
+    expect(firstSessionRow).not.toHaveAttribute('data-menu-open', 'true');
     fireEvent.click(sessionMore);
-    expect(sessionDate).toHaveClass('opacity-0');
+    expect(firstSessionRow).toHaveAttribute('data-menu-open', 'true');
     fireEvent.click(sessionMore!);
+    expect(firstSessionRow).not.toHaveAttribute('data-menu-open', 'true');
     expect(screen.queryByText('Session 6')).not.toBeInTheDocument();
     expect(screen.queryByText('Session 11')).not.toBeInTheDocument();
 
@@ -2782,8 +2784,9 @@ describe('GlobalSidebar rail flyout', () => {
 
     expect(addFavBtn).toHaveAttribute('aria-pressed', 'false');
     expect(removeFavBtn).toHaveAttribute('aria-pressed', 'true');
-    // Both actions appear on hover or keyboard focus.
-    expect(removeFavBtn).toHaveClass('opacity-0', 'group-hover/session:opacity-100');
+    // Both actions sit inside the whole-group hover/focus action flip container.
+    expect(removeFavBtn.closest('[data-global-sidebar-session-action-overlay]')).not.toBeNull();
+    expect(removeFavBtn).toHaveClass('text-[var(--accent)]');
     const favRow = screen.getByText('Fav').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(favRow.querySelector('[data-global-sidebar-session-date]')).not.toHaveClass('pr-8');
     expect(favRow.querySelector('[data-global-sidebar-session-date-text]')).toHaveClass(
@@ -4489,5 +4492,82 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
         activeSessionId: 'sess-codex-managed-1',
       }),
     });
+  });
+
+  it('uses Scheme C left running micro-anchor and whole-group right-tail flip with zero absolute overlap', () => {
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-scheme-c', name: 'SchemeC', path: '/work/scheme-c' });
+    const now = Date.now();
+    mocks.taskData.sessions.push(
+      {
+        id: 'sess-dense-run',
+        agentDir: '/work/scheme-c',
+        title: '管家负责人',
+        pinnedAt: new Date(now - 10_000).toISOString(),
+        favorite: true,
+        createdAt: new Date(now - 60_000).toISOString(),
+        lastActiveAt: new Date(now - 5_000).toISOString(),
+      },
+      {
+        id: 'sess-wait-high',
+        agentDir: '/work/scheme-c',
+        title: '等待拍板',
+        createdAt: new Date(now - 60_000).toISOString(),
+        lastActiveAt: new Date(now - 15_000).toISOString(),
+      },
+    );
+    mocks.taskData.sessionTagsMap = new Map([
+      ['sess-dense-run', [
+        { type: 'im', platform: '飞书', icon: '/feishu.jpeg' },
+        { type: 'background', status: 'running' },
+      ]],
+    ]);
+    mocks.activity = new Map([
+      ['sess-dense-run', 'running'],
+      ['sess-wait-high', 'waiting_for_user'],
+    ]);
+
+    renderSidebar({ activeWorkspacePath: '/work/scheme-c' });
+    expandAllTeamCards();
+
+    const denseRow = screen.getByRole('button', { name: /管家负责人/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
+    const leftAnchor = denseRow.querySelector('[data-global-sidebar-running-anchor]') as HTMLElement;
+    const titleEl = denseRow.querySelector('[data-global-sidebar-session-title]') as HTMLElement;
+    expect(leftAnchor).toBeInTheDocument();
+    expect(leftAnchor).toHaveAttribute('data-session-tag', 'background');
+    expect(leftAnchor).toHaveAttribute('data-session-tag-status', 'running');
+    expect(leftAnchor.querySelector('svg.app-icon-background-progress')).toHaveClass('animate-spin');
+    // Running micro-anchor sits strictly before title and is never duplicated in right tail.
+    expect(leftAnchor.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(denseRow.querySelectorAll('[data-session-tag="background"]')).toHaveLength(1);
+
+    // Idle secondary tail items (pin, channel badge, time slot) are grouped for whole-group flip on hover/menu-open.
+    const pinEl = denseRow.querySelector('[data-global-sidebar-session-pinned]') as HTMLElement;
+    const imBadgeEl = denseRow.querySelector('[data-session-tag="im"]') as HTMLElement;
+    const dateEl = denseRow.querySelector('[data-global-sidebar-session-date]') as HTMLElement;
+    expect(pinEl.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
+    expect(imBadgeEl.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
+    expect(dateEl).toHaveClass('global-sidebar-session-idle-tail');
+
+    // Action overlay is an in-flow flex sibling (no absolute overlay covering right badges) and locks open with data-menu-open.
+    const actionsEl = denseRow.querySelector('[data-global-sidebar-session-action-overlay]') as HTMLElement;
+    expect(actionsEl).not.toHaveClass('absolute');
+    const moreBtn = within(actionsEl).getByRole('button', { name: String(i18n.t('launcher:rightRail.more')) });
+    const favBtn = within(actionsEl).getByRole('button', { name: String(i18n.t('launcher:rightRail.unfavorite')) });
+    expect(favBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(favBtn).toHaveClass('text-[var(--accent)]');
+    fireEvent.click(moreBtn);
+    expect(denseRow).toHaveAttribute('data-menu-open', 'true');
+
+    // High-priority waiting row keeps its waiting label outside idle-tail so it never disappears on hover.
+    const waitRow = screen.getByRole('button', { name: /等待拍板/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
+    const waitDateEl = waitRow.querySelector('[data-global-sidebar-session-date]') as HTMLElement;
+    expect(waitDateEl).not.toHaveClass('global-sidebar-session-idle-tail');
+
+    // CSS contract: no legacy margin-inline-end squeeze hack; whole-group flip hides idle-tail & working capsule only.
+    const indexCss = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
+    expect(indexCss).not.toContain('margin-inline-end: calc(2 * var(--global-sidebar-action-size)');
+    expect(indexCss).toContain('.global-sidebar-session-idle-tail');
+    expect(indexCss).toContain(".global-sidebar-capsule[data-capsule-status='working']");
   });
 });

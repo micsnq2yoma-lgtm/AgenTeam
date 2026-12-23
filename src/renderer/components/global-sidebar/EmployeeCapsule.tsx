@@ -15,6 +15,7 @@ export function EmployeeCapsule({ capsule, onSession, onMatter }: {
   return (
     <button
       type="button"
+      data-capsule-status={status}
       className={`global-sidebar-capsule inline-flex shrink-0 items-center gap-1 rounded-full text-xs font-medium hover:text-[var(--accent)] ${tone}`}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={() => matterId ? onMatter(matterId) : onSession()}
