@@ -130,10 +130,22 @@ mod tests {
         if std::env::var_os(CHILD).is_none() {
             // Isolate stderr and the global logger from parallel tests.
             let exe = std::env::current_exe().unwrap();
+            // Unix stdio silently accepts EBADF from a read-only fd. Use a
+            // real ENOSPC on Linux and a disconnected stream on other Unix.
+            #[cfg(target_os = "linux")]
+            let stderr = std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap();
+            #[cfg(all(unix, not(target_os = "linux")))]
+            let stderr =
+                std::os::fd::OwnedFd::from(std::os::unix::net::UnixStream::pair().unwrap().0);
+            #[cfg(not(unix))]
+            let stderr = std::fs::File::open(&exe).unwrap();
             let result = crate::process_cmd::new(&exe)
                 .args(["full_disk_with_unwritable_stderr", "--nocapture"])
                 .env(CHILD, "1")
-                .stderr(std::fs::File::open(&exe).unwrap())
+                .stderr(stderr)
                 .output()
                 .unwrap();
             let stdout = String::from_utf8_lossy(&result.stdout);
