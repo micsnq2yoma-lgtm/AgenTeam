@@ -1995,12 +1995,12 @@ export default memo(function GlobalSidebar({
                   title={t('globalSidebar.createSessionHint')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="create-session"
-                  className="global-sidebar-nav-row is-create text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="global-sidebar-nav-row is-create focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <SquarePenIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <SquarePenIcon className="global-sidebar-nav-row-icon shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t('globalSidebar.createSession')}</span>
                   <span
-                    className="global-sidebar-nav-meta text-xs"
+                    className="global-sidebar-nav-meta"
                     data-global-sidebar-create-target
                   >
                     {defaultCreateTeamName}
@@ -2046,15 +2046,15 @@ export default memo(function GlobalSidebar({
                   title={t('globalSidebar.projectManagement')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="project-management"
-                  className={`global-sidebar-nav-row text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  className={`global-sidebar-nav-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     !onOpenProjectManagement ? 'cursor-not-allowed opacity-45' : ''
                   }`}
                 >
-                  <GanttIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <GanttIcon className="global-sidebar-nav-row-icon shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t('globalSidebar.projectManagement')}</span>
                   {projectManagementAlertCount > 0 && (
                     <span
-                      className="global-sidebar-nav-meta text-xs"
+                      className="global-sidebar-nav-meta"
                       data-global-sidebar-pm-badge
                     >
                       <span className="global-sidebar-nav-dot global-sidebar-nav-dot-accent" aria-hidden="true" />
@@ -2071,13 +2071,13 @@ export default memo(function GlobalSidebar({
                   title={t('globalSidebar.tasks')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="tasks"
-                  className="global-sidebar-nav-row text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  className="global-sidebar-nav-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
-                  <TasksIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <TasksIcon className="global-sidebar-nav-row-icon shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t('globalSidebar.tasks')}</span>
                   {runningTaskCount > 0 && (
                     <span
-                      className="global-sidebar-nav-meta text-xs"
+                      className="global-sidebar-nav-meta"
                       data-global-sidebar-tasks-badge
                     >
                       <span className="global-sidebar-nav-dot global-sidebar-nav-dot-success" aria-hidden="true" />
@@ -2095,11 +2095,11 @@ export default memo(function GlobalSidebar({
                   title={t('globalSidebar.knowledge')}
                   data-global-sidebar-nav-button
                   data-global-sidebar-nav-card="knowledge"
-                  className={`global-sidebar-nav-row text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  className={`global-sidebar-nav-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                     !onOpenKnowledge ? 'cursor-not-allowed opacity-45' : ''
                   }`}
                 >
-                  <MemoryBrainIcon className="global-sidebar-nav-row-icon h-4 w-4 shrink-0" aria-hidden="true" />
+                  <MemoryBrainIcon className="global-sidebar-nav-row-icon shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t('globalSidebar.knowledge')}</span>
                 </button>
               </div>

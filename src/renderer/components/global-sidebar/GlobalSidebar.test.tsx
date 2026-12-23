@@ -909,7 +909,17 @@ describe('GlobalSidebar rail flyout', () => {
 
     const cardsStream = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
     expect(cardsStream).toHaveClass('global-sidebar-nav-stream', 'mt-[11px]');
-    expect(cardsStream.querySelectorAll(':scope > .global-sidebar-nav-row')).toHaveLength(4);
+    const rows = cardsStream.querySelectorAll(':scope > .global-sidebar-nav-row');
+    expect(rows).toHaveLength(4);
+    rows.forEach((row) => {
+      expect(row).not.toHaveClass('text-sm');
+      const icon = row.querySelector('.global-sidebar-nav-row-icon');
+      expect(icon).not.toHaveClass('h-4');
+      expect(icon).not.toHaveClass('w-4');
+    });
+    const metadata = cardsStream.querySelectorAll('.global-sidebar-nav-meta');
+    expect(metadata).toHaveLength(3);
+    metadata.forEach((meta) => expect(meta).not.toHaveClass('text-xs'));
     expect(cardsStream.querySelector('.global-sidebar-nav-dot-accent')).toBeVisible();
     expect(cardsStream.querySelector('.global-sidebar-nav-dot-success')).toBeVisible();
     // A3 Directory Stream fixed order: 创建会话 -> 项目管理 -> 定时任务 -> 知识中心
@@ -938,7 +948,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     const knowledgeCard = within(cardsStream).getByRole('button', { name: String(i18n.t('app:globalSidebar.knowledge')) });
     expect(knowledgeCard).toHaveClass('global-sidebar-nav-row');
-    expect(knowledgeCard.querySelector('svg.app-icon-memory-brain')).toHaveClass('h-4', 'w-4');
+    expect(knowledgeCard.querySelector('svg.app-icon-memory-brain')).toHaveClass('global-sidebar-nav-row-icon');
     expect(knowledgeCard).toHaveAttribute('title', String(i18n.t('app:globalSidebar.knowledge')));
     expect(knowledgeCard.querySelector('[data-global-sidebar-knowledge-badge]')).toBeNull();
     fireEvent.click(knowledgeCard);
@@ -4091,6 +4101,17 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       expect(branch.querySelector('[data-global-sidebar-leader-section]')).toBeNull();
     });
     expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
+  });
+
+  it('sizes expanded navigation labels and metadata in rem with coordinated icons', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    const row = css.match(/\.global-sidebar-nav-row\s*\{([^}]*)\}/)?.[1];
+    expect(row).toContain('font-size: 0.9375rem;');
+    expect(row).toContain('height: 34px;');
+    const icon = css.match(/\.global-sidebar-nav-row-icon\s*\{([^}]*)\}/)?.[1];
+    expect(icon).toContain('width: 17px;');
+    expect(icon).toContain('height: 17px;');
+    expect(css).toMatch(/\.global-sidebar-nav-meta\s*\{[^}]*font-size: 0\.8125rem;/);
   });
 
   it('uses the brand accent only for the create-session team name, keeping nav counts secondary', () => {
