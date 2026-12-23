@@ -1,5 +1,5 @@
 export const MATTER_COMMANDS = [
-  'list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'wait-set', 'wait-clear', 'deliver', 'undo',
+  'list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'wait-set', 'wait-clear', 'deliver', 'undo', 'diagnose',
 ] as const;
 
 export type MatterCommand = typeof MATTER_COMMANDS[number];

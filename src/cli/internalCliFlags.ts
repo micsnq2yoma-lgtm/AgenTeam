@@ -15,6 +15,7 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "matter/add-deliverable": ["id","input","inputFile"],
   "matter/deliver": ["id","input","inputFile"],
   "matter/undo": ["id","input","inputFile"],
+  "matter/diagnose": [],
   "anydoc/convert": ["file","fileValueMissing","output","password","waitInvalidValue","wait"],
   "anydoc/list": ["limit"],
   "speech/transcribe": ["file","fileValueMissing","output","waitInvalidValue","wait"],

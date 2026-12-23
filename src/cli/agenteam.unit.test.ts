@@ -2915,7 +2915,7 @@ describe('internal matter CLI', () => {
     const { flags } = parseArgs(['matter', 'create', '--title', 'Report', '--summary', 'Draft']);
     expect(buildRequestBody('matter', 'create', [], flags)).toEqual({ title: 'Report', progressSummary: 'Draft' });
   });
-  it.each(['list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'wait-set', 'wait-clear', 'deliver', 'undo'])(
+  it.each(['list', 'get', 'create', 'update', 'ask-decision', 'add-deliverable', 'wait-set', 'wait-clear', 'deliver', 'undo', 'diagnose'])(
     'routes %s only inside a session', action => {
       const argv = ['matter', action];
       expect(validateCliCommand(argv)).toBeUndefined();

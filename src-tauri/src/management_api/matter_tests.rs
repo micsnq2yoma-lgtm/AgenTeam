@@ -154,3 +154,166 @@ fn receipt_proof_filters_source_kind_group_and_event() {
     msg.session_event.as_mut().unwrap()["type"] = json!("watch.completed");
     assert_eq!(check(&msg, "child", true, "team"), Ok(()));
 }
+
+fn caller(origin: Option<TurnOriginKind>, turn: Option<&str>) -> SessionProcessSource {
+    SessionProcessSource {
+        product_session_id: "root".into(),
+        workspace_path: "unregistered-workspace".into(),
+        interactive: true,
+        attended_desktop: true,
+        background_desktop_completion: false,
+        active_turn_origin: origin,
+        active_delegation: None,
+        is_builtin_runtime: true,
+        active_task_id: None,
+        active_turn_id: turn.map(Into::into),
+    }
+}
+
+fn grant(team: &str) -> crate::session_activity::DelegationProvenance {
+    crate::session_activity::DelegationProvenance {
+        matter_root: Some(("root".into(), "t".into())),
+        root_origin: DelegationRootOrigin::Desktop,
+        origin_team_agent_id: team.into(),
+        hop: 1,
+    }
+}
+
+fn request(target: &str) -> crate::inbox::PendingInboxMessage {
+    crate::inbox::PendingInboxMessage::new_request(
+        "root".into(),
+        "root".into(),
+        target.into(),
+        "private words".into(),
+        true,
+    )
+}
+
+#[test]
+fn every_origin_that_cannot_root_a_matter_says_why() {
+    use TurnOriginKind::*;
+    let root = |origin| root_for_delegation(&caller(origin, Some("t")));
+    assert_eq!(root(Some(Desktop)), Ok(("root".into(), "t".into())));
+    for (origin, reason) in [
+        (Some(ImPrivate), Reason::OwnerUnverified),
+        (Some(ImGroup), Reason::GroupChat),
+        (Some(Automation), Reason::AutomationTurn),
+        (Some(SessionInbox), Reason::InternalReceipt),
+        (Some(Unknown), Reason::OriginUnreported),
+        (None, Reason::OriginUnreported),
+    ] {
+        assert_eq!(root(origin), Err(reason));
+    }
+    let mut unattended = caller(Some(Desktop), Some("t"));
+    unattended.attended_desktop = false;
+    assert_eq!(
+        root_for_delegation(&unattended),
+        Err(Reason::DesktopUnattended)
+    );
+    for turn in [None, Some("")] {
+        assert_eq!(
+            root_for_delegation(&caller(Some(Desktop), turn)),
+            Err(Reason::TurnMissing)
+        );
+    }
+}
+
+#[test]
+fn diagnose_stays_behind_the_same_door_as_list() {
+    use TurnOriginKind::*;
+    for origin in [
+        Desktop,
+        ImPrivate,
+        ImGroup,
+        Automation,
+        SessionInbox,
+        Unknown,
+    ] {
+        assert!(!bound_action("diagnose", origin));
+        for bits in 0..8 {
+            let (a, b, c) = (bits & 1 > 0, bits & 2 > 0, bits & 4 > 0);
+            assert_eq!(
+                check_origin("diagnose", origin, a, b, c),
+                check_origin("list", origin, a, b, c)
+            );
+        }
+    }
+}
+
+#[test]
+fn every_undeliverable_dispatch_shape_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let employee = |id: &str, team: &str, session: &str| {
+        json!({"id":id,"teamAgentId":team,"name":id,"activeSessionId":session,
+               "createdAt":"2026-12-22T00:00:00Z","updatedAt":"2026-12-22T00:00:00Z"})
+    };
+    std::fs::write(
+        dir.path().join("employees.json"),
+        json!({"version":1,"employees":[
+            employee("a","team","desk"), employee("b","other","foreign"),
+            employee("c","team","shared"), employee("d","team","shared"),
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let sessions = dir.path().join("sessions.json");
+    let write = |root: Value| {
+        let rows = json!([root,
+            {"id":"group","origin":{"imGroup":true}}, {"id":"cron","cronTaskId":"c"},
+            {"id":"twice"}, {"id":"twice"}]);
+        std::fs::write(&sessions, rows.to_string()).unwrap();
+    };
+    let check = |msg: &crate::inbox::PendingInboxMessage| {
+        delegation_input(dir.path(), &grant("team"), msg).unwrap_err()
+    };
+    write(json!({"id":"root","cronTaskId":"c"}));
+    for (target, reason) in [
+        ("root", Reason::SelfTarget),
+        ("group", Reason::GroupChat),
+        ("cron", Reason::ScheduledSession),
+        ("twice", Reason::SessionAmbiguous),
+        ("nobody", Reason::TargetUnregistered),
+        ("foreign", Reason::CrossTeam),
+        ("shared", Reason::OwnerAmbiguous),
+        // This target is fine: the reason describes the sending session.
+        ("desk", Reason::ScheduledSession),
+    ] {
+        assert_eq!(check(&request(target)), reason, "{target}");
+    }
+    write(json!({"id":"someone-else"}));
+    assert_eq!(check(&request("desk")), Reason::SessionUnknown);
+    std::fs::write(&sessions, "not json").unwrap();
+    assert_eq!(check(&request("desk")), Reason::SessionStoreUnreadable);
+    let mut silent = request("desk");
+    silent.reply_back = false;
+    assert_eq!(check(&silent), Reason::NoReplyExpected);
+    let mut far = grant("team");
+    far.hop = 2;
+    assert_eq!(
+        delegation_input(dir.path(), &far, &request("desk")).unwrap_err(),
+        Reason::HopLimit
+    );
+}
+
+#[test]
+fn a_refused_dispatch_leaves_one_row_without_its_text() {
+    let team = "decision-row-team";
+    let rows = || crate::matter::decision::diagnose(team)["decisions"].clone();
+    let mut own = grant(team);
+    own.matter_root = None;
+    let mut msg = request("desk");
+    let source = caller(Some(TurnOriginKind::Desktop), None);
+    assert!(dispatch(&msg, Some(&source), Some(&mut own)).is_none());
+    assert!(own.matter_root.is_none());
+    let seen = rows();
+    assert_eq!(seen.as_array().unwrap().len(), 1);
+    assert_eq!(seen[0]["signal"], "dispatch");
+    assert_eq!(seen[0]["outcome"], "rejected");
+    assert_eq!(seen[0]["reason"], "turn_missing");
+    assert_eq!(seen[0]["mergeKey"], format!("reply:{}", msg.message_id));
+    assert!(!seen.to_string().contains("private words"));
+    // A reply is not a dispatch and leaves nothing.
+    msg.kind = crate::inbox::InboxMessageKind::Reply;
+    assert!(dispatch(&msg, Some(&source), Some(&mut own)).is_none());
+    assert_eq!(rows().as_array().unwrap().len(), 1);
+}

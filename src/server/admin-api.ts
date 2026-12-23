@@ -3233,7 +3233,7 @@ OUTPUT
   This Session's jobs ordered newest first.
 ERROR RECOVERY
   Retry with a limit from 1 through 100.`,
-  matter: `agenteam matter <list|get|create|update|ask-decision|add-deliverable|wait-set|wait-clear|deliver|undo> [id] [--json]
+  matter: `agenteam matter <list|get|create|update|ask-decision|add-deliverable|wait-set|wait-clear|deliver|undo|diagnose> [id] [--json]
   Use --input '<JSON object>' or --input-file <workspace file> for writes.
   Create a candidate with agenteam matter create --title <title> [--summary <summary>].
   The host verifies the current V2 turn, team, workspace and owner. Legacy sessions need
@@ -3242,6 +3242,7 @@ ERROR RECOVERY
   wait-set takes waitKey, kind (external/time), ref, reason and notBeforeMs (required for time).
   wait-clear takes waitKey and optional waitId. Read externalWaits to verify the instance.
   Attach deliverable {id,kind,label,pathOrUrl,required,version}. Undo accepts targetRevision.
+  diagnose is read-only: why recent dispatches and goals did or did not become matters.
   Only the live host can authorize this command.`,
   mail: `agenteam mail — Read the user's connected mailboxes and save reply drafts
 

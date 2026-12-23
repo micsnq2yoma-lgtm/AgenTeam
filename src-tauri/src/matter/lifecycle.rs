@@ -1,3 +1,4 @@
+use super::decision::{Outcome, Reason, Trace};
 use super::*;
 
 const WEEK: i64 = 7 * 86_400_000;
@@ -59,14 +60,23 @@ impl MatterStore {
         input: Value,
         key: &str,
         target: &str,
-    ) -> Result<Value, String> {
+    ) -> Result<(Value, Outcome, Option<Reason>), String> {
         let mut state = self.lock()?;
-        self.create(
+        let before = state.snapshot.sequence;
+        let row = self.create(
             &mut state,
             serde_json::from_value(input).map_err(err)?,
             None,
             Some((key, target)),
-        )
+        )?;
+        let (outcome, reason) = if state.snapshot.sequence == before {
+            (Outcome::Attached, Some(Reason::AlreadyLinked))
+        } else if row["revision"] == 1 {
+            (Outcome::Created, None)
+        } else {
+            (Outcome::Attached, None)
+        };
+        Ok((row, outcome, reason))
     }
     pub(super) fn host_finish(
         &self,
@@ -108,11 +118,31 @@ impl MatterStore {
     }
 }
 
-pub(crate) fn start(input: Value, key: &str, target: &str) {
-    match ipc::store().and_then(|s| s.host_start(input, key, target)) {
-        Ok(_) => ipc::broadcast(),
-        Err(_) => crate::ulog_warn!("[matter] host registration unavailable or suppressed"),
+pub(crate) fn start(input: Value, key: &str, target: &str, trace: &Trace) {
+    let Ok(store) = ipc::store() else {
+        trace.record(Outcome::Failed, Some(Reason::StoreUnavailable), None);
+        return;
+    };
+    match store.host_start(input, key, target) {
+        Ok((row, outcome, reason)) => {
+            trace.record(outcome, reason, row["id"].as_str());
+            ipc::broadcast();
+        }
+        Err(error) => {
+            let (outcome, reason) = refusal(&error);
+            trace.record(outcome, Some(reason), None);
+        }
     }
+}
+
+pub(super) fn refusal(error: &str) -> (Outcome, Reason) {
+    let reason = Reason::from_error(error, Reason::StoreError);
+    let outcome = match reason {
+        Reason::StoreError => Outcome::Failed,
+        Reason::SourceSuppressed => Outcome::Suppressed,
+        _ => Outcome::Rejected,
+    };
+    (outcome, reason)
 }
 pub(crate) fn finish(key: &str, target: &str, blocked: bool) {
     let Some(store) = ipc::initialized() else {
