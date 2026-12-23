@@ -410,6 +410,72 @@ describe("production external CLI Session collaboration routing", () => {
 });
 
 
+describe("matter commands through the production Session router", () => {
+  const postMatter = (role: string, headers: Record<string, string>) =>
+    fetch(`http://127.0.0.1:${hosts[role].port}/api/admin/matter/list`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: "{}",
+    });
+  const matterCalls = () =>
+    calls.filter((call) => call.path.startsWith("/api/matter/")).length;
+
+  it("reaches the matter handler, which still requires a live turn", async () => {
+    const before = matterCalls();
+    const response = await postMatter("session", {
+      [INTERNAL_CLI_TOKEN_HEADER]: internalToken,
+    });
+    const text = await response.text();
+    expect(text).not.toContain("Not Found");
+    expect(response.status).toBe(400);
+    expect(JSON.parse(text)).toMatchObject({
+      success: false,
+      code: "MATTER_SESSION_REQUIRED",
+    });
+    expect(matterCalls()).toBe(before);
+  });
+
+  it("the shipped CLI reports the matter result instead of Not Found", async () => {
+    const failure = await run(
+      process.execPath,
+      [cliBundle, "matter", "list", "--json"],
+      {
+        env: {
+          ...fixtureEnv(hosts.session.home),
+          AGENTEAM_PORT: String(hosts.session.port),
+          AGENTEAM_SESSION_ID: "source-session",
+          [INTERNAL_CLI_TOKEN_ENV]: internalToken,
+        },
+      },
+    ).then(
+      () => {
+        throw new Error("An idle Session must not list matters");
+      },
+      (error: { stdout: string }) => error,
+    );
+    expect(JSON.parse(failure.stdout)).toMatchObject({
+      success: false,
+      code: "MATTER_SESSION_REQUIRED",
+    });
+  });
+
+  it("stays closed to external callers and the Global Sidecar", async () => {
+    const before = matterCalls();
+    const external = await postMatter("session", {
+      Authorization: `Bearer ${externalToken}`,
+    });
+    expect(external.status).toBe(403);
+    expect(await external.json()).toMatchObject({
+      code: "EXTERNAL_CLI_CAPABILITY_NOT_OPEN",
+    });
+    const global = await postMatter("global", {
+      [INTERNAL_CLI_TOKEN_HEADER]: internalToken,
+    });
+    expect(global.status).toBe(404);
+    expect(matterCalls()).toBe(before);
+  });
+});
+
 describe("shipped channel CLI through the production Session router", () => {
   it("discovers only the CLI channel entrypoint in the shipped readme", async () => {
     const { stdout } = await run(process.execPath, [cliBundle, "im", "readme", "--json"], {
