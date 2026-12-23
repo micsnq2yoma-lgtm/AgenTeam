@@ -52,6 +52,7 @@ html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
   --global-sidebar-bg: #fafafa;
   --global-sidebar-bg-a0: rgb(250 250 250 / 0);
   --paper-elevated: #ffffff;
+  --toast-bg: var(--paper-elevated);
   --message-user-bg: var(--global-sidebar-bg);
   --paper-inset: #f4f4f4;
   --paper-a0: rgb(255 255 255 / 0);
@@ -185,6 +186,7 @@ html[data-theme-id='agenteam-light'][data-color-scheme='dark'] {
   --global-sidebar-bg: #1f1f1f;
   --global-sidebar-bg-a0: rgb(31 31 31 / 0);
   --paper-elevated: #303030;
+  --toast-bg: var(--paper-elevated);
   --message-user-bg: var(--global-sidebar-bg);
   --paper-inset: #0b0b0b;
   --paper-a0: rgb(25 25 25 / 0);

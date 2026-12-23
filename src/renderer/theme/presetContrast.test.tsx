@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parse } from 'postcss';
 import { themeRegistry } from './registry';
 import {
   collectContractBlocks,
@@ -69,6 +72,30 @@ function resolvedColorToken(tokens: Map<string, string>, tokenName: string): str
 }
 
 describe('production Theme contrast', () => {
+  it.each(['light', 'dark'] as const)('keeps all preset %s toasts opaque and readable', scheme => {
+    const dark = scheme === 'dark';
+    const base = new Map<string, string>();
+    const stylesheet = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+    stylesheet.walkRules(rule => {
+      if (rule.selector === ':root' || rule.selector === "html[data-color-scheme='" + scheme + "']") {
+        rule.walkDecls(/^--toast-/, decl => { base.set(decl.prop, decl.value); });
+      }
+    });
+    const expected = dark
+      ? ['#efefef', '#a8a8a8', '#6bbb8c', '#b0b0b0', '#d9a347', '#f08080']
+      : ['#191919', '#707070', '#27784f', '#666666', '#a8690f', '#b83f3f'];
+    for (const theme of themeRegistry.getAcceptedDefinitions()) {
+      const tokens = new Map([...base, ...tokensFor(theme.stylesheetText, theme.id, scheme)]);
+      const bg = resolvedColorToken(tokens, '--toast-bg');
+      expect(bg, theme.id).toBe(dark ? '#303030' : '#ffffff');
+      ['ink', 'close', 'success', 'info', 'warning', 'error'].forEach((key, index) => {
+        const color = resolvedColorToken(tokens, '--toast-' + key);
+        expect(color, theme.id + key).toBe(expected[index]);
+        expect(contrast(color, bg)).toBeGreaterThanOrEqual(key === 'ink' ? 4.5 : 3);
+      });
+    }
+  });
+
   it.each(['light', 'dark'] as const)('uses the approved %s bubble and readable channel and quote text', scheme => {
     const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-light')!;
     const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);

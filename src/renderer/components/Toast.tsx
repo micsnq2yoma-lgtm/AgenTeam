@@ -34,31 +34,19 @@ const ERROR_TOAST_DURATION = 5000; // 5 seconds — errors need more reading tim
 const typeConfig = {
     success: {
         icon: SuccessIcon,
-        bg: 'bg-[var(--success-bg)]',
-        border: 'border-[var(--success)]/20',
-        text: 'text-[var(--success)]',
-        iconColor: 'text-[var(--success)]',
+        iconColor: 'text-[var(--toast-success)]',
     },
     error: {
         icon: AlertIcon,
-        bg: 'bg-[var(--error-bg)]',
-        border: 'border-[var(--error)]/20',
-        text: 'text-[var(--error)]',
-        iconColor: 'text-[var(--error)]',
+        iconColor: 'text-[var(--toast-error)]',
     },
     warning: {
         icon: WarningIcon,
-        bg: 'bg-[var(--warning-bg)]',
-        border: 'border-[var(--warning)]/20',
-        text: 'text-[var(--warning)]',
-        iconColor: 'text-[var(--warning)]',
+        iconColor: 'text-[var(--toast-warning)]',
     },
     info: {
         icon: InfoIcon,
-        bg: 'bg-[var(--info-bg)]',
-        border: 'border-[var(--info)]/20',
-        text: 'text-[var(--info)]',
-        iconColor: 'text-[var(--info)]',
+        iconColor: 'text-[var(--toast-info)]',
     },
 };
 
@@ -72,18 +60,18 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: () => void }) {
             role="status"
             aria-live="polite"
             aria-atomic="true"
-            className={`flex items-center gap-3 px-4 py-3 rounded-xl border shadow-lg backdrop-blur-sm animate-slide-down ${config.bg} ${config.border}`}
+            className="flex items-center gap-2.5 py-2 pl-3.5 pr-2 rounded-xl [--theme-radius-xl:var(--radius-card)] border border-[var(--toast-line)] bg-[var(--toast-bg)] text-[var(--toast-ink)] [box-shadow:var(--toast-shadow)] animate-slide-down"
             style={{
                 animation: 'slideDown 0.3s ease-out',
             }}
         >
-            <Icon className={`h-5 w-5 flex-shrink-0 ${config.iconColor}`} />
-            <span className={`text-sm font-medium ${config.text}`}>{toast.message}</span>
+            <Icon className={`size-4.5 shrink-0 [--app-icon-tint:0] ${config.iconColor}`} />
+            <span className="text-sm font-medium">{toast.message}</span>
             <button
                 type="button"
                 aria-label={t('actions.close')}
                 onClick={onClose}
-                className={`ml-2 p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 transition-colors ${config.text}`}
+                className="ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-[var(--toast-close)] hover:bg-[var(--toast-hover)] hover:text-[var(--toast-ink)] transition-colors duration-[var(--duration-switch)] ease-[ease] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#c6613f]"
             >
                 <CloseIcon className="h-4 w-4" />
             </button>
