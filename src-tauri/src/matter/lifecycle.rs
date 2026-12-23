@@ -41,7 +41,11 @@ pub(super) fn find(state: &State, input: &Create) -> Result<Option<MatterRecord>
             && ((a.source_kind == SourceKind::Chat
                 && b.source_kind == SourceKind::Chat
                 && a.session_id == b.session_id
-                && a.turn_id == b.turn_id)
+                && (a.turn_id == b.turn_id
+                    || row
+                        .host_trace
+                        .as_ref()
+                        .is_some_and(|t| t.source_turn_ids.contains(&a.turn_id))))
                 || (a.goal_id.is_some() && a.goal_id == b.goal_id && a.session_id == b.session_id)
                 || (a.legacy_id.is_some() && a.legacy_id == b.legacy_id))
     };
@@ -78,11 +82,21 @@ impl MatterRecord {
     }
 }
 impl MatterStore {
+    #[cfg(test)]
     pub(super) fn host_start(
         &self,
         input: Value,
         key: &str,
         target: &str,
+    ) -> Result<(Value, Outcome, Option<Reason>), String> {
+        self.dispatch_with_keys(input, key, target, &mut ownership::Evidence::default())
+    }
+    pub(super) fn dispatch_with_keys(
+        &self,
+        input: Value,
+        key: &str,
+        target: &str,
+        proof: &mut ownership::Evidence<'_>,
     ) -> Result<(Value, Outcome, Option<Reason>), String> {
         let mut state = self.lock()?;
         let before = state.snapshot.sequence;
@@ -90,10 +104,12 @@ impl MatterStore {
             &mut state,
             serde_json::from_value(input).map_err(err)?,
             None,
-            Some((key, target)),
+            Some((key, target, proof)),
         )?;
         let (outcome, reason) = if state.snapshot.sequence == before {
             (Outcome::Attached, Some(Reason::AlreadyLinked))
+        } else if !proof.suggestions.is_empty() {
+            (Outcome::Suggested, Some(Reason::AmbiguousMerge))
         } else if row["revision"] == 1 {
             (Outcome::Created, None)
         } else {
@@ -101,12 +117,23 @@ impl MatterStore {
         };
         Ok((row, outcome, reason))
     }
+    #[cfg(test)]
     pub(super) fn host_finish(
         &self,
         key: &str,
         target: &str,
         blocked: bool,
         at: i64,
+    ) -> Result<bool, String> {
+        self.finish_with_keys(key, target, blocked, at, &[])
+    }
+    pub(super) fn finish_with_keys(
+        &self,
+        key: &str,
+        target: &str,
+        blocked: bool,
+        at: i64,
+        keys: &[String],
     ) -> Result<bool, String> {
         let mut state = self.lock()?;
         let Some(mut row) = state
@@ -126,6 +153,7 @@ impl MatterStore {
             return Ok(false);
         }
         let trace = row.host_trace.as_mut().ok_or("Missing host proof")?;
+        trace.register(keys, "");
         trace.pending.remove(key);
         if trace.completion_order.is_empty() {
             trace
@@ -148,11 +176,22 @@ impl MatterStore {
         state.save(&row)?;
         Ok(true)
     }
+    #[cfg(test)]
     pub(super) fn host_continue(
         &self,
         chain: &Chain,
         key: &str,
         target: &str,
+    ) -> Result<(Value, Outcome, Option<Reason>), String> {
+        self.continue_with_keys(chain, key, target, &[], "")
+    }
+    pub(super) fn continue_with_keys(
+        &self,
+        chain: &Chain,
+        key: &str,
+        target: &str,
+        keys: &[String],
+        turn: &str,
     ) -> Result<(Value, Outcome, Option<Reason>), String> {
         let mut state = self.lock()?;
         let mut hits = state.snapshot.records.values().filter(|r| chain.links(r));
@@ -172,6 +211,9 @@ impl MatterStore {
         }
         let changed = row.track(key, target, false)?;
         if changed {
+            if let Some(t) = row.host_trace.as_mut() {
+                t.register(keys, turn);
+            }
             row.bump();
             state.save(&row)?;
         }
@@ -219,13 +261,21 @@ pub(crate) fn settle(chain: &Chain) {
     }
 }
 
-pub(crate) fn start(input: Value, key: &str, target: &str, trace: &Trace) {
+pub(crate) fn start(input: Value, key: &str, target: &str, trace: &Trace, keys: &[String]) {
     let Ok(store) = ipc::store() else {
         trace.record(Outcome::Failed, Some(Reason::StoreUnavailable), None);
         return;
     };
-    match store.host_start(input, key, target) {
+    let mut proof = ownership::Evidence {
+        keys,
+        ..Default::default()
+    };
+    match store.dispatch_with_keys(input, key, target, &mut proof) {
         Ok((row, outcome, reason)) => {
+            let mut trace = trace.clone();
+            if let Some(k) = proof.matched {
+                trace.merge_key = k;
+            }
             trace.record(outcome, reason, row["id"].as_str());
             ipc::broadcast();
         }
@@ -236,12 +286,18 @@ pub(crate) fn start(input: Value, key: &str, target: &str, trace: &Trace) {
     }
 }
 
-pub(crate) fn resume(chain: &Chain, key: &str, target: &str, trace: &Trace) {
+pub(crate) fn resume(chain: &Chain, key: &str, target: &str, trace: &Trace, keys: &[String]) {
     let Ok(store) = ipc::store() else {
         trace.record(Outcome::Failed, Some(Reason::StoreUnavailable), None);
         return;
     };
-    match store.host_continue(chain, key, target) {
+    match store.continue_with_keys(
+        chain,
+        key,
+        target,
+        keys,
+        trace.turn_id.as_deref().unwrap_or_default(),
+    ) {
         Ok((row, outcome, reason)) => {
             trace.record(outcome, reason, row["id"].as_str());
             ipc::broadcast();
@@ -263,10 +319,13 @@ pub(super) fn refusal(error: &str) -> (Outcome, Reason) {
     (outcome, reason)
 }
 pub(crate) fn finish(key: &str, target: &str, blocked: bool) {
+    finish_reply(key, target, blocked, &[]);
+}
+pub(crate) fn finish_reply(key: &str, target: &str, blocked: bool, keys: &[String]) {
     let Some(store) = ipc::initialized() else {
         return;
     };
-    match store.host_finish(key, target, blocked, now()) {
+    match store.finish_with_keys(key, target, blocked, now(), keys) {
         Ok(true) => ipc::broadcast(),
         Ok(false) => (),
         Err(_) => crate::ulog_warn!("[matter] candidate settlement unavailable"),

@@ -227,3 +227,25 @@ fn a_standalone_session_is_a_legitimate_target() {
         assert_eq!(report["reasonCounts"][code(&reason)], ALARM_AFTER);
     }
 }
+
+#[test]
+fn ambiguous_merge_is_a_landed_decision_without_raw_evidence() {
+    let source = trace(
+        Signal::Dispatch,
+        "artifact:workspace/1222-private/secret.html",
+        Some("team"),
+    );
+    let entry = Row::new(
+        &source,
+        Outcome::Suggested,
+        Some(Reason::AmbiguousMerge),
+        Some(&id(1)),
+    );
+    assert!(entry.landed());
+    let value = json!(entry);
+    assert_eq!(value["outcome"], "suggested");
+    assert_eq!(value["reason"], "ambiguous_merge");
+    assert!(value["matterId"].is_string());
+    assert!(value["mergeKey"].as_str().unwrap().starts_with("artifact:"));
+    assert!(!value.to_string().contains("private"));
+}

@@ -341,7 +341,7 @@ fn dispatch_in(
 }
 
 /// Applies the plan once the outcome of the delivery is known.
-pub(super) fn dispatched(plan: Plan, trace: &Trace, id: &str, target: &str, delivered: bool) {
+pub(super) fn dispatched(plan: Plan, trace: &Trace, id: &str, target: &str, delivered: bool, keys: &[String]) {
     if !delivered {
         return trace.undelivered();
     }
@@ -352,11 +352,11 @@ pub(super) fn dispatched(plan: Plan, trace: &Trace, id: &str, target: &str, deli
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
-            crate::matter::lifecycle::start(input, &key, target, trace);
+            crate::matter::lifecycle::start(input, &key, target, trace, keys);
             parent
         }
         Plan::Continue(chain) => {
-            crate::matter::lifecycle::resume(&chain, &key, target, trace);
+            crate::matter::lifecycle::resume(&chain, &key, target, trace, keys);
             chain.session
         }
     };
@@ -1268,7 +1268,7 @@ pub(super) fn goal_started(
         human: result.is_ok(),
     };
     match result {
-        Ok(input) => crate::matter::lifecycle::start(input, &key, &goal.session_id, &trace),
+        Ok(input) => crate::matter::lifecycle::start(input, &key, &goal.session_id, &trace, &[]),
         Err(reason) => trace.reject(reason),
     }
 }

@@ -1249,3 +1249,211 @@ fn a_message_from_an_unnamed_channel_is_not_the_desktop() {
     link(json!({"id":"s","origin":{"kind":"desktop"}}));
     store.host_start(create(), "reply:a", "dev").unwrap();
 }
+
+fn dispatch_sample(dir: &Path, store: &MatterStore, n: usize, body: &str) -> Value {
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("sessions/s.jsonl"))
+        .unwrap();
+    let turn = format!("t{n}");
+    let msg = format!("u{n}");
+    writeln!(
+        file,
+        "\n{}",
+        json!({"id":msg,"turnId":turn,"role":"user","content":"write a report"})
+    )
+    .unwrap();
+    let mut input = create();
+    input["sourceAnchor"]["turnId"] = json!(turn);
+    input["sourceAnchor"]["messageId"] = json!(msg);
+    input["title"] = json!(if n < 30 { "design" } else { "B2" });
+    let keys = ownership::extract(body);
+    let mut proof = ownership::Evidence {
+        keys: &keys,
+        ..Default::default()
+    };
+    let (row, outcome, reason) = store
+        .dispatch_with_keys(input, &format!("reply:r{n}"), "child", &mut proof)
+        .unwrap();
+    if !row["suggestedMergeMatterIds"].is_null() {
+        assert_eq!(outcome, decision::Outcome::Suggested);
+        assert_eq!(reason, Some(decision::Reason::AmbiguousMerge));
+        assert!(proof.matched.is_some());
+    } else if proof.matched.is_some() {
+        assert_eq!(outcome, decision::Outcome::Attached);
+    }
+    row
+}
+
+#[test]
+fn evidence_replay_39() {
+    let (dir, store) = fixture();
+    let mut ids = Vec::new();
+    for n in 0..39 {
+        let topic = if n < 30 { n } else { (n - 30) % 5 };
+        let body = match n {
+            0..30 => format!("Design topic {topic}"),
+            30..35 => format!("A develop workspace/1222-task-{topic}/preview.html"),
+            _ => format!("D review PR #{}", 466 + topic),
+        };
+        let row = dispatch_sample(dir.path(), &store, n, &body);
+        if n < 35 {
+            let reply = if n < 30 {
+                format!("workspace/1222-task-{topic}/preview.html")
+            } else {
+                format!("https://github.com/team/repo/pull/{}", 466 + topic)
+            };
+            let request = format!("r{n}");
+            store
+                .finish_with_keys(
+                    &format!("reply:{request}"),
+                    "child",
+                    false,
+                    now(),
+                    &ownership::extract(&reply),
+                )
+                .unwrap();
+            let chain = receipt("child", &[&request]);
+            if n == 30 {
+                let (review, ..) = store
+                    .continue_with_keys(
+                        &chain,
+                        "reply:review",
+                        "reviewer",
+                        &ownership::extract("PR #466"),
+                        "receipt-turn",
+                    )
+                    .unwrap();
+                assert_eq!(review["id"], row["id"]);
+                store
+                    .host_finish("reply:review", "reviewer", false, now())
+                    .unwrap();
+            }
+            store.host_settle(&chain, now()).unwrap();
+        }
+        ids.push(row["id"].clone());
+    }
+    assert_eq!(store.lock().unwrap().snapshot.records.len(), 30);
+    for n in 30..39 {
+        assert_eq!(ids[n], ids[(n - 30) % 5]);
+    }
+}
+
+#[test]
+fn reply_evidence_survives_reopen_and_short_turns() {
+    let (dir, store) = fixture();
+    let row = dispatch_sample(dir.path(), &store, 1, "Design");
+    store
+        .execute(
+            "confirm",
+            json!({"id":row["id"],"expectedRevision":1}),
+            None,
+        )
+        .unwrap();
+    let keys=ownership::extract("[preview](file:///C:/Agent/Workspace/1222-Toast/Preview.HTML#L12) https://github.com/Org/Repo/pull/466");
+    assert!(store
+        .finish_with_keys("reply:r1", "child", false, now(), &keys)
+        .unwrap());
+    assert!(store
+        .host_settle(&receipt("child", &["r1"]), now())
+        .unwrap());
+    drop(store);
+    let store = MatterStore::open(dir.path()).unwrap();
+    for (n, body) in [
+        (31, "A workspace/1222-toast/preview.html"),
+        (32, "D PR #466"),
+    ] {
+        let next = dispatch_sample(dir.path(), &store, n, body);
+        assert_eq!(next["id"], row["id"]);
+        assert_eq!(next["title"], "design");
+        assert_eq!(next["confidenceTier"], "confirmed");
+        assert!(next["expiresAtMs"].is_null());
+    }
+    let t = store
+        .lock()
+        .unwrap()
+        .get(row["id"].as_str().unwrap())
+        .unwrap()
+        .host_trace
+        .unwrap();
+    assert_eq!(t.source_turn_ids, ["t1", "t31", "t32"]);
+    assert!(t.ended.is_none());
+}
+
+#[test]
+fn ambiguous_evidence_only_suggests() {
+    let (dir, store) = fixture();
+    let x = dispatch_sample(dir.path(), &store, 1, "workspace/1222-alpha/");
+    let y = dispatch_sample(dir.path(), &store, 2, "PR #484");
+    let z = dispatch_sample(
+        dir.path(),
+        &store,
+        3,
+        "workspace/1222-alpha/preview.html PR#484",
+    );
+    assert_ne!(x["id"], z["id"]);
+    assert_ne!(y["id"], z["id"]);
+    let ids = z["suggestedMergeMatterIds"].as_array().unwrap();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&x["id"]) && ids.contains(&y["id"]));
+}
+
+#[test]
+fn generic_references_never_link_shared_workers() {
+    let (dir, store) = fixture();
+    let generic = r"C:\Users\me\Desktop\AgenTeam C:\Users\me\.agenteam\projects\team workspace/ workspace/1222-task/CLAUDE.md /home/project/SKILL.md /proj/04-MEMORY.md /proj/package.json /proj/Cargo.toml /proj/node_modules/a/report.md /proj/target/release/result.html #1 #L12 #484848";
+    assert!(ownership::extract(generic).is_empty());
+    let a = dispatch_sample(dir.path(), &store, 1, generic);
+    let b = dispatch_sample(dir.path(), &store, 2, generic);
+    assert_ne!(a["id"], b["id"]);
+    let x = dispatch_sample(dir.path(), &store, 3, "https://github.com/one/a/pull/24");
+    let y = dispatch_sample(dir.path(), &store, 4, "https://github.com/two/b/pull/24");
+    assert_ne!(x["id"], y["id"]);
+}
+
+#[test]
+fn bounded_evidence() {
+    let mut t = HostTrace::default();
+    for n in 0..400 {
+        t.register(
+            &[format!("pr:#{n}"), format!("pr:#{n}")],
+            &format!("turn{n}"),
+        );
+    }
+    assert_eq!(t.merge_keys.len(), 96);
+    assert_eq!(t.source_turn_ids.len(), 128);
+    assert_eq!(t.merge_keys.last().unwrap(), "pr:#399");
+}
+
+#[test]
+fn evidence_scope_and_archive() {
+    let (dir, store) = fixture();
+    let x = dispatch_sample(dir.path(), &store, 1, "PR #61");
+    let keys = ownership::extract("PR #61");
+    for field in ["teamId", "workspaceId", "sessionId"] {
+        let mut input = create();
+        if field == "sessionId" {
+            input["sourceAnchor"][field] = json!("other");
+        } else {
+            input[field] = json!("other");
+        }
+        let mut proof = ownership::Evidence {
+            keys: &keys,
+            ..Default::default()
+        };
+        assert!(proof
+            .resolve(
+                &store.lock().unwrap(),
+                &serde_json::from_value(input).unwrap()
+            )
+            .is_none());
+    }
+    store
+        .execute("archive", json!({"id":x["id"],"expectedRevision":1}), None)
+        .unwrap();
+    assert_ne!(
+        dispatch_sample(dir.path(), &store, 2, "PR #61")["id"],
+        x["id"]
+    );
+}

@@ -140,6 +140,7 @@ fn close(
     request: &PendingInboxMessage,
     state: &str,
     code: &str,
+    keys: &[String],
     before_close: impl FnOnce(),
 ) -> std::io::Result<bool> {
     use std::io::Write;
@@ -163,6 +164,9 @@ fn close(
     let now = chrono::Utc::now().timestamp_millis();
     row["state"] = json!(state);
     row["reason"] = json!(code);
+    if !keys.is_empty() {
+        row["matterMergeKeys"] = json!(keys);
+    }
     row["settledAtMs"] = json!(now);
     row["updatedAtMs"] = json!(now);
     if let Some(events) = row["events"].as_array_mut() {
@@ -178,21 +182,24 @@ fn close(
 pub(super) fn finish_reply(
     request: &PendingInboxMessage,
     outcome: &super::deliver::DeliverOutcome,
+    keys: &[String],
 ) {
     let (state, reason) = match outcome {
         super::deliver::DeliverOutcome::Delivered { .. } => ("replied", "delivered"),
         super::deliver::DeliverOutcome::SessionNotFound => ("late_dropped", "session_not_found"),
         _ => ("failed", "reply_outbox_pending"),
     };
+    let keys = if state == "replied" { keys } else { &[] };
     if let Some(root) = crate::app_dirs::agenteam_data_dir() {
-        if let Err(e) = close(&root, request, state, reason, || {}) {
+        if let Err(e) = close(&root, request, state, reason, keys, || {}) {
             crate::ulog_warn!("[inbox] reply registry update failed: {}", e);
         }
     }
-    crate::matter::lifecycle::finish(
+    crate::matter::lifecycle::finish_reply(
         &format!("reply:{}", request.message_id),
         &request.to_session_id,
         state != "replied",
+        keys,
     );
 }
 
@@ -292,7 +299,7 @@ fn settle(
     let reply = failure_reply(request, code)?;
     // Persist the real Outbox before publishing a terminal reset-gate row.
     let mut save = Some(save);
-    match close(root, request, "failed", code, || {
+    match close(root, request, "failed", code, &[], || {
         if let Some(write) = save.take() {
             write(&reply);
         }
@@ -749,7 +756,7 @@ pub(crate) fn reconcile_candidate(id: &str, parent: &str, target: &str) {
     let Some(root) = crate::app_dirs::agenteam_data_dir() else {
         return;
     };
-    let Some(row) = std::fs::read(path(&root, id))
+    let Some(mut row) = std::fs::read(path(&root, id))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
     else {
@@ -763,6 +770,13 @@ pub(crate) fn reconcile_candidate(id: &str, parent: &str, target: &str) {
             Some("replied" | "failed" | "late_dropped")
         )
     {
-        crate::matter::lifecycle::finish(&format!("reply:{id}"), target, row["state"] != "replied");
+        let keys: Vec<String> =
+            serde_json::from_value(row["matterMergeKeys"].take()).unwrap_or_default();
+        crate::matter::lifecycle::finish_reply(
+            &format!("reply:{id}"),
+            target,
+            row["state"] != "replied",
+            &keys,
+        );
     }
 }
