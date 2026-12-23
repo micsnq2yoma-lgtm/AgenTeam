@@ -45,6 +45,7 @@ import {
   type RowLayoutChangeReason,
 } from '@/context/ChatRowLayoutContext';
 import type { RowLayoutContract } from '@/utils/chatRowLayout';
+import { useChatViewportDiagnostics } from '@/hooks/useChatViewportDiagnostics';
 import { useChatScrollDebugProbe } from '@/hooks/useChatScrollDebugProbe';
 import { useChatFollowMotion } from '@/hooks/useChatFollowMotion';
 import {
@@ -1254,6 +1255,11 @@ const MessageList = memo(function MessageList({
   const virtuosoFirstItemIndex = virtuosoSnapshot.firstItemIndex;
   const virtuosoHeightEstimateSeed = virtuosoSnapshot.heightEstimateSeed;
   const virtuosoContext = virtuosoSnapshot.context;
+  useChatViewportDiagnostics({
+    sessionId, scroller: debugScroller, canLayoutVirtualList, isViewportRecoveryFenced,
+    dataLen: virtuosoData.length, firstItemIndex: virtuosoFirstItemIndex ?? 0,
+    isLoading, isStreaming: !!isStreaming, showStatus,
+  });
   const debugProbe = useChatScrollDebugProbe({
     sessionId,
     scroller: debugScroller,
