@@ -319,18 +319,18 @@ describe('App Shell chrome contract', () => {
     expect(styles).toContain('--global-sidebar-tab-content-shift: calc(var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width) - var(--global-sidebar-tabbar-toggle-inset) + 8px);');
     expect(styles).toContain('--global-sidebar-content-center-shift: calc((var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width)) / 2);');
     expect(app).toContain('data-app-shell');
-    expect(styles).toContain('--global-sidebar-brand-icon-size: 36.1px;');
+    expect(styles).toContain('--global-sidebar-brand-icon-size: 22px;');
     expect(styles).toContain('--global-sidebar-brand-icon-left: 22px;');
     expect(styles).toContain('.global-sidebar-brand-electric-logo {');
     expect(styles).toMatch(/\.global-sidebar-brand-electric-logo\s*\{[^}]*width:\s*43\.7px;[^}]*height:\s*43\.7px;/s);
-    expect(styles).toContain('font-size: clamp(21.66px, calc(28.12px - (256px - var(--global-sidebar-expanded-width)) * 0.1577), 28.12px);');
+    expect(styles).toContain('font-size: 16px;');
     expect(styles).toMatch(/\.global-sidebar\[data-global-sidebar-mode='rail'\] \.global-sidebar-brand\s*\{[^}]*justify-content:\s*center;[^}]*column-gap:\s*0;/s);
     expect(styles).toContain(".global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-brand [data-global-sidebar-brand-name] {");
     expect(styles).toContain('.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark-tail {');
     expect(styles).not.toContain('.global-sidebar-copy .agenteam-wordmark');
     expect(styles).toMatch(/\.global-sidebar-mode-segmented\s*\{[^}]*display:\s*grid;/s);
     expect(styles).toMatch(/\.global-sidebar-nav-stream\s*\{[^}]*gap:\s*2px;/s);
-    expect(styles).toMatch(/\.global-sidebar-nav-row\s*\{[^}]*height:\s*32px;[^}]*border-radius:\s*8px;/s);
+    expect(styles).toMatch(/\.global-sidebar-nav-row\s*\{[^}]*height:\s*30px;[^}]*border-radius:\s*8px;/s);
   });
 
   it('mirrors real Chat workspace disclosure edges without replaying them for reveal navigation', () => {

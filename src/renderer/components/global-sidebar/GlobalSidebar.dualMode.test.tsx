@@ -327,14 +327,17 @@ describe('GlobalSidebar dual-mode switch (智能体会话 ↔ 智能体会议)',
     expect(segmentedRule).toContain('position: relative');
     expect(segmentedRule).toContain('padding: 3px');
     expect(segmentedRule).toContain('gap: 0');
-    expect(segmentedRule).toContain('height: 36px');
+    expect(segmentedRule).toContain('height: 30px');
+    expect(segmentedRule).toContain('border: none');
+    expect(rule('.global-sidebar-nav-row')).toContain('background: transparent');
 
     const sliderRule = rule('.global-sidebar-mode-seg-slider') ?? '';
     expect(sliderRule).toContain('position: absolute');
     expect(sliderRule).toContain('left: 3px');
     expect(sliderRule).toContain('width: calc(50% - 3px)');
-    expect(sliderRule).toContain('background: var(--paper-elevated)');
-    expect(sliderRule).toContain('box-shadow: var(--theme-shadow-xs), 0 0 0 1px var(--line)');
+    expect(sliderRule).toContain('background: #fff');
+    expect(rule('.global-sidebar-nav-dot-accent')).toContain('background: var(--error)');
+    expect(sliderRule).toContain('box-shadow: var(--theme-shadow-xs)');
     expect(sliderRule).toContain('transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1)');
     expect(sliderRule).toContain('pointer-events: none');
 

@@ -908,7 +908,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(onOpenMeeting).toHaveBeenCalledTimes(1);
 
     const cardsStream = primaryNav.querySelector<HTMLElement>('[data-global-sidebar-nav-cards]')!;
-    expect(cardsStream).toHaveClass('global-sidebar-nav-stream');
+    expect(cardsStream).toHaveClass('global-sidebar-nav-stream', 'mt-[11px]');
+    expect(cardsStream.querySelectorAll(':scope > .global-sidebar-nav-row')).toHaveLength(4);
+    expect(cardsStream.querySelector('.global-sidebar-nav-dot-accent')).toBeVisible();
+    expect(cardsStream.querySelector('.global-sidebar-nav-dot-success')).toBeVisible();
     // A3 Directory Stream fixed order: 创建会话 -> 项目管理 -> 定时任务 -> 知识中心
     expect(
       Array.from(cardsStream.querySelectorAll<HTMLElement>('[data-global-sidebar-nav-card]')).map(
@@ -1892,7 +1895,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByRole('tooltip', { name: String(i18n.t('app:globalSidebar.expand')) }))
       .toHaveClass('bg-[var(--button-dark-bg)]/90');
     fireEvent.click(expand);
-    expect(screen.queryByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) })).toBeNull();
+    expect(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) })).toBeVisible();
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
     expect(navigation).toHaveAttribute('data-global-sidebar-mode', 'expanded');
     expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'expand');
@@ -1909,7 +1912,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(search).toHaveAttribute('inert');
     expect(screen.getByRole('button', { name: '设置' })).toBe(settings);
     expect(navigation.querySelector('[data-global-sidebar-brand-row]')).toBe(brandRow);
-    expect(brandRow).toHaveClass('h-14');
+    expect(brandRow).toHaveClass('h-8');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).not.toHaveClass('global-sidebar-rail-stack');
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).toHaveClass('px-3', 'pb-0', 'pt-0');
     expect(navigation.querySelector('[data-global-sidebar-nav-tray]')).toHaveClass('flex-col');
@@ -3413,7 +3416,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(titlebarSpacer).not.toHaveClass('h-2');
     expect(titlebarSpacer).toHaveAttribute('data-tauri-drag-region');
     expect(header).toContainElement(brandRow);
-    expect(screen.queryByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) })).toBeNull();
+    const collapse = within(brandRow).getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) });
+    expect(collapse).toHaveAttribute('title', collapse.getAttribute('aria-label'));
+    expect(collapse).toHaveClass('h-7', 'w-7');
+    fireEvent.click(collapse);
+    expect(header.closest('[data-global-sidebar-mode]')).toHaveAttribute('data-global-sidebar-mode', 'rail');
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
+    expect(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) })).toBeVisible();
     expect(brandRow).toHaveAttribute('data-tauri-drag-region');
     expect(footerActions).toHaveClass('px-3', 'pt-2', 'pb-2.5');
     expect(workspaceHeader).toHaveClass('pr-2');

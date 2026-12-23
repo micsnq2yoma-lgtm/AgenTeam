@@ -1823,7 +1823,7 @@ export default memo(function GlobalSidebar({
         data-global-sidebar-motion={sidebarMotion ?? undefined}
         data-global-sidebar-motion-source={motionSource}
         data-global-sidebar-titlebar-follow={isWindows ? 'full' : 'toggle-slot'}
-        data-global-sidebar-toggle-visible={!forceRail && !expanded ? 'true' : 'false'}
+        data-global-sidebar-toggle-visible={!forceRail ? 'true' : 'false'}
         data-global-sidebar-tabbar-toggle={!isWindows && !forceRail && !expanded ? 'true' : 'false'}
         // The outer resize strip must beat page-local workspace layers (40/50),
         // while App dialogs (200+) still block the entire shell.
@@ -1849,10 +1849,23 @@ export default memo(function GlobalSidebar({
           />
 
           <div
-            className="custom-titlebar global-sidebar-brand-row relative flex h-14 shrink-0 items-center"
+            className={`custom-titlebar global-sidebar-brand-row relative flex shrink-0 items-center ${expanded ? 'mb-[9px] h-8' : 'h-14'}`}
             data-global-sidebar-brand-row
             data-tauri-drag-region
           >
+            {expanded && !forceRail && (
+              <button
+                type="button"
+                onClick={handleToggleMode}
+                aria-label={t('globalSidebar.collapse')}
+                title={t('globalSidebar.collapse')}
+                data-global-sidebar-toggle
+                data-no-drag
+                className="absolute right-3 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <SidebarIcon className="h-4 w-4" aria-hidden="true" data-global-sidebar-toggle-icon />
+              </button>
+            )}
             <SidebarBrandElectric
               expanded={expanded}
               searchAvailable={searchAvailable}
@@ -1970,7 +1983,7 @@ export default memo(function GlobalSidebar({
 
               <div
                 aria-label={t('globalSidebar.primaryNavLabel')}
-                className="global-sidebar-nav-stream mt-1.5"
+                className="global-sidebar-nav-stream mt-[11px]"
                 data-global-sidebar-nav-cards
               >
                 <button

@@ -349,7 +349,7 @@ html[data-font-size='xl'] {
   --global-sidebar-rail-width: 64px;
   --global-sidebar-toggle-left: 84px;
   --global-sidebar-tabbar-toggle-inset: 60px;
-  --global-sidebar-brand-icon-size: 36.1px;
+  --global-sidebar-brand-icon-size: 22px;
   --global-sidebar-brand-icon-left: 22px;
   --global-sidebar-rail-button-left: 12px;
   --global-sidebar-action-inset: 16px;
@@ -606,6 +606,14 @@ html[data-color-scheme='dark'] {
   animation: none;
 }
 
+.global-sidebar[data-global-sidebar-mode='expanded'] .global-sidebar-brand {
+  top: 0;
+  left: 14px;
+  right: 48px;
+  height: 32px;
+  column-gap: 8px;
+}
+
 .global-sidebar-brand {
   position: absolute;
   top: var(--space-2);
@@ -655,7 +663,7 @@ html[data-color-scheme='dark'] {
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  font-size: clamp(21.66px, calc(28.12px - (256px - var(--global-sidebar-expanded-width)) * 0.1577), 28.12px);
+  font-size: 16px;
   line-height: 1;
 }
 
@@ -687,8 +695,8 @@ html[data-color-scheme='dark'] .global-sidebar-brand [data-global-sidebar-brand-
   width: 100%;
   min-width: 0;
   align-items: center;
-  justify-content: space-between;
-  letter-spacing: 0;
+  justify-content: flex-start;
+  letter-spacing: 0.085em;
   white-space: nowrap;
 }
 
@@ -756,7 +764,12 @@ html[data-color-scheme='dark'] .global-sidebar-brand [data-global-sidebar-brand-
   transform: translateX(0);
 }
 
+html[data-color-scheme='dark'] .global-sidebar-brand-icon {
+  color-scheme: dark;
+}
+
 .global-sidebar-brand-icon {
+  color-scheme: light;
   width: var(--global-sidebar-brand-icon-size);
   height: var(--global-sidebar-brand-icon-size);
   object-fit: contain;
@@ -3536,15 +3549,15 @@ button.meeting-avatar:focus-visible {
 }
 
 /* ==========================================================================
-   Global Sidebar A3 — Lightweight Segmented Mode Switch + 4-Row Directory Stream
+   Global Sidebar A1 — Lightweight Segmented Mode Switch + 4-Row Directory Stream
    Preserves lower sidebar 180deg Y-axis team list flip + stagger float motion.
    ========================================================================== */
 .global-sidebar-mode-segmented {
   position: relative;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--paper-inset);
-  border: 1px solid var(--line);
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border: none;
   display: grid;
   grid-template-columns: 1fr 1fr;
   padding: 3px;
@@ -3558,12 +3571,16 @@ button.meeting-avatar:focus-visible {
   left: 3px;
   width: calc(50% - 3px);
   border-radius: 7px;
-  background: var(--paper-elevated);
-  box-shadow: var(--theme-shadow-xs), 0 0 0 1px var(--line);
+  background: #fff;
+  box-shadow: var(--theme-shadow-xs);
   pointer-events: none;
   z-index: 0;
   transform: translateX(0%);
   transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
+  background: #38383d;
 }
 
 .global-sidebar-mode-seg-btn {
@@ -3572,7 +3589,7 @@ button.meeting-avatar:focus-visible {
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3590,7 +3607,7 @@ button.meeting-avatar:focus-visible {
   font-weight: 600;
 }
 
-/* A3 Core 4-row Compact Directory Stream (32px row height, 2px gap, 8px 1B selection) */
+/* A1 Core 4-row Compact Directory Stream (30px row height, 2px gap, 8px 1B selection) */
 .global-sidebar-nav-stream {
   display: flex;
   flex-direction: column;
@@ -3600,7 +3617,7 @@ button.meeting-avatar:focus-visible {
 
 .global-sidebar-nav-row {
   width: 100%;
-  height: 32px;
+  height: 30px;
   padding: 0 8px;
   border: none;
   border-radius: 8px;
@@ -3616,7 +3633,7 @@ button.meeting-avatar:focus-visible {
 }
 
 .global-sidebar-nav-row-icon {
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
   transition: color 150ms var(--ease-default);
 }
 
@@ -3653,7 +3670,7 @@ button.meeting-avatar:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
   max-width: 104px;
   overflow: hidden;
@@ -3669,7 +3686,7 @@ button.meeting-avatar:focus-visible {
 }
 
 .global-sidebar-nav-dot-accent {
-  background: var(--accent);
+  background: var(--error);
 }
 
 .global-sidebar-nav-dot-success {
