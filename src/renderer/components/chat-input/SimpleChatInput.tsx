@@ -787,6 +787,14 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     scheduleCaretReveal(caret);
   };
 
+  // Only a typed leading slash may dispatch a client action on plain Send.
+  // Pasted and restored drafts are text unless a menu item is explicitly selected.
+  const typedCommandRef = useRef(false);
+  const pendingPasteRef = useRef(false);
+  useLayoutEffect(() => {
+    typedCommandRef.current = false;
+  }, [draftKey]);
+
   // /slash command search
   const [showSlashMenu, setShowSlashMenu] = useState(false);
   const [slashSearchQuery, setSlashSearchQuery] = useState('');
@@ -1135,17 +1143,29 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const newValue = e.target.value;
     const cursorPos = e.target.selectionStart;
 
+    const inputType = (e.nativeEvent as InputEvent).inputType;
+    const pasted = pendingPasteRef.current || inputType?.startsWith('insertFromPaste');
+    pendingPasteRef.current = false;
+    if (pasted || !newValue.trimStart().startsWith('/')) typedCommandRef.current = false;
+
     // Track current state locally to avoid stale closure issues
     let currentShowFileSearch = showFileSearch;
     let currentAtPosition = atPosition;
     let currentShowSlashMenu = showSlashMenu;
     let currentSlashPosition = slashPosition;
 
+    if (pasted) {
+      currentShowSlashMenu = false;
+      currentSlashPosition = null;
+      setShowSlashMenu(false);
+      setSlashPosition(null);
+    }
+
     // Detect new @ or / character (only when adding).
     // PRD 0.2.7: previously gated by `!isLauncherMode` because launcher had no
     // sidecar HTTP, so `@`/`/` would silently do nothing. Now both pickers run
     // off the workspace_files Rust commands and work in either mode.
-    if (newValue.length > inputValue.length) {
+    if (newValue.length > inputValue.length || (inputType === 'insertText' && (e.nativeEvent as InputEvent).data === '/')) {
       const addedChar = newValue[cursorPos - 1];
       if (addedChar === '@') {
         currentShowFileSearch = true;
@@ -1158,7 +1178,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
         currentSlashPosition = null;
         setShowSlashMenu(false);
         setSlashPosition(null);
-      } else if (addedChar === '/') {
+      } else if (!pasted && addedChar === '/' && (cursorPos === 1 || /\s/.test(newValue[cursorPos - 2]))) {
+        typedCommandRef.current = !newValue.slice(0, cursorPos - 1).trim();
         currentShowSlashMenu = true;
         currentSlashPosition = cursorPos - 1;
         setShowSlashMenu(true);
@@ -1203,8 +1224,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
         setSlashPosition(null);
       } else {
         const textAfterSlash = newValue.slice(currentSlashPosition + 1, cursorPos);
-        // If there's a space or newline after /, close menu
-        if (textAfterSlash.includes(' ') || textAfterSlash.includes('\n')) {
+        // A separator ends the query, including a second slash in a path.
+        if (cursorPos <= currentSlashPosition || /\s/.test(textAfterSlash) || textAfterSlash.includes('/')) {
           setShowSlashMenu(false);
           setSlashPosition(null);
         } else {
@@ -1258,7 +1279,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       toastRef.current.warning(t('input.runtimeImageUnsupported'));
       return;
     }
-    if (onSlashAction && images.length === 0 && wireText.startsWith('/')) {
+    if (onSlashAction && typedCommandRef.current && images.length === 0 && wireText.startsWith('/') && !wireText.startsWith('//')) {
       const actionName = resolveClientActionName(wireText, enabledClientActionCommands);
       if (actionName) {
         if (showConfigLockedReason()) return;
@@ -1937,7 +1958,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 readOnly={!!repetitionWarning}
                 onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
-                onPaste={handlePaste}
+                onPaste={event => {
+                  setShowSlashMenu(false);
+                  setSlashPosition(null);
+                  handlePaste(event);
+                  // Some WebViews omit inputType. Expire the fallback even if
+                  // paste is cancelled or does not change the textarea.
+                  if (!event.defaultPrevented) {
+                    pendingPasteRef.current = true;
+                    setTimeout(() => { pendingPasteRef.current = false; }, 0);
+                  }
+                }}
                 onScroll={handleTextareaScroll}
                 onCompositionStart={handleCompositionStart}
                 onCompositionEnd={handleCompositionEnd}
