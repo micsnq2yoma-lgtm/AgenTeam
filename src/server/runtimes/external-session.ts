@@ -4749,10 +4749,16 @@ async function _doStartExternalSession(options: {
     });
     if (!resolvedFallback && runtimeType === 'antigravity' && (!catalogModels || catalogModels.length === 0)) {
       try {
-        catalogModels = await queryRuntimeModels('antigravity', {
-          runtimeSource: 'system-cli',
-          signal: AbortSignal.timeout(4_000),
-        });
+        // The public query waits for this very startup before reading a live
+        // session. With no cached model, only the standalone probe can run.
+        catalogModels = await queryRuntimeModelsSingleFlight(
+          'antigravity',
+          signal => getExternalRuntime('antigravity').queryModels({ runtimeSource: 'system-cli', signal }),
+          'system-cli',
+          AbortSignal.timeout(4_000),
+          { cacheIdentity },
+        );
+        if (catalogModels.length) runtimeModelCatalogCache().remember(catalogCacheKey, catalogModels);
         resolvedFallback = resolveExternalRuntimeFallbackModel({
           runtime: runtimeType,
           runtimeSource,
@@ -5471,7 +5477,7 @@ async function _doStartExternalSession(options: {
       !turnAdmissionActivated &&
       !terminalSettledByStop &&
       !(failure instanceof ExternalTurnPromotionCanceledError) &&
-      isEgressPauseText(message)
+      (isEgressPauseText(message) || options.messageOperation?.context.inboxMeta || runtimeType === 'antigravity')
     ) {
       const turnId =
         options.turnBinding?.queueId ??
@@ -5523,7 +5529,7 @@ async function _doStartExternalSession(options: {
           ?? options.channelDelivery
           ?? null,
       });
-      if (options.messageOperation && desktopDirectTurn) {
+      if (options.messageOperation && desktopDirectTurn && isEgressPauseText(message)) {
         // The request never entered conversation history. Preserve its exact
         // text and saved attachments in the durable work ledger so recovery
         // re-delivers the original input instead of a generic continuation.

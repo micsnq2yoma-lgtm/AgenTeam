@@ -301,3 +301,27 @@ it('observes the last non-ambient Query task and external drain independently of
   await vi.waitFor(() => expect(management.mock.calls.at(-1)?.[2].activity).toBe('idle'));
   sdk.setQuerySession(null);
 });
+
+it('bounds retired activity retries and accepts a new live transition', async () => {
+  vi.useFakeTimers();
+  try {
+    let busy = false;
+    const send = vi.fn(async () => { if (!busy) throw new Error('retired'); });
+    const report = createSessionActivityReporter(() => ({
+      getLiveSessionState: () => ({ isBusy: busy, sessionState: busy ? 'running' as const : 'idle' as const }),
+      getSessionCompletionTerminal: () => busy ? null : { turnId: 'failed', status: 'error' as const, sessionId: 's', workspacePath: '/tmp', origin: UNKNOWN_SESSION_ORIGIN },
+    }), send);
+    report();
+    await vi.advanceTimersByTimeAsync(60000);
+    const count = send.mock.calls.length;
+    expect(count).toBeGreaterThan(1);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(send).toHaveBeenCalledTimes(count);
+    busy = true;
+    report();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(send).toHaveBeenCalledTimes(count + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
