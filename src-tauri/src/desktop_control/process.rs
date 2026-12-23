@@ -33,7 +33,7 @@ fn check(ok: i32) -> io::Result<()> {
         Ok(())
     }
 }
-fn job() -> io::Result<OwnedHandle> {
+pub(super) fn job() -> io::Result<OwnedHandle> {
     // Null security attributes make the job non-inheritable. Never duplicate this handle.
     unsafe {
         let handle = CreateJobObjectW(null(), null());
@@ -266,11 +266,11 @@ impl Driver {
             c.stop();
             return false;
         }
-        let mut frame = [0u8; 33];
-        frame[..16].copy_from_slice(&step.generation.to_le_bytes());
-        frame[16..24].copy_from_slice(&step.seq.to_le_bytes());
-        frame[24..32].copy_from_slice(&step.layout_version.to_le_bytes());
-        frame[32] = match ack {
+        let mut frame = [0u8; 25];
+        frame[..8].copy_from_slice(&step.generation.to_le_bytes());
+        frame[8..16].copy_from_slice(&step.seq.to_le_bytes());
+        frame[16..24].copy_from_slice(&step.layout_version.to_le_bytes());
+        frame[24] = match ack {
             Ack::Clear => 1,
             Ack::Moved => 2,
             Ack::Hidden => 3,

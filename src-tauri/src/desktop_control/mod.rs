@@ -81,7 +81,7 @@ struct Action<'a> {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PrepareStep {
-    generation: u128,
+    generation: u64,
     seq: u64,
     action_kind: Kind,
     target_rect_phys: Option<[i32; 4]>,
@@ -113,7 +113,7 @@ struct Gate {
     task: u128,
     window: u128,
     timeout: Timeout,
-    generation: u128,
+    generation: u64,
     seq: u64,
     foreground: bool,
     paused: bool,
@@ -127,7 +127,7 @@ impl Gate {
             task,
             window,
             timeout,
-            generation: Uuid::new_v4().as_u128(),
+            generation: Uuid::new_v4().as_u128() as u64,
             seq: 0,
             foreground: false,
             paused: false,

@@ -8,7 +8,7 @@ fn observed() -> Observation {
         safe: true,
     }
 }
-fn action() -> Action {
+fn action() -> Action<'static> {
     Action {
         id: 1,
         kind: Kind::Invoke,
@@ -77,4 +77,64 @@ fn reject_origin_and_unsigned() {
         cua_pilot_installer::origin("https://download.agenteamhub.com.evil.invalid/a").is_err()
     );
     assert!(cua_pilot_installer::manifest(b"{}", b"unsigned").is_err());
+}
+
+#[test]
+fn explicit_consent_and_one_shot_ack() {
+    let now = Instant::now();
+    let mut g = Gate::new(1, 2, Timeout::Short);
+    let a = Action {
+        kind: Kind::Physical,
+        ..action()
+    };
+    assert!(!g.approve(2, 2, observed()));
+    assert!(!g.approve(1, 3, observed()));
+    assert!(!g.approve(
+        1,
+        2,
+        Observation {
+            focused: false,
+            ..observed()
+        }
+    ));
+    assert!(g.prepare(a, observed(), now).is_none());
+    assert!(g.paused);
+    let mut g = Gate::new(1, 2, Timeout::Long);
+    assert!(g.approve(1, 2, observed()));
+    let s = g.prepare(a, observed(), now).unwrap();
+    assert_eq!(s.deadline - now, Duration::from_millis(250));
+    assert!(g.consume(s, Ack::Moved, observed(), now));
+    assert!(g.verified(a.id));
+    assert!(!g.consume(s, Ack::Moved, observed(), now));
+    assert!(g.paused);
+    assert_eq!(g.lookup(a), Ok(Some(Receipt::Verified)));
+}
+
+#[test]
+fn job_is_non_inheritable() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT};
+    let job = process::job().unwrap();
+    let mut flags = 0;
+    assert_ne!(
+        unsafe { GetHandleInformation(job.as_raw_handle(), &mut flags) },
+        0
+    );
+    assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
+}
+
+#[test]
+fn only_component_https_origin() {
+    for url in [
+        "http://download.agenteamhub.com/components/cua-pilot/v1",
+        "https://example.org/components/cua-pilot/v1",
+        "https://download.agenteamhub.com/components/other/v1",
+        "https://download.agenteamhub.com:8443/components/cua-pilot/v1",
+    ] {
+        assert!(cua_pilot_installer::origin(url).is_err());
+    }
+    assert!(cua_pilot_installer::origin(
+        "https://download.agenteamhub.com/components/cua-pilot/v1"
+    )
+    .is_ok());
 }
