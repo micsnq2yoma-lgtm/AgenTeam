@@ -3803,3 +3803,20 @@ button.meeting-avatar:focus-visible {
     animation: none;
   }
 }
+
+:root {
+  --usage-warning: #92570b;
+  --usage-critical: #b83f3f;
+  --usage-muted: #646464;
+  --usage-rest: #11111180;
+  --usage-track: #00000017;
+  --usage-tint: #0000000a;
+}
+html[data-color-scheme='dark'] {
+  --usage-warning: #efb655;
+  --usage-critical: #ff9696;
+  --usage-muted: #c1c1c1;
+  --usage-rest: #ffffff7a;
+  --usage-track: #ffffff21;
+  --usage-tint: #ffffff0e;
+}

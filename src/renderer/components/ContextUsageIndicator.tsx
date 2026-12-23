@@ -18,6 +18,8 @@ import { useTranslation } from 'react-i18next';
 import { useTabCoreStateOptional, type TabContextValue } from '@/context/TabContext';
 import { useSubscriptionQuota } from '@/hooks/useSubscriptionQuota';
 import {
+  QUOTA_WARNING_PERCENT,
+  QUOTA_CRITICAL_PERCENT,
   quotaProvidersByPressure,
   quotaSeverity,
   tightestQuotaReading,
@@ -30,52 +32,21 @@ import { LoaderIcon } from '@/components/icons';
 import { useLiveQuotaRefresh } from '@/hooks/useLiveQuotaRefresh';
 import Popover from './ui/Popover';
 import Tip from './Tip';
+import './usage-panel.css';
 
-/** hover 离开后延迟关闭，给「环 → 卡片」鼠标移动留缓冲。 */
-const HOVER_CLOSE_DELAY_MS = 140;
-
-const CONTEXT_WARNING_PERCENT = 75;
-const CONTEXT_CRITICAL_PERCENT = 88;
-
-type MetricLevel = 'normal' | 'warning' | 'critical' | 'stale';
-
-function contextLevel(usedPercent: number): Exclude<MetricLevel, 'stale'> {
-  if (usedPercent >= CONTEXT_CRITICAL_PERCENT) return 'critical';
-  if (usedPercent >= CONTEXT_WARNING_PERCENT) return 'warning';
-  return 'normal';
+function contextLevel(percent: number): QuotaSeverity {
+  if (percent >= QUOTA_CRITICAL_PERCENT) return 'critical';
+  return percent >= QUOTA_WARNING_PERCENT ? 'warning' : 'normal';
 }
 
-function quotaToMetricLevel(severity: QuotaSeverity): MetricLevel {
-  return severity;
+function UsageBar({ percent }: { percent: number }) {
+  const width = Math.min(100, Math.max(0, percent));
+  return (
+    <div className="usage-bar" aria-hidden="true">
+      <i style={{ width: width + '%', minWidth: width > 0 ? '4px' : 0 }} />
+    </div>
+  );
 }
-
-const LEVEL_STROKE: Record<MetricLevel, string> = {
-  normal: 'var(--accent)',
-  stale: 'var(--line-strong)',
-  warning: 'var(--warning)',
-  critical: 'var(--error)',
-};
-
-const LEVEL_TEXT: Record<MetricLevel, string> = {
-  normal: 'text-[var(--ink-muted)]',
-  stale: 'text-[var(--ink-muted)]',
-  warning: 'font-semibold text-[var(--warning)]',
-  critical: 'font-semibold text-[var(--error)]',
-};
-
-const LEVEL_BAR: Record<MetricLevel, string> = {
-  normal: 'bg-[var(--accent)]',
-  stale: 'bg-[var(--line-strong)]',
-  warning: 'bg-[var(--warning)]',
-  critical: 'bg-[var(--error)]',
-};
-
-const LEVEL_DOT: Record<MetricLevel, string> = {
-  normal: 'bg-[var(--ink-muted)]',
-  stale: 'bg-[var(--line-strong)]',
-  warning: 'bg-[var(--warning)]',
-  critical: 'bg-[var(--error)]',
-};
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) {
@@ -84,29 +55,6 @@ function formatTokens(n: number): string {
   }
   if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}K`;
   return String(Math.round(n));
-}
-
-function MiniRing({ percent, color }: { percent: number; color: string }) {
-  const r = 9.2;
-  const c = 2 * Math.PI * r;
-  const offset = c * (1 - Math.min(100, Math.max(0, percent)) / 100);
-  return (
-    <svg width={14} height={14} viewBox="0 0 24 24" className="block shrink-0" aria-hidden="true">
-      <circle cx={12} cy={12} r={r} fill="none" stroke="var(--line-strong)" strokeWidth={2.8} />
-      <circle
-        cx={12}
-        cy={12}
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth={2.8}
-        strokeLinecap="round"
-        strokeDasharray={c}
-        strokeDashoffset={offset}
-        transform="rotate(-90 12 12)"
-      />
-    </svg>
-  );
 }
 
 const GAUGE_CX = 12;
@@ -129,30 +77,12 @@ const GAUGE_ARC_START = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_RADIUS, GAUGE_START
 const GAUGE_ARC_END = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_RADIUS, GAUGE_START_DEG + GAUGE_SWEEP_DEG);
 const GAUGE_ARC_PATH = `M ${GAUGE_ARC_START.x} ${GAUGE_ARC_START.y} A ${GAUGE_RADIUS} ${GAUGE_RADIUS} 0 1 1 ${GAUGE_ARC_END.x} ${GAUGE_ARC_END.y}`;
 
-const CONTEXT_NEEDLE_STROKE: Record<Exclude<MetricLevel, 'stale'>, string> = {
-  normal: 'var(--ink-secondary)',
-  warning: 'var(--warning)',
-  critical: 'var(--error)',
-};
-
-/**
- * 经典速度仪表盘（250° 开口表弧 + 动态指针）：
- * - 外弧：订阅额度（自动取最紧项；无额度时退化为上下文进度）。
- * - 指针 + 中心圆轴：双指标时指示上下文占用率并采用上下文语义色；
- *   单指标（仅额度 / 仅上下文）时与主表弧同步偏转并同色。
- */
-function UnifiedSingleRing({
-  outerPercent,
-  outerLevel,
-  needlePercent,
-  needleColor,
-}: {
+function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
   outerPercent: number;
-  outerLevel: MetricLevel;
   needlePercent: number;
-  needleColor: string;
+  high: boolean;
 }) {
-  const clampedOuter = outerLevel === 'stale' ? 0 : Math.min(100, Math.max(0, outerPercent));
+  const clampedOuter = Math.min(100, Math.max(0, outerPercent));
   const clampedNeedle = Math.min(100, Math.max(0, needlePercent));
   const dashOffset = GAUGE_ARC_LENGTH * (1 - clampedOuter / 100);
   const needleAngleDeg = GAUGE_START_DEG + (clampedNeedle / 100) * GAUGE_SWEEP_DEG;
@@ -170,7 +100,7 @@ function UnifiedSingleRing({
       <path
         d={GAUGE_ARC_PATH}
         fill="none"
-        stroke="var(--line-strong)"
+        stroke="currentColor" opacity={0.32}
         strokeWidth={2.2}
         strokeLinecap="round"
         data-gauge-track
@@ -179,12 +109,12 @@ function UnifiedSingleRing({
         <path
           d={GAUGE_ARC_PATH}
           fill="none"
-          stroke={LEVEL_STROKE[outerLevel]}
+          stroke="currentColor" className="usage-arc"
           strokeWidth={2.2}
           strokeLinecap="round"
           strokeDasharray={GAUGE_ARC_LENGTH}
           strokeDashoffset={dashOffset}
-          style={{ transition: 'stroke-dashoffset 0.45s cubic-bezier(0.22, 0.61, 0.36, 1)' }}
+          style={{ '--arc-length': GAUGE_ARC_LENGTH } as React.CSSProperties}
           data-gauge-arc
         />
       )}
@@ -193,7 +123,7 @@ function UnifiedSingleRing({
         y1={GAUGE_CY}
         x2={needleTip.x}
         y2={needleTip.y}
-        stroke={needleColor}
+        stroke="currentColor"
         strokeWidth={1.7}
         strokeLinecap="round"
         data-gauge-needle
@@ -202,9 +132,10 @@ function UnifiedSingleRing({
         cx={GAUGE_CX}
         cy={GAUGE_CY}
         r={1.8}
-        fill={needleColor}
+        fill="currentColor"
         data-gauge-hub
       />
+      {high && <circle data-gauge-dot cx={20} cy={4} r={2.5} fill="var(--usage-warning)" />}
     </svg>
   );
 }
@@ -215,23 +146,16 @@ function QuotaWindowBarRow({ reading, now }: { reading: SubscriptionQuotaReading
   const severity = quotaSeverity(cleanReading, now);
   const percent = percentText(cleanReading);
   const resetAt = cleanReading.resetsAt;
-  const detail = severity === 'stale'
-    ? t('subscriptionQuota.staleWindow')
-    : [
-        percent ?? (cleanReading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse')),
-        resetAt !== null ? formatResetIn(resetAt, now, t) : null,
-      ].filter(Boolean).join(' · ');
-  const width = severity === 'stale' ? 0 : Math.min(100, cleanReading.utilization ?? (cleanReading.status === 'rejected' ? 100 : 0));
-
+  const stale = severity === 'stale';
+  const value = percent ?? (cleanReading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse'));
   return (
-    <li className="flex flex-col gap-[5px]">
-      <div className="flex items-baseline justify-between gap-3 text-xs tabular-nums">
-        <span className="text-[var(--ink-secondary)]">{quotaWindowLabel(reading, t)}</span>
-        <span className={LEVEL_TEXT[severity]}>{detail}</span>
+    <li data-level={severity}>
+      <div className="usage-row">
+        <span className="mr-auto">{quotaWindowLabel(reading, t)}</span>
+        <span className="usage-muted text-right">{stale ? t('subscriptionQuota.staleWindow') : resetAt !== null && formatResetIn(resetAt, now, t)}</span>
+        {!stale && <strong>{value}</strong>}
       </div>
-      <div className="h-[5px] overflow-hidden rounded-full bg-[var(--paper-inset)]" aria-hidden="true">
-        <div className={`h-full rounded-full ${LEVEL_BAR[severity]}`} style={{ width: `${width}%` }} />
-      </div>
+      <UsageBar percent={stale ? 0 : cleanReading.utilization ?? (cleanReading.status === 'rejected' ? 100 : 0)} />
     </li>
   );
 }
@@ -257,35 +181,30 @@ function UnifiedUsageRingView({
   const { readings, now } = useSubscriptionQuota();
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const openedByHoverOrFocusRef = useRef(false);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pinned = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const cancelClose = useCallback(() => {
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = null;
+  const cancelTimer = useCallback(() => {
+    if (hoverTimer.current) {
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
     }
   }, []);
   const closeNow = useCallback(() => {
-    cancelClose();
-    openedByHoverOrFocusRef.current = false;
+    cancelTimer();
+    pinned.current = false;
     setOpen(false);
-  }, [cancelClose]);
-  const scheduleClose = useCallback(() => {
-    cancelClose();
-    closeTimer.current = setTimeout(() => {
-      openedByHoverOrFocusRef.current = false;
-      setOpen(false);
-    }, HOVER_CLOSE_DELAY_MS);
-  }, [cancelClose]);
-  const openNow = useCallback(() => {
-    cancelClose();
-    setOpen(current => {
-      if (!current) openedByHoverOrFocusRef.current = true;
-      return true;
-    });
-  }, [cancelClose]);
-  useEffect(() => cancelClose, [cancelClose]);
+  }, [cancelTimer]);
+  const scheduleClose = () => {
+    cancelTimer();
+    if (!pinned.current && !panel.current?.contains(document.activeElement) &&
+        !anchorRef.current?.matches(':focus-visible')) hoverTimer.current = setTimeout(closeNow, 180);
+  };
+  const onBlur = (event: React.FocusEvent) => {
+    if (!panel.current?.contains(event.relatedTarget) && event.relatedTarget !== anchorRef.current) closeNow();
+  };
+  useEffect(() => cancelTimer, [cancelTimer]);
   // Read the quota live on session entry/switch and while the card is open (see subscription_quota.md).
   const liveQuota = useLiveQuotaRefresh(open && !!quotaProvider, quotaProvider);
 
@@ -297,22 +216,13 @@ function UnifiedUsageRingView({
   if (!hasContext && !hasQuota) return null;
 
   const ctxLevel = contextUsage ? contextLevel(contextUsage.usedPercent) : null;
-  const quotaLevel = tightestQuota ? quotaToMetricLevel(quotaSeverity(tightestQuota, now)) : null;
+  const quotaLevel = tightestQuota ? quotaSeverity(tightestQuota, now) : null;
 
   // 外弧：有订阅额度时显示最紧额度；无订阅额度时退化为上下文进度。
   const outerPercent = tightestQuota
     ? (quotaLevel === 'stale' ? 0 : (tightestQuota.utilization ?? (tightestQuota.status === 'rejected' ? 100 : 0)))
     : (contextUsage?.usedPercent ?? 0);
-  const outerLevel: MetricLevel = quotaLevel ?? ctxLevel ?? 'normal';
-  // 指针：双指标（订阅额度 + 上下文）时独立指示上下文占用率与语义色；
-  // 单指标（仅额度或仅上下文）时同步指向外弧进度并与主表弧同色。
-  const hasDualMetrics = hasQuota && hasContext && ctxLevel !== null;
-  const needlePercent = hasDualMetrics
-    ? contextUsage.usedPercent
-    : (outerLevel === 'stale' ? 0 : outerPercent);
-  const needleColor = hasDualMetrics
-    ? CONTEXT_NEEDLE_STROKE[ctxLevel]
-    : (outerLevel === 'stale' ? 'var(--ink-muted)' : LEVEL_STROKE[outerLevel]);
+  const needlePercent = contextUsage?.usedPercent ?? outerPercent;
 
   // Only the subscription this session draws on; other providers' quotas are
   // not shown here (they say nothing about whether this session can continue).
@@ -353,28 +263,41 @@ function UnifiedUsageRingView({
       <button
         ref={anchorRef}
         type="button"
-        onMouseEnter={openNow}
+        onMouseEnter={() => {
+          cancelTimer();
+          if (!open) hoverTimer.current = setTimeout(() => setOpen(true), 75);
+        }}
         onMouseLeave={scheduleClose}
-        onFocus={openNow}
-        onBlur={scheduleClose}
-        onClick={() => {
-          cancelClose();
-          if (openedByHoverOrFocusRef.current) {
-            openedByHoverOrFocusRef.current = false;
-            setOpen(true);
-            return;
+        onFocus={() => { cancelTimer(); setOpen(true); }}
+        onBlur={onBlur}
+        onKeyDown={event => {
+          if (event.key === 'Escape') closeNow();
+          if (event.key === 'Tab' && !event.shiftKey && open) {
+            const action = panel.current?.querySelector('button:enabled');
+            if (action instanceof HTMLElement) {
+              event.preventDefault();
+              action.focus();
+            }
           }
-          setOpen(current => !current);
+        }}
+        onClick={() => {
+          cancelTimer();
+          if (pinned.current) closeNow();
+          else {
+            pinned.current = true;
+            setOpen(true);
+          }
         }}
         aria-label={ariaLabel}
         aria-expanded={open}
-        className="flex h-[30px] w-[30px] items-center justify-center border-0 bg-transparent p-0 transition-opacity hover:opacity-80"
+        className="flex h-[30px] w-[30px] items-center justify-center border-0 bg-transparent p-0 usage-gauge"
       >
         <UnifiedSingleRing
           outerPercent={outerPercent}
-          outerLevel={outerLevel}
           needlePercent={needlePercent}
-          needleColor={needleColor}
+          high={needlePercent >= 85 || primaryGroup?.windows.some(w =>
+            quotaSeverity(w, now) !== 'stale' && (w.utilization ?? (w.status === 'rejected' ? 100 : 0)) >= 85
+          ) === true}
         />
       </button>
 
@@ -385,19 +308,31 @@ function UnifiedUsageRingView({
         placement="top"
         offset={10}
         unstyled
-        className="w-[312px]"
+        className="w-[312px] max-w-[calc(100vw-16px)]"
       >
         <div
-          onMouseEnter={cancelClose}
+          onMouseEnter={cancelTimer}
           onMouseLeave={scheduleClose}
-          className="rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 pb-3.5 pt-[15px] shadow-xl"
+          ref={panel}
+          tabIndex={-1}
+          onFocus={cancelTimer}
+          onBlur={onBlur}
+          onKeyDown={event => {
+            if (event.key === 'Escape' || (event.key === 'Tab' && event.shiftKey &&
+                event.target === panel.current?.querySelector('button:enabled'))) {
+              event.preventDefault();
+              anchorRef.current?.focus();
+              if (event.key === 'Escape') closeNow();
+            }
+          }}
+          className="usage-panel rounded-[14px] border border-[var(--line)] bg-[var(--paper-elevated)] tabular-nums"
         >
           {contextUsage && ctxLevel && (
-            <section aria-label={t('contextUsage.shortTitle')}>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
-                  <MiniRing percent={contextUsage.usedPercent} color={LEVEL_STROKE[ctxLevel]} />
-                  {t('contextUsage.shortTitle')}
+            <section className="usage-context" data-level={ctxLevel} aria-label={t('contextUsage.shortTitle')}>
+              <div className="usage-row">
+                <span className="shrink-0 font-semibold">{t('contextUsage.shortTitle')}</span>
+                <span className="usage-muted mr-auto">
+                  {formatTokens(contextUsage.contextTokens)} / {formatTokens(contextUsage.contextWindow)}
                 </span>
                 {onCompact && (
                   <Tip label={t('contextUsage.compactTip')} position="top" align="end">
@@ -406,46 +341,30 @@ function UnifiedUsageRingView({
                       disabled={isLoading}
                       onClick={() => {
                         onCompact();
-                        setOpen(false);
+                        closeNow();
                       }}
-                      className="-mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="-mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium usage-muted transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {t('contextUsage.compactShort')}
                     </button>
                   </Tip>
                 )}
+                <strong>{Math.round(contextUsage.usedPercent)}%</strong>
               </div>
-              <div className="mb-[5px] flex items-baseline justify-between text-xs tabular-nums">
-                <span className="text-[var(--ink-secondary)]">
-                  {formatTokens(contextUsage.contextTokens)} / {formatTokens(contextUsage.contextWindow)}
-                </span>
-                <span className={LEVEL_TEXT[ctxLevel]}>{Math.round(contextUsage.usedPercent)}%</span>
-              </div>
-              <div className="h-[5px] overflow-hidden rounded-full bg-[var(--paper-inset)]" aria-hidden="true">
-                <div
-                  className={`h-full rounded-full ${LEVEL_BAR[ctxLevel]}`}
-                  style={{ width: `${Math.min(100, Math.max(0, contextUsage.usedPercent))}%` }}
-                />
-              </div>
+              <UsageBar percent={contextUsage.usedPercent} />
             </section>
           )}
 
-          {contextUsage && primaryGroup && <div className="my-3 h-px bg-[var(--line)]" />}
-
           {primaryGroup && (
-            <section aria-label={t(`subscriptionQuota.provider.${primaryGroup.provider}`)}>
+            <section className="usage-quota" aria-label={t(`subscriptionQuota.provider.${primaryGroup.provider}`)}>
               <div className="mb-2 flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
-                  <span
-                    className={`inline-block h-1.5 w-1.5 rounded-full ${LEVEL_DOT[quotaLevel ?? 'normal']}`}
-                    aria-hidden="true"
-                  />
                   {t('subscriptionQuota.providerLimits', {
                     provider: t(`subscriptionQuota.provider.${primaryGroup.provider}`),
                   })}
                   {liveQuota.refreshing && (
                     <LoaderIcon
-                      className="h-3 w-3 animate-spin text-[var(--ink-muted)]"
+                      className="h-3 w-3 animate-spin usage-muted"
                       aria-label={t('subscriptionQuota.refreshing')}
                       data-quota-refreshing
                     />
@@ -459,9 +378,9 @@ function UnifiedUsageRingView({
                       closeNow();
                       onSwitchModel();
                     }}
-                    className="-mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    className="-mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium usage-muted transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   >
-                    {t('subscriptionQuota.switchModelShort')}
+                    {t('subscriptionQuota.switchModelShort')} <span aria-hidden="true">&rsaquo;</span>
                   </button>
                 )}
               </div>
@@ -471,7 +390,7 @@ function UnifiedUsageRingView({
                 ))}
               </ul>
               {liveQuota.failed && latestObserved !== null && (
-                <p role="status" className="mt-2.5 text-xs tabular-nums text-[var(--ink-muted)]">
+                <p role="status" className="mt-2.5 text-xs tabular-nums usage-muted">
                   {t('subscriptionQuota.liveReadFailed', { age: formatAge(latestObserved, now, t) })}
                 </p>
               )}

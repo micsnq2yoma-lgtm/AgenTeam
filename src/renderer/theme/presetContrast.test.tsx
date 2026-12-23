@@ -72,6 +72,28 @@ function resolvedColorToken(tokens: Map<string, string>, tokenName: string): str
 }
 
 describe('production Theme contrast', () => {
+  it.each(['light', 'dark'] as const)('keeps %s usage text, bars and resting gauge readable', scheme => {
+    const base = new Map<string, string>();
+    parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8')).walkRules(rule => {
+      if (rule.selector === ':root' || rule.selector === "html[data-color-scheme='" + scheme + "']") {
+        rule.walkDecls(/^--usage-/, decl => { base.set(decl.prop, decl.value); });
+      }
+    });
+    for (const theme of themeRegistry.getAcceptedDefinitions()) {
+      const tokens = new Map([...base, ...tokensFor(theme.stylesheetText, theme.id, scheme)]);
+      const color = (key: string) => resolvedColorToken(tokens, '--' + key);
+      for (const bg of [color('paper-elevated'), composite(color('usage-tint'), color('paper-elevated'))]) {
+        for (const key of ['ink', 'usage-muted', 'usage-warning', 'usage-critical']) {
+          expect(contrast(color(key), bg), theme.id + key).toBeGreaterThanOrEqual(4.5);
+          expect(contrast(color(key), composite(color('usage-track'), bg))).toBeGreaterThanOrEqual(3);
+        }
+      }
+      for (const bg of ['paper', 'paper-elevated']) {
+        expect(contrast(color('usage-rest'), color(bg)), theme.id).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
   it.each(['light', 'dark'] as const)('keeps all preset %s toasts opaque and readable', scheme => {
     const dark = scheme === 'dark';
     const base = new Map<string, string>();

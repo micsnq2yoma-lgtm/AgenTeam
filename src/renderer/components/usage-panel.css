@@ -1,0 +1,66 @@
+.usage-gauge {
+  color: var(--usage-rest);
+  border-radius: 8px;
+  transition: color 160ms ease-out, background-color 160ms ease-out;
+}
+.usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) { color: var(--ink); }
+.usage-gauge[aria-expanded=true] { background: var(--hover-bg); }
+.usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-arc {
+  animation: usage-draw 240ms cubic-bezier(.22,1,.36,1);
+}
+@keyframes usage-draw { from { stroke-dashoffset: var(--arc-length); } }
+.usage-panel {
+  position: relative;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+  animation: usage-enter 220ms cubic-bezier(.22,1,.36,1);
+}
+.usage-panel::before, .usage-panel::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 12px;
+}
+.usage-panel::before { bottom: 100%; }
+.usage-panel::after { top: 100%; }
+.usage-context {
+  padding: 10px 16px 13px;
+  background: var(--usage-tint);
+  border-radius: 13px 13px 0 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.usage-context:last-child { border-radius: 13px; border-bottom: none; }
+.usage-quota { padding: 12px 16px 15px; }
+.usage-row { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
+.usage-context .usage-muted { white-space: nowrap; }
+.usage-panel button { flex: none; padding-block: 0; }
+.usage-panel .usage-muted { color: var(--usage-muted); font-size: 12px; }
+.usage-row strong { flex: none; min-width: 38px; text-align: right; color: var(--level, var(--ink)); }
+.usage-panel [data-level=warning] { --level: var(--usage-warning); }
+.usage-panel [data-level=critical] { --level: var(--usage-critical); }
+.usage-bar {
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 99px;
+  background: var(--usage-track);
+}
+.usage-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--level, var(--ink));
+  transform-origin: left;
+  animation: usage-grow 220ms 40ms cubic-bezier(.22,1,.36,1) backwards;
+}
+.usage-quota li:nth-child(1) i { animation-delay: 70ms; }
+.usage-quota li:nth-child(2) i { animation-delay: 100ms; }
+.usage-quota li:nth-child(3) i { animation-delay: 130ms; }
+.usage-quota li:nth-child(4) i { animation-delay: 160ms; }
+@keyframes usage-enter { from { opacity: 0; transform: translateY(5px); } }
+@keyframes usage-grow { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .usage-gauge, .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-arc,
+  .usage-panel, .usage-bar i { animation: none; transition: none; }
+}
