@@ -1157,6 +1157,7 @@ export default function Chat({
     dispatchWorkspacePanelDisclosure({ type: 'open' });
   }, [clearWorkspacePanelUnmountTimer]);
   const handleCollapseWorkspace = useCallback(() => {
+    workspaceOpenRevision.current += 1;
     defaultWorkspacePendingRef.current = false;
     clearWorkspacePanelUnmountTimer();
     dispatchWorkspacePanelDisclosure({ type: 'close' });
@@ -1305,6 +1306,10 @@ export default function Chat({
     dispatchWorkspacePanelDisclosure({ type: 'initialize', visible: false });
   }, [clearWorkspacePanelUnmountTimer]);
 
+  // Keep the expansion edge across tab switches. ResizeObserver may publish
+  // inline geometry after the window event, so defer the default until it fits.
+  const expandedWindow = useRef(false);
+  const [expandedRevision, setExpandedRevision] = useState<number | null>(null);
   const previousWorkspaceMode = useRef<typeof workspacePanelMode | null>(null);
   useLayoutEffect(() => {
     if (!chatLayoutReady) return;
@@ -1315,28 +1320,36 @@ export default function Chat({
       dispatchWorkspacePanelDisclosure({ type: 'initialize', visible: workspacePanelMode === 'inline' });
     } else if (wasInline && workspacePanelMode === 'overlay') {
       closeWorkspaceImmediately();
+    } else if (isActive && workspacePanelMode === 'inline' && !browserUsesFullscreen
+      && expandedRevision === workspaceOpenRevision.current && !showWorkspace) {
+      clearWorkspacePanelUnmountTimer();
+      dispatchWorkspacePanelDisclosure({ type: 'initialize', visible: true });
     }
-  }, [chatLayoutReady, workspacePanelMode, closeWorkspaceImmediately]);
+  }, [chatLayoutReady, workspacePanelMode, showWorkspace, isActive, browserUsesFullscreen,
+    expandedRevision, clearWorkspacePanelUnmountTimer, closeWorkspaceImmediately]);
 
-  // A restored window can still be wide enough for inline layout.
   useEffect(() => {
-    if (!isActive || !('__TAURI_INTERNALS__' in window)) return;
-    let expanded = false;
+    if (!isActive) return;
     let sequence = 0;
     const sample = async () => {
       const request = ++sequence;
       const revision = workspaceOpenRevision.current;
       try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        if (request !== sequence) return;
-        const win = getCurrentWindow();
-        const [maximized, fullscreen] = await Promise.all([win.isMaximized(), win.isFullscreen()]);
-        if (request !== sequence) return;
-        const wasExpanded = expanded;
-        expanded = maximized || fullscreen;
-        // A manual open after this resize takes precedence over late IPC.
-        if (wasExpanded && !expanded && revision === workspaceOpenRevision.current) {
-          closeWorkspaceImmediately();
+        let expanded = Boolean(document.fullscreenElement);
+        if ('__TAURI_INTERNALS__' in window) {
+          const { getCurrentWindow } = await import('@tauri-apps/api/window');
+          if (request !== sequence) return;
+          const win = getCurrentWindow();
+          const [maximized, fullscreen] = await Promise.all([win.isMaximized(), win.isFullscreen()]);
+          if (request !== sequence) return;
+          expanded = maximized || fullscreen;
+        }
+        const wasExpanded = expandedWindow.current;
+        expandedWindow.current = expanded;
+        if (!wasExpanded && expanded) setExpandedRevision(revision);
+        if (wasExpanded && !expanded) {
+          setExpandedRevision(null);
+          if (revision === workspaceOpenRevision.current) closeWorkspaceImmediately();
         }
       } catch {
         // Keep the last valid sample while the native window is unavailable.
@@ -1344,9 +1357,11 @@ export default function Chat({
     };
     void sample();
     window.addEventListener('resize', sample);
+    document.addEventListener('fullscreenchange', sample);
     return () => {
       sequence++;
       window.removeEventListener('resize', sample);
+      document.removeEventListener('fullscreenchange', sample);
     };
   }, [isActive, closeWorkspaceImmediately]);
 

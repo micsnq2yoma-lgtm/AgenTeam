@@ -248,6 +248,7 @@ function ownedMetadata(model = chosenModel): SessionMetadata {
 }
 
 function Harness({
+  active = true,
   runtime = "codex",
   source = "managed-provider",
   metadata = null,
@@ -257,6 +258,7 @@ function Harness({
   agentError = null,
   ...props
 }: Partial<ComponentProps<typeof Chat>> & {
+  active?: boolean;
   runtime?: RuntimeType;
   source?: RuntimeSource | null;
   metadata?: SessionMetadata | null;
@@ -271,7 +273,7 @@ function Harness({
     mocks.publishMetadata = setSessionMeta;
   }, [setSessionMeta]);
   return (
-    <TabActiveContext.Provider value={true}>
+    <TabActiveContext.Provider value={active}>
       <TabContext.Provider
         value={{
           ...defaults,
@@ -330,7 +332,7 @@ beforeEach(() => {
       "codex-sub": { status: "valid", verifiedAt: "2026-11-02T00:00:00Z" },
     },
     patchProject: mocks.patchProject,
-    refreshProviderData: mocks.noop,
+    refreshProviderData: vi.fn().mockResolvedValue(undefined),
     refreshProviders: mocks.noop,
     refreshConfig: mocks.noop,
   } as unknown as UseConfigResult;
@@ -1616,5 +1618,64 @@ it.each(["isMaximized", "isFullscreen"] as const)("workspace restore from %s clo
   } finally {
     desktop[state].mockResolvedValue(false);
     vi.unstubAllGlobals();
+  }
+});
+
+it.each(["isMaximized", "isFullscreen"] as const)("expanded workspace follows %s without overriding manual changes", async (state) => {
+  vi.stubGlobal("__TAURI_INTERNALS__", { transformCallback: () => 1, unregisterCallback: vi.fn(), invoke: async () => 1 });
+  vi.stubGlobal("__TAURI_EVENT_PLUGIN_INTERNALS__", { unregisterListener: vi.fn() });
+  desktop[state].mockClear();
+  const view = render(<Harness />);
+  try {
+    await waitFor(() => expect(desktop[state]).toHaveBeenCalled());
+    desktop[state].mockResolvedValue(true);
+    await act(async () => { fireEvent.resize(window); });
+    expect(screen.queryByText("Close workspace")).toBeNull();
+    mocks.inlineWorkspace = true;
+    view.rerender(<Harness />);
+    await screen.findByText("Close workspace");
+    mocks.inlineWorkspace = false;
+    view.rerender(<Harness />);
+    expect(screen.queryByText("Close workspace")).toBeNull();
+    mocks.inlineWorkspace = true;
+    view.rerender(<Harness />);
+    await screen.findByText("Close workspace");
+    fireEvent.click(screen.getByText("Close workspace"));
+    await waitFor(() => expect(screen.queryByText("Close workspace")).toBeNull());
+    view.rerender(<Harness active={false} />);
+    view.rerender(<Harness />);
+    await act(async () => { fireEvent.resize(window); });
+    expect(screen.queryByText("Close workspace")).toBeNull();
+
+    desktop[state].mockResolvedValue(false);
+    await act(async () => { fireEvent.resize(window); });
+    reopenWorkspace();
+    let finish!: (value: boolean) => void;
+    desktop[state].mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    fireEvent.resize(window);
+    await waitFor(() => expect(finish).toBeDefined());
+    fireEvent.click(screen.getByText("Close workspace"));
+    await act(async () => { finish(true); });
+    await waitFor(() => expect(screen.queryByText("Close workspace")).toBeNull());
+  } finally {
+    view.unmount();
+    desktop[state].mockResolvedValue(false);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("expanded workspace opens an inactive small tab on browser fullscreen activation", async () => {
+  const view = render(<Harness active={false} />);
+  try {
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, value: document.body });
+    mocks.inlineWorkspace = true;
+    view.rerender(<Harness />);
+    await screen.findByText("Close workspace");
+    Reflect.deleteProperty(document, "fullscreenElement");
+    fireEvent(document, new Event("fullscreenchange"));
+    await waitFor(() => expect(screen.queryByText("Close workspace")).toBeNull());
+  } finally {
+    Reflect.deleteProperty(document, "fullscreenElement");
+    view.unmount();
   }
 });
