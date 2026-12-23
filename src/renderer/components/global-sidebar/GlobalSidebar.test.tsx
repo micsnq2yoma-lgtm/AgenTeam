@@ -4600,7 +4600,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     });
   });
 
-  it('uses Scheme C left running micro-anchor and whole-group right-tail flip with zero absolute overlap', () => {
+  it('keeps the running badge after the title in the Scheme C collapsible tail', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-scheme-c', name: 'SchemeC', path: '/work/scheme-c' });
     const now = Date.now();
@@ -4637,14 +4637,14 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expandAllTeamCards();
 
     const denseRow = screen.getByRole('button', { name: /管家负责人/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
-    const leftAnchor = denseRow.querySelector('[data-global-sidebar-running-anchor]') as HTMLElement;
     const titleEl = denseRow.querySelector('[data-global-sidebar-session-title]') as HTMLElement;
-    expect(leftAnchor).toBeInTheDocument();
-    expect(leftAnchor).toHaveAttribute('data-session-tag', 'background');
-    expect(leftAnchor).toHaveAttribute('data-session-tag-status', 'running');
-    expect(leftAnchor.querySelector('svg.app-icon-background-progress')).toHaveClass('animate-spin');
-    // Running micro-anchor sits strictly before title and is never duplicated in right tail.
-    expect(leftAnchor.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(denseRow.querySelector('[data-global-sidebar-running-anchor]')).toBeNull();
+    expect(denseRow.querySelector('button')?.firstElementChild).toBe(titleEl);
+    const bgBadge = denseRow.querySelector('[data-session-tag="background"]') as HTMLElement;
+    expect(bgBadge).toHaveAttribute('data-session-tag-status', 'running');
+    expect(bgBadge.querySelector('svg.app-icon-background-progress.animate-spin')).toBeInTheDocument();
+    expect(titleEl.compareDocumentPosition(bgBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bgBadge.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
     expect(denseRow.querySelectorAll('[data-session-tag="background"]')).toHaveLength(1);
 
     // Idle secondary tail items (pin, channel badge, time slot) are grouped for whole-group flip on hover/menu-open.

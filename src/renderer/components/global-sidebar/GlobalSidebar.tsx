@@ -6,7 +6,6 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
   AlertIcon,
-  BackgroundProgressIcon,
   MemoryBrainIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -3807,16 +3806,6 @@ function SessionRow({
     () => resolveSessionTagsWithActivity(tags, activity),
     [tags, activity],
   );
-  const backgroundRunningTag = useMemo(
-    () => resolvedTags.find((tag) => tag.type === 'background'),
-    [resolvedTags],
-  );
-  const trailingTags = useMemo(
-    () => resolvedTags.filter((tag) => tag.type !== 'background'),
-    [resolvedTags],
-  );
-  const showLeftRunningAnchor = Boolean(backgroundRunningTag) || capsule?.status === 'working';
-  const runningAnchorLabel = t('sessionTags.backgroundRunning', { defaultValue: '后台运行中' });
   const waiting = activity === 'waiting_for_user';
   const statusLabel = activity
     ? t(`globalSidebar.activity.${activity}`)
@@ -3965,19 +3954,6 @@ function SessionRow({
         title={statusLabel}
         className="flex h-full w-full min-w-[44px] flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
       >
-        {showLeftRunningAnchor && (
-          <span
-            role="img"
-            aria-label={runningAnchorLabel}
-            title={runningAnchorLabel}
-            data-global-sidebar-running-anchor
-            data-session-tag="background"
-            data-session-tag-status={backgroundRunningTag?.status ?? 'running'}
-            className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center"
-          >
-            <BackgroundProgressIcon size={12} className="animate-spin motion-reduce:animate-none" />
-          </span>
-        )}
         <OverflowNameTooltip
           label={displayTitle}
           tooltipLabel={fullTitle}
@@ -3992,7 +3968,7 @@ function SessionRow({
           }`}
           data-global-sidebar-session-title
         />
-        {(session.pinnedAt || trailingTags.length > 0) && (
+        {(session.pinnedAt || resolvedTags.length > 0) && (
           <span className="global-sidebar-session-idle-tail inline-flex shrink-0 items-center gap-1.5">
             {session.pinnedAt && (
               <PinIcon
@@ -4002,7 +3978,7 @@ function SessionRow({
                 data-global-sidebar-session-pinned
               />
             )}
-            {trailingTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
+            {resolvedTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
           </span>
         )}
         {!capsule && <span
