@@ -118,25 +118,57 @@ describe('production Theme contrast', () => {
     }
   });
 
+  it('inherits the default palette on both chat and meeting bubbles without shadowing it', () => {
+    const root = document.implementation.createHTMLDocument().documentElement;
+    root.dataset.themeId = 'agenteam-light';
+    root.innerHTML = '<body><article class="user-message-bubble"></article>'
+      + '<div class="user-message-bubble meeting-bubble-right has-tail"></div></body>';
+    const sheet = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+    const bubbles = Array.from(root.querySelectorAll('.user-message-bubble'));
+    expect(bubbles).toHaveLength(2);
+    const overrides = new Set<string>();
+    sheet.walkRules(rule => {
+      rule.walkDecls(/^--user-bubble-(ink|line|surface|link|accent|selection)/, decl => {
+        if (bubbles.some(bubble => bubble.matches(rule.selector))) overrides.add(decl.prop);
+      });
+    });
+    expect(overrides).toEqual(new Set());
+  });
+
   it.each(['light', 'dark'] as const)('uses the approved %s bubble and readable channel and quote text', scheme => {
     const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-light')!;
     const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
     const dark = scheme === 'dark';
     expect(Object.fromEntries(tokens)).toMatchObject({
-      '--user-bubble-bg': dark ? '#2b2b2d' : '#eaeae8',
-      '--user-bubble-border': dark ? '1px solid rgb(255 255 255 / 0.10)' : '1px solid rgb(0 0 0 / 0.08)',
-      '--user-quote-author': dark ? '#d6d6d8' : '#3d3d3d',
-      '--user-quote-excerpt': dark ? '#a8a8a8' : '#5c5c5c',
-      '--channel-badge-bg': dark ? '#1b1d21' : '#ffffff',
-      '--channel-badge-text': dark ? '#d5dbe4' : '#334155',
-      '--channel-badge-border': dark ? 'rgb(255 255 255 / 0.16)' : 'rgb(15 23 42 / 0.14)',
-      '--channel-badge-dot-weixin': dark ? '#07c160' : '#07a854',
-      '--channel-badge-dot-feishu': dark ? '#22b8cf' : '#0891a8',
-      '--channel-badge-dot-wecom': dark ? '#5b93f5' : '#2f6fe0',
-      '--channel-badge-dot-other': dark ? '#9ca3af' : '#747a83',
+      '--user-bubble-bg': dark ? '#111111' : '#141414',
+      '--user-bubble-border': dark ? '1px solid #464646' : '1px solid #141414',
+      '--user-bubble-shadow': dark ? 'none' : '0 1px 2px rgba(0, 0, 0, 0.16)',
+      '--user-bubble-ink': '#FFFFFF',
+      '--user-bubble-ink-secondary': '#D4D4D4',
+      '--user-bubble-ink-muted': '#BDBDBD',
+      '--user-bubble-line': dark ? '#3D3D3D' : '#3A3A3A',
+      '--user-bubble-link': '#FFFFFF',
+      '--user-bubble-link-hover': '#E5E5E5',
+      '--user-bubble-surface-subtle': dark ? '#242424' : '#2A2A2A',
+      '--user-bubble-accent-bg': dark ? '#202020' : '#242424',
+      '--user-bubble-accent-ink': '#FFFFFF',
+      '--user-bubble-selection-bg': 'rgb(255 255 255 / 0.24)',
+      '--user-quote-rule': dark ? '#7A7A7A' : '#707070',
+      '--user-quote-author': '#FFFFFF',
+      '--user-quote-excerpt': '#BDBDBD',
+      '--channel-badge-bg': dark ? '#202020' : '#242424',
+      '--channel-badge-text': '#F2F2F2',
+      '--channel-badge-border': dark ? '#3D3D3D' : '#3A3A3A',
+      '--channel-badge-dot-weixin': '#3DDC84',
+      '--channel-badge-dot-feishu': '#22B8CF',
+      '--channel-badge-dot-wecom': '#5B93F5',
+      '--channel-badge-dot-other': '#9CA3AF',
     });
+    for (const platform of ['weixin', 'feishu', 'wecom', 'other']) {
+      expect(contrast(tokens.get('--channel-badge-dot-' + platform)!, tokens.get('--channel-badge-bg')!)).toBeGreaterThanOrEqual(3);
+    }
     expect(contrast(tokens.get('--channel-badge-text')!, tokens.get('--channel-badge-bg')!)).toBeGreaterThanOrEqual(4.5);
-    for (const key of ['--user-quote-author', '--user-quote-excerpt']) {
+    for (const key of ['--user-quote-author', '--user-quote-excerpt', '--user-bubble-ink', '--user-bubble-ink-muted', '--user-bubble-link']) {
       expect(contrast(tokens.get(key)!, tokens.get('--user-bubble-bg')!)).toBeGreaterThanOrEqual(4.5);
     }
   });

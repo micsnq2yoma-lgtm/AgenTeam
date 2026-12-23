@@ -2166,9 +2166,7 @@ pre code {
   --user-bubble-bg: color-mix(in srgb, white 6%, var(--paper));
 }
 
-.user-message-bubble {
-  border: var(--user-bubble-border, none);
-  --user-bubble-bg-a0: color-mix(in srgb, var(--user-bubble-bg) 0%, transparent);
+:where(html:not([data-theme-id='agenteam-light'])) .user-message-bubble {
   --user-bubble-ink: var(--ink);
   --user-bubble-ink-secondary: var(--ink-secondary);
   --user-bubble-ink-muted: var(--ink-muted);
@@ -2181,8 +2179,51 @@ pre code {
   --user-bubble-accent-bg: var(--accent-warm-subtle);
   --user-bubble-accent-ink: var(--ink);
   --user-bubble-selection-bg: color-mix(in srgb, var(--accent-warm) 25%, transparent);
+}
+
+.user-message-bubble {
+  border: var(--user-bubble-border, none);
+  --user-bubble-bg-a0: color-mix(in srgb, var(--user-bubble-bg) 0%, transparent);
   background-color: var(--user-bubble-bg);
   color: var(--user-bubble-ink);
+}
+
+html[data-theme-id='agenteam-light'] .user-message-bubble:not(.ring-1) {
+  box-shadow: var(--user-bubble-shadow);
+}
+
+html[data-theme-id='agenteam-light'] .user-message-bubble {
+  --ink: var(--user-bubble-ink);
+  --ink-secondary: var(--user-bubble-ink-secondary);
+  --ink-muted: var(--user-bubble-ink-muted);
+  --ink-subtle: var(--user-bubble-ink-muted);
+  --paper-elevated: var(--user-bubble-accent-bg);
+  --line: var(--user-bubble-line);
+  --line-subtle: var(--user-bubble-line);
+  --code-bg: var(--user-bubble-surface-subtle);
+  --code-header-bg: var(--user-bubble-accent-bg);
+  --code-text: var(--user-bubble-ink);
+  --code-line-number: var(--user-bubble-ink-muted);
+}
+
+html[data-theme-id='agenteam-light'] .user-message-bubble .message-quote {
+  --quote-rule: var(--user-quote-rule);
+  --quote-rule-hover: var(--user-bubble-ink-muted);
+}
+
+html[data-theme-id='agenteam-light'] .user-message-bubble .markdown-inline-code-chip {
+  background-color: var(--user-bubble-surface-subtle);
+}
+
+html[data-theme-id='agenteam-light'] .user-message-bubble .markdown-content-link {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+/* Prism emits inline colors for the page scheme, even on this always-dark surface. */
+html[data-theme-id='agenteam-light'] .user-message-bubble .markdown-code-block pre,
+html[data-theme-id='agenteam-light'] .user-message-bubble .markdown-code-block pre * {
+  color: var(--code-text) !important;
 }
 
 .user-message-bubble .channel-badge {
