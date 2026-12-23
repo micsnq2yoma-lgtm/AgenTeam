@@ -843,7 +843,10 @@ fn wave1_host_lifecycle() {
     let (dir, store) = fixture();
     let mut input = create();
     input["sourceAnchor"]["goalId"] = json!("goal-1");
-    let row = store.host_start(input.clone(), "goal:goal-1", "s").unwrap();
+    let row = store
+        .host_start(input.clone(), "goal:goal-1", "s")
+        .unwrap()
+        .0;
     assert_eq!(row["confidenceTier"], "candidate");
     assert!(row["expiresAtMs"].is_null());
     assert_eq!(row["hostGoalActive"], true);
@@ -873,8 +876,8 @@ fn wave1_host_lifecycle() {
 #[test]
 fn wave1_delegation_scoped_expiry_is_not_renewed_by_replay() {
     let (_dir, store) = fixture();
-    let item = store.host_start(create(), "reply:a", "child").unwrap();
-    let second = store.host_start(create(), "reply:b", "child").unwrap();
+    let item = store.host_start(create(), "reply:a", "child").unwrap().0;
+    let second = store.host_start(create(), "reply:b", "child").unwrap().0;
     assert_eq!(item["id"], second["id"]);
     assert_eq!(second["pendingDelegations"], 2);
     assert_eq!(second["participantEmployeeIds"], json!([]));
@@ -896,7 +899,10 @@ fn wave1_private_root_remains_bound_without_persisting_live_grants() {
     fs::write(dir.path().join("sessions/s.jsonl"),json!({"id":"u","role":"user","turnId":"t","content":"write a report","metadata":{"source":"feishu_private"}}).to_string()).unwrap();
     let mut input = create();
     input["sourceAnchor"]["channelKind"] = json!("im_private");
-    let row = store.host_start(input, "reply:private", "target").unwrap();
+    let row = store
+        .host_start(input, "reply:private", "target")
+        .unwrap()
+        .0;
     drop(store);
     let reopened = MatterStore::open(dir.path()).unwrap();
     let item = reopened
@@ -913,5 +919,57 @@ fn wave1_private_root_remains_bound_without_persisting_live_grants() {
     assert_eq!(
         evidence::safe_excerpt("请帮我整理报告 https://example.org/?token=secret").as_deref(),
         Some("整理报告")
+    );
+}
+
+#[test]
+fn host_start_reports_what_the_store_actually_did() {
+    use super::decision::{Outcome, Reason};
+    let (dir, store) = fixture();
+    let start = |key: &str| store.host_start(create(), key, "child");
+    let refused = |key: &str| lifecycle::refusal(&start(key).unwrap_err());
+    let (row, outcome, reason) = start("reply:a").unwrap();
+    assert_eq!((outcome, reason), (Outcome::Created, None));
+    let (_, outcome, reason) = start("reply:b").unwrap();
+    assert_eq!((outcome, reason), (Outcome::Attached, None));
+    let (row, outcome, reason) = {
+        let again = start("reply:a").unwrap();
+        assert_eq!(again.0["id"], row["id"]);
+        again
+    };
+    assert_eq!(
+        (outcome, reason),
+        (Outcome::Attached, Some(Reason::AlreadyLinked))
+    );
+    store
+        .execute(
+            "archive",
+            json!({"id":row["id"],"expectedRevision":row["revision"]}),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        refused("reply:c"),
+        (Outcome::Rejected, Reason::SourceArchived)
+    );
+    drop(dir);
+}
+
+#[test]
+fn an_undone_source_is_reported_as_suppressed() {
+    use super::decision::{Outcome, Reason};
+    let (_dir, store) = fixture();
+    let item = store.execute("create", create(), None).unwrap();
+    store
+        .execute(
+            "undo",
+            json!({"id":item["id"],"expectedRevision":1,"targetRevision":1}),
+            None,
+        )
+        .unwrap();
+    let error = store.host_start(create(), "reply:a", "child").unwrap_err();
+    assert_eq!(
+        lifecycle::refusal(&error),
+        (Outcome::Suppressed, Reason::SourceSuppressed)
     );
 }

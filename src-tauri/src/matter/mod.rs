@@ -1,5 +1,6 @@
 //! One local writer for host IPC and internal, live-turn management calls.
 mod artifact;
+pub(crate) mod decision;
 mod evidence;
 mod interaction;
 pub(crate) mod ipc;

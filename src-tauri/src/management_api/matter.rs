@@ -6,7 +6,10 @@ use crate::im::{
     config_store, platform_capabilities,
     types::{ImMessage, ImPlatform, ImSourceType},
 };
-use crate::matter::{Caller, WatcherGrant};
+use crate::matter::{
+    decision::{goal_known, Outcome, Reason, Signal, Trace},
+    Caller, WatcherGrant,
+};
 use crate::session_activity::{DelegationRootOrigin, TurnOriginKind};
 use crate::sidecar::SessionProcessSource;
 use axum::{
@@ -151,18 +154,148 @@ fn is_owner(session: &str, turn: &str) -> bool {
     proof.is_some_and(|p| p.authorized())
 }
 
-pub(super) fn root_for_delegation(source: &SessionProcessSource) -> Option<(String, String)> {
+fn root_for_delegation(source: &SessionProcessSource) -> Result<(String, String), Reason> {
+    let session = &source.product_session_id;
+    let origin = source.active_turn_origin.ok_or(Reason::OriginUnreported)?;
     let turn = source
         .active_turn_id
         .as_deref()
-        .filter(|id| !id.is_empty())?;
-    let session = &source.product_session_id;
-    match source.active_turn_origin? {
+        .filter(|id| !id.is_empty())
+        .ok_or(Reason::TurnMissing)?;
+    match origin {
         TurnOriginKind::Desktop if source.is_desktop_turn_attended() => {}
         TurnOriginKind::ImPrivate if is_owner(session, turn) => {}
-        _ => return None,
+        other => return Err(refused_origin(other)),
     }
-    Some((session.clone(), turn.into()))
+    Ok((session.clone(), turn.into()))
+}
+
+/// Why an origin that failed its own admission check cannot open a matter.
+fn refused_origin(origin: TurnOriginKind) -> Reason {
+    match origin {
+        TurnOriginKind::Desktop => Reason::DesktopUnattended,
+        TurnOriginKind::ImPrivate => Reason::OwnerUnverified,
+        TurnOriginKind::ImGroup => Reason::GroupChat,
+        TurnOriginKind::Automation => Reason::AutomationTurn,
+        TurnOriginKind::SessionInbox => Reason::InternalReceipt,
+        TurnOriginKind::Unknown => Reason::OriginUnreported,
+    }
+}
+
+pub(super) fn team_of(workspace: &std::path::Path) -> Option<String> {
+    config_store::project_agent_for_workspace(workspace).ok()?
+}
+
+/// Ties a request to the sender's running goal. `false` means it must not be sent.
+pub(super) async fn bind_goal(
+    goals: &crate::session_goal::SessionGoalManager,
+    msg: &crate::inbox::PendingInboxMessage,
+    source: &SessionProcessSource,
+    generation: u64,
+    team_of: impl FnOnce(&std::path::Path) -> Option<String>,
+) -> bool {
+    let session = &source.product_session_id;
+    let Some(turn) = source.active_turn_id.as_deref() else {
+        return true;
+    };
+    if !msg.reply_back
+        || msg.kind != crate::inbox::InboxMessageKind::Request
+        || msg.from_session_id.as_ref() != Some(session)
+    {
+        return true;
+    }
+    let key = format!("reply:{}", msg.message_id);
+    let bound = goals.bind_work(session, generation, turn, &key, &msg.to_session_id);
+    if bound.await.is_ok() {
+        return true;
+    }
+    let root = root_for_delegation(source).is_ok();
+    let trace = Trace {
+        signal: Signal::Dispatch,
+        merge_key: key,
+        session_id: Some(session.clone()),
+        turn_id: Some(turn.into()),
+        team_id: team_of(&source.workspace_path),
+        human: root && source.active_delegation.is_none(),
+    };
+    trace.record(Outcome::Failed, Some(Reason::GoalUnavailable), None);
+    false
+}
+
+/// Roots the grant and returns the matter this request should open once it is
+/// delivered. Every other request leaves exactly one reason behind.
+pub(super) fn dispatch(
+    msg: &crate::inbox::PendingInboxMessage,
+    source: Option<&SessionProcessSource>,
+    grant: Option<&mut crate::session_activity::DelegationProvenance>,
+) -> Option<(Value, Trace)> {
+    if msg.kind != crate::inbox::InboxMessageKind::Request {
+        return None;
+    }
+    let mut trace = Trace {
+        signal: Signal::Dispatch,
+        merge_key: format!("reply:{}", msg.message_id),
+        session_id: source.map(|s| s.product_session_id.clone()),
+        turn_id: source.and_then(|s| s.active_turn_id.clone()),
+        team_id: None,
+        human: grant.is_some(),
+    };
+    let result = match (grant, source) {
+        (Some(grant), Some(source)) => {
+            trace.team_id = Some(grant.origin_team_agent_id.clone());
+            // No matter grant for the legacy desktop-origin fallback. The root must
+            // have an actual active turn and a matching private admission if applicable.
+            root_for_delegation(source).and_then(|root| {
+                grant.matter_root = Some(root);
+                let data = crate::app_dirs::agenteam_data_dir().ok_or(Reason::HostUnavailable)?;
+                delegation_input(&data, grant, msg)
+            })
+        }
+        (_, source) => {
+            trace.team_id = source.and_then(|s| team_of(&s.workspace_path));
+            let reason = Reason::from_mint(super::missing_delegation_reason(Some(&msg.message_id)));
+            // Minting checks the origin before it looks up the team.
+            trace.human = reason == Reason::TeamUnresolved;
+            Err(reason)
+        }
+    };
+    match result {
+        Ok(input) => Some((input, trace)),
+        Err(reason) => {
+            trace.reject(reason);
+            None
+        }
+    }
+}
+
+/// `session start` opens no matter yet. Say so instead of dropping it quietly.
+/// The sender is only claimed here, which is enough for a diagnostic row. Read
+/// it before the target boots, while the sending turn is still running.
+pub(super) fn fresh_session(
+    req: &crate::inbox::deliver::FreshSessionStartRequest,
+) -> (Trace, Reason) {
+    let session = req.from_session_id.as_deref();
+    let source = session.and_then(|session| {
+        let state = get_sidecar_state()?.lock().ok()?;
+        state.matter_session_source(session, state.generation_for(session)?)
+    });
+    let root = match &source {
+        _ if req.source_kind != crate::inbox::InboxSourceKind::InternalSession => {
+            Err(Reason::NotInternalSession)
+        }
+        Some(source) if source.active_delegation.is_some() => Err(Reason::HopLimit),
+        Some(source) => root_for_delegation(source),
+        None => Err(Reason::CallerUnresolved),
+    };
+    let trace = Trace {
+        signal: Signal::Dispatch,
+        merge_key: String::new(),
+        session_id: session.map(Into::into),
+        turn_id: source.as_ref().and_then(|s| s.active_turn_id.clone()),
+        team_id: source.as_ref().and_then(|s| team_of(&s.workspace_path)),
+        human: root.is_ok(),
+    };
+    (trace, root.err().unwrap_or(Reason::FreshSession))
 }
 
 fn check_origin(
@@ -191,6 +324,7 @@ fn check_origin(
                 | "wait-clear"
                 | "deliver"
                 | "undo"
+                | "diagnose"
         )
     {
         Ok(())
@@ -230,49 +364,75 @@ fn bound_action(action: &str, origin: TurnOriginKind) -> bool {
 // A freshly provisioned review/delegation target can lack a transcript.
 // A source must already exist in the session directory.
 pub(crate) fn non_group(data: &std::path::Path, id: &str) -> Option<bool> {
-    check_session(data, id, true)
+    allowed(check_session(data, id, true))
 }
 
 fn known_source(data: &std::path::Path, id: &str) -> Option<bool> {
-    check_session(data, id, false)
+    allowed(check_session(data, id, false))
 }
 
-fn check_session(data: &std::path::Path, id: &str, allow_missing: bool) -> Option<bool> {
+fn allowed(check: Result<(), Reason>) -> Option<bool> {
+    match check {
+        Ok(()) => Some(true),
+        Err(Reason::SessionStoreUnreadable) => None,
+        Err(_) => Some(false),
+    }
+}
+
+fn check_session(data: &std::path::Path, id: &str, allow_missing: bool) -> Result<(), Reason> {
+    let missing = || {
+        if allow_missing {
+            Ok(())
+        } else {
+            Err(Reason::SessionUnknown)
+        }
+    };
     let raw = match std::fs::read_to_string(data.join("sessions.json")) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(allow_missing),
-        Err(_) => return None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return missing(),
+        Err(_) => return Err(Reason::SessionStoreUnreadable),
     };
-    let rows: Vec<Value> = serde_json::from_str(crate::utils::bom::strip_bom(&raw)).ok()?;
+    let rows: Vec<Value> = serde_json::from_str(crate::utils::bom::strip_bom(&raw))
+        .map_err(|_| Reason::SessionStoreUnreadable)?;
     let mut matches = rows.iter().filter(|r| r["id"] == id);
     let Some(row) = matches.next() else {
-        return Some(allow_missing);
+        return missing();
     };
-    if matches.next().is_some()
-        || row["origin"]["imGroup"] == true
-        || crate::session_visibility::is_system_maintenance_session(row)
-        || crate::session_visibility::is_meeting_session(row)
-        || !row["cronTaskId"].is_null()
-    {
-        return Some(false);
+    if matches.next().is_some() {
+        return Err(Reason::SessionAmbiguous);
+    }
+    if row["origin"]["imGroup"] == true {
+        return Err(Reason::GroupChat);
+    }
+    if crate::session_visibility::is_system_maintenance_session(row) {
+        return Err(Reason::SystemSession);
+    }
+    if crate::session_visibility::is_meeting_session(row) {
+        return Err(Reason::MeetingSession);
+    }
+    if !row["cronTaskId"].is_null() {
+        return Err(Reason::ScheduledSession);
     }
     let source = row["source"]
         .as_str()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if source.ends_with("_group")
-        || matches!(
-            source.as_str(),
-            "group" | "team_ai" | "cron" | "heartbeat" | "task_run" | "internal_watcher"
-        )
-    {
-        return Some(false);
+    if source.ends_with("_group") || matches!(source.as_str(), "group" | "team_ai") {
+        return Err(Reason::GroupChat);
     }
-    Some(
-        !crate::session_metadata::is_group_chat_session_record(row)
-            || source.ends_with("_private")
-            || row["origin"]["imGroup"] == false,
-    )
+    if matches!(
+        source.as_str(),
+        "cron" | "heartbeat" | "task_run" | "internal_watcher"
+    ) {
+        return Err(Reason::AutomationTurn);
+    }
+    if crate::session_metadata::is_group_chat_session_record(row)
+        && !source.ends_with("_private")
+        && row["origin"]["imGroup"] != false
+    {
+        return Err(Reason::ChannelUnverified);
+    }
+    Ok(())
 }
 
 fn receipt_matches(msg: &crate::inbox::PendingInboxMessage, actor: &str, non_group: bool) -> bool {
@@ -460,7 +620,7 @@ async fn resolve(headers: &HeaderMap, action: &str, request: &mut Request) -> Op
         {
             return None;
         }
-        fill_identity(input, &team_id, &root.0)?;
+        fill_identity(input, &team_id, &root.0).ok()?;
         if input["sourceAnchor"]
             .get("channelKind")
             .is_some_and(|s| s != if private { "im_private" } else { "desktop" })
@@ -587,14 +747,10 @@ fn identities(team: &str) -> Option<(String, Vec<crate::employee_store::Employee
     Some((project, employees))
 }
 
-fn fill_identity(input: &mut Value, team: &str, session: &str) -> Option<()> {
-    let (project, employees) = identities(team)?;
-    let mut owners = employees.iter().filter(|e| e.active_session_id == session);
-    let owner = owners.next()?;
-    if owner.team_agent_id != team || owners.next().is_some() {
-        return None;
-    }
-    let obj = input.as_object_mut()?;
+fn fill_identity(input: &mut Value, team: &str, session: &str) -> Result<(), Reason> {
+    let (project, employees) = identities(team).ok_or(Reason::TeamUnresolved)?;
+    let owner = desk(&employees, team, session, Reason::OwnerMissing)?;
+    let obj = input.as_object_mut().ok_or(Reason::InvalidInput)?;
     for (k, v) in [
         ("workspaceId", json!(project)),
         ("teamId", json!(team)),
@@ -602,20 +758,38 @@ fn fill_identity(input: &mut Value, team: &str, session: &str) -> Option<()> {
         ("expectedRevision", json!(0)),
     ] {
         if obj.entry(k).or_insert_with(|| v.clone()) != &v {
-            return None;
+            return Err(Reason::IdentityConflict);
         }
     }
     if let Some(ids) = input.get("participantEmployeeIds") {
-        for id in ids.as_array()? {
+        for id in ids.as_array().ok_or(Reason::InvalidInput)? {
             if !employees
                 .iter()
                 .any(|e| e.team_agent_id == team && id == &e.id)
             {
-                return None;
+                return Err(Reason::IdentityConflict);
             }
         }
     }
-    Some(())
+    Ok(())
+}
+
+/// The one employee of this team whose current desk is this session.
+fn desk<'a>(
+    employees: &'a [crate::employee_store::EmployeeRecord],
+    team: &str,
+    session: &str,
+    missing: Reason,
+) -> Result<&'a crate::employee_store::EmployeeRecord, Reason> {
+    let mut rows = employees.iter().filter(|e| e.active_session_id == session);
+    let row = rows.next().ok_or(missing)?;
+    if row.team_agent_id != team {
+        return Err(Reason::CrossTeam);
+    }
+    if rows.next().is_some() {
+        return Err(Reason::OwnerAmbiguous);
+    }
+    Ok(row)
 }
 
 pub(crate) async fn verify_desktop(input: &Value) -> Option<()> {
@@ -676,15 +850,16 @@ pub(crate) async fn verify_desktop(input: &Value) -> Option<()> {
 // Only host-admitted roots enter the journal. No inbound nonce, sender or model-supplied
 // participant is copied into the durable proof.
 fn candidate_input(
+    data: &std::path::Path,
     team: &str,
     session: &str,
     turn: &str,
     private: bool,
     goal: Option<&str>,
-) -> Option<Value> {
-    let data = crate::app_dirs::agenteam_data_dir()?;
-    if !known_source(&data, session)? || (private && !is_owner(session, turn)) {
-        return None;
+) -> Result<Value, Reason> {
+    check_session(data, session, false)?;
+    if private && !is_owner(session, turn) {
+        return Err(Reason::OwnerUnverified);
     }
     let caller = Caller {
         session_id: session.into(),
@@ -701,35 +876,40 @@ fn candidate_input(
     };
     let mut input = json!({});
     fill_identity(&mut input, team, session)?;
-    crate::matter::lifecycle::prepare(&data, &caller, &mut input, goal).ok()?;
-    Some(input)
+    crate::matter::lifecycle::prepare(data, &caller, &mut input, goal)
+        .map_err(|e| Reason::from_error(&e, Reason::TranscriptUnreadable))?;
+    Ok(input)
 }
 
-pub(super) fn delegation_input(
+fn delegation_input(
+    data: &std::path::Path,
     grant: &crate::session_activity::DelegationProvenance,
     msg: &crate::inbox::PendingInboxMessage,
-) -> Option<Value> {
-    let (session, turn) = grant.matter_root.as_ref()?;
-    if !msg.reply_back
-        || grant.hop != 1
-        || msg.network_return.is_some()
-        || msg.to_session_id == *session
-    {
-        return None;
+) -> Result<Value, Reason> {
+    let (session, turn) = grant.matter_root.as_ref().ok_or(Reason::TurnMissing)?;
+    if !msg.reply_back {
+        return Err(Reason::NoReplyExpected);
+    }
+    if grant.hop != 1 {
+        return Err(Reason::HopLimit);
+    }
+    if msg.network_return.is_some() {
+        return Err(Reason::NetworkTarget);
+    }
+    if msg.to_session_id == *session {
+        return Err(Reason::SelfTarget);
     }
     let team = &grant.origin_team_agent_id;
-    let data = crate::app_dirs::agenteam_data_dir()?;
-    if !non_group(&data, &msg.to_session_id)? {
-        return None;
-    }
-    let employees = crate::employee_store::read_employees_snapshot_in_dir(&data);
-    let mut target = employees
-        .iter()
-        .filter(|e| e.active_session_id == msg.to_session_id);
-    if target.next()?.team_agent_id != *team || target.next().is_some() {
-        return None;
-    }
+    check_session(data, &msg.to_session_id, true)?;
+    let employees = crate::employee_store::read_employees_snapshot_in_dir(data);
+    desk(
+        &employees,
+        team,
+        &msg.to_session_id,
+        Reason::TargetUnregistered,
+    )?;
     candidate_input(
+        data,
         team,
         session,
         turn,
@@ -738,28 +918,61 @@ pub(super) fn delegation_input(
     )
 }
 
-pub(super) fn goal_started(goal: &crate::session_goal::SessionGoal) -> Option<()> {
+pub(super) fn goal_started(
+    goal: &crate::session_goal::SessionGoal,
+    team_of: impl FnOnce(&std::path::Path) -> Option<String>,
+) {
+    let key = format!("goal:{}", goal.id);
+    let result = goal_input(goal);
+    if matches!(&result, Err(reason) if goal_known(&key, *reason)) {
+        return;
+    }
+    let trace = Trace {
+        signal: Signal::Goal,
+        merge_key: key.clone(),
+        session_id: Some(goal.session_id.clone()),
+        turn_id: goal.current_turn.as_ref().map(|t| t.queue_id.clone()),
+        team_id: team_of(std::path::Path::new(&goal.workspace_path)),
+        human: result.is_ok(),
+    };
+    match result {
+        Ok(input) => crate::matter::lifecycle::start(input, &key, &goal.session_id, &trace),
+        Err(reason) => trace.reject(reason),
+    }
+}
+
+fn goal_input(goal: &crate::session_goal::SessionGoal) -> Result<Value, Reason> {
     use crate::session_goal::{GoalStatus, GoalTurnKind};
     use crate::sidecar::SidecarOwner;
-    let turn = goal.current_turn.as_ref()?;
-    if goal.status != GoalStatus::Active || turn.kind != GoalTurnKind::UserQuery {
-        return None;
+    let turn = goal.current_turn.as_ref().ok_or(Reason::TurnMissing)?;
+    if goal.status != GoalStatus::Active {
+        return Err(Reason::GoalInactive);
+    }
+    if turn.kind != GoalTurnKind::UserQuery {
+        return Err(Reason::GoalContinuation);
     }
     let session = &goal.session_id;
     let (source, owners) = {
-        let state = get_sidecar_state()?.lock().ok()?;
+        let state = get_sidecar_state().ok_or(Reason::HostUnavailable)?;
+        let state = state.lock().map_err(|_| Reason::HostUnavailable)?;
         (
-            state.matter_session_source(session, turn.sidecar_generation)?,
-            state.session_owners_and_workspace(session)?.0,
+            state
+                .matter_session_source(session, turn.sidecar_generation)
+                .ok_or(Reason::CallerUnresolved)?,
+            state
+                .session_owners_and_workspace(session)
+                .ok_or(Reason::CallerUnresolved)?
+                .0,
         )
     };
-    if source.active_turn_id.as_deref() != Some(&turn.queue_id)
-        || source.active_task_id.is_some()
-        || owners.iter().any(|o| matches!(o, SidecarOwner::Task(_)))
-    {
-        return None;
+    if source.active_turn_id.as_deref() != Some(&turn.queue_id) {
+        return Err(Reason::TurnMissing);
     }
-    let private = match source.active_turn_origin? {
+    if source.active_task_id.is_some() || owners.iter().any(|o| matches!(o, SidecarOwner::Task(_)))
+    {
+        return Err(Reason::AutomationTurn);
+    }
+    let private = match source.active_turn_origin.ok_or(Reason::OriginUnreported)? {
         TurnOriginKind::Desktop
             if owners
                 .iter()
@@ -768,18 +981,21 @@ pub(super) fn goal_started(goal: &crate::session_goal::SessionGoal) -> Option<()
             false
         }
         TurnOriginKind::ImPrivate => true,
-        _ => return None,
+        other => return Err(refused_origin(other)),
     };
-    let team = config_store::project_agent_for_workspace(&source.workspace_path).ok()??;
-    if config_store::project_agent_for_workspace(std::path::Path::new(&goal.workspace_path))
-        .ok()??
-        != team
-    {
-        return None;
+    let team = team_of(&source.workspace_path).ok_or(Reason::TeamUnresolved)?;
+    if team_of(std::path::Path::new(&goal.workspace_path)).ok_or(Reason::TeamUnresolved)? != team {
+        return Err(Reason::CrossTeam);
     }
-    let input = candidate_input(&team, session, &turn.queue_id, private, Some(&goal.id))?;
-    crate::matter::lifecycle::start(input, &format!("goal:{}", goal.id), session);
-    Some(())
+    let data = crate::app_dirs::agenteam_data_dir().ok_or(Reason::HostUnavailable)?;
+    candidate_input(
+        &data,
+        &team,
+        session,
+        &turn.queue_id,
+        private,
+        Some(&goal.id),
+    )
 }
 
 // Read-only desktop projection. A tab's plan is never proof of turn origin.
@@ -801,7 +1017,7 @@ pub(crate) fn desktop_plan_source(session: &str) -> Option<Value> {
     }
     let team = config_store::project_agent_for_workspace(&source.workspace_path).ok()??;
     let mut input = json!({});
-    fill_identity(&mut input, &team, session)?;
+    fill_identity(&mut input, &team, session).ok()?;
     input["turnId"] = json!(source.active_turn_id?);
     Some(input)
 }

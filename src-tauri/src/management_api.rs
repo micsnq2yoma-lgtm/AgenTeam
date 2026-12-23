@@ -359,7 +359,7 @@ async fn session_activity_handler(
                 .as_ref()
                 .is_some_and(|t| Some(&t.queue_id) == request.turn_id.as_ref())
             {
-                matter::goal_started(&goal);
+                matter::goal_started(&goal, matter::team_of);
                 if matches!(
                     request.activity,
                     crate::session_activity::ActivityReport::WaitingForUser
@@ -3292,7 +3292,7 @@ async fn goal_turn_claim_handler(
         .await
     {
         Ok((goal, authority)) => {
-            matter::goal_started(&goal);
+            matter::goal_started(&goal, matter::team_of);
             Json(serde_json::json!({
                 "ok": true,
                 "goal": goal_to_json(&goal),
@@ -6987,18 +6987,10 @@ async fn inbox_deliver_handler(
                 .ok()?
                 .resolve_session_process_source(sidecar_id, generation)
         });
-    if req.message.reply_back && req.message.kind == crate::inbox::types::InboxMessageKind::Request {
-        if let Some(source) = caller_source.as_ref().filter(|source| {
-            Some(source.product_session_id.as_str()) == req.message.from_session_id.as_deref()
-        }) {
-            if let (Some(turn), Ok(generation)) = (source.active_turn_id.as_deref(), request_sidecar_generation(&headers)) {
-                if crate::session_goal::get_session_goal_manager().bind_work(
-                    &source.product_session_id, generation, turn,
-                    &format!("reply:{}", req.message.message_id), &req.message.to_session_id,
-                ).await.is_err() {
-                    return Json(serde_json::json!({"ok":false,"error":"Goal dependency unavailable"}));
-                }
-            }
+    if let (Some(source), Ok(generation)) = (&caller_source, request_sidecar_generation(&headers)) {
+        let goals = crate::session_goal::get_session_goal_manager();
+        if !matter::bind_goal(goals, &req.message, source, generation, matter::team_of).await {
+            return Json(serde_json::json!({"ok":false,"error":"Goal dependency unavailable"}));
         }
     }
     let mut delegation = mint_delegation_provenance_for_caller(
@@ -7012,20 +7004,15 @@ async fn inbox_deliver_handler(
         },
     );
 
-    // No matter grant for the legacy desktop-origin fallback. The root must
-    // have an actual active turn and a matching private admission if applicable.
-    if let (Some(grant), Some(source)) = (&mut delegation, &caller_source) {
-        grant.matter_root = matter::root_for_delegation(source);
-    }
-
-    let candidate = delegation.as_ref().and_then(|grant| {
-        let input = matter::delegation_input(grant, &req.message)?;
-        Some((
-            input,
-            req.message.message_id.clone(),
-            req.message.to_session_id.clone(),
-        ))
-    });
+    let candidate = matter::dispatch(&req.message, caller_source.as_ref(), delegation.as_mut())
+        .map(|(input, trace)| {
+            (
+                input,
+                trace,
+                req.message.message_id.clone(),
+                req.message.to_session_id.clone(),
+            )
+        });
     let delegation = delegation
         .map(crate::session_activity::InboxAuthority::Request)
         .or_else(|| matter::receipt_authority(&headers, &req.message, caller_source.as_ref()?));
@@ -7036,6 +7023,9 @@ async fn inbox_deliver_handler(
         .map(std::path::PathBuf::from);
 
     let Some(app_handle) = crate::logger::get_app_handle() else {
+        if let Some((_, trace, ..)) = &candidate {
+            trace.undelivered();
+        }
         return Json(serde_json::json!({
             "ok": false,
             "error": "global AppHandle not initialized — cannot deliver inbox message"
@@ -7054,17 +7044,17 @@ async fn inbox_deliver_handler(
             delegation,
         )
         .await;
-        if let (
-            Some((input, id, target)),
-            crate::inbox::deliver::DeliverOutcome::Delivered { message_id },
-        ) = (candidate, &outcome)
-        {
-            if message_id == &id {
+        if let Some((input, trace, id, target)) = candidate {
+            let delivered = matches!(&outcome,
+                crate::inbox::deliver::DeliverOutcome::Delivered { message_id } if message_id == &id);
+            if !delivered {
+                trace.undelivered();
+            } else {
                 let parent = input["sourceAnchor"]["sessionId"]
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
-                crate::matter::lifecycle::start(input, &format!("reply:{id}"), &target);
+                crate::matter::lifecycle::start(input, &format!("reply:{id}"), &target, &trace);
                 crate::inbox::retirement::reconcile_candidate(&id, &parent, &target);
             }
         }
@@ -7102,6 +7092,7 @@ async fn inbox_start_session_handler(
             "error": "global AppHandle not initialized — cannot start inbox Session"
         }));
     };
+    let (mut trace, refused) = matter::fresh_session(&req);
     let outcome = match tauri::async_runtime::spawn(async move {
         crate::inbox::deliver::start_fresh_session(app_handle, manager, req).await
     })
@@ -7115,6 +7106,12 @@ async fn inbox_start_session_handler(
             }));
         }
     };
+    trace.merge_key = format!("reply:{}", outcome.message_id);
+    if outcome.status == "accepted" {
+        trace.reject(refused);
+    } else {
+        trace.undelivered();
+    }
     Json(serde_json::json!({ "ok": true, "outcome": outcome }))
 }
 

@@ -25,6 +25,33 @@ pub(super) fn store() -> Result<&'static MatterStore, String> {
         .map_err(Clone::clone)
 }
 
+/// Read-only. Never opens the store, and never repeats an error that may quote a path.
+pub(super) fn status(team: &str) -> Value {
+    let Some(opened) = STORE.get() else {
+        return json!({"state":"not_opened"});
+    };
+    let Ok(state) = opened
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(MatterStore::lock)
+    else {
+        return json!({"state":"unavailable"});
+    };
+    let own = || {
+        state
+            .snapshot
+            .records
+            .values()
+            .filter(|r| r.team_id == team && r.visible(None))
+    };
+    json!({
+        "state": "ready",
+        "sequence": state.snapshot.sequence,
+        "matters": own().count(),
+        "candidates": own().filter(|r| r.confidence_tier == Confidence::Candidate).count(),
+    })
+}
+
 async fn drain_retirements() -> Result<(), String> {
     let matters = store()?;
     let pending = matters.lock()?.snapshot.retirements.clone();
@@ -67,6 +94,11 @@ pub(crate) async fn dispatch(
     input: Value,
     caller: Option<Caller>,
 ) -> Result<Value, String> {
+    // Must answer even when the store cannot be opened.
+    if action == "diagnose" {
+        let caller = caller.ok_or("Matter not found")?;
+        return Ok(decision::diagnose(&caller.team_id));
+    }
     if action == "create" && caller.is_none() {
         crate::management_api::matter::verify_desktop(&input)
             .await
