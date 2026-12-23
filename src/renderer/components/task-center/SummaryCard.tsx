@@ -10,6 +10,7 @@
 // enough to warrant its own file, and the schedule readout needs its
 // own local state (async cronstrue load) that's cleanest kept local.
 
+import { formatDuration } from '@/utils/formatTokens';
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -106,7 +107,7 @@ export function SummaryCard({ task, stats }: Props) {
         {stats?.lastDurationMs != null && (
           <span className="text-[var(--ink-muted)]">
             {t('summary.duration')}
-            {(stats.lastDurationMs / 1000).toFixed(1)}s
+            {formatDuration(stats.lastDurationMs)}
           </span>
         )}
       </span>

@@ -39,3 +39,14 @@ export function formatDuration(ms: number): string {
     }
     return `${safeMs}ms`;
 }
+
+/** Whole seconds for live timers and completed operations. */
+export function formatElapsedSeconds(value: number): string {
+    const total = Math.max(0, Math.floor(value));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total / 60) % 60;
+    const seconds = total % 60;
+    if (hours) return `${hours}h ${minutes}m ${seconds}s`;
+    if (minutes) return `${minutes}m ${seconds}s`;
+    return `${seconds}s`;
+}

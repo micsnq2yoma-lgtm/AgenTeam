@@ -37,6 +37,11 @@ function thinkingBlock(overrides: Partial<ContentBlock> = {}): ContentBlock {
 }
 
 describe('ProcessRow thinking block expand behaviour', () => {
+  it('carries completed thinking time into minutes', () => {
+    render(<ProcessRow block={thinkingBlock({ isComplete: true, thinkingDurationMs: 208000 })} index={0} totalBlocks={1} isStreaming={false} />);
+    expect(screen.getByText('思考了 3m 28s')).toBeInTheDocument();
+  });
+
   it('does NOT auto-expand a live (streaming) thinking block', () => {
     render(<ProcessRow block={thinkingBlock()} index={0} totalBlocks={1} isStreaming />);
     // Collapsed: the reasoning body is unmounted …

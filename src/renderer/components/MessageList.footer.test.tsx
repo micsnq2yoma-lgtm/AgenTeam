@@ -122,6 +122,11 @@ function ClockOwner({
 }
 
 describe('MessageList footer status positioning', () => {
+  it('uses compact units in the running status', () => {
+    renderList({ isLoading: true, getQueryElapsedSeconds: () => 45 });
+    expect(document.querySelector('[data-chat-status-row]')).toHaveTextContent('(45s)');
+  });
+
   afterEach(() => vi.useRealTimers());
 
   it.each(['tab', 'window'])('stops footer polling while the %s is hidden, even when the query ends there', (surface) => {
@@ -159,7 +164,7 @@ describe('MessageList footer status positioning', () => {
     act(() => vi.advanceTimersByTime(30000));
     rerender(<MessageList {...props} />);
     expect(document.querySelector('[data-chat-status-row]')).toBe(row);
-    expect(row).toHaveTextContent('31秒');
+    expect(row).toHaveTextContent('31s');
     expect(row?.querySelector('svg')).toHaveClass('animate-spin');
   });
 

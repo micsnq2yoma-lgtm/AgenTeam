@@ -1,3 +1,4 @@
+import { formatElapsedSeconds } from '@/utils/formatTokens';
 import {
   BookIcon,
   BrainIcon,
@@ -91,11 +92,7 @@ function extractMcpServerId(toolName: string): string | null {
 // 格式化时间 - 共享函数
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
-  const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = seconds % 60;
-  return `${minutes}m ${remainingSeconds}s`;
+  return formatElapsedSeconds(ms / 1000);
 }
 
 // Type guards for safe property access
@@ -982,7 +979,7 @@ export function getThinkingLabel(isComplete: boolean, durationMs?: number, t?: T
     typeof durationMs === 'number' ? Math.max(1, Math.round(durationMs / 1000)) : null;
 
   if (isComplete && durationSeconds) {
-    return `${durationSeconds}s`;
+    return formatElapsedSeconds(durationSeconds);
   }
   if (isComplete) {
     return tc(t, 'labels.thinking');
@@ -996,8 +993,7 @@ export function getThinkingExpandedLabel(isComplete: boolean, durationMs?: numbe
     typeof durationMs === 'number' ? Math.max(1, Math.round(durationMs / 1000)) : null;
 
   if (isComplete && durationSeconds) {
-    const seconds = Math.round(durationMs! / 1000);
-    return tc(t, 'thinking.completedWithSeconds', { seconds });
+    return tc(t, 'thinking.completedWithDuration', { duration: formatElapsedSeconds(durationSeconds) });
   }
   if (isComplete) {
     return tc(t, 'labels.thinking');
