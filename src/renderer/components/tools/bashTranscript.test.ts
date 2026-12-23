@@ -513,6 +513,8 @@ describe('formatBashDuration', () => {
     expect(formatBashDuration(327)).toBe('327ms');
     expect(formatBashDuration(1_250)).toBe('1.3s');
     expect(formatBashDuration(65_000)).toBe('1m 5s');
+    expect(formatBashDuration(119_999)).toBe('2m 0s');
+    expect(formatBashDuration(3_661_000)).toBe('1h 1m 1s');
     expect(formatBashDuration(0)).toBe('0ms');
   });
 });

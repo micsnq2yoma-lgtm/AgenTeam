@@ -1,3 +1,4 @@
+import { formatElapsedSeconds } from '@/utils/formatTokens';
 import type { ToolUseSimple } from '@/types/chat';
 
 export type BashTranscriptStatus =
@@ -380,10 +381,8 @@ export function formatBashDuration(durationMs?: number): string | null {
   if (durationMs === undefined || durationMs < 0 || !Number.isFinite(durationMs)) return null;
   if (durationMs < 1_000) return `${Math.round(durationMs)}ms`;
   const seconds = durationMs / 1_000;
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = Math.round(seconds % 60);
-  return `${minutes}m ${remainingSeconds}s`;
+  if (seconds < 10) return `${seconds.toFixed(1)}s`;
+  return formatElapsedSeconds(Math.round(seconds));
 }
 
 function resolveBashInput(tool: ToolUseSimple): BashDisplayInput {

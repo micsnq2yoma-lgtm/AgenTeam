@@ -778,12 +778,12 @@
       },
       "thinking": {
         "active": "Thinking…",
-        "activeWithSeconds": "Thinking… ({{seconds}}s)",
+        "activeWithDuration": "Thinking… ({{duration}})",
         "failed": "Thinking failed",
-        "failedWithSeconds": "Thinking failed ({{seconds}}s)",
+        "failedWithDuration": "Thinking failed ({{duration}})",
         "stopped": "Thinking stopped",
-        "stoppedWithSeconds": "Thinking stopped ({{seconds}}s)",
-        "completedWithSeconds": "Thought for {{seconds}}s",
+        "stoppedWithDuration": "Thinking stopped ({{duration}})",
+        "completedWithDuration": "Thought for {{duration}}",
         "copyAria": "Copy thinking process",
         "exportAria": "Export thinking process as Markdown",
         "exportFilename": "thinking-process"

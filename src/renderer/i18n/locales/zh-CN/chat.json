@@ -778,12 +778,12 @@
       },
       "thinking": {
         "active": "思考中…",
-        "activeWithSeconds": "思考中… ({{seconds}}s)",
+        "activeWithDuration": "思考中… ({{duration}})",
         "failed": "思考失败",
-        "failedWithSeconds": "思考失败 ({{seconds}}s)",
+        "failedWithDuration": "思考失败 ({{duration}})",
         "stopped": "思考中断",
-        "stoppedWithSeconds": "思考中断 ({{seconds}}s)",
-        "completedWithSeconds": "思考了 {{seconds}}s",
+        "stoppedWithDuration": "思考中断 ({{duration}})",
+        "completedWithDuration": "思考了 {{duration}}",
         "copyAria": "复制思考过程",
         "exportAria": "导出思考过程为 markdown",
         "exportFilename": "思考过程"
@@ -1322,9 +1322,9 @@
     },
     "messageList": {
       "elapsed": {
-        "hms": "{{hours}}小时{{minutes}}分钟{{seconds}}秒",
-        "ms": "{{minutes}}分钟{{seconds}}秒",
-        "seconds": "{{seconds}}秒"
+        "hms": "{{hours}}h {{minutes}}m {{seconds}}s",
+        "ms": "{{minutes}}m {{seconds}}s",
+        "seconds": "{{seconds}}s"
       },
       "systemStatus": {
         "compacting": "会话内容过长，智能总结中…",

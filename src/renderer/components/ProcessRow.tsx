@@ -1,4 +1,5 @@
 
+import { formatElapsedSeconds } from '@/utils/formatTokens';
 import {
   AlertIcon,
   BrainIcon,
@@ -284,21 +285,21 @@ const ProcessRow = memo(function ProcessRow({
         if (isThinkingActive) {
             const elapsedSec = thinkingElapsed > 0 ? Math.floor(thinkingElapsed / 1000) : 0;
             mainLabel = elapsedSec > 0 ?
-                t('shell.toolChrome.thinking.activeWithSeconds', { seconds: elapsedSec })
+                t('shell.toolChrome.thinking.activeWithDuration', { duration: formatElapsedSeconds(elapsedSec) })
                 : t('shell.toolChrome.thinking.active');
             icon = <BrainIcon className="size-4" />;
         } else if (block.isFailed) {
             mainLabel = durationSec > 0 ?
-                t('shell.toolChrome.thinking.failedWithSeconds', { seconds: durationSec })
+                t('shell.toolChrome.thinking.failedWithDuration', { duration: formatElapsedSeconds(durationSec) })
                 : t('shell.toolChrome.thinking.failed');
             icon = <XCircleIcon className="size-4 text-[var(--error)]" />;
         } else if (block.isStopped) {
             mainLabel = durationSec > 0 ?
-                t('shell.toolChrome.thinking.stoppedWithSeconds', { seconds: durationSec })
+                t('shell.toolChrome.thinking.stoppedWithDuration', { duration: formatElapsedSeconds(durationSec) })
                 : t('shell.toolChrome.thinking.stopped');
             icon = <StopCircleIcon className="size-4 text-[var(--warning)]" />;
         } else {
-            mainLabel = t('shell.toolChrome.thinking.completedWithSeconds', { seconds: Math.max(durationSec, 1) });
+            mainLabel = t('shell.toolChrome.thinking.completedWithDuration', { duration: formatElapsedSeconds(Math.max(durationSec, 1)) });
             icon = <BrainIcon className="size-4" />;
         }
     } else if (isTool && block.tool) {

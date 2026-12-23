@@ -3,6 +3,7 @@
  * Shows recent runs with timestamp, status, duration, and content preview.
  */
 
+import { formatDuration } from '@/utils/formatTokens';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   SuccessIcon,
@@ -96,7 +97,7 @@ export default function TaskRunHistory({ taskId, onOpenSession, sessionId }: Tas
               )}
               {/* Duration */}
               <span className="w-12 flex-shrink-0 text-xs text-[var(--ink-muted)]">
-                {run.durationMs < 1000 ? `${run.durationMs}ms` : `${(run.durationMs / 1000).toFixed(1)}s`}
+                {formatDuration(run.durationMs)}
               </span>
               {/* Content preview */}
               <span className="min-w-0 flex-1 truncate text-xs text-[var(--ink-muted)]">
