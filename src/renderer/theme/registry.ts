@@ -26,6 +26,7 @@ import {
 import type { ResolvedTheme, ThemeDefinition, ThemePreviewSwatches } from './types';
 import { courtThemeManifest } from './themes/court';
 import { defaultBlackThemeManifest } from './themes/default-black';
+import { agenTeamWarmThemeManifest } from './themes/agenteam-warm';
 import { agenTeamLightThemeManifest } from './themes/agenteam-light';
 import { agenTeamDefaultTheme } from './themes/agenteam-default';
 import { createPresetTheme, type PresetThemeManifest } from './themes/preset-theme';
@@ -736,12 +737,14 @@ export const themeRegistry = new ThemeRegistry(
   [
     defaultBlackFactory,
     ...[
+      agenTeamWarmThemeManifest,
       agenTeamLightThemeManifest,
       sageThemeManifest,
       courtThemeManifest,
     ].map(presetFactory),
   ],
   [
+    agenTeamWarmThemeManifest.id,
     agenTeamLightThemeManifest.id,
     agenTeamDefaultTheme.id,
     defaultBlackThemeManifest.id,

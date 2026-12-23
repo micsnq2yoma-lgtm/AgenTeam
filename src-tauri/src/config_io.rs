@@ -32,7 +32,7 @@ impl Default for ThemeBootstrapSelection {
 
 /// Mirrors CANONICAL_THEME_ID / DEFAULT_THEME_ID in src/shared/theme.ts.
 const CANONICAL_THEME_ID: &str = "agenteam-default";
-const DEFAULT_THEME_ID: &str = "agenteam-light";
+const DEFAULT_THEME_ID: &str = "agenteam-warm";
 fn normalize_theme_fields(config: &mut serde_json::Value) {
     let Some(object) = config.as_object_mut() else {
         return;
@@ -57,7 +57,8 @@ fn normalize_theme_fields(config: &mut serde_json::Value) {
         .filter(|value| !value.is_empty())
         .map(|value| match value {
             "myagents-default" => CANONICAL_THEME_ID,
-            "myagents-light" | "absolutely" | "linear" | "proof" | "codex" | "raycast" => {
+            "myagents-light" => "agenteam-light",
+            "absolutely" | "linear" | "proof" | "codex" | "raycast" => {
                 DEFAULT_THEME_ID
             }
             other => other,
@@ -344,7 +345,7 @@ mod theme_tests {
         assert_eq!(
             config,
             json!({
-                "themeId": "agenteam-light",
+                "themeId": "agenteam-warm",
                 "themeSelectionExplicit": false,
                 "appearanceMode": "dark",
                 "other": 42
@@ -368,7 +369,7 @@ mod theme_tests {
         let mut invalid = json!({ "theme": "sepia", "themeId": "" });
         normalize_theme_fields(&mut invalid);
         assert_eq!(invalid["appearanceMode"], "system");
-        assert_eq!(invalid["themeId"], "agenteam-light");
+        assert_eq!(invalid["themeId"], "agenteam-warm");
         assert_eq!(invalid["themeSelectionExplicit"], false);
 
         let mut explicit_canonical = json!({
@@ -391,7 +392,7 @@ mod theme_tests {
         // An auto-materialized legacy canonical ID still means "follow the default".
         let mut materialized = json!({ "themeId": "myagents-default" });
         normalize_theme_fields(&mut materialized);
-        assert_eq!(materialized["themeId"], "agenteam-light");
+        assert_eq!(materialized["themeId"], "agenteam-warm");
         assert_eq!(materialized["themeSelectionExplicit"], false);
     }
 
@@ -404,7 +405,7 @@ mod theme_tests {
                 "appearanceMode": "dark"
             });
             normalize_theme_fields(&mut config);
-            assert_eq!(config["themeId"], "agenteam-light");
+            assert_eq!(config["themeId"], "agenteam-warm");
             assert_eq!(config["themeSelectionExplicit"], true);
             assert_eq!(config["appearanceMode"], "dark");
         }

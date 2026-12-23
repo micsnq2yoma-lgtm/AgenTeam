@@ -44,7 +44,7 @@ describe('Theme bootstrap snapshot', () => {
       version: 1,
       themeId: 'myagents-default',
       appearanceMode: 'light',
-    }))).toMatchObject({ themeId: 'agenteam-light', themeSelectionExplicit: false });
+    }))).toMatchObject({ themeId: 'agenteam-warm', themeSelectionExplicit: false });
   });
 
   it.each([
@@ -53,7 +53,7 @@ describe('Theme bootstrap snapshot', () => {
     'proof',
     'codex',
     'raycast',
-  ] as const)('falls back retired third-party Theme ID %s in bootstrap snapshots to agenteam-light', (retiredId) => {
+  ] as const)('falls back retired third-party Theme ID %s in bootstrap snapshots to agenteam-warm', (retiredId) => {
     expect(parseThemeBootstrapSnapshot(JSON.stringify({
       version: 2,
       themeId: retiredId,
@@ -61,7 +61,7 @@ describe('Theme bootstrap snapshot', () => {
       themeSelectionExplicit: true,
     }))).toEqual({
       version: 2,
-      themeId: 'agenteam-light',
+      themeId: 'agenteam-warm',
       appearanceMode: 'dark',
       themeSelectionExplicit: true,
     });
@@ -74,7 +74,7 @@ describe('Theme bootstrap snapshot', () => {
       }),
     });
     expect(readThemeBootstrapSelection(storage)).toEqual({
-      themeId: 'agenteam-light',
+      themeId: 'agenteam-warm',
       appearanceMode: 'light',
       themeSelectionExplicit: true,
     });
@@ -88,12 +88,12 @@ describe('Theme bootstrap snapshot', () => {
   it('re-resolves an implicit snapshot against the current product default', () => {
     expect(parseThemeBootstrapSnapshot(JSON.stringify({
       version: 2,
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-light',
       appearanceMode: 'light',
       themeSelectionExplicit: false,
     }))).toEqual({
       version: 2,
-      themeId: 'agenteam-light',
+      themeId: 'agenteam-warm',
       appearanceMode: 'light',
       themeSelectionExplicit: false,
     });
@@ -102,7 +102,7 @@ describe('Theme bootstrap snapshot', () => {
   it('uses the one-release legacy appearance key only when no current snapshot exists', () => {
     const legacy = memoryStorage({ [LEGACY_THEME_BOOTSTRAP_KEY]: 'dark' });
     expect(readThemeBootstrapSelection(legacy)).toEqual({
-      themeId: 'agenteam-light',
+      themeId: 'agenteam-warm',
       appearanceMode: 'dark',
       themeSelectionExplicit: false,
     });
@@ -138,7 +138,7 @@ describe('Theme bootstrap snapshot', () => {
   it('persists and restores uiFontSize in the bootstrap snapshot', () => {
     const storage = memoryStorage();
     writeThemeBootstrapSnapshot(storage, {
-      themeId: 'agenteam-light',
+      themeId: 'agenteam-warm',
       appearanceMode: 'light',
       themeSelectionExplicit: true,
       uiFontSize: 'xl',
@@ -146,13 +146,13 @@ describe('Theme bootstrap snapshot', () => {
 
     expect(JSON.parse(storage.values.get(THEME_BOOTSTRAP_KEY) ?? '{}')).toEqual({
       version: 2,
-      themeId: 'agenteam-light',
+      themeId: 'agenteam-warm',
       appearanceMode: 'light',
       themeSelectionExplicit: true,
       uiFontSize: 'xl',
     });
     expect(readThemeBootstrapSelection(storage)).toEqual({
-      themeId: 'agenteam-light',
+      themeId: 'agenteam-warm',
       appearanceMode: 'light',
       themeSelectionExplicit: true,
       uiFontSize: 'xl',

@@ -21,6 +21,7 @@ describe('ThemePresetSelect', () => {
     const defaultBlackOption = screen.getAllByRole('button', { name: 'AgenTeam Classic2' })
       .find(candidate => candidate !== trigger);
     expect(defaultBlackOption).toBeDefined();
+    expect(screen.getByRole('button', { name: 'AgenTeam Warm' })).toBeInTheDocument();
     const lightOption = screen.getByRole('button', { name: 'AgenTeam Light' });
     const swatches = lightOption.querySelector('span[aria-hidden="true"]');
     expect(swatches?.children[0]).toHaveStyle({ backgroundColor: '#191919' });

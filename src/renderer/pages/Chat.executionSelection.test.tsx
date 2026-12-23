@@ -1546,7 +1546,7 @@ it("resizes the workspace card from its gap and releases all space on close", as
   const { container } = render(<Harness />);
   const host = container.querySelector<HTMLElement>("[data-chat-workspace-panel]")!;
   expect(host.classList.contains("p-2")).toBe(true);
-  expect(host.classList.contains("bg-[var(--paper-elevated)]")).toBe(true);
+  expect(host.classList.contains("bg-[var(--workspace-panel-bg)]")).toBe(true);
   expect(host.querySelector("[data-chat-workspace-divider]")).toBeNull();
   const grip = host.querySelector<HTMLElement>(".cursor-col-resize")!;
   expect(grip.classList.contains("w-2")).toBe(true);
@@ -1574,7 +1574,7 @@ it("workspace overlay leaves its gutter transparent for the backdrop", async () 
   expect(host.classList.contains("bg-transparent")).toBe(true);
   expect(host.classList.contains("pointer-events-none")).toBe(true);
   expect(host.classList.contains("shadow-lg")).toBe(false);
-  expect(host.classList.contains("bg-[var(--paper-elevated)]")).toBe(false);
+  expect(host.classList.contains("bg-[var(--workspace-panel-bg)]")).toBe(false);
   expect(screen.getByText("Close workspace").dataset.overlay).toBe("true");
   fireEvent.mouseDown(screen.getByText("Close workspace"));
   expect(host.getAttribute("aria-hidden")).toBe("false");

@@ -59,7 +59,7 @@ describe('DirectoryPanel without bottom Agent Capabilities footer', () => {
   it('workspace overlay keeps the shadow and hit testing on the rounded card', async () => {
     const { container } = render(<DirectoryPanel agentDir="/workspace" isOverlay />);
     await screen.findByRole('button', { name: 'report.html' });
-    for (const token of ['pointer-events-auto', 'shadow-lg', 'rounded-[14px]', 'border', 'bg-[var(--paper-elevated)]']) {
+    for (const token of ['pointer-events-auto', 'shadow-lg', 'rounded-[14px]', 'border', 'bg-[var(--workspace-panel-bg)]']) {
       expect(container.firstElementChild!.classList.contains(token), token).toBe(true);
     }
   });
@@ -68,7 +68,7 @@ describe('DirectoryPanel without bottom Agent Capabilities footer', () => {
     const { container } = render(<DirectoryPanel agentDir="/workspace" />);
     await screen.findByRole('button', { name: 'report.html' });
     const panel = container.firstElementChild!;
-    for (const token of ['border', 'border-[var(--line)]', 'rounded-[14px]', 'overflow-hidden', 'bg-[var(--paper-elevated)]']) {
+    for (const token of ['border', 'border-[var(--line)]', 'rounded-[14px]', 'overflow-hidden', 'bg-[var(--workspace-panel-bg)]']) {
       expect(panel.classList.contains(token), token).toBe(true);
     }
     const rule = panel.firstElementChild!.nextElementSibling!;

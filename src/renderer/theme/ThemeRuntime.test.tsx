@@ -115,7 +115,7 @@ describe('ThemeRuntimeProvider', () => {
     'proof',
     'codex',
     'raycast',
-  ] as const)('smoothly falls back persisted retired Theme ID %s to agenteam-light on bootstrap and runtime', (retiredId) => {
+  ] as const)('smoothly falls back persisted retired Theme ID %s to agenteam-warm on bootstrap and runtime', (retiredId) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       localStorage.setItem(THEME_BOOTSTRAP_KEY, JSON.stringify({
@@ -126,8 +126,8 @@ describe('ThemeRuntimeProvider', () => {
       }));
 
       const resolved = primeThemeRuntimeFromBootstrap(localStorage, themeRegistry);
-      expect(resolved.key).toBe('agenteam-light:dark');
-      expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+      expect(resolved.key).toBe('agenteam-warm:dark');
+      expect(document.documentElement.dataset.themeId).toBe('agenteam-warm');
       expect(document.documentElement.dataset.colorScheme).toBe('dark');
 
       render(
@@ -139,11 +139,11 @@ describe('ThemeRuntimeProvider', () => {
         </ThemeRuntimeProvider>,
       );
 
-      expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+      expect(document.documentElement.dataset.themeId).toBe('agenteam-warm');
       expect(document.documentElement.dataset.colorScheme).toBe('light');
-      expect(screen.getByTestId('theme-probe')).toHaveTextContent('agenteam-light:light');
+      expect(screen.getByTestId('theme-probe')).toHaveTextContent('agenteam-warm:light');
       expect(JSON.parse(localStorage.getItem(THEME_BOOTSTRAP_KEY) ?? '{}')).toMatchObject({
-        themeId: 'agenteam-light',
+        themeId: 'agenteam-warm',
         appearanceMode: 'light',
       });
       expect(warn).not.toHaveBeenCalled();
