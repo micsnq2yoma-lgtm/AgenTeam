@@ -3720,6 +3720,10 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
   white-space: nowrap;
 }
 
+.global-sidebar-nav-meta[data-global-sidebar-create-target] {
+  color: var(--accent);
+}
+
 .global-sidebar-nav-dot {
   width: 6px;
   height: 6px;

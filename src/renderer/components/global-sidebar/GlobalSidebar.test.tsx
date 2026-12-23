@@ -4090,6 +4090,12 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
   });
 
+  it('uses the brand accent only for the create-session team name, keeping nav counts secondary', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    expect(css).toMatch(/\.global-sidebar-nav-meta\[data-global-sidebar-create-target\]\s*\{\s*color: var\(--accent\);\s*\}/);
+    expect(css).toMatch(/\.global-sidebar-nav-meta\s*\{[^}]*color: var\(--ink-secondary\);/);
+  });
+
   it('defines A3 lightweight segmented mode switch and 1B soft-inset nav rows in index.css', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
     expect(css).toContain('.global-sidebar-mode-segmented {');
