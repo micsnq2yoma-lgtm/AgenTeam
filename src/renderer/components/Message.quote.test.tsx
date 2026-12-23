@@ -197,6 +197,45 @@ describe('Message quote reply', () => {
     expect(quoteBlock).toHaveTextContent('[图片]');
   });
 
+  it('matches composer-quote-bar styling to the message pool neutral gray two-line quote card', () => {
+    const quoted: QuotedMessageReference = {
+      messageId: 'a-style-1',
+      role: 'assistant',
+      author: '项目负责人',
+      preview: '左侧栏会话行与运行/渠道图标重叠的 4 套根治方案已出炉，请审阅。',
+    };
+
+    const { container, getByText } = render(
+      <SimpleChatInput
+        onSend={vi.fn(() => true)}
+        isLoading={false}
+        providerAvailable={true}
+        quotedMessage={quoted}
+        onClearQuotedMessage={vi.fn()}
+      />,
+    );
+
+    const quoteBar = container.querySelector<HTMLElement>('[data-testid="composer-quote-bar"]')!;
+    expect(quoteBar).not.toBeNull();
+    expect(quoteBar).toHaveClass('message-quote', 'bg-transparent', 'gap-2.5');
+    expect(quoteBar.className).not.toContain('bg-[var(--paper-inset)]');
+    expect(quoteBar.querySelector('.app-icon-quote')).toBeNull();
+
+    const rule = quoteBar.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+    expect(rule).not.toBeNull();
+    expect(rule).toHaveClass('w-0.5', 'my-0.75', 'bg-[var(--quote-rule)]');
+    expect(rule.className).not.toContain('bg-[var(--accent)]');
+    expect(rule.className).not.toContain('rounded-full');
+
+    const author = getByText('项目负责人');
+    expect(author).toHaveClass('block', 'truncate', 'font-medium', 'text-[var(--quote-author)]');
+    expect(quoteBar).not.toHaveTextContent('引用 ·');
+
+    const excerpt = getByText(quoted.preview);
+    expect(excerpt).toHaveClass('line-clamp-2', 'text-[var(--quote-excerpt)]');
+    expect(quoteBar.querySelector('[data-testid="composer-quote-clear"]')).not.toBeNull();
+  });
+
   it('supports full quote -> preview bar -> clear/Escape -> send -> bubble render flow', async () => {
     const sentPayloads: string[] = [];
     const jumpSpy = vi.fn();
@@ -252,8 +291,9 @@ describe('Message quote reply', () => {
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-quote-btn]')!);
     const quoteBar = container.querySelector<HTMLElement>('[data-testid="composer-quote-bar"]');
     expect(quoteBar).not.toBeNull();
-    expect(quoteBar!.querySelector('.app-icon-quote')).not.toBeNull();
-    expect(quoteBar).toHaveTextContent('引用 · AI 助手');
+    expect(quoteBar!.querySelector('.app-icon-quote')).toBeNull();
+    expect(quoteBar).toHaveTextContent('AI 助手');
+    expect(quoteBar).not.toHaveTextContent('引用 ·');
     expect(quoteBar).toHaveTextContent('方案 A 更稳妥，零后端破坏性改动。');
     expect(document.activeElement).toBe(textarea);
 

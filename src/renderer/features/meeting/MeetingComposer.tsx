@@ -809,16 +809,19 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
           <div className="relative px-4 pb-1 pt-3.5">
             {quotedMessage && (
               <div
-                className="mb-2 flex items-center justify-between gap-2 rounded-lg border-l-[3px] border-[var(--accent)] bg-[var(--paper-inset)] px-2.5 py-1.5 text-xs"
+                className="message-quote mb-2.5 flex gap-2.5 bg-transparent text-xs leading-4.5"
                 data-testid="meeting-quote-bar"
               >
-                <div className="flex min-w-0 items-center gap-1">
-                  <span className="shrink-0 font-semibold text-[var(--accent)]">
-                    引用 {quotedMessage.senderName}：
+                <span className="my-0.75 w-0.5 shrink-0 bg-[var(--quote-rule)]" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-[var(--quote-author)]">
+                    {quotedMessage.senderName}
                   </span>
-                  <span className="truncate text-[var(--ink-secondary)]">
-                    {quotedMessage.preview}
-                  </span>
+                  {quotedMessage.preview && (
+                    <span className="line-clamp-2 wrap-anywhere text-[var(--quote-excerpt)]">
+                      {quotedMessage.preview}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -828,10 +831,10 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
                     onClearQuote?.();
                     textareaRef.current?.focus();
                   }}
-                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-elevated)] hover:text-[var(--ink)]"
+                  className="inline-flex h-5 w-5 shrink-0 self-start cursor-pointer items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   data-testid="meeting-quote-clear"
                 >
-                  <CloseIcon className="h-3.5 w-3.5" />
+                  <CloseIcon className="h-3 w-3" />
                 </button>
               </div>
             )}
