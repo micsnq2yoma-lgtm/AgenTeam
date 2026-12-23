@@ -331,7 +331,7 @@ describe('App Shell chrome contract', () => {
     expect(styles).not.toContain('.global-sidebar-copy .agenteam-wordmark');
     expect(styles).toMatch(/\.global-sidebar-mode-segmented\s*\{[^}]*display:\s*grid;/s);
     expect(styles).toMatch(/\.global-sidebar-nav-stream\s*\{[^}]*gap:\s*2px;/s);
-    expect(styles).toMatch(/\.global-sidebar-nav-row\s*\{[^}]*height:\s*30px;[^}]*border-radius:\s*8px;/s);
+    expect(styles).toMatch(/\.global-sidebar-nav-row\s*\{[^}]*height:\s*34px;[^}]*border-radius:\s*8px;/s);
   });
 
   it('mirrors real Chat workspace disclosure edges without replaying them for reveal navigation', () => {
