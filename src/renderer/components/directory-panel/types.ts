@@ -30,6 +30,7 @@ export interface DirectoryPanelProps {
   provider?: Provider | null;
   providers?: Provider[];
   onProviderChange?: (providerId: string, targetModel?: string) => void;
+  isOverlay?: boolean;
   onCollapse?: () => void;
   onOpenConfig?: () => void;
   refreshTrigger?: number;
