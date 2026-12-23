@@ -2860,3 +2860,45 @@ describe('slash boundaries', () => {
     expect(screen.queryByText('/goal', { selector: 'span' })).not.toBeInTheDocument();
   });
 });
+
+describe('composer tray', () => {
+  it('keeps the team control outside the focused writing card', () => {
+    renderInput({ mode: 'launcher', contextHeader: <button>Team picker</button> });
+    const input = screen.getByRole('textbox');
+    const card = input.closest('.composer-surface')!;
+    const team = screen.getByText('Team picker');
+    expect(card.parentElement).toHaveClass('composer-tray');
+    expect(card.parentElement).not.toHaveAttribute('data-attached');
+    expect(team.parentElement).toBe(card.parentElement);
+    expect(card).toHaveClass('rounded-[var(--radius-card)]');
+    expect(card).not.toHaveClass('border-t-0');
+    team.focus();
+    expect(card.contains(document.activeElement)).toBe(false);
+    input.focus();
+    expect(card.contains(document.activeElement)).toBe(true);
+  });
+
+  it.each(['cron', 'goal'] as const)('joins the launcher tray to the %s bar without opening the inner card', async kind => {
+    await i18n.changeLanguage('en-US');
+    renderInput({
+      mode: 'launcher',
+      contextHeader: <button>Team picker</button>,
+      cronModeEnabled: true,
+      cronConfig: kind === 'cron'
+        ? { taskKind: 'cron', intervalMinutes: 30, schedule: { kind: 'every', minutes: 30 } }
+        : { taskKind: 'goal', intervalMinutes: 0, schedule: { kind: 'loop' } },
+    });
+    expect(screen.getByText(kind === 'cron' ? 'Run every 30 minutes' : 'Goal Mode')).toBeInTheDocument();
+    const card = screen.getByRole('textbox').closest('.composer-surface')!;
+    expect(card.parentElement).toHaveAttribute('data-attached', 'true');
+    expect(card).toHaveClass('rounded-[var(--radius-card)]');
+    expect(card).not.toHaveClass('border-t-0');
+  });
+
+  it('keeps plain chat on its original single surface', () => {
+    renderInput();
+    const input = screen.getByRole('textbox');
+    expect(input.closest('.composer-tray')).toBeNull();
+    expect(input.closest('.composer-surface')).toHaveClass('rounded-[var(--radius-composer)]');
+  });
+});

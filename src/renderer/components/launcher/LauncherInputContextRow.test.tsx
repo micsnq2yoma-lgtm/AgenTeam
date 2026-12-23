@@ -31,11 +31,12 @@ describe('LauncherInputContextRow', () => {
     expect(screen.getByRole('group', { name: 'Team' })).toBeInTheDocument();
   });
 
-  it('renders as a labelled header row separated from the message body by a bottom hairline', () => {
+  it('renders as a labelled header row inside the tray without a divider', () => {
     renderRow();
 
     const header = screen.getByTestId('launcher-context-header');
-    expect(header).toHaveClass('border-b', 'border-[var(--line-subtle)]', 'px-4');
+    expect(header).toHaveClass('h-[35px]', 'px-[7px]');
+    expect(header).not.toHaveClass('border-b');
     // No floating-chip chrome from the previous below-input design.
     expect(header.innerHTML).not.toContain('shadow-xs');
 
