@@ -272,9 +272,9 @@ describe('App Shell chrome contract', () => {
     expect(styles).toContain('background-image: none;');
     expect(styles).toContain('box-shadow: none;');
     expect(styles).toContain('.global-titlebar-win-btn');
-    // Plan 2: Windows expanded uses seamless 24px (h-6) breathing band; macOS and
+    // Plan 2: Windows expanded uses seamless 12px (h-3) breathing band; macOS and
     // Windows collapsed rail preserve 44px (h-11) for traffic lights / toggle slot.
-    expect(sidebar).toContain("className={`custom-titlebar ${isWindows && expanded ? 'h-6' : 'h-11'} shrink-0`}");
+    expect(sidebar).toContain("className={`custom-titlebar ${isWindows && expanded ? 'h-3' : 'h-11'} shrink-0`}");
     expect(sidebar).not.toContain("isWindows && expanded ? 'h-2' : 'h-11'");
     expect(sidebar).toContain(
       'data-global-sidebar-motion={sidebarMotion ?? undefined}',
@@ -320,10 +320,11 @@ describe('App Shell chrome contract', () => {
     expect(styles).toContain('--global-sidebar-content-center-shift: calc((var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width)) / 2);');
     expect(app).toContain('data-app-shell');
     expect(styles).toContain('--global-sidebar-brand-icon-size: 22px;');
+    expect(styles).toMatch(/\[data-global-sidebar-mode='expanded'\] \.global-sidebar-brand\s*\{[^}]*--global-sidebar-brand-icon-size: 28px;/);
+    expect(styles).toMatch(/\.global-sidebar-brand \[data-global-sidebar-brand-name\]\s*\{[^}]*font-size: 18px;/);
     expect(styles).toContain('--global-sidebar-brand-icon-left: 22px;');
     expect(styles).toContain('.global-sidebar-brand-electric-logo {');
     expect(styles).toMatch(/\.global-sidebar-brand-electric-logo\s*\{[^}]*width:\s*43\.7px;[^}]*height:\s*43\.7px;/s);
-    expect(styles).toContain('font-size: 16px;');
     expect(styles).toMatch(/\.global-sidebar\[data-global-sidebar-mode='rail'\] \.global-sidebar-brand\s*\{[^}]*justify-content:\s*center;[^}]*column-gap:\s*0;/s);
     expect(styles).toContain(".global-sidebar[data-global-sidebar-mode='rail'] .global-sidebar-brand [data-global-sidebar-brand-name] {");
     expect(styles).toContain('.global-sidebar-brand [data-global-sidebar-brand-name] .agenteam-wordmark-tail {');
