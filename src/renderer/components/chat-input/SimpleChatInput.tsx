@@ -2052,7 +2052,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               In thought mode (PRD §4.2) the left-side action strip collapses so
               the input reads as a pure note-taking box; the right-side send
               button remains so users can commit the thought with a click. */}
-          <div className="toolbar-menus flex items-center px-3 pb-2.5 pt-1.5 flex-nowrap min-w-0" style={{ containerType: 'inline-size' }}>
+          <div className="toolbar-menus flex items-center px-3 py-2 flex-nowrap min-w-0" style={{ containerType: 'inline-size' }}>
             {/* Left side - action buttons (hidden in thought mode). Uses
                 `ml-auto` on the right group instead of `justify-between` so
                 the send button stays right-aligned even when the left strip
@@ -2673,8 +2673,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 </button>
               )}
 
-              {/* Align the 28px action's bottom edge with the toolbar text, not the 30px hit areas.
-                  Button states:
+              {/* Button states:
                   - genuinely-uninterruptible system task (compacting…) → disabled Send
                   - stop in progress → disabled spinner
                   - AI responding OR api_retry backoff → Stop (interruptible — abort
@@ -2690,17 +2689,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   disabled
-                  className="inline-flex size-7 shrink-0 -translate-y-1.5 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]/60"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]/60"
                   title={t('input.systemBusy')}
                 >
-                  <ArrowUpIcon className="h-4 w-4" />
+                  <ArrowUpIcon className="h-4 w-4 translate-y-[0.75px]" />
                 </button>
               ) : isLoading && sessionState === 'stopping' ? (
                 // Stop in progress - waiting for confirmation
                 <button
                   type="button"
                   disabled
-                  className="inline-flex size-7 shrink-0 -translate-y-1.5 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]"
                   title={t('input.stopping')}
                 >
                   <LoaderIcon className="h-4 w-4 animate-spin" />
@@ -2715,7 +2714,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   onClick={onStop}
-                  className="inline-flex size-7 shrink-0 -translate-y-1.5 items-center justify-center rounded-[8px] bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85"
+                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85"
                   title={systemStatus?.startsWith('api_retry:') ? t('input.stopRetry') : t('input.stop')}
                 >
                   <span aria-hidden="true" data-stop-square className="h-2.5 w-2.5 rounded-[2px] bg-current" />
@@ -2725,12 +2724,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   type="button"
                   onClick={handleSend}
                   disabled={!canSendMessage || (!inputValue.trim() && images.length === 0)}
-                  className="composer-send inline-flex size-7 shrink-0 -translate-y-1.5 items-center justify-center rounded-[8px] bg-[var(--send-cta-bg)] text-[var(--button-primary-text)] enabled:hover:bg-[var(--send-cta-hover)] disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60"
+                  className="composer-send inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--send-cta-bg)] text-[var(--button-primary-text)] enabled:hover:bg-[var(--send-cta-hover)] disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60"
                   title={!canSendMessage
                     ? (providerUnavailableMessage ?? t(managedModelSelectionMissing ? 'input.selectModel' : 'input.providerUnavailableDefault'))
                     : `${t('input.send')} (${sendKeyHint(sendShortcut, isMac).shortcut})`}
                 >
-                  <ArrowUpIcon className="h-4 w-4" />
+                  <ArrowUpIcon className="h-4 w-4 translate-y-[0.75px]" />
                 </button>
               )}
             </div>

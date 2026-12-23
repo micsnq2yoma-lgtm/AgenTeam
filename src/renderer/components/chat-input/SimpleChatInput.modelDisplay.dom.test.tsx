@@ -284,7 +284,11 @@ describe('Model trigger button display name consistency', () => {
       ? container.querySelector('.composer-send')
       : screen.getByTitle(i18n.t(`chat:input.${state}`));
     expect(button).toHaveClass('size-7', 'shrink-0', 'rounded-[8px]');
-    expect(button).toHaveClass('-translate-y-1.5');
+    expect(button?.className).not.toMatch(/translate-y/);
+    if (state === 'send' || state === 'systemBusy') {
+      expect(button?.querySelector('svg')).toHaveClass('translate-y-[0.75px]');
+    }
+    expect(button?.closest('.toolbar-menus')).toHaveClass('py-2');
     expect(button).not.toHaveClass('rounded-full');
   });
 
