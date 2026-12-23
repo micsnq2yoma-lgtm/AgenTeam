@@ -103,7 +103,10 @@ export default function WorkspaceSelector({
             <button
                 onClick={onAddFolder}
                 disabled={!onAddFolder}
-                className="inline-flex h-[26px] items-center gap-1.5 rounded-[7px] pl-[5px] pr-2 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                className={`inline-flex items-center gap-1.5 ${variant === 'panel'
+                    ? 'h-[26px] rounded-[7px] pl-[5px]'
+                    : 'h-7 rounded-lg pl-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]'
+                } pr-2 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]`}
             >
                 <PlusIcon className="h-3.5 w-3.5" />
                 <span>{t('workspaceSelector.selectWorkspace')}</span>
@@ -120,7 +123,7 @@ export default function WorkspaceSelector({
                 title={selectedProject?.path}
                 className={`${variant === 'panel'
                     ? 'flex w-full min-w-0 items-center gap-3 rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--ink)]'
-                    : 'inline-flex h-[26px] min-w-0 items-center gap-1.5 rounded-[7px] pl-[5px] pr-2 text-sm font-medium text-[var(--ink)] aria-expanded:bg-[var(--hover-bg)]'
+                    : 'inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg pl-1.5 pr-2 text-sm font-medium text-[var(--ink)] aria-expanded:bg-[var(--hover-bg)]'
                 } text-left transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]`}
             >
                 <WorkspaceIcon icon={selectedProject?.icon} size={16} />
