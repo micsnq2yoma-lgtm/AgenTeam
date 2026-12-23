@@ -20,6 +20,11 @@ use crate::{ulog_error, ulog_info, ulog_warn};
 #[cfg(target_os = "windows")]
 mod windows_signature;
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(crate) fn publisher_digest(path: &std::path::Path) -> Result<String, String> {
+    windows_signature::verify(path).map(|signer| signer.certificate_sha256)
+}
+
 const CODEX_PROVIDER_ID: &str = "codex-sub";
 pub(crate) const REQUIRED_VERSION: &str = env!("AGENTEAM_MANAGED_CODEX_VERSION");
 pub(crate) const REQUIRED_RUNTIME_SET: &str = env!("AGENTEAM_MANAGED_CODEX_RUNTIME_SET");
