@@ -2957,9 +2957,8 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   height: 100%;
   object-fit: cover;
   object-position: center 45%;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-  filter: brightness(0.84);
+  filter: brightness(0.76) blur(6px);
+  transform: scale(1.06);
   pointer-events: none;
   user-select: none;
 }
@@ -2967,9 +2966,11 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
 .meeting-stage-canvas-wrap {
   position: relative;
   z-index: 2;
-  width: min(100%, calc(clamp(180px, 26vh, 250px) * 330 / 113));
+  width: min(100%, calc(clamp(180px, 27vh, 280px) * 330 / 113));
   aspect-ratio: 330 / 113;
   flex-shrink: 0;
+  mask-image: linear-gradient(to right, transparent 0%, #000 36px, #000 calc(100% - 36px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 36px, #000 calc(100% - 36px), transparent 100%);
 }
 
 .meeting-stage-canvas {
@@ -3492,7 +3493,14 @@ button.meeting-avatar:focus-visible {
   color: var(--ink);
 }
 
-.meeting-q-pill.is-active {
+.meeting-q-pill.is-active,
+.meeting-q-pill.is-active:hover:not(:disabled),
+.meeting-q-pill--primary.is-active,
+.meeting-q-pill--primary.is-active:hover:not(:disabled),
+:is(.dark, html[data-color-scheme='dark']) .meeting-q-pill.is-active,
+:is(.dark, html[data-color-scheme='dark']) .meeting-q-pill.is-active:hover:not(:disabled),
+:is(.dark, html[data-color-scheme='dark']) .meeting-q-pill--primary.is-active,
+:is(.dark, html[data-color-scheme='dark']) .meeting-q-pill--primary.is-active:hover:not(:disabled) {
   background-color: var(--accent-warm-subtle);
   border-color: var(--accent-warm-muted);
   color: var(--accent);
