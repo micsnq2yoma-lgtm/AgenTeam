@@ -2,7 +2,39 @@
 const envelope = /(?:<|&lt;)(system-reminder|agenteam-session-event|CHANNEL_CONTEXT|ADDITIONAL_METADATA)(?=\s|>|&gt;|$)/g;
 const internal = /(?:<|&lt;)(?:agenteam-session-event|CHANNEL_CONTEXT|QUOTED_MESSAGE)\b/;
 
+export const SILENT_REPLY_TOKENS = ['NO_REPLY', '<NO_REPLY>'] as const;
+
+function nextFence(fence: string, trimmed: string): string {
+  const marker = /^(`{3,}|~{3,})/.exec(trimmed)?.[0];
+  if (!fence) return marker ?? '';
+  return marker?.startsWith(fence) && marker === trimmed ? '' : fence;
+}
+
+/** Only the last unfinished line may be a prefix. Preserve all other whitespace. */
+export function stripTrailingSilentReply(text: string, streaming = false): string {
+  let end = text.trimEnd().length;
+  let partial = streaming;
+  let changed = false;
+  while (end) {
+    const start = text.lastIndexOf('\n', end - 1) + 1;
+    const line = text.slice(start, end).trimStart();
+    if (!SILENT_REPLY_TOKENS.some(token => partial ? token.startsWith(line) : token === line)) break;
+    changed = true;
+    partial = false;
+    end = text.slice(0, start).trimEnd().length;
+  }
+  if (!changed) return text;
+  const body = text.slice(0, end);
+  let fence = '';
+  for (const line of body.split('\n')) fence = nextFence(fence, line.trim());
+  return fence ? text : body;
+}
+
 export function sanitizeAssistantChannelText(text: string): string {
+  return stripTrailingSilentReply(stripEnvelopes(text));
+}
+
+function stripEnvelopes(text: string): string {
   if (!text.includes('<') && !text.includes('&lt;')) return text;
   const lines = text.split('\n');
   const kept: string[] = [];
@@ -12,10 +44,9 @@ export function sanitizeAssistantChannelText(text: string): string {
   for (const line of lines) {
     const trimmed = line.trim();
     if (!closing) {
-      const marker = /^(`{3,}|~{3,})/.exec(trimmed)?.[0];
-      if (fence || marker) {
-        if (!fence) fence = marker ?? '';
-        else if (marker?.startsWith(fence) && marker === trimmed) fence = '';
+      const previous = fence;
+      fence = nextFence(fence, trimmed);
+      if (previous || fence) {
         kept.push(line);
         continue;
       }

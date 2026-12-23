@@ -6,9 +6,8 @@
  * (`chatTimelineRows.ts`, `MessageList.tsx`). Keep semantics identical to Rust
  * `im::session_delivery::is_silent_assistant_reply_text`.
  */
-export { sanitizeAssistantChannelText } from './assistantChannelText';
-
-export const SILENT_REPLY_TOKENS = ['NO_REPLY', '<NO_REPLY>'] as const;
+import { SILENT_REPLY_TOKENS, stripTrailingSilentReply } from './assistantChannelText';
+export { sanitizeAssistantChannelText, SILENT_REPLY_TOKENS, stripTrailingSilentReply } from './assistantChannelText';
 
 function matchesTokens(text: string, streaming: boolean): boolean {
   const trimmed = text.trim();
@@ -29,7 +28,7 @@ export function isSilentAssistantReplyPrefix(text: string): boolean {
 /** Only complete blocks have semantic boundaries. Never apply to token deltas. */
 export function joinAssistantTextBlocks(blocks: readonly string[], separator = ''): string {
   const visible = blocks.filter(text => !isSilentAssistantReplyText(text));
-  const result = visible.join(separator);
+  const result = stripTrailingSilentReply(visible.join(separator));
   // Keep explicit silence distinguishable from missing output at terminal routing.
   return visible.length < blocks.length && !result.trim() ? 'NO_REPLY' : result;
 }

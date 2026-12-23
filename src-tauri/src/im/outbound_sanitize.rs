@@ -30,14 +30,14 @@ fn plain(s: &str) -> &str {
 }
 
 pub(crate) fn sanitize_assistant_channel_text(text: &str) -> String {
-    if !text.contains('<') && !text.contains("&lt;") {
+    if !text.contains('<') && !text.contains("&lt;") && !text.contains("NO_REPLY") {
         return text.to_owned();
     }
     let mut kept: Vec<String> = Vec::new();
     let mut fence = "";
     let mut closing = String::new();
     let mut changed = false;
-    for line in text.split('\n') {
+    'lines: for line in text.split('\n') {
         let trimmed = line.trim();
         if closing.is_empty() {
             let width = match trimmed.as_bytes().first() {
@@ -105,7 +105,7 @@ pub(crate) fn sanitize_assistant_channel_text(text: &str) -> String {
             changed = true;
             removed = true;
             if standalone && tag == "ADDITIONAL_METADATA" && plain(tail) == tag {
-                return kept.join("\n").trim_end().to_owned();
+                break 'lines;
             }
             visible.push_str(&rest[..start]);
             closing.push_str(tag);
@@ -115,6 +115,18 @@ pub(crate) fn sanitize_assistant_channel_text(text: &str) -> String {
         visible.push_str(rest);
         if !removed || !visible.trim().is_empty() {
             kept.push(visible);
+        }
+    }
+    // Only remove a contiguous suffix outside fenced code. An open fence
+    // protects the entire suffix, including shorter nested marker runs.
+    if fence.is_empty() {
+        while let Some(line) = kept.last() {
+            match line.trim() {
+                "" => {}
+                "<NO_REPLY>" | "NO_REPLY" => changed = true,
+                _ => break,
+            }
+            kept.pop();
         }
     }
     if changed {

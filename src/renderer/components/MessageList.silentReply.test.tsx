@@ -10,6 +10,7 @@ import {
   projectVisibleChatTimelineRows,
 } from '@/utils/chatTimelineRows';
 import { useChatScrollModel } from '@/hooks/useChatScrollModel';
+import { copyPlainText } from '@/utils/clipboard';
 import { i18n } from '@/i18n';
 import { ChatRowLayoutProvider } from '@/context/ChatRowLayoutContext';
 import Message from './Message';
@@ -18,6 +19,7 @@ import { StreamingMessageRow } from './MessageList';
 import { createTabStreamingStore } from '@/context/tabStreamingStore';
 
 vi.mock('@/context/ImagePreviewContext', () => ({ useImagePreview: () => ({ openPreview: vi.fn() }) }));
+vi.mock('@/utils/clipboard', () => ({ copyPlainText: vi.fn() }));
 vi.mock('@/analytics', () => ({ track: vi.fn() }));
 
 function makeAssistantMessage(
@@ -35,6 +37,25 @@ function makeAssistantMessage(
 }
 
 describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
+  it.each(['<NO_REPLY>', 'NO_REPLY', '<NO_'])('hides appended %s in the same block', suffix => {
+    const message = makeAssistantMessage('tail', [{ type: 'text', text: 'report body\n\n' + suffix }]);
+    const { container } = render(<Message message={message} isLoading={suffix === '<NO_'} />);
+    expect(container.textContent).toContain('report body');
+    expect(container.textContent).not.toContain(suffix);
+  });
+
+  it.each(['string', 'blocks'])('copies only the visible report from %s', async kind => {
+    const text = 'report body\nNO_REPLY\n\n<NO_REPLY>';
+    const message = makeAssistantMessage('copy', kind === 'string' ? text : [{ type: 'text', text }]);
+    const { container } = render(<Message message={message} />);
+    expect(container.textContent).not.toContain('NO_REPLY');
+    vi.mocked(copyPlainText).mockClear();
+    await act(async () => {
+      fireEvent.click(container.querySelector('.group\\/actions button')!);
+    });
+    expect(copyPlainText).toHaveBeenCalledWith('report body');
+  });
+
   it('hides pure <NO_REPLY> and NO_REPLY assistant messages in history / cold replay', () => {
     const userMsg: MessageType = {
       id: 'u-1',
