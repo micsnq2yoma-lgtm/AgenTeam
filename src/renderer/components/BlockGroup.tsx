@@ -112,7 +112,7 @@ const BlockGroup = memo(function BlockGroup({
                   <span className="text-sm text-[var(--ink-muted)] group-hover/fold:text-[var(--ink-secondary)] transition-colors">
                     {t('blockGroup.expandAll')}
                   </span>
-                  <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--accent)]/15 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--accent)]">
+                  <span className="inline-flex min-w-5 items-center justify-center rounded-[6px] border border-[var(--line)] bg-[var(--paper-elevated)] px-1.5 py-0.5 text-xs font-medium tabular-nums text-[var(--ink-secondary)] transition-colors group-hover/fold:border-[var(--line-strong)] group-hover/fold:text-[var(--ink)]">
                     +{foldedCount}
                   </span>
                 </div>
