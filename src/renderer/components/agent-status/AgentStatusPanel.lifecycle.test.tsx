@@ -247,7 +247,24 @@ describe('AgentStatusPanel child lifecycle group', () => {
     expect(screen.queryByText('Agents 1')).not.toBeInTheDocument();
   });
 
-  it('uses the orange-yellow status-running token for the running Agents pill dot', () => {
+  it('keeps the Agents panel rectangular when collapsed and expanded', () => {
+    panelHarness.messages = [messageWithLifecycle('running')];
+    panelHarness.streamingMessage = panelHarness.messages[0];
+    panelHarness.sessionState = 'running';
+    render(<AgentStatusPanel containerRef={createRef<HTMLElement>()} onJumpToTool={() => undefined} />);
+    act(() => vi.advanceTimersByTime(80));
+
+    const toggle = screen.getByText('Agents 1').closest('button')!;
+    for (const expanded of [false, true]) {
+      if (expanded) fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+      expect(toggle.parentElement).toHaveClass('rounded-[var(--radius-card)]');
+      expect(toggle.parentElement).not.toHaveClass('rounded-full');
+      expect(toggle.querySelector('[data-subagent-running-dot] .rounded-full')).toBeInTheDocument();
+    }
+  });
+
+  it('uses the orange-yellow status-running token for the running Agents dot', () => {
     panelHarness.messages = [messageWithLifecycle('running')];
     panelHarness.streamingMessage = panelHarness.messages[0];
     panelHarness.sessionState = 'running';

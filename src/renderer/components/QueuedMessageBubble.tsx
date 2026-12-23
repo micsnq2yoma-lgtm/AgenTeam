@@ -27,7 +27,7 @@ export default function QueuedMessagesPanel({ messages, onCancel, onForceExecute
   // 一层 wrapper 干扰。
   return (
     <div
-      className="pointer-events-auto min-w-[min(144px,100%)] max-w-[min(100%,max(144px,33%))] rounded-xl border border-[var(--line)] px-3 py-2 shadow-sm backdrop-blur-sm"
+      className="pointer-events-auto min-w-[min(144px,100%)] max-w-[min(100%,max(144px,33%))] rounded-[var(--radius-card)] border border-[var(--line)] px-3 py-2 shadow-sm backdrop-blur-sm"
       style={{ backgroundColor: 'color-mix(in srgb, var(--paper) 88%, transparent)' }}
     >
       {/* Header */}
