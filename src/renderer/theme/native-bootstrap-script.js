@@ -49,8 +49,15 @@
     }
 
     let themeId = 'agenteam-light';
-    // Theme IDs saved under the upstream product name (LEGACY_THEME_IDS in src/shared/theme.ts).
-    const legacyThemeIds = { 'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light' };
+    // Legacy and retired Theme IDs (LEGACY_THEME_IDS in src/shared/theme.ts).
+    const legacyThemeIds = {
+      'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light',
+      absolutely: 'agenteam-light',
+      linear: 'agenteam-light',
+      proof: 'agenteam-light',
+      codex: 'agenteam-light',
+      raycast: 'agenteam-light',
+    };
     let themeSelectionExplicit = false;
     // Runs before the renderer moves pre-rename keys (legacyStorageMigration).
     const raw = localStorage.getItem(key) || localStorage.getItem('myagents:theme-bootstrap');
@@ -65,7 +72,9 @@
           const rawThemeId = typeof snapshot.themeId === 'string'
             ? snapshot.themeId.trim()
             : '';
-          const storedThemeId = legacyThemeIds[rawThemeId] || rawThemeId;
+          const storedThemeId = Object.prototype.hasOwnProperty.call(legacyThemeIds, rawThemeId)
+            ? legacyThemeIds[rawThemeId]
+            : rawThemeId;
           themeSelectionExplicit = snapshot.version === 2
             ? snapshot.themeSelectionExplicit === true && storedThemeId !== ''
             : storedThemeId !== '' && storedThemeId !== 'agenteam-default';

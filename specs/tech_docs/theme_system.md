@@ -12,10 +12,11 @@
 | 外观偏好 | `AppearanceMode` | durable `AppConfig.appearanceMode` | `system / light / dark` |
 | 已解析明暗 | `ResolvedColorScheme` | 每个 Webview 的 Theme runtime | 当前实际使用的 `light / dark` |
 
-Production registry 的展示顺序与 canonical 注册顺序解耦，当前九套完整 Theme 的产品顺序为：
+Production registry 的展示顺序与 canonical 注册顺序解耦，当前五套完整 Theme 的产品顺序为：
 `agenteam-light`（用户可见名 `AgenTeam Light`）、`agenteam-default`（`AgenTeam Classic`）、
-`default-black`（`AgenTeam Classic2`）、`sage`、`absolutely`（`Claude`）、`linear`、`proof`、
-`codex`、`raycast`。canonical package 仍先注册并独立承担 fail-fast fallback。
+`default-black`（`AgenTeam Classic2`）、`sage`（`Sage`）、`court`（`法庭`）。
+canonical package 仍先注册并独立承担 fail-fast fallback；已下线的旧第三方预设 ID
+（`absolutely`、`linear`、`proof`、`codex`、`raycast`）在读取边界平滑映射回 `DEFAULT_THEME_ID`（`agenteam-light`）。
 不得把 light/dark 拆成两个 Theme，也不得重新用 `theme` 字段表达 appearance。
 
 目录：
@@ -90,8 +91,7 @@ surface 共享同一套视觉事实，构造或校验失败都只拒绝当前可
 
 两个受控比较 Theme 都交付完整、独立、精确 scope 的 light/dark CSS，而不是运行时继承：
 
-- `agenteam-light` 是当前产品默认，除 light `--button-primary-bg/hover` 改为中性黑外，host Token
-  逐项等于 `absolutely` / Claude；dark 与从 CSS 语义色板派生的五类 embedded adapter 也保持一致；
+- `agenteam-light` 是当前产品默认，提供中性纸面与暖品牌主动作配色，并经 `preset-theme.ts` 从 CSS 语义色板派生五类 embedded adapter；
 - `default-black` 的 host Token 除同一组 light 主按钮差异外逐项等于 canonical `agenteam-default`；
   因为差异不涉及 embedded surface，其 Factory 直接复用 canonical 的 immutable Hero/adapters。
 
@@ -266,13 +266,13 @@ Space 是全局 Theme 的标准 CSS host surface：组件直接消费 root seman
 - component DOM：Hero、xterm、Monaco、Mermaid、Prism、Widget 原位更新；
 - floating DOM：snapshot → durable config → Tauri live event；
 - architecture unit + dependency-cruiser：禁止 consumer 直引 internals、禁止本地 palette/MutationObserver 回流；
-- preset contract：accepted IDs/名称/顺序精确等于九套，设置下拉直接映射 Registry 的显式产品顺序；七套 preset-built
-  Theme 的正文和实色主动作对比度不低于 4.5:1，`agenteam-light` / `default-black` 分别验证新增黑色主按钮对比度并
-  逐 Token 锁定其余值等于 Claude / canonical；`verify:theme-presets` 先按 Vite production 使用的
-  esbuild CSS minifier 序列化八套实际 optional stylesheet，再经 optional factory 完成精确九套 Registry
+- preset contract：accepted IDs/名称/顺序精确等于五套，设置下拉直接映射 Registry 的显式产品顺序；三套 preset-built
+  Theme（`agenteam-light` / `sage` / `court`）的正文和实色主动作对比度不低于 4.5:1，`agenteam-light` / `default-black` 分别验证黑色主按钮对比度并
+  逐 Token 锁定 `default-black` 其余值等于 canonical；`verify:theme-presets` 先按 Vite production 使用的
+  esbuild CSS minifier 序列化四套实际 optional stylesheet，再经 optional factory 完成精确五套 Registry
   注册并逐套 resolve light/dark；
-- structural surface contract：九套生产 Theme 的 light/dark 都必须让 `--global-sidebar-bg` 的亮度严格位于 `--paper` 与 `--paper-inset` 之间，并与 `--paper-elevated` 保持不同值；`GlobalSidebar`、`CustomTitleBar` 与 `TabBar` 是直接宿主消费点；用户消息的语义 token `--message-user-bg` / `--message-user-bg-a0` 在生产主题中分别引用侧栏及其透明端点，实现无边框同色气泡。其余页面与卡片不直接借用该 Token；
-- dark control contrast：九套 Theme 的 Primary 正常/hover 均验证 4.5:1，深色 action
+- structural surface contract：五套生产 Theme 的 light/dark 都必须让 `--global-sidebar-bg` 的亮度严格位于 `--paper` 与 `--paper-inset` 之间（或深色默认高于 `--paper` 且低于 `--paper-elevated`），并与 `--paper-elevated` 保持不同值；`GlobalSidebar`、`CustomTitleBar` 与 `TabBar` 是直接宿主消费点；用户消息的语义 token `--message-user-bg` / `--message-user-bg-a0` 在生产主题中分别引用侧栏及其透明端点，实现无边框同色气泡。其余页面与卡片不直接借用该 Token；
+- dark control contrast：五套 Theme 的 Primary 正常/hover 均验证 4.5:1，深色 action
   surface 锁定白色/近白前景；全部 production Theme 的 dark Switch thumb 锁定为白色/近白控制面；
 - build smoke：`build:web` 串行执行 `verify:theme-css` 与 `verify:theme-presets`；前者读取实际
   `dist/assets/*.css`，验证 font/radius/shadow/duration utility 仍引用 runtime Theme Token，且 bundle
@@ -280,4 +280,4 @@ Space 是全局 Theme 的标准 CSS host surface：组件直接消费 root seman
 
 发布前仍必须完成视觉截图矩阵、browser dev 和 macOS/Windows 实机验证；自动化不能替代真实渲染验证。
 
-Record media 回归：`presetContrast.test.tsx` 检查九套主题两种 scheme 的媒体前景、次要文字和强调色对比；`node scripts/verify-record-media-theme.mjs webkit`（或 `chrome`）在真实浏览器验证录音、暂停、播放准备态与音轨菜单。使用合成数据，不读取用户录音。
+Record media 回归：`presetContrast.test.tsx` 检查五套主题两种 scheme 的媒体前景、次要文字和强调色对比；`node scripts/verify-record-media-theme.mjs webkit`（或 `chrome`）在真实浏览器验证录音、暂停、播放准备态与音轨菜单。使用合成数据，不读取用户录音。

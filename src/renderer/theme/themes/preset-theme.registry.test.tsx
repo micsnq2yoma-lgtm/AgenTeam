@@ -2,26 +2,16 @@ import { TextEncoder as NodeTextEncoder } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ThemeRegistry } from '../registry';
-import { absolutelyThemeManifest } from './absolutely';
-import { codexThemeManifest } from './codex';
 import { courtThemeManifest } from './court';
 import { defaultBlackThemeManifest } from './default-black';
-import { linearThemeManifest } from './linear';
 import { agenTeamLightThemeManifest } from './agenteam-light';
 import { agenTeamDefaultTheme } from './agenteam-default';
 import { createPresetTheme } from './preset-theme';
-import { proofThemeManifest } from './proof';
-import { raycastThemeManifest } from './raycast';
 import { sageThemeManifest } from './sage';
 
 const manifests = [
   agenTeamLightThemeManifest,
   sageThemeManifest,
-  absolutelyThemeManifest,
-  linearThemeManifest,
-  proofThemeManifest,
-  codexThemeManifest,
-  raycastThemeManifest,
   courtThemeManifest,
 ] as const;
 

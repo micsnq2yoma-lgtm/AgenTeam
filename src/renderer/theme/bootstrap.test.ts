@@ -47,6 +47,39 @@ describe('Theme bootstrap snapshot', () => {
     }))).toMatchObject({ themeId: 'agenteam-light', themeSelectionExplicit: false });
   });
 
+  it.each([
+    'absolutely',
+    'linear',
+    'proof',
+    'codex',
+    'raycast',
+  ] as const)('falls back retired third-party Theme ID %s in bootstrap snapshots to agenteam-light', (retiredId) => {
+    expect(parseThemeBootstrapSnapshot(JSON.stringify({
+      version: 2,
+      themeId: retiredId,
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    }))).toEqual({
+      version: 2,
+      themeId: 'agenteam-light',
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    });
+
+    const storage = memoryStorage({
+      [THEME_BOOTSTRAP_KEY]: JSON.stringify({
+        version: 1,
+        themeId: retiredId,
+        appearanceMode: 'light',
+      }),
+    });
+    expect(readThemeBootstrapSelection(storage)).toEqual({
+      themeId: 'agenteam-light',
+      appearanceMode: 'light',
+      themeSelectionExplicit: true,
+    });
+  });
+
   it('rejects malformed JSON and stale versions', () => {
     expect(parseThemeBootstrapSnapshot('{')).toBeNull();
     expect(parseThemeBootstrapSnapshot(JSON.stringify({ version: 0 }))).toBeNull();

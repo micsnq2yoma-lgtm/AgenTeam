@@ -16,18 +16,24 @@ export const CANONICAL_THEME_ID = 'agenteam-default';
 export const DEFAULT_THEME_ID = 'agenteam-light';
 
 /**
- * Theme IDs saved under the upstream product name. Every reader (this module,
- * Rust `config_io`, the native and HTML bootstrap scripts) maps them on read,
- * so existing selections keep working and the next config write heals disk.
+ * Legacy and retired Theme IDs mapped on read across every reader (this module,
+ * Rust `config_io`, the native and HTML bootstrap scripts). Existing upstream
+ * selections keep working and retired third-party presets fall back smoothly to
+ * DEFAULT_THEME_ID until the next config write heals disk.
  */
 export const LEGACY_THEME_IDS: Readonly<Record<string, ThemeId>> = {
-  'myagents-default': 'agenteam-default',
-  'myagents-light': 'agenteam-light',
+  'myagents-default': CANONICAL_THEME_ID,
+  'myagents-light': DEFAULT_THEME_ID,
+  absolutely: DEFAULT_THEME_ID,
+  linear: DEFAULT_THEME_ID,
+  proof: DEFAULT_THEME_ID,
+  codex: DEFAULT_THEME_ID,
+  raycast: DEFAULT_THEME_ID,
 };
 
 /** Current ID for a stored Theme ID; unknown IDs pass through unchanged. */
 export function migrateLegacyThemeId(themeId: ThemeId): ThemeId {
-  return LEGACY_THEME_IDS[themeId] ?? themeId;
+  return Object.hasOwn(LEGACY_THEME_IDS, themeId) ? LEGACY_THEME_IDS[themeId] : themeId;
 }
 export const DEFAULT_APPEARANCE_MODE = 'system';
 

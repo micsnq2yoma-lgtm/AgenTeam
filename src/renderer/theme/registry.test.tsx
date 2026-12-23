@@ -54,30 +54,57 @@ describe('ThemeRegistry', () => {
     'agenteam-default',
     'default-black',
     'sage',
+    'court',
+  ];
+
+  const removedThirdPartyThemeIds = [
     'absolutely',
     'linear',
     'proof',
     'codex',
     'raycast',
-    'court',
-  ];
+  ] as const;
 
-  it('ships ten complete production Themes in product order', () => {
+  it('ships five complete production Themes in product order without removed third-party presets', () => {
     expect(themeRegistry.getProductionIds()).toEqual(productionThemeIds);
-    expect(themeRegistry.getAcceptedDefinitions().map(definition => definition.displayName)).toEqual([
+    const displayNames = themeRegistry.getAcceptedDefinitions().map(definition => definition.displayName);
+    expect(displayNames).toEqual([
       'AgenTeam Light',
       'AgenTeam Classic',
       'AgenTeam Classic2',
       'Sage',
-      'Claude',
-      'Linear',
-      'Proof',
-      'Codex',
-      'Raycast',
       '法庭',
     ]);
+    for (const removedId of removedThirdPartyThemeIds) {
+      expect(themeRegistry.getProductionIds()).not.toContain(removedId);
+    }
+    for (const removedName of ['Claude', 'Linear', 'Proof', 'Codex', 'Raycast']) {
+      expect(displayNames).not.toContain(removedName);
+    }
     expect(themeRegistry.getProductionIds()).not.toContain(SYNTHETIC_THEME_ID);
   });
+
+  it.each(removedThirdPartyThemeIds)(
+    'smoothly falls back retired third-party Theme ID %s to agenteam-light without warning',
+    (retiredId) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const light = themeRegistry.resolve(retiredId, 'light', false);
+        const dark = themeRegistry.resolve(retiredId, 'dark', false);
+        const system = themeRegistry.resolve(retiredId, 'system', true);
+
+        expect(light.themeId).toBe('agenteam-light');
+        expect(light.resolvedColorScheme).toBe('light');
+        expect(dark.themeId).toBe('agenteam-light');
+        expect(dark.resolvedColorScheme).toBe('dark');
+        expect(system.themeId).toBe('agenteam-light');
+        expect(system.resolvedColorScheme).toBe('dark');
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   it('resolves an omitted preference to the current product default', () => {
     expect(themeRegistry.resolve(undefined, 'light', false).themeId).toBe('agenteam-light');

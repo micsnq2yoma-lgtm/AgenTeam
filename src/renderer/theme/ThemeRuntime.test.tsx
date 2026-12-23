@@ -94,19 +94,62 @@ describe('ThemeRuntimeProvider', () => {
   it('primes a validated optional package before the first React paint', () => {
     localStorage.setItem(THEME_BOOTSTRAP_KEY, JSON.stringify({
       version: 1,
-      themeId: 'linear',
+      themeId: 'sage',
       appearanceMode: 'dark',
     }));
 
     const resolved = primeThemeRuntimeFromBootstrap(localStorage, themeRegistry);
 
-    expect(resolved.key).toBe('linear:dark');
-    expect(document.documentElement.dataset.themeId).toBe('linear');
+    expect(resolved.key).toBe('sage:dark');
+    expect(document.documentElement.dataset.themeId).toBe('sage');
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
     expect(document.getElementById('agenteam-active-theme-stylesheet')).toHaveAttribute(
       'data-theme-id',
-      'linear',
+      'sage',
     );
+  });
+
+  it.each([
+    'absolutely',
+    'linear',
+    'proof',
+    'codex',
+    'raycast',
+  ] as const)('smoothly falls back persisted retired Theme ID %s to agenteam-light on bootstrap and runtime', (retiredId) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      localStorage.setItem(THEME_BOOTSTRAP_KEY, JSON.stringify({
+        version: 2,
+        themeId: retiredId,
+        appearanceMode: 'dark',
+        themeSelectionExplicit: true,
+      }));
+
+      const resolved = primeThemeRuntimeFromBootstrap(localStorage, themeRegistry);
+      expect(resolved.key).toBe('agenteam-light:dark');
+      expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+      expect(document.documentElement.dataset.colorScheme).toBe('dark');
+
+      render(
+        <ThemeRuntimeProvider
+          registry={themeRegistry}
+          selection={{ themeId: retiredId, appearanceMode: 'light' }}
+        >
+          <Probe />
+        </ThemeRuntimeProvider>,
+      );
+
+      expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+      expect(document.documentElement.dataset.colorScheme).toBe('light');
+      expect(screen.getByTestId('theme-probe')).toHaveTextContent('agenteam-light:light');
+      expect(JSON.parse(localStorage.getItem(THEME_BOOTSTRAP_KEY) ?? '{}')).toMatchObject({
+        themeId: 'agenteam-light',
+        appearanceMode: 'light',
+      });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('updates root identity, scheme, dark compatibility and every synthetic adapter as one projection', () => {
@@ -247,7 +290,7 @@ describe('ThemeRuntimeProvider', () => {
     view.rerender(
       <ThemeRuntimeProvider
         registry={themeRegistry}
-        selection={{ themeId: 'linear', appearanceMode: 'dark' }}
+        selection={{ themeId: 'court', appearanceMode: 'dark' }}
         broadcastSelection
       >
         <Probe />
@@ -256,7 +299,7 @@ describe('ThemeRuntimeProvider', () => {
 
     await waitFor(() => expect(runtimeMocks.emit).toHaveBeenLastCalledWith(
       THEME_SELECTION_CHANGED_EVENT,
-      { themeId: 'linear', appearanceMode: 'dark' },
+      { themeId: 'court', appearanceMode: 'dark' },
     ));
   });
 
