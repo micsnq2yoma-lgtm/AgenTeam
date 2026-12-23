@@ -170,6 +170,28 @@ describe('computeCronBotInfoMap', () => {
 
 describe('computeSessionTagsMap', () => {
     const noStatuses = {} as AgentStatusMap;
+    const now = Date.parse('2027-01-09T01:00:00Z');
+    const future = { kind: 'at', at: '2027-01-09T01:00:00.001Z' } as const;
+    function runningTags(schedule?: CronTask['schedule'], background: string[] = []) {
+        const task = { status: 'running', sessionId: 's', schedule } as CronTask;
+        return computeSessionTagsMap([sess('s', 'x')], [task], background, noStatuses, { now }).get('s');
+    }
+
+    it('shows only a clock for a future one-shot reminder', () => {
+        expect(runningTags(future)).toEqual([{ type: 'cron' }]);
+    });
+    it.each(['2027-01-09T01:00:00Z', '2027-01-09T00:59:59Z', 'invalid'])(
+        'keeps a due or invalid one-shot in the background (%s)', (at) => {
+            expect(runningTags({ kind: 'at', at })).toEqual([{ type: 'background', status: 'running' }]);
+        },
+    );
+    it('treats an unscheduled running task as background work', () => {
+        expect(runningTags()).toEqual([{ type: 'background', status: 'running' }]);
+    });
+    it('preserves real background work alongside a future reminder', () => {
+        expect(runningTags(future, ['s'])).toEqual([{ type: 'cron' }, { type: 'background', status: 'running' }]);
+    });
+
     it('running scheduled cron → cron tag; one-shot (at) → background tag; idle → no tag', () => {
         const sessions = [sess('s-cron', 'x'), sess('s-at', 'y'), sess('s-none', 'z')];
         const crons = [
