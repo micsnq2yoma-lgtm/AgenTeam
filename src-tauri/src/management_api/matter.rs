@@ -7,7 +7,7 @@ use crate::im::{
     types::{ImMessage, ImPlatform, ImSourceType},
 };
 use crate::matter::{
-    decision::{goal_known, Reason, Signal, Trace},
+    decision::{goal_known, Outcome, Reason, Signal, Trace},
     Caller, WatcherGrant,
 };
 use crate::session_activity::{DelegationRootOrigin, TurnOriginKind};
@@ -182,8 +182,44 @@ fn refused_origin(origin: TurnOriginKind) -> Reason {
     }
 }
 
-fn team_of(workspace: &std::path::Path) -> Option<String> {
+pub(super) fn team_of(workspace: &std::path::Path) -> Option<String> {
     config_store::project_agent_for_workspace(workspace).ok()?
+}
+
+/// Ties a request to the sender's running goal. `false` means it must not be sent.
+pub(super) async fn bind_goal(
+    goals: &crate::session_goal::SessionGoalManager,
+    msg: &crate::inbox::PendingInboxMessage,
+    source: &SessionProcessSource,
+    generation: u64,
+    team_of: impl FnOnce(&std::path::Path) -> Option<String>,
+) -> bool {
+    let session = &source.product_session_id;
+    let Some(turn) = source.active_turn_id.as_deref() else {
+        return true;
+    };
+    if !msg.reply_back
+        || msg.kind != crate::inbox::InboxMessageKind::Request
+        || msg.from_session_id.as_ref() != Some(session)
+    {
+        return true;
+    }
+    let key = format!("reply:{}", msg.message_id);
+    let bound = goals.bind_work(session, generation, turn, &key, &msg.to_session_id);
+    if bound.await.is_ok() {
+        return true;
+    }
+    let root = root_for_delegation(source).is_ok();
+    let trace = Trace {
+        signal: Signal::Dispatch,
+        merge_key: key,
+        session_id: Some(session.clone()),
+        turn_id: Some(turn.into()),
+        team_id: team_of(&source.workspace_path),
+        human: root && source.active_delegation.is_none(),
+    };
+    trace.record(Outcome::Failed, Some(Reason::GoalUnavailable), None);
+    false
 }
 
 /// Roots the grant and returns the matter this request should open once it is
@@ -882,10 +918,10 @@ fn delegation_input(
     )
 }
 
-pub(super) fn goal_started(goal: &crate::session_goal::SessionGoal) {
-    let Some(turn) = goal.current_turn.as_ref() else {
-        return;
-    };
+pub(super) fn goal_started(
+    goal: &crate::session_goal::SessionGoal,
+    team_of: impl FnOnce(&std::path::Path) -> Option<String>,
+) {
     let key = format!("goal:{}", goal.id);
     let result = goal_input(goal);
     if matches!(&result, Err(reason) if goal_known(&key, *reason)) {
@@ -895,7 +931,7 @@ pub(super) fn goal_started(goal: &crate::session_goal::SessionGoal) {
         signal: Signal::Goal,
         merge_key: key.clone(),
         session_id: Some(goal.session_id.clone()),
-        turn_id: Some(turn.queue_id.clone()),
+        turn_id: goal.current_turn.as_ref().map(|t| t.queue_id.clone()),
         team_id: team_of(std::path::Path::new(&goal.workspace_path)),
         human: result.is_ok(),
     };

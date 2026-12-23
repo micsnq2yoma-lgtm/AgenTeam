@@ -317,3 +317,55 @@ fn a_refused_dispatch_leaves_one_row_without_its_text() {
     assert!(dispatch(&msg, Some(&source), Some(&mut own)).is_none());
     assert_eq!(rows().as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_request_its_goal_cannot_track_says_why() {
+    use crate::session_goal::SessionGoalManager;
+    let team = "goal-bind-team";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("goals.json");
+    std::fs::write(&file, "not json").unwrap();
+    let broken = SessionGoalManager::with_storage_path(file);
+    let healthy = SessionGoalManager::with_storage_path(dir.path().join("none.json"));
+    let source = caller(Some(TurnOriginKind::Desktop), Some("t"));
+    let msg = request("desk");
+    let team_of = |_: &std::path::Path| Some(team.to_owned());
+    let rows = || crate::matter::decision::diagnose(team)["decisions"].clone();
+    assert!(bind_goal(&healthy, &msg, &source, 1, team_of).await);
+    assert_eq!(rows(), json!([]));
+    assert!(!bind_goal(&broken, &msg, &source, 1, team_of).await);
+    let seen = rows();
+    assert_eq!(seen.as_array().unwrap().len(), 1);
+    assert_eq!(seen[0]["signal"], "dispatch");
+    assert_eq!(seen[0]["outcome"], "failed");
+    assert_eq!(seen[0]["reason"], "goal_unavailable");
+    assert_eq!(seen[0]["mergeKey"], format!("reply:{}", msg.message_id));
+}
+
+#[tokio::test]
+async fn a_goal_without_a_turn_says_why() {
+    use crate::session_goal::{SessionGoalConfig, SessionGoalManager};
+    let team = "goal-turn-team";
+    let dir = tempfile::tempdir().unwrap();
+    let goals = SessionGoalManager::with_storage_path(dir.path().join("goals.json"));
+    let config = SessionGoalConfig {
+        workspace_path: "unregistered-workspace".into(),
+        session_id: "root".into(),
+        objective: "private words".into(),
+        end_conditions: Default::default(),
+        notify_enabled: false,
+        permission_mode: String::new(),
+    };
+    let goal = goals.create_goal(config).await.unwrap();
+    assert!(goal.current_turn.is_none());
+    for _ in 0..2 {
+        goal_started(&goal, |_: &std::path::Path| Some(team.into()));
+    }
+    let seen = crate::matter::decision::diagnose(team)["decisions"].clone();
+    assert_eq!(seen.as_array().unwrap().len(), 1);
+    assert_eq!(seen[0]["signal"], "goal");
+    assert_eq!(seen[0]["reason"], "turn_missing");
+    assert_eq!(seen[0]["mergeKey"], format!("goal:{}", goal.id));
+    assert_eq!(seen[0]["turnId"], Value::Null);
+    assert!(!seen.to_string().contains("private words"));
+}

@@ -359,7 +359,7 @@ async fn session_activity_handler(
                 .as_ref()
                 .is_some_and(|t| Some(&t.queue_id) == request.turn_id.as_ref())
             {
-                matter::goal_started(&goal);
+                matter::goal_started(&goal, matter::team_of);
                 if matches!(
                     request.activity,
                     crate::session_activity::ActivityReport::WaitingForUser
@@ -3292,7 +3292,7 @@ async fn goal_turn_claim_handler(
         .await
     {
         Ok((goal, authority)) => {
-            matter::goal_started(&goal);
+            matter::goal_started(&goal, matter::team_of);
             Json(serde_json::json!({
                 "ok": true,
                 "goal": goal_to_json(&goal),
@@ -6987,18 +6987,10 @@ async fn inbox_deliver_handler(
                 .ok()?
                 .resolve_session_process_source(sidecar_id, generation)
         });
-    if req.message.reply_back && req.message.kind == crate::inbox::types::InboxMessageKind::Request {
-        if let Some(source) = caller_source.as_ref().filter(|source| {
-            Some(source.product_session_id.as_str()) == req.message.from_session_id.as_deref()
-        }) {
-            if let (Some(turn), Ok(generation)) = (source.active_turn_id.as_deref(), request_sidecar_generation(&headers)) {
-                if crate::session_goal::get_session_goal_manager().bind_work(
-                    &source.product_session_id, generation, turn,
-                    &format!("reply:{}", req.message.message_id), &req.message.to_session_id,
-                ).await.is_err() {
-                    return Json(serde_json::json!({"ok":false,"error":"Goal dependency unavailable"}));
-                }
-            }
+    if let (Some(source), Ok(generation)) = (&caller_source, request_sidecar_generation(&headers)) {
+        let goals = crate::session_goal::get_session_goal_manager();
+        if !matter::bind_goal(goals, &req.message, source, generation, matter::team_of).await {
+            return Json(serde_json::json!({"ok":false,"error":"Goal dependency unavailable"}));
         }
     }
     let mut delegation = mint_delegation_provenance_for_caller(

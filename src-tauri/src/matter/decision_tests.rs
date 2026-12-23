@@ -1,5 +1,9 @@
 use super::*;
 
+fn id(n: u32) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
 fn trace(signal: Signal, key: &str, team: Option<&str>) -> Trace {
     Trace {
         signal,
@@ -9,6 +13,11 @@ fn trace(signal: Signal, key: &str, team: Option<&str>) -> Trace {
         team_id: team.map(Into::into),
         human: true,
     }
+}
+
+fn miss_in(team: &str, reason: Reason) -> Row {
+    let source = trace(Signal::Dispatch, "reply:m", Some(team));
+    Row::new(&source, Outcome::Rejected, Some(reason), None)
 }
 
 fn row(signal: Signal, key: &str, outcome: Outcome, reason: Option<Reason>) -> Row {
@@ -28,14 +37,14 @@ fn miss() -> Row {
 fn keeps_the_latest_two_hundred_rows() {
     let mut log = Log::new();
     for i in 0..205 {
-        let key = format!("reply:{i}");
+        let key = format!("reply:{}", id(i));
         log.push(row(Signal::Dispatch, &key, Outcome::Created, None));
     }
     let report = log.report("team");
     let rows = report["decisions"].as_array().unwrap();
     assert_eq!(rows.len(), 200);
-    assert_eq!(rows[0]["mergeKey"], "reply:204");
-    assert_eq!(rows[199]["mergeKey"], "reply:5");
+    assert_eq!(rows[0]["mergeKey"], format!("reply:{}", id(204)));
+    assert_eq!(rows[199]["mergeKey"], format!("reply:{}", id(5)));
 }
 
 #[test]
@@ -94,9 +103,6 @@ fn prose_in_an_identity_or_an_error_never_reaches_a_row() {
     ));
     let report = log.report("team");
     let row = &report["decisions"][0];
-    for key in ["mergeKey", "sessionId", "turnId", "matterId"] {
-        assert_eq!(row[key], "invalid", "{key}");
-    }
     assert_eq!(row["reason"], "store_error");
     assert!(!report.to_string().contains("alice"));
 }
@@ -115,4 +121,96 @@ fn a_team_sees_only_its_own_rows() {
     assert_eq!(report["outcomeCounts"], json!({"rejected":1}));
     assert_eq!(report["unattributed"], 1);
     assert!(!report.to_string().contains("other"));
+}
+
+#[test]
+fn an_ascii_secret_in_an_identity_never_reaches_a_row() {
+    for secret in [
+        "sk-live-secret123456",
+        "Bearer.abc123",
+        "ou_1234567890abcdef",
+        "o9cq80xAbCdEf@im.wechat",
+        "user@example.com",
+        "alice",
+        "emp-alice",
+        "turn-sk-live-secret123456",
+        "0123456789abcdef0123456789abcdef",
+        "goal_0123456789abcdef-secret",
+    ] {
+        for key in [
+            format!("reply:{secret}"),
+            format!("goal:{secret}"),
+            secret.into(),
+        ] {
+            let mut source = trace(Signal::Dispatch, &key, Some("team"));
+            source.session_id = Some(secret.into());
+            source.turn_id = Some(secret.into());
+            let mut log = Log::new();
+            let reason = Some(Reason::StoreError);
+            // The log line is written from the row that `push` returns.
+            let row = Row::new(&source, Outcome::Failed, reason, Some(secret));
+            let (row, _) = log.push(row).unwrap();
+            let line = serde_json::to_string(&row).unwrap();
+            assert!(!line.contains(secret), "{line}");
+            assert!(!log.report("team").to_string().contains(secret));
+            // Rows about the same identity can still be matched to each other.
+            assert_eq!(row.session_id, row.turn_id);
+            assert_ne!(row.session_id, Some(opaque("someone-else")));
+        }
+    }
+    let goal = format!("goal_{}", id(7).replace('-', ""));
+    for host_minted in [id(7), goal] {
+        assert_eq!(opaque(&host_minted), host_minted);
+    }
+}
+
+#[test]
+fn each_team_counts_its_own_misses() {
+    let mut log = Log::new();
+    let miss = |team| miss_in(team, Reason::SourceTurnMissing);
+    for _ in 0..9 {
+        assert!(!log.push(miss("a")).unwrap().1);
+    }
+    assert!(!log.push(miss("b")).unwrap().1);
+    let landed = trace(Signal::Dispatch, "reply:ok", Some("b"));
+    log.push(Row::new(&landed, Outcome::Created, None, None));
+    assert!(!log.push(miss("b")).unwrap().1);
+    assert_eq!(log.report("a")["consecutiveMisses"], 9);
+    assert_eq!(log.report("b")["consecutiveMisses"], 1);
+    assert_eq!(log.report("c")["consecutiveMisses"], 0);
+    assert!(log.push(miss("a")).unwrap().1);
+    assert_eq!(log.report("a")["consecutiveMisses"], 10);
+    assert_eq!(log.report("b")["consecutiveMisses"], 1);
+}
+
+#[test]
+fn a_refusal_the_rules_ask_for_is_not_a_miss() {
+    for reason in [
+        Reason::ScheduledSession,
+        Reason::FreshSession,
+        Reason::GroupChat,
+        Reason::CrossTeam,
+        Reason::AutomationTurn,
+        Reason::InternalReceipt,
+        Reason::SourceSuppressed,
+        Reason::SourceArchived,
+        Reason::SourceExpired,
+    ] {
+        let mut log = Log::new();
+        for _ in 0..ALARM_AFTER {
+            assert!(!log.push(miss_in("team", reason)).unwrap().1, "{reason:?}");
+        }
+        assert_eq!(log.report("team")["consecutiveMisses"], 0, "{reason:?}");
+    }
+}
+
+#[test]
+fn the_miss_counts_stay_bounded() {
+    let mut log = Log::new();
+    for i in 0..=TEAMS {
+        log.push(miss_in(&id(i as u32), Reason::StoreError));
+    }
+    assert_eq!(log.misses.len(), TEAMS);
+    assert_eq!(log.misses(Some(&id(0))), 0);
+    assert_eq!(log.misses(Some(&id(TEAMS as u32))), 1);
 }

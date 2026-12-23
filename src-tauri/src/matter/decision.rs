@@ -6,11 +6,13 @@
 use super::ipc;
 use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 const CAPACITY: usize = 200;
 const ALARM_AFTER: u32 = 10;
+const TEAMS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +39,7 @@ pub(crate) enum Reason {
     ChannelUnverified,
     CrossTeam,
     DesktopUnattended,
+    FreshSession,
     GoalContinuation,
     GoalInactive,
     GroupChat,
@@ -47,7 +50,10 @@ pub(crate) enum Reason {
     NoReplyExpected,
     NotInternalSession,
     OwnerUnverified,
+    ScheduledSession,
     SelfTarget,
+    SourceArchived,
+    SourceExpired,
     SourceSuppressed,
     SystemSession,
     // The request never reached its target.
@@ -56,7 +62,7 @@ pub(crate) enum Reason {
     AlreadyLinked,
     AnchorMismatch,
     CallerUnresolved,
-    FreshSession,
+    GoalUnavailable,
     HostUnavailable,
     IdentityConflict,
     InvalidInput,
@@ -64,13 +70,10 @@ pub(crate) enum Reason {
     OriginUnreported,
     OwnerAmbiguous,
     OwnerMissing,
-    ScheduledSession,
     SenderMismatch,
     SessionAmbiguous,
     SessionStoreUnreadable,
     SessionUnknown,
-    SourceArchived,
-    SourceExpired,
     SourceMessageMissing,
     SourceTurnMissing,
     StoreError,
@@ -156,7 +159,8 @@ impl Trace {
         );
         if alarm {
             crate::ulog_warn!(
-                "matter.trigger.blackhole misses={} lastReason={}",
+                "matter.trigger.blackhole teamId={} misses={} lastReason={}",
+                row.team_id.as_deref().map_or("-".into(), opaque),
                 ALARM_AFTER,
                 reason
             );
@@ -191,7 +195,7 @@ impl Row {
             matter_id: matter.map(opaque),
             session_id: trace.session_id.as_deref().map(opaque),
             turn_id: trace.turn_id.as_deref().map(opaque),
-            merge_key: opaque(&trace.merge_key),
+            merge_key: opaque_key(&trace.merge_key),
             team_id: trace.team_id.clone(),
             human: trace.human,
         }
@@ -202,14 +206,30 @@ impl Row {
     }
 }
 
-// Some identities arrive in a request body. Never let one carry prose.
+/// Some identities arrive in a request body, where one could hold a key or an
+/// account name. Only the forms the host mints itself are kept as they are. The
+/// rest become a digest salted per process: rows still match each other, but the
+/// value cannot be read back or guessed from a list.
 fn opaque(id: &str) -> String {
-    let safe = !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b));
-    if safe { id } else { "invalid" }.into()
+    static SALT: OnceLock<uuid::Uuid> = OnceLock::new();
+    let uuid = id.len() == 36 && uuid::Uuid::parse_str(id).is_ok();
+    let goal = id
+        .strip_prefix("goal_")
+        .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    if uuid || goal {
+        return id.into();
+    }
+    let salt = SALT.get_or_init(uuid::Uuid::new_v4);
+    let digest = Sha256::new().chain_update(salt).chain_update(id).finalize();
+    let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    format!("h-{hex}")
+}
+
+fn opaque_key(key: &str) -> String {
+    match key.split_once(':') {
+        Some((kind @ ("reply" | "goal"), id)) => format!("{kind}:{}", opaque(id)),
+        _ => opaque(key),
+    }
 }
 
 fn code(value: &impl Serialize) -> String {
@@ -221,14 +241,15 @@ fn code(value: &impl Serialize) -> String {
 
 struct Log {
     rows: VecDeque<Row>,
-    misses: u32,
+    /// Consecutive misses per team, least recently missed first.
+    misses: Vec<(Option<String>, u32)>,
 }
 
 impl Log {
     const fn new() -> Self {
         Self {
             rows: VecDeque::new(),
-            misses: 0,
+            misses: Vec::new(),
         }
     }
 
@@ -242,6 +263,24 @@ impl Log {
         })
     }
 
+    fn misses(&self, team: Option<&str>) -> u32 {
+        let mut teams = self.misses.iter();
+        teams
+            .find(|(id, _)| id.as_deref() == team)
+            .map_or(0, |(_, n)| *n)
+    }
+
+    fn set_misses(&mut self, team: &Option<String>, count: u32) {
+        self.misses.retain(|(id, _)| id != team);
+        if count == 0 {
+            return;
+        }
+        if self.misses.len() == TEAMS {
+            self.misses.remove(0);
+        }
+        self.misses.push((team.clone(), count));
+    }
+
     fn push(&mut self, row: Row) -> Option<(Row, bool)> {
         if row.signal == Signal::Goal && self.repeated(&row.merge_key, row.outcome, row.reason) {
             return None;
@@ -249,10 +288,11 @@ impl Log {
         let mut alarm = false;
         if row.signal == Signal::Dispatch && row.human {
             if row.landed() {
-                self.misses = 0;
+                self.set_misses(&row.team_id, 0);
             } else if !row.reason.is_some_and(Reason::intended) {
-                self.misses = self.misses.saturating_add(1);
-                alarm = self.misses == ALARM_AFTER;
+                let misses = self.misses(row.team_id.as_deref()).saturating_add(1);
+                self.set_misses(&row.team_id, misses);
+                alarm = misses == ALARM_AFTER;
             }
         }
         if self.rows.len() == CAPACITY {
@@ -282,7 +322,7 @@ impl Log {
             "outcomeCounts": outcomes,
             "reasonCounts": reasons,
             "unattributed": self.rows.iter().filter(|r| r.team_id.is_none()).count(),
-            "consecutiveMisses": self.misses,
+            "consecutiveMisses": self.misses(Some(team)),
         })
     }
 }
@@ -295,7 +335,7 @@ fn log() -> std::sync::MutexGuard<'static, Log> {
 
 /// Lets a frequently reported goal skip the identity lookup for a known answer.
 pub(crate) fn goal_known(goal_key: &str, reason: Reason) -> bool {
-    log().repeated(&opaque(goal_key), Outcome::Rejected, Some(reason))
+    log().repeated(&opaque_key(goal_key), Outcome::Rejected, Some(reason))
 }
 
 /// Another team's rows are only counted, never shown.
