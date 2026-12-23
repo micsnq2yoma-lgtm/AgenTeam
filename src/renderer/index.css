@@ -2226,10 +2226,6 @@ pre code {
   border-color: var(--user-bubble-line);
 }
 
-html[data-theme-id='agenteam-warm'] .global-sidebar-mode-seg-slider {
-  background: var(--mode-slider-bg);
-}
-
 html[data-theme-id='agenteam-warm'] .process-group {
   background-color: var(--process-surface);
 }
@@ -3687,6 +3683,10 @@ button.meeting-avatar:focus-visible {
 
 html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
   background: #38383d;
+}
+
+html[data-theme-id='agenteam-warm'] .global-sidebar-mode-seg-slider {
+  background: var(--mode-slider-bg);
 }
 
 .global-sidebar-mode-seg-btn {
