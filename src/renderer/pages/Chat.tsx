@@ -7750,7 +7750,7 @@ export default function Chat({
 
                 {/* Inline cron task card — shown in message flow after creating a "新开对话" task */}
                 {cronCardTask && (
-                  <div className="mx-auto w-full max-w-3xl px-4 py-2">
+                  <div className="mx-auto w-[calc(100%-2rem)] max-w-3xl py-2">
                     <CronTaskCard
                       taskId={cronCardTask.id}
                       name={

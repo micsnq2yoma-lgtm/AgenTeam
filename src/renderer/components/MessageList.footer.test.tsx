@@ -155,6 +155,9 @@ describe('MessageList footer status positioning', () => {
     const { rerender } = render(<MessageList {...props} />);
     act(() => vi.advanceTimersByTime(1000));
     const row = document.querySelector('[data-chat-status-row]');
+    expect(row).not.toHaveClass('px-3');
+    expect(row?.parentElement).toHaveClass('mx-auto', 'w-full', 'max-w-3xl');
+    expect(row?.parentElement).not.toHaveClass('px-3');
     rerender(<MessageList {...props} isActive={false} />);
     act(() => vi.advanceTimersByTime(30000));
     rerender(<MessageList {...props} />);

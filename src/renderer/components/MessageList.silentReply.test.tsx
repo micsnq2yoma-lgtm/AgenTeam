@@ -292,8 +292,10 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
     expect(container.querySelector('[class~="group/actions"]')).toBeNull();
     expect(container.querySelector('[data-process-status-dot]')).toBeNull();
     const toggle = screen.getByRole('button', { expanded: false });
+    expect(toggle).not.toHaveClass('px-1');
     fireEvent.click(toggle);
     expect(container.querySelectorAll('[data-process-status-dot]')).toHaveLength(2);
+    expect(container.querySelector('article')?.className).not.toMatch(/mx-auto|max-w-|px-/);
     fireEvent.click(screen.getByText('Read'));
     expect(container).toHaveTextContent('report.md');
     fireEvent.click(toggle);

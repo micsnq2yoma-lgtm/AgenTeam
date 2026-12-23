@@ -185,7 +185,6 @@ function AssistantActions({
   citationSources,
   imDeliveryReceipts,
   onRetryImDelivery,
-  className = '',
 }: {
   message: MessageType;
   citationSources?: CitationSources;
@@ -195,7 +194,6 @@ function AssistantActions({
   onPromoteToMatter?: (message: MessageType) => void;
   imDeliveryReceipts?: readonly ImDeliveryReceipt[];
   onRetryImDelivery?: (channelId: string) => void | Promise<void>;
-  className?: string;
 }) {
   const { t } = useTranslation('app');
   const [copied, setCopied] = useState(false);
@@ -225,7 +223,7 @@ function AssistantActions({
   };
 
   return (
-    <div className={`group/actions flex min-h-8 opacity-75 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none w-full items-center gap-1 -ml-2 pt-1 ${className}`}>
+    <div className="group/actions flex min-h-8 opacity-75 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none w-full items-center gap-1 -ml-2 pt-1">
       <Tip label={copied ? t('message.actions.copied') : t('message.actions.copy')}>
         <button type="button"
           aria-label={t('message.actions.copy')}
@@ -345,7 +343,7 @@ function renderWidgetSegments(text: string, isLoading: boolean, unclosedNotice: 
   return segments.map((seg, si) => {
     if (seg.type === 'text') {
       return (
-        <div key={`t-${si}`} className="flex justify-start w-full px-1 py-1 select-none">
+        <div key={`t-${si}`} className="flex justify-start w-full py-1 select-none">
           <div className="ai-message-content w-full max-w-none text-[var(--ink)] select-text">
             <Markdown citationSources={citationSources}>{seg.content}</Markdown>
           </div>
@@ -355,7 +353,7 @@ function renderWidgetSegments(text: string, isLoading: boolean, unclosedNotice: 
 
     if (!seg.isComplete && !isLoading) {
       return (
-        <div key={`w-${si}`} className="w-full px-1" data-testid="unclosed-widget-source">
+        <div key={`w-${si}`} className="w-full" data-testid="unclosed-widget-source">
           <p className="text-sm text-[var(--ink-muted)]">{unclosedNotice}</p>
           <pre className="whitespace-pre-wrap break-words select-text"><code>{seg.raw}</code></pre>
         </div>
@@ -363,7 +361,7 @@ function renderWidgetSegments(text: string, isLoading: boolean, unclosedNotice: 
     }
 
     return (
-      <div key={`w-${si}`} className="w-full px-1">
+      <div key={`w-${si}`} className="w-full">
         <WidgetRenderer
           widgetCode={seg.code}
           // Parser incompleteness means "more bytes may arrive" only while the turn is live.
@@ -397,7 +395,7 @@ function SilentProcess({ count, turns, children }: { count: number; turns?: numb
       <button
         type="button"
         aria-expanded={expanded}
-        className="inline-flex items-center gap-1 rounded-md px-1 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-inset)]"
+        className="inline-flex items-center gap-1 rounded-md py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-inset)]"
         onClick={() => {
           notify(expanded ? 'process-row-collapse' : 'process-row-expand');
           setExpanded(!expanded);
@@ -494,7 +492,7 @@ const Message = memo(function Message({
     if (parsed.isLocalCommand) {
       const formattedContent = formatLocalCommandOutput(parsed.content);
       return (
-        <div className="flex justify-start w-full px-4 py-2 select-none">
+        <div className="flex justify-start w-full py-2 select-none">
           <div className="w-full max-w-none rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)]/50 p-4">
             <div className="text-xs font-medium text-[var(--ink-muted)] mb-2">{t('message.systemInfo')}</div>
             <div className="text-sm text-[var(--ink)] select-text">
@@ -733,7 +731,7 @@ const Message = memo(function Message({
   if (typeof message.content === 'string' && !silent) {
     const hasWidgets = hasWidgetTags(message.content);
     return (
-      <div className="flex justify-start w-full px-4 py-2 select-none" data-role="assistant" data-message-id={message.id}>
+      <div className="flex justify-start w-full py-2 select-none" data-role="assistant" data-message-id={message.id}>
         <div className="w-full max-w-none">
           {hasWidgets ? (
             <div className="w-full space-y-3">
@@ -825,14 +823,14 @@ const Message = memo(function Message({
   return (
     <div className="flex justify-start select-none" data-role="assistant" data-message-id={message.id}>
       <div className="w-full">
-        <article className="mx-auto w-full max-w-[720px] px-3 py-2 leading-[1.7]">
+        <article className="w-full py-2 leading-[1.7]">
           <div className="space-y-3">
             {attachments}
             {groupedBlocks.map((item, index) => {
               // Single text block — may contain <widget> tags for inline rendering
               if (!Array.isArray(item)) {
                 if (item.type === 'text' && item.asyncQuestions) {
-                  return <div key={index} className="w-full px-1">
+                  return <div key={index} className="w-full">
                     {item.text && <Markdown citationSources={citationSources}>{item.text}</Markdown>}
                     <AsyncQuestionCard questions={item.asyncQuestions} />
                   </div>;
@@ -855,7 +853,7 @@ const Message = memo(function Message({
                   return (
                     <div
                       key={index}
-                      className="flex justify-start w-full px-1 py-1 select-none"
+                      className="flex justify-start w-full py-1 select-none"
                     >
                       <div data-chat-block={item.id} className="ai-message-content w-full max-w-none text-[var(--ink)] select-text">
                         <Markdown citationSources={citationSources} streaming={isLoading && index === groupedBlocks.length - 1 && !!message.streamingTextActive}>{item.text}</Markdown>
@@ -901,9 +899,7 @@ const Message = memo(function Message({
                     <SilentProcess count={toolCount}>{processGroup}</SilentProcess>
                   ) : processGroup}
                   {groupAttachments.length > 0 && (
-                    <div className="px-1">
-                      <ToolAttachmentGallery attachments={groupAttachments} />
-                    </div>
+                    <ToolAttachmentGallery attachments={groupAttachments} />
                   )}
                   {index === exitPlanModeGroupIndex && exitPlanModeSlot}
                 </Fragment>
@@ -914,7 +910,6 @@ const Message = memo(function Message({
         {!isLoading && !silent ? (
           <AssistantActions
             citationSources={citationSources}
-            className="px-4"
             message={message}
             onRetry={onRetry}
             onFork={onFork}
@@ -925,7 +920,7 @@ const Message = memo(function Message({
           />
         ) : (
           imDeliveryReceipts && imDeliveryReceipts.length > 0 && (
-            <div className="px-4 pt-1">
+            <div className="pt-1">
               <ImDeliveryReceiptBadge
                 receipts={imDeliveryReceipts}
                 onRetry={handleRetryImDelivery}
