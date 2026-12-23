@@ -3942,7 +3942,7 @@ function SessionRow({
         }}
         aria-description={statusLabel}
         title={statusLabel}
-        className="flex h-full w-full min-w-0 flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+        className="flex h-full w-full min-w-[36px] flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
       >
         {showLeftRunningAnchor && (
           <span
@@ -3987,12 +3987,12 @@ function SessionRow({
           </span>
         )}
         {!capsule && <span
-          className={`ml-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] ${waiting ? '' : 'global-sidebar-session-idle-tail'}`}
+          className={`ml-auto inline-flex items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] ${waiting ? 'min-w-0 max-w-[72px]' : 'shrink-0 global-sidebar-session-idle-tail'}`}
           data-global-sidebar-session-date
           title={statusLabel}
         >
           {waiting ? (
-            <span className="rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
+            <span className="block truncate rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
               {t('globalSidebar.activity.waitingLabel')}
             </span>
           ) : unreadNotificationCount > 0 ? (

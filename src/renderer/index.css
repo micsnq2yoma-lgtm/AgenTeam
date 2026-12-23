@@ -930,10 +930,11 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 /* Scheme C: Right-tail whole-group flip on hover / focus-within / menu-open.
- * Idle secondary tail items (pin, channel/cron badges, time slot, working capsule)
- * collapse out of flow while the compact [more][star] pair appears in-flow with
- * zero overlap; high-priority capsules (needs_you / error / waiting) stay visible
- * alongside the actions in the same flex row. */
+ * Idle secondary tail items (pin, channel/cron badges, time slot, and passive
+ * working / waiting_agents / waiting_external capsules) collapse out of flow
+ * while the compact [more][star] pair appears in-flow with zero overlap;
+ * high-priority capsules (needs_you / error / waiting) stay visible alongside
+ * the actions in the same flex row with bounded truncation. */
 [data-global-sidebar-session-row] [data-global-sidebar-session-action-overlay] {
   display: none;
 }
@@ -946,7 +947,11 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 [data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
   .global-sidebar-session-idle-tail,
 [data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
-  .global-sidebar-capsule[data-capsule-status='working'] {
+  .global-sidebar-capsule[data-capsule-status='working'],
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
+  .global-sidebar-capsule[data-capsule-status='waiting_agents'],
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
+  .global-sidebar-capsule[data-capsule-status='waiting_external'] {
   display: none;
 }
 

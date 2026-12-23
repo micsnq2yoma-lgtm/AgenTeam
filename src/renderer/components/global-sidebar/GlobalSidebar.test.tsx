@@ -4559,15 +4559,26 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     fireEvent.click(moreBtn);
     expect(denseRow).toHaveAttribute('data-menu-open', 'true');
 
-    // High-priority waiting row keeps its waiting label outside idle-tail so it never disappears on hover.
+    // High-priority waiting row keeps its waiting label outside idle-tail and bounds its width
+    // so narrow 224px sidebars (especially en-US "Needs input") never squeeze the title or clip actions.
     const waitRow = screen.getByRole('button', { name: /等待拍板/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
+    const waitTriggerBtn = waitRow.querySelector('button') as HTMLElement;
+    expect(waitTriggerBtn).toHaveClass('min-w-[36px]');
     const waitDateEl = waitRow.querySelector('[data-global-sidebar-session-date]') as HTMLElement;
     expect(waitDateEl).not.toHaveClass('global-sidebar-session-idle-tail');
+    expect(waitDateEl).toHaveClass('min-w-0', 'max-w-[72px]');
+    expect(waitDateEl).not.toHaveClass('shrink-0');
+    expect(waitDateEl.querySelector('span.truncate')).not.toBeNull();
 
-    // CSS contract: no legacy margin-inline-end squeeze hack; whole-group flip hides idle-tail & working capsule only.
+    // CSS contract: no legacy margin-inline-end squeeze hack; whole-group flip hides idle-tail
+    // and passive capsules (working / waiting_agents / waiting_external), keeping needs_you & error visible.
     const indexCss = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
     expect(indexCss).not.toContain('margin-inline-end: calc(2 * var(--global-sidebar-action-size)');
     expect(indexCss).toContain('.global-sidebar-session-idle-tail');
     expect(indexCss).toContain(".global-sidebar-capsule[data-capsule-status='working']");
+    expect(indexCss).toContain(".global-sidebar-capsule[data-capsule-status='waiting_agents']");
+    expect(indexCss).toContain(".global-sidebar-capsule[data-capsule-status='waiting_external']");
+    expect(indexCss).not.toContain(".global-sidebar-capsule[data-capsule-status='needs_you']");
+    expect(indexCss).not.toContain(".global-sidebar-capsule[data-capsule-status='error']");
   });
 });

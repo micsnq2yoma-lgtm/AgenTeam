@@ -18,9 +18,15 @@ it('renders a single actionable employee status or nothing', async () => {
     view.rerender(<EmployeeCapsule {...props} capsule={{ status, matterId, count: 2 }} />);
     const button = screen.getByRole('button', { name: label });
     expect(button).toHaveAttribute('data-capsule-status', status);
+    expect(button).toHaveAttribute('title', label);
+    expect(button).toHaveClass('min-w-0');
+    expect(button).not.toHaveClass('shrink-0');
     expect(button).not.toHaveClass('mr-8');
+    expect(button.querySelector('span.truncate')).toHaveTextContent(label);
+    const isPriority = status === 'error' || status === 'needs_you';
+    expect(button).toHaveClass(isPriority ? 'max-w-[76px]' : 'max-w-[116px]');
     expect(button.querySelector('[data-session-spinner]')).toBeNull();
-    expect(button.classList.contains('px-1.5')).toBe(status === 'error' || status === 'needs_you');
+    expect(button.classList.contains('px-1.5')).toBe(isPriority);
     fireEvent.click(screen.getByRole('button', { name: label }));
     if (matterId) expect(onMatter).toHaveBeenCalledWith(matterId);
   }
