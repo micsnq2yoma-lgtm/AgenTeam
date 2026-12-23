@@ -215,6 +215,11 @@ describe('external runtime default model fallback & retired placeholder guard', 
       isAutoFallback: true,
     });
 
+    expect(resolveAntigravityStartModelPlan('claude-opus-5-5', {
+      requestedIsFallback: false,
+      configFamilies: ['gemini-4-neon'],
+    })).toEqual({ candidates: ['claude-opus-5-5'], isAutoFallback: false });
+
     // Retired requested model -> force-select preferred live model
     expect(
       resolveAntigravityStartModel('MODEL_PLACEHOLDER_M533', {

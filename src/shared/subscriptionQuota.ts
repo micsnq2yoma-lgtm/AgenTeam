@@ -30,6 +30,7 @@ export interface SubscriptionQuotaReading {
   /** When this reading was observed, Unix milliseconds. */
   observedAt: number;
   source: SubscriptionQuotaSource;
+  isUsingOverage?: boolean;
 }
 
 export interface SubscriptionQuotaState {
@@ -75,6 +76,7 @@ export function readingFromClaudeRateLimit(
   const resetsAtSeconds = finite(record.resetsAt);
   return {
     provider: 'claude',
+    ...(typeof record.isUsingOverage === 'boolean' ? { isUsingOverage: record.isUsingOverage } : {}),
     windowKey,
     utilization: fraction === null ? null : Math.max(0, fraction * 100),
     resetsAt: resetsAtSeconds === null ? null : resetsAtSeconds * 1000,
@@ -294,7 +296,7 @@ export function compareQuotaReadings(a: SubscriptionQuotaReading, b: Subscriptio
 
 // Keep the panel, ring and notices aligned even for cached CLI snapshots.
 function isVisibleQuotaWindow(reading: SubscriptionQuotaReading): boolean {
-  return reading.provider !== 'antigravity' || reading.windowKey.startsWith('gemini-');
+  return reading.provider !== 'antigravity' || reading.windowKey.startsWith('gemini-') || reading.windowKey.startsWith('3p-');
 }
 
 export function tightestQuotaReading(

@@ -66,6 +66,8 @@ pub struct QuotaReading {
     pub window_minutes: Option<i64>,
     pub observed_at: i64,
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_using_overage: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -153,6 +155,7 @@ fn merge_reading(current: &QuotaReading, incoming: QuotaReading) -> Option<Quota
             window_minutes: incoming.window_minutes.or(current.window_minutes),
             observed_at: incoming.observed_at,
             source: incoming.source,
+            is_using_overage: incoming.is_using_overage.or(current.is_using_overage),
         }
     } else {
         QuotaReading {
@@ -165,6 +168,7 @@ fn merge_reading(current: &QuotaReading, incoming: QuotaReading) -> Option<Quota
         || merged.resets_at != current.resets_at
         || merged.status != current.status
         || merged.window_minutes != current.window_minutes
+        || merged.is_using_overage != current.is_using_overage
         || merged.source != current.source;
     let heartbeat_due =
         merged.observed_at.saturating_sub(current.observed_at) >= OBSERVED_AT_HEARTBEAT_MS;
@@ -434,6 +438,7 @@ fn parse_antigravity_usage_value(
                     bucket_obj.get("window").and_then(|v| v.as_str()),
                 ),
                 observed_at: observed_at_ms,
+                is_using_overage: None,
                 source: "antigravity-cli".to_string(),
             };
             let Some(clean) = sanitize(reading) else {
@@ -1112,6 +1117,18 @@ pub async fn cmd_refresh_antigravity_quota() -> Result<AntigravityRefreshResult,
 mod tests {
     use super::*;
 
+    #[test]
+    fn overage_changes_survive_wire_and_merge() {
+        let current = reading("claude", "five_hour", 100.0, 1000);
+        let mut wire = serde_json::to_value(&current).unwrap();
+        for flag in [true, false] {
+            wire["isUsingOverage"] = serde_json::json!(flag);
+            let incoming = serde_json::from_value(wire.clone()).unwrap();
+            let merged = merge_reading(&current, incoming).unwrap();
+            assert_eq!(serde_json::to_value(merged).unwrap()["isUsingOverage"], flag);
+        }
+    }
+
     fn reading(provider: &str, key: &str, used: f64, observed_at: i64) -> QuotaReading {
         QuotaReading {
             provider: provider.into(),
@@ -1121,6 +1138,7 @@ mod tests {
             status: Some("allowed".into()),
             window_minutes: Some(300),
             observed_at,
+            is_using_overage: None,
             source: if provider == "claude" {
                 "claude-sdk".into()
             } else {
@@ -1320,6 +1338,7 @@ mod tests {
                 status: Some("allowed".into()),
                 window_minutes: Some(300),
                 observed_at: 1_000_000,
+                is_using_overage: None,
                 source: "claude-sdk".into(),
             }])
             .is_some());
@@ -1335,6 +1354,7 @@ mod tests {
                 status: Some("allowed".into()),
                 window_minutes: Some(300),
                 observed_at: 1_005_000,
+                is_using_overage: None,
                 source: "claude-sdk".into(),
             }])
             .is_none());
@@ -1351,6 +1371,7 @@ mod tests {
                 status: Some("allowed".into()),
                 window_minutes: Some(300),
                 observed_at: 1_065_000,
+                is_using_overage: None,
                 source: "claude-sdk".into(),
             }])
             .unwrap();
@@ -1367,6 +1388,7 @@ mod tests {
                 status: Some("rejected".into()),
                 window_minutes: Some(300),
                 observed_at: 1_070_000,
+                is_using_overage: None,
                 source: "claude-sdk".into(),
             }])
             .unwrap();
@@ -1383,6 +1405,7 @@ mod tests {
                 status: Some("allowed".into()),
                 window_minutes: Some(300),
                 observed_at: 1_080_000,
+                is_using_overage: None,
                 source: "claude-sdk".into(),
             }])
             .unwrap();

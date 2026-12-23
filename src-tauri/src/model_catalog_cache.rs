@@ -107,6 +107,7 @@ pub enum AntigravityReadinessState {
     NotInstalled,
     ProtocolOutdated,
     AuthRequired,
+    Unavailable,
     Ready,
 }
 
@@ -576,7 +577,9 @@ pub fn is_antigravity_auth_error(text: &str) -> bool {
         "not authenticated",
         "authentication required",
         "not logged in",
-        "sign in",
+        "please sign in",
+        "sign in required",
+        "authentication failed",
         "login required",
         "unauthenticated",
     ]
@@ -625,13 +628,13 @@ pub fn evaluate_antigravity_readiness(
         };
     }
 
-    let reason = if models_error_text.is_some_and(is_antigravity_auth_error) {
-        "agy CLI is not authenticated"
+    let (state, reason) = if models_error_text.is_some_and(is_antigravity_auth_error) {
+        (AntigravityReadinessState::AuthRequired, "agy CLI is not authenticated")
     } else {
-        "agy models did not return an authenticated catalog"
+        (AntigravityReadinessState::Unavailable, "agy models returned no usable catalog")
     };
     AntigravityReadinessReport {
-        state: AntigravityReadinessState::AuthRequired,
+        state,
         binary_path,
         version,
         supports_process_per_session: true,
@@ -738,18 +741,14 @@ pub fn probe_and_collect_antigravity_catalog(now_secs: u64) -> AntigravityCatalo
     } else {
         Vec::new()
     };
-    let err_combined = if models_err.is_empty() {
-        models_out.as_str()
-    } else {
-        models_err.as_str()
-    };
+    let err_combined = format!("{models_err}\n{models_out}");
     let readiness = evaluate_antigravity_readiness(
         true,
         binary_path,
         version,
         acp_help.as_deref(),
         models_ok && !families.is_empty(),
-        Some(err_combined),
+        Some(&err_combined),
     );
 
     AntigravityCatalogSnapshot {
@@ -1190,7 +1189,14 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)
     }
 
     #[test]
-    fn antigravity_readiness_evaluation_covers_all_four_states() {
+    fn antigravity_readiness_evaluation_covers_probe_failures() {
+        for error in [None, Some(""), Some("network timeout"), Some("sign in service unreachable")] {
+            let report = evaluate_antigravity_readiness(
+                true, None, None, Some("--process-per-session"), false, error,
+            );
+            assert_eq!(serde_json::to_value(report.state).unwrap(), "unavailable");
+        }
+
         let missing = evaluate_antigravity_readiness(false, None, None, None, false, None);
         assert_eq!(missing.state, AntigravityReadinessState::NotInstalled);
         assert!(!missing.supports_process_per_session);

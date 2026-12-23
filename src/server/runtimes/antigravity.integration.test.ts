@@ -850,6 +850,40 @@ lines.on('line', line => {
   ]);
 });
 
+it("rejects explicit Claude when ACP acknowledges selection but reports Gemini", async () => {
+  const foldFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let model = 'gemini-4-neon';
+let thought = 'high';
+let mode = 'accept-edits';
+const opts = () => [
+  {id:'model',name:'model',type:'select',currentValue:model,options:[{value:'claude-opus-5-5',name:'Claude'},{value:'gemini-4-neon',name:'Gemini 4 Neon'}]},
+  {id:'thought_level',name:'thought_level',type:'select',currentValue:thought,options:[{value:'medium',name:'Medium'},{value:'high',name:'High'}]},
+  {id:'mode',name:'mode',type:'select',currentValue:mode,options:[{value:'accept-edits',name:'Accept Edits'}]},
+];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/resume') return send({id:f.id, result:{sessionId:f.params.sessionId, configOptions:opts()}});
+  if (f.method === 'session/set_model') return send({id:f.id, error:{code:-32602, message:'Must not call session/set_model for folded family'}});
+  if (f.method === 'session/set_config_option') {
+    model = f.params.configId === 'model' ? f.params.value : 'gemini-4-neon';
+    if (f.params.configId === 'thought_level') thought = f.params.value;
+    if (f.params.configId === 'mode') mode = f.params.value;
+    return send({id:f.id, result:{configOptions:opts()}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, events, receive } = await setupWithFixture(foldFixture);
+  await expect(runtime.startSession(
+    { ...options, resumeSessionId: "strict", model: "claude-opus-5-5", modelIsFallback: false },
+    receive,
+  )).rejects.toThrow(/claude-opus-5-5.*gemini-4-neon/);
+  expect(events.some(e => e.kind === "session_init")).toBe(false);
+});
+
 it("retries transient ACP -32602 Unknown model ID on cold boot and succeeds", async () => {
   setAntigravitySetModelRetryDelaysForTest([10, 10]);
   const transientFixture = `

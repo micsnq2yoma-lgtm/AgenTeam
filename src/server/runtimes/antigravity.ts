@@ -201,6 +201,9 @@ export function resolveAntigravityStartModelPlan(
     const familyLower = splitAntigravityModelSlug(id).familyId.toLowerCase();
     return exactLower.has(lower) || knownLower.has(familyLower);
   };
+  if (trimmedRequested && catalog.requestedIsFallback === false) {
+    return { candidates: [trimmedRequested], isAutoFallback: false };
+  }
   if (trimmedRequested && !isRetiredOrStalePlaceholder(trimmedRequested)) {
     if (catalog.requestedIsFallback) {
       const ordered = buildOrderedFallbackCandidates();
@@ -2187,6 +2190,14 @@ export class AntigravityRuntime implements AgentRuntime {
       if (options.reasoningEffort)
         await this.setReasoningEffort(s, options.reasoningEffort);
       await this.setPermissionMode(s, options.permissionMode);
+      // Later effort/mode replies can override an acknowledged model selection.
+      // models.currentModelId is the opening snapshot, not a post-set_model readback.
+      const reportedModel = s.selectedOption("model");
+      if (!startModelPlan.isAutoFallback && appliedStartModel && reportedModel !== undefined &&
+          splitAntigravityModelSlug(reportedModel).familyId.toLowerCase() !==
+          splitAntigravityModelSlug(appliedStartModel).familyId.toLowerCase()) {
+        throw new AntigravityModelBlockedError(appliedStartModel, `ACP reported ${reportedModel}`);
+      }
       emit({
         kind: "session_init",
         sessionId: s.sessionId,

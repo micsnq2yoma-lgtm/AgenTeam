@@ -287,7 +287,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(mocks.apiPost).not.toHaveBeenCalled();
     });
 
-    it('reads Antigravity quota through the Rust agy CLI command and limits the ring, dot and card to Gemini', async () => {
+    it('reads Antigravity quota through the Rust agy CLI command and surfaces the exhausted third-party bucket', async () => {
       const antigravityReadings = () => ({
         readings: [
           quotaReading({
@@ -320,7 +320,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       });
 
       render(<ContextUsageIndicator quotaProvider="antigravity" />);
-      const trigger = await screen.findByRole('button', { name: /Antigravity Gemini · 周额度：16%/ });
+      const trigger = await screen.findByRole('button', { name: /Antigravity Claude \/ GPT .*100%/ });
       expect(refreshCalls).toBe(1);
       expect(mocks.invoke).toHaveBeenCalledWith('cmd_refresh_antigravity_quota');
       expect(mocks.apiPost).not.toHaveBeenCalled();
@@ -333,7 +333,8 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
 
       expect(within(section).getByText('Gemini · 5 小时额度')).toBeInTheDocument();
       expect(within(section).getByText('2%')).toBeInTheDocument();
-      expect(section).not.toHaveTextContent(/Claude|GPT|3p-|100%/);
+      expect(within(section).getByText('100%')).toBeInTheDocument();
+      expect(within(section).getByText('16%')).toBeInTheDocument();
       expect(section.querySelector('.usage-bar')).toBeInTheDocument();
 
       await act(async () => { vi.advanceTimersByTime(60_000); });
