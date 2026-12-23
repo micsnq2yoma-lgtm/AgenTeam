@@ -2784,3 +2784,79 @@ describe('SimpleChatInput composer input behavior', () => {
     }
   });
 });
+
+describe('slash boundaries', () => {
+  beforeEach(() => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    return () => {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    };
+  });
+
+  function setup() {
+    const user = userEvent.setup();
+    const action = vi.fn();
+    const send = renderInput({ onSlashAction: action, showBuiltinSdkSlashCommands: false });
+    const box = screen.getByRole('textbox');
+    box.focus();
+    return { user, action, send, box };
+  }
+
+  it.each(['https://console.agenteamhub.com/', '/opt/agenteam-hub/', '/goal', '/', '一段文字 /'])(
+    'pastes %s as plain text', async text => {
+      const { user, action, send, box } = setup();
+      await user.paste(text);
+      expect(box).toHaveValue(text);
+      expect(screen.queryByText('/goal', { selector: 'span' })).not.toBeInTheDocument();
+      await user.keyboard('{Enter}');
+      expect(action).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalled();
+    },
+  );
+
+  it.each(['https://console.agenteamhub.com/', 'foo/bar/', 'a/b'])('ignores typed %s', async text => {
+    const { user } = setup();
+    for (const char of text) {
+      await user.keyboard(char);
+      if (char === '/') expect(screen.queryByText('/goal', { selector: 'span' })).not.toBeInTheDocument();
+    }
+  });
+
+  it.each(['/', '/go', '前文 /go', '前文\n/go', '前文\t/go'])('selects typed %s', async text => {
+    const { action, box, user } = setup();
+    const prefix = text.slice(0, text.indexOf('/'));
+    if (prefix) fireEvent.change(box, { target: { value: prefix } });
+    await user.keyboard(text.slice(prefix.length));
+    expect(await screen.findByText('/goal')).toBeInTheDocument();
+    await user.keyboard('{ArrowDown}{ArrowUp}{Enter}');
+    expect(action).toHaveBeenCalledWith('goal');
+  });
+
+  it('closes on paste and accepts the next typed slash', async () => {
+    const { user, action } = setup();
+    await user.keyboard('/');
+    expect(await screen.findByText('/goal')).toBeInTheDocument();
+    await user.paste('goal');
+    expect(screen.queryByText('/goal', { selector: 'span' })).not.toBeInTheDocument();
+    await user.keyboard(' /');
+    await user.click(await screen.findByText('/goal'));
+    expect(action).toHaveBeenCalledWith('goal');
+  });
+
+  it('handles clipboard paste without inputType and then a typed slash', async () => {
+    const { box, user } = setup();
+    fireEvent.paste(box, { clipboardData: { items: [], getData: () => '/' } });
+    fireEvent.change(box, { target: { value: '/' } });
+    expect(screen.queryByText('/goal', { selector: 'span' })).not.toBeInTheDocument();
+    await user.keyboard(' /');
+    expect(await screen.findByText('/goal', { selector: 'span' })).toBeInTheDocument();
+  });
+
+  it('recognizes insertFromPaste without a clipboard event', () => {
+    const { box } = setup();
+    fireEvent.input(box, { target: { value: '/' }, inputType: 'insertFromPaste' });
+    expect(screen.queryByText('/goal', { selector: 'span' })).not.toBeInTheDocument();
+  });
+});
