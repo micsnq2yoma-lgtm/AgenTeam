@@ -18,6 +18,33 @@
   --selected-bg: var(--accent-warm-muted);
 }
 
+/* Toast surfaces stay opaque across presets, independent of inline alert colours. */
+:root {
+  --toast-bg: #ffffff;
+  --toast-line: rgba(0, 0, 0, 0.12);
+  --toast-ink: #191919;
+  --toast-close: #707070;
+  --toast-hover: rgba(0, 0, 0, 0.05);
+  --toast-shadow: 0 1px 2px rgba(45, 41, 37, 0.05), 0 8px 24px rgba(45, 41, 37, 0.12);
+  --toast-success: #27784f;
+  --toast-info: #666666;
+  --toast-warning: #a8690f;
+  --toast-error: #b83f3f;
+}
+
+html[data-color-scheme='dark'] {
+  --toast-bg: #303030;
+  --toast-line: rgba(255, 255, 255, 0.20);
+  --toast-ink: #efefef;
+  --toast-close: #a8a8a8;
+  --toast-hover: rgba(255, 255, 255, 0.075);
+  --toast-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 10px 28px rgba(0, 0, 0, 0.45);
+  --toast-success: #6bbb8c;
+  --toast-info: #b0b0b0;
+  --toast-warning: #d9a347;
+  --toast-error: #f08080;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-instant: 0ms !important;
