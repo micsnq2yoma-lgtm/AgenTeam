@@ -319,9 +319,8 @@ describe('App Shell chrome contract', () => {
     expect(styles).toContain('--global-sidebar-tab-content-shift: calc(var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width) - var(--global-sidebar-tabbar-toggle-inset) + 8px);');
     expect(styles).toContain('--global-sidebar-content-center-shift: calc((var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-width)) / 2);');
     expect(app).toContain('data-app-shell');
-    expect(styles).toContain('--global-sidebar-brand-icon-size: 22px;');
-    expect(styles).toMatch(/\[data-global-sidebar-mode='expanded'\] \.global-sidebar-brand\s*\{[^}]*--global-sidebar-brand-icon-size: 28px;/);
-    expect(styles).toMatch(/\.global-sidebar-brand \[data-global-sidebar-brand-name\]\s*\{[^}]*font-size: 18px;/);
+    expect(styles).toContain('--global-sidebar-brand-icon-size: 36.1px;');
+    expect(styles).toContain('font-size: clamp(21.66px, calc(28.12px - (256px - var(--global-sidebar-expanded-width)) * 0.1577), 28.12px);');
     expect(styles).toContain('--global-sidebar-brand-icon-left: 22px;');
     expect(styles).toContain('.global-sidebar-brand-electric-logo {');
     expect(styles).toMatch(/\.global-sidebar-brand-electric-logo\s*\{[^}]*width:\s*43\.7px;[^}]*height:\s*43\.7px;/s);
