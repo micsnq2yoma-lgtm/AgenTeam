@@ -510,6 +510,13 @@ class AntigravitySession implements RuntimeProcess {
   image = false;
   models?: ModelState;
   config: SessionConfigOption[] = [];
+  // A session/update may precede the response carrying its new sessionId.
+  readonly openingConfig = new Map<string, SessionConfigOption[]>();
+
+  bindConfig(options?: SessionConfigOption[] | null) {
+    this.config = this.openingConfig.get(this.sessionId) ?? options ?? [];
+    this.openingConfig.clear();
+  }
   defaultModel?: string;
   selectedModel?: string;
   private readonly defaultThoughtLevels = new Map<string, string>();
@@ -578,6 +585,11 @@ class AntigravitySession implements RuntimeProcess {
           sessionId: params.sessionId,
           update: params.update,
         };
+        return;
+      }
+      if (!this.initialized && params.update.sessionUpdate === "config_option_update"
+        && params.sessionId !== this.sessionId) {
+        this.openingConfig.set(params.sessionId, params.update.configOptions);
         return;
       }
       if (params.sessionId !== this.sessionId) return;
@@ -1320,7 +1332,7 @@ class AntigravitySession implements RuntimeProcess {
   }
 }
 
-const DEFAULT_SET_MODEL_RETRY_DELAYS_MS: readonly number[] = [400, 800];
+const DEFAULT_SET_MODEL_RETRY_DELAYS_MS: readonly number[] = [400, 800, 1600, 2400, 3200];
 let setModelRetryDelaysMs: readonly number[] = DEFAULT_SET_MODEL_RETRY_DELAYS_MS;
 
 export function setAntigravitySetModelRetryDelaysForTest(delays?: readonly number[]): void {
@@ -2076,9 +2088,9 @@ export class AntigravityRuntime implements AgentRuntime {
       if (!s.sessionId) throw new Error("Antigravity 没有返回会话 ID");
       s.mcpServerIds = servers.map((server) => server.name);
       s.models = (opened as { models?: ModelState }).models;
-      s.config = opened.configOptions ?? [];
+      s.bindConfig(opened.configOptions);
       s.defaultModel = s.getCurrentModel();
-    s.captureDefaultThoughtLevel();
+      s.captureDefaultThoughtLevel();
       phase = "session/config";
       const startModelPlan = resolveAntigravityStartModelPlan(options.model, {
         defaultModel: s.defaultModel,
@@ -2106,6 +2118,7 @@ export class AntigravityRuntime implements AgentRuntime {
               `[antigravity] resumed session ${options.resumeSessionId} returned empty catalog (-32602) for ${requestedModel}; attempting one clean same-model rebind`,
             );
             phase = "session/new";
+            s.openingConfig.clear();
             let rebound: NewSessionResponse;
             try {
               rebound = await agent.request<NewSessionResponse>(
@@ -2131,7 +2144,7 @@ export class AntigravityRuntime implements AgentRuntime {
             }
             s.sessionId = reboundId;
             s.models = (rebound as { models?: ModelState }).models;
-            s.config = rebound.configOptions ?? [];
+            s.bindConfig(rebound.configOptions);
             s.defaultModel = s.getCurrentModel();
             s.captureDefaultThoughtLevel();
             phase = "session/config";
@@ -2229,12 +2242,33 @@ export class AntigravityRuntime implements AgentRuntime {
   async setModel(process: RuntimeProcess, model?: string) {
     await this.applySessionModel(session(process), model, { isResume: false });
   }
+  private availableVariant(s: AntigravitySession, id: string, explicitEffort?: string) {
+    const requested = splitAntigravityModelSlug(id);
+    const effort = explicitEffort ?? requested.effort;
+    if (!effort) return undefined;
+    return s.models?.availableModels?.find(({ modelId }) => {
+      const parsed = splitAntigravityModelSlug(modelId);
+      return parsed.familyId === requested.familyId && parsed.effort === effort;
+    })?.modelId;
+  }
   private async tryApplyModelViaConfigOrCurrent(
     s: AntigravitySession,
     id: string,
     explicitEffort?: string,
   ): Promise<boolean> {
     const families = s.modelFamilies();
+    const requested = splitAntigravityModelSlug(id);
+    const targetEffort = explicitEffort ?? requested.effort;
+    const variant = targetEffort && families.find(({ value }) => {
+      const parsed = splitAntigravityModelSlug(value);
+      return parsed.familyId === requested.familyId && parsed.effort === targetEffort;
+    });
+    if (variant) {
+      if (variant.value !== s.getCurrentModel()) await s.setOption("model", variant.value);
+      s.selectedModel = requested.familyId;
+      s.captureDefaultThoughtLevel(requested.familyId);
+      return true;
+    }
     if (families.some((option) => option.value === id)) {
       if (id !== s.getCurrentModel()) {
         await s.setOption("model", id);
@@ -2259,7 +2293,9 @@ export class AntigravityRuntime implements AgentRuntime {
       }
       return true;
     }
-    if (id === s.getCurrentModel()) {
+    // A bare current family alone cannot prove the requested variant when
+    // the ACP catalog distinguishes effort-specific IDs.
+    if ((this.availableVariant(s, id, explicitEffort) ?? id) === s.getCurrentModel()) {
       s.selectedModel = id;
       s.captureDefaultThoughtLevel(id);
       return true;
@@ -2277,11 +2313,12 @@ export class AntigravityRuntime implements AgentRuntime {
       return;
     }
 
+    const modelId = this.availableVariant(s, id, opts.explicitEffort) ?? id;
     for (let attempt = 0; ; attempt++) {
       try {
         await s.connection.agent.request(
           "session/set_model",
-          { sessionId: s.sessionId, modelId: id },
+          { sessionId: s.sessionId, modelId },
           rpcDeadline(),
         );
         s.selectedModel = id;
@@ -2291,6 +2328,8 @@ export class AntigravityRuntime implements AgentRuntime {
         if (!isTransientUnknownModelError(error)) {
           throw nativeError(error, "session/set_model");
         }
+        // A config update can arrive during the final rejected RPC.
+        if (await this.tryApplyModelViaConfigOrCurrent(s, id, opts.explicitEffort)) return;
         const availableModels = (s.models?.availableModels ?? []).map((m) => m.modelId);
         const configFamilies = s.modelFamilies().map((o) => o.value);
         const likelyValid = isLikelyValidAntigravityModel(id, {
@@ -2301,10 +2340,13 @@ export class AntigravityRuntime implements AgentRuntime {
         if (!likelyValid) {
           throw nativeError(error, "session/set_model");
         }
-        if (attempt < setModelRetryDelaysMs.length) {
+        // Only wait beyond the original retry window for an unpopulated catalog.
+        const limit = availableModels.length || configFamilies.length
+          ? Math.min(2, setModelRetryDelaysMs.length) : setModelRetryDelaysMs.length;
+        if (attempt < limit) {
           const delayMs = setModelRetryDelaysMs[attempt]!;
           console.warn(
-            `[antigravity] session/set_model transient -32602 for ${id} (attempt ${attempt + 1}/${setModelRetryDelaysMs.length + 1}), retrying in ${delayMs}ms`,
+            `[antigravity] session/set_model transient -32602 for ${id} (attempt ${attempt + 1}/${limit + 1}), retrying in ${delayMs}ms`,
           );
           await sleepMs(delayMs, s.connection.signal);
           if (s.closing || s.exited || s.connection.signal.aborted) {

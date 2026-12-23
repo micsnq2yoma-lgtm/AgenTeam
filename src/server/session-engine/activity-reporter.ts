@@ -110,6 +110,7 @@ export function createSessionActivityReporter(
   let inFlight = Promise.resolve();
   let retry: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = 250;
+  let failedKey: string | undefined;
 
   const sampleNow = (force = false): void => {
     sampleValid = false;
@@ -145,6 +146,7 @@ export function createSessionActivityReporter(
       sampleValid = true;
       if (!options?.refreshEpoch?.() && !force && sequence === 0 && report === 'idle' && queuedMessages === undefined) return;
       if (key === pendingReport || key === ackedReport) return;
+      if (key !== failedKey) retryDelay = 250;
       if (retry) clearTimeout(retry);
       retry = undefined;
       const seq = ++sequence;
@@ -162,13 +164,19 @@ export function createSessionActivityReporter(
         else if (turnOrigin !== undefined) await send(report, turnOrigin);
         else await send(report);
         if (seq === sequence) {
+          failedKey = undefined;
           retryDelay = 250;
           ackedReport = key;
           if (terminalTurnId) lastTerminalTurnId = terminalTurnId;
         }
       }).catch(() => {
         if (seq !== sequence) return;
-        console.warn('[session-activity] Activity acknowledgement unavailable');
+        if (options && !options.canSample()) return;
+        if (failedKey !== key) console.warn('[session-activity] Activity acknowledgement unavailable');
+        failedKey = key;
+        // A retired generation can never acknowledge its final snapshot. Leave
+        // it unacknowledged so an explicit flush still retries and fails closed.
+        if (!active && retryDelay >= 10_000) return;
         // Re-read live state under the original credential. A newer sample
         // supersedes this retry, including a terminal followed by a new turn.
         retry = setTimeout(() => {

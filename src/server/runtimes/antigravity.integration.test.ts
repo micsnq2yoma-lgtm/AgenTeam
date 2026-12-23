@@ -882,7 +882,7 @@ lines.on('line', line => {
   });
 });
 
-it("fails immediately without retry when a cross-runtime invalid model triggers ACP -32602", async () => {
+it.each(["gpt-6-astra", "nonexistent-model-xyz"])("fails immediately without retry when %s triggers ACP -32602", async (model) => {
   setAntigravitySetModelRetryDelaysForTest([10, 10]);
   const crossRuntimeFixture = `
 const lines = require('node:readline').createInterface({input: process.stdin});
@@ -902,7 +902,7 @@ lines.on('line', line => {
   const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
   const { options, receive } = await setupWithFixture(crossRuntimeFixture);
   await expect(
-    runtime.startSession({ ...options, model: "gpt-6-astra" }, receive),
+    runtime.startSession({ ...options, model }, receive),
   ).rejects.toThrow(/session\/set_model 失败（ACP -32602）/);
   const setModelWarnings = warnSpy.mock.calls
     .map((args) => String(args[0] ?? ""))
@@ -1353,4 +1353,35 @@ lines.on('line', line => {
     if (prevDataDir === undefined) delete process.env.AGENTEAM_DATA_DIR;
     else process.env.AGENTEAM_DATA_DIR = prevDataDir;
   }
+});
+
+it.each(["early", "late", "variant"])("catalog race on resume and clean rebind (%s)", async (timing) => {
+  setAntigravitySetModelRetryDelaysForTest([5, 5, 40]);
+  const persistentEmptyCatalogFixture = `
+const timing = ${JSON.stringify(timing)};
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]}});
+  if (f.method === 'session/resume') return send({id:f.id, result:{sessionId:f.params.sessionId, models:{currentModelId:'gemini-4-carbon-medium', availableModels:[]}, configOptions:[]}});
+  if (f.method === 'session/new') {
+    const update = () => send({method:'session/update',params:{sessionId:'fresh-rebound-session',update:{sessionUpdate:'config_option_update',configOptions:[{id:'model',name:'Model',type:'select',currentValue:'gemini-4-carbon',options:[{name:'Carbon',value:'gemini-4-carbon'}]},{id:'thought_level',name:'Effort',type:'select',currentValue:'high',options:[{name:'High',value:'high'}]}]}}});
+    if (timing === 'early') update();
+    if (timing === 'late') setTimeout(update, 20);
+    return send({id:f.id, result:{sessionId:'fresh-rebound-session', models:{currentModelId:timing === 'variant'?'gemini-4-carbon':'gemini-4-carbon-medium', availableModels:timing !== 'variant'?[]:[{modelId:'gemini-4-carbon-high',name:'Carbon'}]}, configOptions:[]}});
+  }
+  if (f.method === 'session/set_model' && timing === 'variant' && f.params.sessionId === 'fresh-rebound-session' && f.params.modelId === 'gemini-4-carbon-high') return send({id:f.id,result:{}});
+  if (f.method === 'session/set_model') return send({id:f.id, error:{code:-32602, message:'Unknown model ID: ' + f.params.modelId}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(persistentEmptyCatalogFixture);
+  processHandle = await runtime.startSession(
+    { ...options, resumeSessionId: "resumed-empty", model: "gemini-4-carbon", reasoningEffort: "high" }, receive,
+  );
+  expect(events.find(event => event.kind === "session_init")).toMatchObject({
+    sessionId: "fresh-rebound-session", model: "gemini-4-carbon",
+  });
 });

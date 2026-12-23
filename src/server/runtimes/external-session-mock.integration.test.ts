@@ -41,6 +41,13 @@ import type {
 import { RuntimeSteerUnavailableError } from './types';
 
 const productBirthFault = vi.hoisted(() => ({ deny: false }));
+// Worker threads do not propagate process.env changes to native homedir().
+vi.mock('node:os', async (original) => {
+  const os = await original<typeof import('node:os')>();
+  const homedir = () => process.env.HOME ?? os.homedir();
+  return { ...os, homedir, default: { ...os, homedir } };
+});
+
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>();
   return {
@@ -714,6 +721,10 @@ async function createHarness(
   previousRuntime = process.env.AGENTEAM_RUNTIME;
   process.env.HOME = home;
   process.env.USERPROFILE = home;
+  // Worker threads can shadow process.env without changing os.homedir().
+  // Fail closed before importing any store or creating a session.
+  const { resolveAgenteamDataDir } = await import('../utils/data-root');
+  expect(resolveAgenteamDataDir()).toBe(join(home, '.agenteam'));
   process.env.AGENTEAM_RUNTIME = options.runtimeType ?? 'codex';
 
   let messagePersistStarted = false;
@@ -8806,6 +8817,38 @@ describe('external SessionEngine with fake runtime', () => {
     expect(harness.engine.getSessionCompletionTerminal()).toEqual(payload.completionTerminal);
     expect(harness.runtime.sentMessages).toEqual([]);
     await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+  });
+
+  it.each([false, true])('reports an Antigravity inbox startup rejection once before admission (resume=%s)', async (resume) => {
+    const harness = await createHarness([], { runtimeType: 'antigravity' });
+    const sessionId = 'agy-inbox-start';
+    const workspacePath = join(harness.home, 'workspace');
+    mkdirSync(workspacePath, { recursive: true });
+    const delivery = vi.spyOn(await import('../inbox/watch-deliver'), 'deliverSessionWatchEvents').mockResolvedValue(undefined);
+    if (resume) {
+      await harness.sessionStore.saveSessionMetadata({
+        id: sessionId, agentDir: workspacePath, title: 'Existing conversation',
+        createdAt: 't', lastActiveAt: 't', runtime: 'antigravity', runtimeSource: 'system-cli',
+        runtimeSessionId: 'native-existing',
+      });
+      await harness.externalSession.restoreExternalSessionState(sessionId, workspacePath, { type: 'desktop' });
+    }
+    const probe = vi.spyOn(harness.runtime, 'queryModels');
+    const failure = 'Antigravity model unavailable ACP -32602';
+    vi.spyOn(harness.runtime, 'startSession').mockRejectedValueOnce(new Error(failure));
+    const receipt = await harness.engine.enqueueInboxMessage({
+      text: 'Forwarded work', sessionId, workspacePath,
+      inboxMeta: { fromSessionId: 'requester', fromLabel: 'Requester', replyBack: true,
+        originalMessageId: 'forwarded-request', originalSnippet: 'Forwarded work' },
+    });
+    await vi.waitFor(() => expect(probe).toHaveBeenCalled(), { timeout: 3000 });
+    await receipt.dispatchAcceptance;
+    await vi.waitFor(() => expect(harness.engine.getSessionCompletionTerminal()).toMatchObject({ status: 'error' }));
+    await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(1));
+    expect(delivery).toHaveBeenCalledWith(sessionId,
+      expect.objectContaining({ terminalStatus: 'error', error: expect.objectContaining({ message: failure }) }),
+      [expect.objectContaining({ originalMessageId: 'forwarded-request' })]);
+    expect(harness.runtime.sentMessages).toEqual([]);
   });
 
   it('preserves and replays the original Antigravity request and attachment after a pre-admission egress pause', async () => {
