@@ -304,6 +304,14 @@ async fn session_activity_handler(
                 return None;
             }
         }
+        // The terminal report clears the active binding. Capture its proof first.
+        let receipt = request.turn_id.as_deref().filter(|_| matches!(request.activity,
+            crate::session_activity::ActivityReport::Complete
+            | crate::session_activity::ActivityReport::Stopped
+            | crate::session_activity::ActivityReport::Error
+        )).and_then(|turn| {
+            matter::receipt_for_turn(&manager, &session_id, manager.generation_for(&session_id)?, turn)
+        });
         if !manager.report_session_activity_with_context(
             &token,
             request.activity,
@@ -321,14 +329,17 @@ async fn session_activity_handler(
             .session_owners_and_workspace(&session_id)
             .map(|(_, ws)| ws.to_string_lossy().into_owned())
             .unwrap_or_default();
-        Some((session_id, workspace))
+        Some((session_id, workspace, receipt))
     });
-    let Some((session_id, workspace)) = resolved else {
+    let Some((session_id, workspace, receipt)) = resolved else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
 
     if let Some(turn) = request.turn_id.as_deref() {
         use crate::session_activity::ActivityReport;
+        if let Some(chain) = receipt {
+            crate::matter::lifecycle::settle(&chain);
+        }
         match request.activity {
             ActivityReport::WaitingForUser
             | ActivityReport::Complete
@@ -7004,15 +7015,23 @@ async fn inbox_deliver_handler(
         },
     );
 
-    let candidate = matter::dispatch(&req.message, caller_source.as_ref(), delegation.as_mut())
-        .map(|(input, trace)| {
-            (
-                input,
-                trace,
-                req.message.message_id.clone(),
-                req.message.to_session_id.clone(),
-            )
-        });
+    let receipt = caller_source
+        .as_ref()
+        .and_then(|source| matter::active_receipt(manager, &headers, source));
+    let candidate = matter::dispatch(
+        &req.message,
+        caller_source.as_ref(),
+        delegation.as_mut(),
+        receipt,
+    )
+    .map(|(plan, trace)| {
+        (
+            plan,
+            trace,
+            req.message.message_id.clone(),
+            req.message.to_session_id.clone(),
+        )
+    });
     let delegation = delegation
         .map(crate::session_activity::InboxAuthority::Request)
         .or_else(|| matter::receipt_authority(&headers, &req.message, caller_source.as_ref()?));
@@ -7044,19 +7063,10 @@ async fn inbox_deliver_handler(
             delegation,
         )
         .await;
-        if let Some((input, trace, id, target)) = candidate {
+        if let Some((plan, trace, id, target)) = candidate {
             let delivered = matches!(&outcome,
                 crate::inbox::deliver::DeliverOutcome::Delivered { message_id } if message_id == &id);
-            if !delivered {
-                trace.undelivered();
-            } else {
-                let parent = input["sourceAnchor"]["sessionId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                crate::matter::lifecycle::start(input, &format!("reply:{id}"), &target, &trace);
-                crate::inbox::retirement::reconcile_candidate(&id, &parent, &target);
-            }
+            matter::dispatched(plan, &trace, &id, &target, delivered);
         }
         outcome
     })
@@ -7078,6 +7088,7 @@ async fn inbox_deliver_handler(
 /// `POST /api/inbox/start-session` — mint a fresh Session identity and admit
 /// its first Inbox request under the target Agent's own runtime/config.
 async fn inbox_start_session_handler(
+    headers: HeaderMap,
     Json(req): Json<crate::inbox::deliver::FreshSessionStartRequest>,
 ) -> Json<serde_json::Value> {
     let Some(manager) = get_sidecar_state() else {
@@ -7092,7 +7103,7 @@ async fn inbox_start_session_handler(
             "error": "global AppHandle not initialized — cannot start inbox Session"
         }));
     };
-    let (mut trace, refused) = matter::fresh_session(&req);
+    let (mut trace, plan) = matter::fresh_session(&headers, &req);
     let outcome = match tauri::async_runtime::spawn(async move {
         crate::inbox::deliver::start_fresh_session(app_handle, manager, req).await
     })
@@ -7108,7 +7119,10 @@ async fn inbox_start_session_handler(
     };
     trace.merge_key = format!("reply:{}", outcome.message_id);
     if outcome.status == "accepted" {
-        trace.reject(refused);
+        match plan {
+            Ok(plan) => matter::dispatched(plan, &trace, &outcome.message_id, &outcome.session_id, true),
+            Err(reason) => trace.reject(reason),
+        }
     } else {
         trace.undelivered();
     }

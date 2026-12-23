@@ -310,7 +310,7 @@ fn v2_source_and_decision_bind_to_host_identity() {
     };
     let mut request = create();
     let mut minimal = json!({"title":"proposal"});
-    lifecycle::prepare(dir.path(), &caller, &mut minimal, None).unwrap();
+    lifecycle::prepare(dir.path(), &caller, &mut minimal, None, None).unwrap();
     assert_eq!(minimal["sourceAnchor"]["quote"], "第一条问题🙂");
     assert_eq!(minimal["sourceAnchor"]["messageId"], "u1");
     request["sourceAnchor"] = json!({"quote":"第一条问题"});
@@ -888,6 +888,9 @@ fn wave1_delegation_scoped_expiry_is_not_renewed_by_replay() {
     store
         .host_finish("reply:b", "child", false, now() - 8 * 86_400_000)
         .unwrap();
+    store
+        .host_settle(&receipt("child", &["b"]), now() - 8 * 86_400_000)
+        .unwrap();
     assert!(read().is_err());
     assert!(store.host_start(create(), "reply:a", "child").is_err());
     assert_eq!(store.lock().unwrap().snapshot.records.len(), 1);
@@ -972,4 +975,277 @@ fn an_undone_source_is_reported_as_suppressed() {
         lifecycle::refusal(&error),
         (Outcome::Suppressed, Reason::SourceSuppressed)
     );
+}
+
+fn receipt(child: &str, requests: &[&str]) -> lifecycle::Chain {
+    lifecycle::Chain {
+        session: "s".into(),
+        team: "team".into(),
+        child: child.into(),
+        requests: requests.iter().map(|id| id.to_string()).collect(),
+    }
+}
+
+fn read(store: &MatterStore, id: &Value) -> Value {
+    store.execute("get", json!({"id":id}), None).unwrap()
+}
+
+#[test]
+fn a_chain_of_receipts_stays_on_one_card() {
+    use super::decision::{Outcome, Reason};
+    let (_dir, store) = fixture();
+    let id = store.host_start(create(), "reply:dev", "dev").unwrap().0["id"].clone();
+    store.host_settle(&receipt("dev", &["dev"]), now()).unwrap();
+    // Development answers, its receipt asks for a review, which asks for a merge.
+    for (done, child, next, target) in [
+        ("dev", "dev", "review", "reviewer"),
+        ("review", "reviewer", "merge", "merger"),
+    ] {
+        let at = now();
+        store
+            .host_finish(&format!("reply:{done}"), child, false, at)
+            .unwrap();
+        // The receipt turn is still running, so the work is not over yet.
+        let open = store.lock().unwrap().get(id.as_str().unwrap()).unwrap();
+        assert_eq!(open.host_trace.unwrap().ended, None);
+        let (row, outcome, reason) = store
+            .host_continue(&receipt(child, &[done]), &format!("reply:{next}"), target)
+            .unwrap();
+        assert_eq!((outcome, reason), (Outcome::Attached, None));
+        assert_eq!(row["id"], id);
+        assert!(row["expiresAtMs"].is_null());
+        assert!(!store.host_settle(&receipt(child, &[done]), now()).unwrap());
+    }
+    let again = store.host_continue(&receipt("reviewer", &["review"]), "reply:merge", "merger");
+    assert_eq!(again.unwrap().2, Some(Reason::AlreadyLinked));
+    let end = now();
+    store
+        .host_finish("reply:merge", "merger", false, end)
+        .unwrap();
+    assert!(!store
+        .host_settle(&receipt("merger", &["unrelated"]), end)
+        .unwrap());
+    assert!(store
+        .host_settle(&receipt("merger", &["merge"]), end)
+        .unwrap());
+    assert!(!store
+        .host_settle(&receipt("merger", &["merge"]), end)
+        .unwrap());
+    assert_eq!(read(&store, &id)["expiresAtMs"], end + 7 * 86_400_000);
+    assert_eq!(store.lock().unwrap().snapshot.records.len(), 1);
+}
+
+#[test]
+fn a_receipt_never_opens_or_borrows_a_card() {
+    use super::decision::{Outcome, Reason};
+    let (_dir, store) = fixture();
+    let row = store.host_start(create(), "reply:a", "dev").unwrap().0;
+    let refused = |chain: lifecycle::Chain| {
+        let error = store
+            .host_continue(&chain, "reply:next", "reviewer")
+            .unwrap_err();
+        lifecycle::refusal(&error)
+    };
+    let unknown = (Outcome::Rejected, Reason::InternalReceipt);
+    assert_eq!(refused(receipt("dev", &["other"])), unknown);
+    assert_eq!(refused(receipt("dev", &[])), unknown);
+    assert_eq!(refused(receipt("stranger", &["a"])), unknown);
+    let mut chain = receipt("dev", &["a"]);
+    chain.team = "other".into();
+    assert_eq!(refused(chain), unknown);
+    let mut chain = receipt("dev", &["a"]);
+    chain.session = "elsewhere".into();
+    assert_eq!(refused(chain), unknown);
+    store
+        .execute(
+            "archive",
+            json!({"id":row["id"],"expectedRevision":row["revision"]}),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        refused(receipt("dev", &["a"])),
+        (Outcome::Rejected, Reason::SourceArchived)
+    );
+    assert!(store.lock().unwrap().snapshot.records.is_empty());
+}
+
+#[test]
+fn a_confirmed_matter_keeps_track_and_reopens() {
+    use super::decision::Outcome;
+    let (dir, store) = fixture();
+    let row = store.host_start(create(), "reply:a", "dev").unwrap().0;
+    let id = row["id"].clone();
+    let row = store
+        .execute(
+            "confirm",
+            json!({"id":id,"expectedRevision":row["revision"]}),
+            None,
+        )
+        .unwrap();
+    assert_eq!(row["confidenceTier"], "confirmed");
+    let (row, outcome, _) = store.host_start(create(), "reply:b", "dev").unwrap();
+    assert_eq!(outcome, Outcome::Attached);
+    assert_eq!(row["pendingDelegations"], 2);
+    for key in ["reply:a", "reply:b"] {
+        store
+            .host_finish(key, "dev", key == "reply:b", now())
+            .unwrap();
+    }
+    assert!(store.host_settle(&receipt("dev", &["b"]), now()).unwrap());
+    let done = read(&store, &id);
+    assert_eq!(done["hostBlocked"], true);
+    // A confirmed matter never expires, however its work ended.
+    assert!(done["expiresAtMs"].is_null());
+    drop(store);
+    let store = MatterStore::open(dir.path()).unwrap();
+    let chain = receipt("dev", &["b"]);
+    let (row, ..) = store.host_continue(&chain, "reply:c", "dev").unwrap();
+    assert_eq!(row["id"], id);
+    assert_eq!(row["pendingDelegations"], 1);
+    // The new work is a fresh attempt.
+    assert_eq!(row["hostBlocked"], false);
+    let live = store.lock().unwrap().get(id.as_str().unwrap()).unwrap();
+    assert_eq!(live.host_trace.unwrap().ended, None);
+}
+
+#[test]
+fn an_ended_candidate_reopens_without_a_red_dot() {
+    let (_dir, store) = fixture();
+    let id = store.host_start(create(), "reply:a", "dev").unwrap().0["id"].clone();
+    let quiet = || {
+        let row = read(&store, &id);
+        assert_eq!(row["confidenceTier"], "candidate");
+        assert_eq!(row["status"], "in_progress");
+        assert_eq!(row["decisions"], json!([]));
+        row
+    };
+    store.host_finish("reply:a", "dev", true, now()).unwrap();
+    store.host_settle(&receipt("dev", &["a"]), now()).unwrap();
+    assert!(quiet()["expiresAtMs"].is_number());
+    let again = store.host_start(create(), "reply:b", "dev").unwrap().0;
+    assert_eq!(again["id"], id);
+    let row = quiet();
+    assert!(row["expiresAtMs"].is_null());
+    assert_eq!(row["pendingDelegations"], 1);
+    assert_eq!(store.lock().unwrap().snapshot.records.len(), 1);
+}
+
+#[test]
+fn a_store_written_before_this_version_still_opens() {
+    let (dir, store) = fixture();
+    let id = store.host_start(create(), "reply:a", "dev").unwrap().0["id"].clone();
+    let id = id.as_str().unwrap();
+    // Exactly what the previous version wrote.
+    let old = json!({"pending":{},"finished":{"reply:a":"dev"},"ended":now(),
+                     "blocked":false,"auto_title":true});
+    let mut row = serde_json::to_value(store.lock().unwrap().get(id).unwrap()).unwrap();
+    row["hostTrace"] = old.clone();
+    row["revision"] = json!(2);
+    drop(store);
+    let wal = dir.path().join("matters/wal.jsonl");
+    let snapshot = dir.path().join("matters/snapshot.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+    saved["records"][id] = row.clone();
+    fs::write(&snapshot, saved.to_string()).unwrap();
+    let store = MatterStore::open(dir.path()).unwrap();
+    let kept = store.lock().unwrap().get(id).unwrap();
+    // Untouched records are written back the way they were read.
+    assert_eq!(serde_json::to_value(&kept).unwrap()["hostTrace"], old);
+    let chain = receipt("dev", &["a"]);
+    let (row, ..) = store.host_continue(&chain, "reply:b", "dev").unwrap();
+    assert_eq!(row["id"], id);
+    drop(store);
+    // The journal alone carries the change past a lost snapshot.
+    assert!(wal.exists());
+    fs::write(&snapshot, saved.to_string()).unwrap();
+    let store = MatterStore::open(dir.path()).unwrap();
+    assert_eq!(read(&store, &json!(id))["pendingDelegations"], 1);
+}
+
+#[test]
+fn a_long_lived_matter_stays_small() {
+    let (_dir, store) = fixture();
+    let id = store.host_start(create(), "reply:0", "dev").unwrap().0["id"].clone();
+    for n in 0..300 {
+        store
+            .host_finish(&format!("reply:{n}"), "dev", false, now())
+            .unwrap();
+        let chain = receipt("dev", &[&n.to_string()]);
+        store
+            .host_continue(&chain, &format!("reply:{}", n + 1), "dev")
+            .unwrap();
+    }
+    let row = store.lock().unwrap().get(id.as_str().unwrap()).unwrap();
+    let trace = row.host_trace.unwrap();
+    assert_eq!(trace.finished.len(), 256);
+    // The oldest go first, not the smallest.
+    assert!(!trace.finished.contains_key("reply:0"));
+    assert!(trace.finished.contains_key("reply:299"));
+}
+
+#[test]
+fn the_excerpt_is_what_the_person_wrote() {
+    let excerpt = |text: &str| evidence::safe_excerpt(text);
+    for wrapper in [
+        "<system-reminder>\nnoise\n<HEARTBEAT>\nmore\n</HEARTBEAT>\n</system-reminder>",
+        "<SYSTEM-REMINDER>noise</SYSTEM-REMINDER>",
+        "<CHANNEL_CONTEXT version=\"1\">\nnoise\n</CHANNEL_CONTEXT>",
+        "<agenteam-session-event type=\"send.result\">\nnoise\n</agenteam-session-event>",
+        "<QUOTED_MESSAGE from=\"a\">\nnoise\n</QUOTED_MESSAGE>",
+        "<task-notification>\nnoise\n</task-notification>",
+    ] {
+        for text in [
+            format!("{wrapper}\n整理发布说明"),
+            format!("整理发布说明\n{wrapper}"),
+            format!("{wrapper}\n<user-request>\n整理发布说明\n</user-request>"),
+        ] {
+            assert_eq!(excerpt(&text).as_deref(), Some("整理发布说明"), "{text}");
+        }
+        assert_eq!(excerpt(wrapper), None, "{wrapper}");
+    }
+    // Cut off before its closing tag: nothing after it is the person's.
+    assert_eq!(excerpt("<system-reminder>\nnoise\n整理发布说明"), None);
+    assert_eq!(excerpt("- 整理发布说明").as_deref(), Some("整理发布说明"));
+    assert_eq!(excerpt("write a < b report").as_deref(), Some("write a"));
+}
+
+#[test]
+fn a_message_from_an_unnamed_channel_is_not_the_desktop() {
+    use super::decision::{Outcome, Reason};
+    let (dir, store) = fixture();
+    let say = |metadata: Value| {
+        let row = json!({"id":"u","role":"user","turnId":"t","content":"write a report",
+                         "metadata":metadata});
+        fs::write(dir.path().join("sessions/s.jsonl"), row.to_string()).unwrap();
+    };
+    let link = |row: Value| {
+        fs::write(dir.path().join("sessions.json"), json!([row]).to_string()).unwrap();
+    };
+    let refused = || {
+        let error = store.host_start(create(), "reply:a", "dev").unwrap_err();
+        assert_eq!(
+            lifecycle::refusal(&error),
+            (Outcome::Rejected, Reason::ChannelUnverified)
+        );
+    };
+    for metadata in [
+        json!({"sourceId":"chat-1"}),
+        json!({"senderName":"someone"}),
+        json!({"source":"somewhere_new"}),
+    ] {
+        say(metadata);
+        refused();
+    }
+    say(json!({}));
+    for session in [
+        json!({"id":"s","source":"weixin_private"}),
+        json!({"id":"s","origin":{"kind":"agent-channel","surface":"channel_message"}}),
+    ] {
+        link(session);
+        refused();
+    }
+    assert!(store.lock().unwrap().snapshot.records.is_empty());
+    link(json!({"id":"s","origin":{"kind":"desktop"}}));
+    store.host_start(create(), "reply:a", "dev").unwrap();
 }

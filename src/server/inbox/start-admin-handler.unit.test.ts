@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getSessionMetadata: vi.fn(),
 }));
 
+vi.mock('../session-engine/activity-reporter', () => ({ currentSessionActivityToken: () => 'activity-proof' }));
 vi.mock('../utils/cancellation', () => ({ cancellableFetch: mocks.cancellableFetch }));
 vi.mock('../utils/agent-workspace-identity', () => ({
   resolvePersistedAgentWorkspaceRegistry: mocks.resolvePersistedAgentWorkspaceRegistry,
@@ -85,6 +86,7 @@ describe('handleAdminSessionStart', () => {
       'http://127.0.0.1:43123/api/inbox/start-session',
       expect.objectContaining({
         method: 'POST',
+        headers: expect.objectContaining({ 'X-AgenTeam-Session-Activity-Token': 'activity-proof' }),
         body: expect.not.stringContaining('birthFingerprint'),
       }),
       { timeoutMs: 180_000 },

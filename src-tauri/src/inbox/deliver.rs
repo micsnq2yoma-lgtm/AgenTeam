@@ -855,7 +855,7 @@ impl PreparedDelivery {
                     use crate::session_activity::InboxAuthority;
                     match delegation {
                         InboxAuthority::Request(grant) if is_request && target_team == grant.origin_team_agent_id => Some(delegation.clone()),
-                        InboxAuthority::Receipt { team } if !is_request && &target_team == team => Some(delegation.clone()),
+                        InboxAuthority::Receipt { team, .. } if !is_request && &target_team == team => Some(delegation.clone()),
                         _ => None,
                     }
                 });

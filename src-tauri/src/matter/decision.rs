@@ -56,6 +56,8 @@ pub(crate) enum Reason {
     SourceExpired,
     SourceSuppressed,
     SystemSession,
+    // This channel cannot tell its owner from anyone else yet.
+    PrivateDeferred,
     // A standalone session has no employee, yet may send and receive requests.
     OwnerMissing,
     TargetUnregistered,
@@ -118,6 +120,8 @@ impl Reason {
             "Source message missing" => Self::SourceMessageMissing,
             "No safe quote" => Self::NoTitle,
             "Message anchor does not match the original turn" => Self::AnchorMismatch,
+            "Internal receipt" => Self::InternalReceipt,
+            "Unverified message channel" => Self::ChannelUnverified,
             "Invalid session identity" => Self::SessionUnknown,
             "Invalid new matter" => Self::InvalidInput,
             _ if error.starts_with("Conflicting host identity") => Self::IdentityConflict,

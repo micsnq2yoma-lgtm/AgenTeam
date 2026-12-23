@@ -79,6 +79,8 @@ pub(super) enum SourceKind {
 pub(super) struct HostTrace {
     pub pending: BTreeMap<String, String>,
     pub finished: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completion_order: Vec<String>,
     pub ended: Option<i64>,
     pub blocked: bool,
     pub auto_title: bool,
