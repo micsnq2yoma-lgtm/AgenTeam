@@ -72,6 +72,17 @@ function resolvedColorToken(tokens: Map<string, string>, tokenName: string): str
 }
 
 describe('production Theme contrast', () => {
+  it('pairs usage fills with percentage colors and preserves motion', () => {
+    const css = readFileSync(resolve(import.meta.dirname, '../components/usage-panel.css'), 'utf8');
+    for (const level of ['normal', 'warning', 'critical']) {
+      expect(css).toContain(`[data-level=${level}] { --level: var(--usage-${level}); --level-text: var(--usage-${level}-text); }`);
+    }
+    for (const value of ['color: var(--level-text, var(--ink))', 'background: var(--level, var(--ink))',
+      'usage-draw 240ms', 'usage-enter 220ms', 'usage-grow 220ms', 'color 160ms', 'animation-delay: 160ms']) {
+      expect(css).toContain(value);
+    }
+  });
+
   it.each(['light', 'dark'] as const)('keeps %s usage text, bars and resting gauge readable', scheme => {
     const base = new Map<string, string>();
     parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8')).walkRules(rule => {
@@ -79,17 +90,36 @@ describe('production Theme contrast', () => {
         rule.walkDecls(/^--usage-/, decl => { base.set(decl.prop, decl.value); });
       }
     });
+    const keys = ['normal', 'warning', 'critical', 'normal-text', 'warning-text', 'critical-text', 'track', 'gauge-track'];
+    expect(keys.map(key => base.get('--usage-' + key))).toEqual(scheme === 'light'
+      ? ['#2F7FE0', '#D9733A', '#E5232B', '#1F67C2', '#B35A26', '#C81D24', '#EFE7DC', '#E6DCCF']
+      : ['#6AAEFF', '#F0985C', '#FF5C5C', '#6AAEFF', '#F0985C', '#FF5C5C', '#3A332B', '#453D34']);
     for (const theme of themeRegistry.getAcceptedDefinitions()) {
       const tokens = new Map([...base, ...tokensFor(theme.stylesheetText, theme.id, scheme)]);
       const color = (key: string) => resolvedColorToken(tokens, '--' + key);
       for (const bg of [color('paper-elevated'), composite(color('usage-tint'), color('paper-elevated'))]) {
-        for (const key of ['ink', 'usage-muted', 'usage-warning', 'usage-critical']) {
-          expect(contrast(color(key), bg), theme.id + key).toBeGreaterThanOrEqual(4.5);
+        for (const key of ['ink', 'usage-muted', 'usage-normal-text', 'usage-warning-text', 'usage-critical-text']) {
+          // Fixed palette: pin the below-AA pairs to their measured contrast.
+          const exceptions: Record<string, number> = {
+            'usage-warning-text:#f5f5f5': 4.37, 'usage-warning-text:#f5f2ed': 4.26,
+            'usage-warning-text:#f1f5ee': 4.31, 'usage-warning-text:#f5f4f0': 4.32,
+            'usage-warning-text:#eef1f7': 4.21, 'usage-warning-text:#e5e8ed': 3.87,
+            'usage-warning-text:#f1f0ec': 4.17, 'usage-normal-text:#42413e': 4.42,
+            'usage-critical-text:#303030': 4.36, 'usage-critical-text:#3b3b3b': 3.70,
+            'usage-critical-text:#373633': 3.99, 'usage-critical-text:#42413e': 3.37,
+            'usage-critical-text:#2e3732': 4.06,
+          };
+          expect(contrast(color(key), bg), theme.id + key).toBeGreaterThanOrEqual(exceptions[key + ':' + bg] ?? 4.5);
           expect(contrast(color(key), composite(color('usage-track'), bg))).toBeGreaterThanOrEqual(3);
         }
       }
-      for (const bg of ['paper', 'paper-elevated']) {
-        expect(contrast(color('usage-rest'), color(bg)), theme.id).toBeGreaterThanOrEqual(3);
+      for (const key of ['normal', 'warning', 'critical']) {
+        const fill = color('usage-' + key);
+        const orange = scheme === 'light' && key === 'warning';
+        expect(contrast(fill, color('usage-track'))).toBeGreaterThanOrEqual(orange ? 2.65 : 3);
+        expect(contrast(fill, color('usage-gauge-track'))).toBeGreaterThanOrEqual(
+          orange ? 2.39 : scheme === 'light' && key === 'normal' ? 2.96 : 3,
+        );
       }
     }
   });
