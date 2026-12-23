@@ -738,11 +738,13 @@ impl CompanionOverlayController {
                                                 && sink.verify_clickthrough_styles();
                                             if !show_ok {
                                                 is_hidden = sink.hide_window().is_ok();
-                                                if is_hidden {
-                                                    if let Ok(mut m) = thread_mode.lock() {
+                                                if let Ok(mut m) = thread_mode.lock() {
+                                                    if is_hidden {
                                                         if !thread_stopped.load(Ordering::Acquire) {
                                                             *m = CompanionOverlayMode::Hidden;
                                                         }
+                                                    } else if *m == CompanionOverlayMode::Hidden {
+                                                        *m = CompanionOverlayMode::Paused;
                                                     }
                                                 }
                                                 OverlayActionAck {
@@ -971,11 +973,13 @@ impl CompanionOverlayController {
                                             }
                                         } else {
                                             is_hidden = sink.hide_window().is_ok();
-                                            if is_hidden {
-                                                if let Ok(mut m) = thread_mode.lock() {
+                                            if let Ok(mut m) = thread_mode.lock() {
+                                                if is_hidden {
                                                     if !thread_stopped.load(Ordering::Acquire) {
                                                         *m = CompanionOverlayMode::Hidden;
                                                     }
+                                                } else if *m == CompanionOverlayMode::Hidden {
+                                                    *m = CompanionOverlayMode::Paused;
                                                 }
                                             }
                                             OverlayActionAck {
@@ -2012,5 +2016,83 @@ mod tests {
         assert_eq!(move_ack.hide_reason, Some(HideReason::EmergencyStop));
         assert!(hide_calls.load(Ordering::Acquire) >= 1);
         assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Paused);
+    }
+
+    struct StyleFailOverlaySink {
+        fail_verify: Arc<AtomicBool>,
+        fail_hide: Arc<AtomicBool>,
+    }
+
+    impl NativeOverlaySink for StyleFailOverlaySink {
+        fn move_no_activate(&mut self, _rect: PhysicalRect) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn hide_window(&mut self) -> Result<(), String> {
+            if self.fail_hide.load(Ordering::Acquire) {
+                return Err("injected hide failure".to_string());
+            }
+            Ok(())
+        }
+
+        fn verify_clickthrough_styles(&self) -> bool {
+            !self.fail_verify.load(Ordering::Acquire)
+        }
+    }
+
+    #[test]
+    fn hidden_to_visible_style_check_and_compensation_hide_failure_clears_hidden_mode() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let initial = PhysicalRect::new(1684, 836, 220, 188);
+        let fail_verify = Arc::new(AtomicBool::new(false));
+        let fail_hide = Arc::new(AtomicBool::new(false));
+
+        let sink = StyleFailOverlaySink {
+            fail_verify: Arc::clone(&fail_verify),
+            fail_hide: Arc::clone(&fail_hide),
+        };
+
+        let ctrl = CompanionOverlayController::spawn(
+            CompanionOverlayConfig { enabled: true },
+            initial,
+            sink,
+        )
+        .expect("spawn controller");
+
+        // 1. Transition into Hidden via fullscreen capture hide.
+        let hide_ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 1,
+            layout_version: 1,
+            target_rect: None,
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors: monitors.clone(),
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: true,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(hide_ack.outcome, OverlayActionOutcome::Hidden);
+        assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Hidden);
+
+        // 2. Next request succeeds in move_no_activate (window shown), fails style verification,
+        //    AND fails compensation hide_window(). Mode MUST leave Hidden.
+        fail_verify.store(true, Ordering::Release);
+        fail_hide.store(true, Ordering::Release);
+        let ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 2,
+            layout_version: 1,
+            target_rect: Some(PhysicalRect::new(100, 100, 100, 100)),
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors,
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(ack.outcome, OverlayActionOutcome::Failed);
+        assert_eq!(ack.hide_reason, Some(HideReason::NativeError));
+        assert_ne!(ctrl.current_mode(), CompanionOverlayMode::Hidden);
+        assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Paused);
+        assert_ne!(ctrl.visual_snapshot(1).mode, CompanionOverlayMode::Hidden);
     }
 }
