@@ -22,3 +22,9 @@ describe('runtime birth field coercion', () => {
     expect(coerceRuntimeBirthReasoningEffort(undefined, 'codex')).toBeUndefined();
   });
 });
+
+it('preserves restricted foreign permissions at runtime birth', () => {
+  expect(coerceRuntimeBirthPermissionMode('accept-edits', 'codex')).toBe('auto-edit');
+  expect(coerceRuntimeBirthPermissionMode('plan', 'codex')).toBe('suggest');
+  expect(coerceRuntimeBirthPermissionMode('suggest', 'antigravity')).toBe('plan');
+});

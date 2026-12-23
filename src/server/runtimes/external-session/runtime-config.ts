@@ -1,3 +1,4 @@
+import { projectRestrictedPermission } from '../../../shared/runtimeBirthFields';
 import { coerceReasoningEffortForRuntime, normalizeReasoningEffort } from '../../../shared/reasoningEffort';
 import {
   coerceModelForRuntime,
@@ -129,7 +130,7 @@ export function coerceExternalRuntimePermissionMode(
 ): string | undefined {
   const trimmed = typeof mode === 'string' ? mode.trim() : '';
   if (!trimmed) return undefined;
-  const coerced = projectPermissionModeForRuntime(trimmed, runtime);
+  const coerced = projectPermissionModeForRuntime(trimmed, runtime) ?? projectRestrictedPermission(trimmed, runtime);
   if (coerced === undefined) {
     console.warn(
       `[runtime-coerce] dropping stale external runtime permissionMode='${trimmed}' on runtime='${runtime}' source=${source}; falling back to runtime default. sessionId=${sessionId || '(none)'}`,

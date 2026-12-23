@@ -1,3 +1,4 @@
+import { isHiddenOrEphemeralSession } from '../../shared/sessionPrivacy';
 import {
   isAutomationHistoryOrigin,
   isSystemMaintenanceSession,
@@ -12,6 +13,7 @@ export interface SessionVisibilityCandidate {
   systemMaintenanceKind?: string;
   sessionKind?: string;
   hidden?: boolean;
+  ephemeral?: boolean;
 }
 
 /**
@@ -61,7 +63,7 @@ export function isSessionVisible(
   session: SessionVisibilityCandidate,
   policy: SessionVisibilityPolicy,
 ): boolean {
-  if (session.hidden === true) return false;
+  if (isHiddenOrEphemeralSession(session)) return false;
   if (session.sessionKind === 'meeting' || session.sessionKind === 'assistant') return false;
   if (isSystemMaintenanceSession(session)) return false;
   if (policy.archivedEmployeeSessionIds.has(session.id)) return false;

@@ -106,6 +106,7 @@ describe('employeeService', () => {
     expect(updated.permissionMode).toBeUndefined();
 
     const rotated = await resetEmployeeTurn(created.id, 'sess-next');
+    expect(rotated.defaultTarget).toEqual(created.defaultTarget);
     expect(rotated.activeSessionId).toBe('sess-next');
     expect(rotated.archivedSessionIds).toEqual([created.activeSessionId]);
 

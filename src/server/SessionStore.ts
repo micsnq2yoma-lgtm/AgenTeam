@@ -32,6 +32,7 @@ import { TranscriptStorageError } from './session-transcript/writer';
 import type { DecodedTranscript } from './session-transcript/codec';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../shared/config-types';
 import { isPendingSessionId } from '../shared/constants';
+import { isHiddenOrEphemeralSession } from '../shared/sessionPrivacy';
 import { isSystemMaintenanceSession } from '../shared/managedScheduledJob';
 import { tombstoneDeletedSession } from './employees/employee-store';
 import {
@@ -1188,7 +1189,8 @@ export function isLegacyPreQueryManagedCodexDraft(session: SessionMetadata): boo
 }
 
 export function isHistoryVisibleSession(session: SessionMetadata): boolean {
-    return session.materializationState !== 'prepared'
+    return !isHiddenOrEphemeralSession(session)
+        && session.materializationState !== 'prepared'
         && !isSystemMaintenanceSession(session)
         && !isLegacyPreQueryManagedCodexDraft(session);
 }

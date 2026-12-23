@@ -117,6 +117,7 @@ describe('sessionVisibility', () => {
       'ordinary-with-cron',
       'im-with-cron',
     ]);
+    expect(isSessionVisible({ id: 'temp', sessionKind: 'ephemeral' }, policy)).toBe(false);
     expect(isSessionVisible(runningAutomation, policy)).toBe(false);
     expect(isSessionVisible(archivedEmployee, policy)).toBe(false);
     expect(isSessionVisible(maintenanceGardener, policy)).toBe(false);

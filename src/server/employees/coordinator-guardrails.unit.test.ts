@@ -2,7 +2,8 @@ import { linkSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { coordinatorPreToolUse, coordinatorToolDenial } from './coordinator-guardrails';
+import { coerceExternalRuntimePermissionMode } from '../runtimes/external-session/runtime-config';
+import { assertCoordinatorRuntimePermission, coordinatorPreToolUse, coordinatorToolDenial } from './coordinator-guardrails';
 import { writeEmployees } from './employee-store';
 import { buildSystemPromptAppend } from '../system-prompt';
 
@@ -23,6 +24,11 @@ it('coordinator enforces the current employee policy against the team root, incl
     writeEmployees([employee], { homeDir });
     expect(deny(repo)).toBeUndefined();
     writeEmployees([{ ...employee, coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: true } }], { homeDir });
+    for (const mode of ['accept-edits', 'dangerously-skip-permissions', 'full_access', undefined]) {
+      expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'antigravity' }, mode)).toThrow('COORDINATOR');
+    }
+    expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'codex' }, 'suggest')).not.toThrow();
+    expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'antigravity' }, 'plan')).not.toThrow();
     for (const path of ['hard.md', join(repo, 'new.md'), 'escape/sub/plan.md', 'dangling/day.md', '../Team-Hub/new.md', 'workspace/app.ts', '~/a.md', repo, '../Team-Hub/a.ts', '..\\Team-Hub/a.ts', 'escape/new/a.ts', 'escape', 'escape/../x', 'C:\\other\\x', '']) {
       expect(deny(path)).toContain('employee send');
     }
@@ -47,8 +53,8 @@ it('coordinator enforces the current employee policy against the team root, incl
       expect(prompt).toContain('Use absolute paths under the team workspace: ' + root);
       if (runtime === 'builtin') {
         expect(prompt).toContain('gh pr');
-        expect(prompt).not.toContain('External runtimes rely');
-      } else expect(prompt).toContain('External runtimes rely on this instruction');
+        expect(prompt).not.toContain('External runtimes require read-only mode');
+      } else expect(prompt).toContain('External runtimes require read-only mode');
     }
     writeEmployees([{ ...employee, coordinatorGuardrails: { forbidDirectCodeWrites: false } }], { homeDir });
     expect(deny(repo)).toBeUndefined();
@@ -151,4 +157,9 @@ it('rejects a file symlink to a workspace document hard-linked outside', (test) 
     const context = { homeDir, workspacePath: root, sessionId: 'sid' };
     expect(coordinatorToolDenial(context, 'Edit', { file_path: 'alias.md' })).toContain('WRITE_DENIED');
   } finally { rmSync(homeDir, { recursive: true, force: true }); }
+});
+
+it('retains read-only and approval semantics when restoring foreign employee modes', () => {
+  expect(coerceExternalRuntimePermissionMode('suggest', 'antigravity', 'resume')).toBe('plan');
+  expect(coerceExternalRuntimePermissionMode('accept-edits', 'codex', 'resume')).toBe('auto-edit');
 });

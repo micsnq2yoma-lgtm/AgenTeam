@@ -1,3 +1,4 @@
+import { assertCoordinatorRuntimePermission } from '../employees/coordinator-guardrails';
 import { loadHostSystemSkill, withHostSkill } from '../host-system-skill';
 import { joinAssistantTextBlocks } from '../../shared/silentReply';
 import { join } from 'node:path';
@@ -3351,6 +3352,12 @@ async function applyExternalRuntimeConfigToActiveProcess(
   source: ExternalConfigSource,
 ): Promise<ExternalConfigApplyResult> {
   const warnings: string[] = [];
+  if (patch.permissionMode !== undefined) {
+    assertCoordinatorRuntimePermission({
+      sessionId: getExternalLifecycleSessionId() || getCurrentBoundSessionId(),
+      runtime: getCurrentRuntimeType(),
+    }, patch.permissionMode);
+  }
   const capabilities = getActiveRuntimeConfigCapabilities();
   const keys = externalConfigPatchKeys(patch);
 
@@ -3419,6 +3426,9 @@ export async function updateExternalRuntimeConfig(
     isSnapshotted: isCurrentExternalSessionSnapshotted(configSessionId),
   });
   const normalized = snapshotFiltered.patch;
+  if (normalized.permissionMode !== undefined) {
+    assertCoordinatorRuntimePermission({ sessionId: configSessionId, runtime }, normalized.permissionMode);
+  }
   const keys = externalConfigPatchKeys(normalized);
   const skippedWarnings =
     snapshotFiltered.skippedKeys.length > 0
@@ -4800,6 +4810,10 @@ async function _doStartExternalSession(options: {
       ? 'acceptEdits'
       : 'auto'
     : startPermissionMode;
+
+  assertCoordinatorRuntimePermission({
+    sessionId: options.sessionId, employeeId: existingMetadataAtStart?.employeeId, runtime: runtimeType,
+  }, runtimePermissionMode);
 
   const acpConfig = runtimeType === 'antigravity'
     ? resolveWorkspaceConfig(options.workspacePath, existingMetadataAtStart, { includeMcp: true, mcpServerIds: antigravityMcpIds ?? undefined })
@@ -6589,6 +6603,9 @@ async function dispatchExternalMessageOperation(
     if (activeProcess.exited || getExternalActiveProcess() !== activeProcess) {
       return { queued: !operation.context.asyncQuestionReply };
     }
+    assertCoordinatorRuntimePermission({
+      sessionId: operation.context.sessionId, runtime: activeRuntime.type,
+    }, getExternalEffectivePermissionMode() ?? turnPermissionMode);
     runtimeDispatchStarted = true;
     captureExternalTurnRecoverySnapshot({
       sessionId: operation.context.sessionId,
