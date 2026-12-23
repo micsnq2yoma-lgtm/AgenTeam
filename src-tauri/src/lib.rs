@@ -79,6 +79,8 @@ pub mod record;
 mod record_analytics;
 pub mod recording;
 mod resource_download;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod desktop_control;
 mod resource_signature;
 mod runtime_distribution_policy;
 pub mod runtime_launch_guard;
