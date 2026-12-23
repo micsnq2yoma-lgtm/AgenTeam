@@ -3942,7 +3942,7 @@ function SessionRow({
         }}
         aria-description={statusLabel}
         title={statusLabel}
-        className="flex h-full w-full min-w-[36px] flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+        className="flex h-full w-full min-w-[44px] flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
       >
         {showLeftRunningAnchor && (
           <span
@@ -3962,7 +3962,7 @@ function SessionRow({
           tooltipLabel={fullTitle}
           contentIsTruncated={displayTitle !== fullTitle}
           delayMs={1_000}
-          className={`global-sidebar-label min-w-0 flex-1 truncate text-sm ${
+          className={`global-sidebar-label min-w-[44px] flex-1 truncate text-sm ${
             isLeader
               ? active || waiting
                 ? 'font-semibold'
@@ -3987,7 +3987,7 @@ function SessionRow({
           </span>
         )}
         {!capsule && <span
-          className={`ml-auto inline-flex items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] ${waiting ? 'min-w-0 max-w-[72px]' : 'shrink-0 global-sidebar-session-idle-tail'}`}
+          className={`ml-auto inline-flex items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] ${waiting ? 'min-w-0 max-w-[72px] shrink' : 'shrink-0 global-sidebar-session-idle-tail'}`}
           data-global-sidebar-session-date
           title={statusLabel}
         >

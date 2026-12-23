@@ -4559,14 +4559,17 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     fireEvent.click(moreBtn);
     expect(denseRow).toHaveAttribute('data-menu-open', 'true');
 
-    // High-priority waiting row keeps its waiting label outside idle-tail and bounds its width
-    // so narrow 224px sidebars (especially en-US "Needs input") never squeeze the title or clip actions.
+    // High-priority waiting row keeps its waiting label outside idle-tail, protects the title
+    // with min-w-[44px], and lets the waiting badge shrink first so narrow 224px meeting child rows
+    // (especially en-US "Needs input" on hover) never squeeze the title below 44px or clip actions.
     const waitRow = screen.getByRole('button', { name: /等待拍板/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
     const waitTriggerBtn = waitRow.querySelector('button') as HTMLElement;
-    expect(waitTriggerBtn).toHaveClass('min-w-[36px]');
+    expect(waitTriggerBtn).toHaveClass('min-w-[44px]');
+    const waitTitleEl = waitRow.querySelector('[data-global-sidebar-session-title]') as HTMLElement;
+    expect(waitTitleEl).toHaveClass('min-w-[44px]', 'flex-1', 'truncate');
     const waitDateEl = waitRow.querySelector('[data-global-sidebar-session-date]') as HTMLElement;
     expect(waitDateEl).not.toHaveClass('global-sidebar-session-idle-tail');
-    expect(waitDateEl).toHaveClass('min-w-0', 'max-w-[72px]');
+    expect(waitDateEl).toHaveClass('min-w-0', 'max-w-[72px]', 'shrink');
     expect(waitDateEl).not.toHaveClass('shrink-0');
     expect(waitDateEl.querySelector('span.truncate')).not.toBeNull();
 
