@@ -32,6 +32,8 @@
 //     Drop counter on overflow, periodic warning every 60s, exit-time
 //     synchronous flush so we don't lose lines on crash.
 
+pub(crate) mod native;
+
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
@@ -354,8 +356,8 @@ impl BufferedLogSink {
                         let Some(line) = maybe_line else { break };
                         let path = log_file_path_in(&logs_dir);
                         if writer.is_none() || path != current_path {
-                            if let Err(e) = fs::create_dir_all(&logs_dir) {
-                                log::error!("Failed to create logs directory: {}", e);
+                            if fs::create_dir_all(&logs_dir).is_err() {
+                                native::failed();
                                 continue;
                             }
                             current_path = path.clone();
@@ -365,16 +367,21 @@ impl BufferedLogSink {
                                 .open(&current_path)
                                 .ok()
                                 .map(BufWriter::new);
+                            if writer.is_none() { native::failed(); }
                         }
                         if let Some(w) = writer.as_mut() {
-                            if let Err(e) = w.write_all(line.as_bytes()) {
-                                log::error!("Failed to write to log file: {}", e);
+                            if w.write_all(line.as_bytes()).is_err() {
+                                native::failed();
+                                writer = None;
                             }
                         }
                     }
                     _ = interval.tick() => {
                         if let Some(w) = writer.as_mut() {
-                            let _ = w.flush();
+                            if w.flush().is_err() {
+                                native::failed();
+                                writer = None;
+                            }
                         }
                         let dropped = dropped_counter.swap(0, Ordering::Relaxed);
                         if dropped > 0 {
