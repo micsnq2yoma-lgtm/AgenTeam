@@ -1043,7 +1043,23 @@ describe('Runtime turn analytics', () => {
     expect(harness.analyticsEvents).toEqual([
       { event: 'ai_turn_complete', params: expect.objectContaining({ runtime: 'codex', provider_name: 'OpenAI Codex CLI' }) },
     ]);
-    expect(harness.analyticsEvents[0].params.input_tokens).toBe(0);
+    expect(harness.analyticsEvents[0].params.input_tokens).toBeUndefined();
+    expect(harness.analyticsEvents[0].params.output_tokens).toBeUndefined();
+  });
+
+  it.each([undefined, 0])('preserves Antigravity usage availability through completion (%s)', async count => {
+    const harness = await createHarness([{
+      kind: 'success', text: 'answer',
+      usage: count === undefined ? undefined : { inputTokens: count, outputTokens: count },
+    }], { runtimeType: 'antigravity' });
+    const receipt = await harness.engine.sendDesktopMessage(
+      { ...desktopRequest('agy-metering', join(harness.home, 'workspace'), 'hello'),
+        model: 'agy-test-model', permissionMode: getMaxPermissionForRuntime('antigravity'), reasoningEffort: undefined },
+    );
+    await expect(receipt.dispatchAcceptance).resolves.toMatchObject({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    expect(harness.analyticsEvents[0].params.input_tokens).toBe(count);
+    expect(harness.analyticsEvents[0].params.output_tokens).toBe(count);
   });
 });
 
