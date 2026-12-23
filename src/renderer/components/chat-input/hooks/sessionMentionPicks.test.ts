@@ -196,4 +196,146 @@ describe('session mention picks', () => {
       expect(shouldTerminateMentionQuery(q)).toBe(false);
     }
   });
+
+  it('matches GlobalSidebar Layer 1 visibility: hides archived turn-reset sessions, hidden sessions, deleted employee tombstones, and non-roster group peers while resolving employee names', () => {
+    const teamWorkspaces: SessionWorkspaceMeta[] = [
+      { path: '/w/agenteam', name: 'AgenTeam', id: 'proj-ag', agentId: 'agent-ag' },
+      { path: '/w/advisor', name: '顾问团队', id: 'proj-adv', agentId: 'agent-adv' },
+    ];
+    const employees = [
+      {
+        id: 'emp-reviewer',
+        name: '交叉核验专员（Gemini）',
+        teamAgentId: 'agent-ag',
+        activeSessionId: 's-active',
+        archivedSessionIds: ['s-reset-1', 's-reset-2'],
+      },
+      {
+        id: 'emp-group-bound',
+        name: '群聊绑定员工',
+        teamAgentId: 'agent-ag',
+        activeSessionId: 's-group-bound',
+        archivedSessionIds: [],
+      },
+    ];
+    const deletedSessions = new Set<string>(['s-deleted-tombstone']);
+    const mixedSessions = [
+      { id: 's-active', agentDir: '/w/agenteam', title: '旧标题', lastActiveAt: '2026-12-23T10:00:00Z', employeeId: 'emp-reviewer' },
+      { id: 's-reset-1', agentDir: '/w/agenteam', title: '交叉核验专员（Gemini）', lastActiveAt: '2026-12-22T10:00:00Z', employeeId: 'emp-reviewer' },
+      { id: 's-reset-2', agentDir: '/w/agenteam', title: '交叉核验专员（Gemini）', lastActiveAt: '2026-12-21T10:00:00Z', employeeId: 'emp-reviewer' },
+      { id: 's-hidden', agentDir: '/w/agenteam', title: '隐藏会话', lastActiveAt: '2026-12-23T09:00:00Z', hidden: true },
+      { id: 's-deleted-tombstone', agentDir: '/w/agenteam', title: '已解雇员工残留', lastActiveAt: '2026-12-23T08:00:00Z' },
+      {
+        id: 's-group-peer-unowned',
+        agentDir: '/w/agenteam',
+        title: '非在编群聊镜像',
+        lastActiveAt: '2026-12-23T07:00:00Z',
+        origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: true },
+      },
+      {
+        id: 's-group-bound',
+        agentDir: '/w/agenteam',
+        title: '群聊会话原标题',
+        lastActiveAt: '2026-12-23T06:00:00Z',
+        origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const, imGroup: true },
+      },
+      { id: 's-advisor-1', agentDir: '/w/advisor', title: '架构顾问', lastActiveAt: '2026-12-23T05:00:00Z' },
+    ];
+
+    const groups = buildMentionTeamGroups(
+      mixedSessions,
+      '/w/agenteam',
+      null,
+      teamWorkspaces,
+      employees,
+      deletedSessions,
+    );
+    expect(groups.map((g) => [g.name, g.sessions.map((s) => ({ id: s.id, title: s.title }))])).toEqual([
+      [
+        'AgenTeam',
+        [
+          { id: 's-active', title: '交叉核验专员（Gemini）' },
+          { id: 's-group-bound', title: '群聊绑定员工' },
+        ],
+      ],
+      [
+        '顾问团队',
+        [
+          { id: 's-advisor-1', title: '架构顾问' },
+        ],
+      ],
+    ]);
+
+    // Search mode uses the exact same Layer 1 visibility and resolved employee name
+    expect(
+      sessionMentionPicks(
+        mixedSessions,
+        '交叉核验',
+        '/w/agenteam',
+        null,
+        teamWorkspaces,
+        employees,
+        deletedSessions,
+      ).map((p) => ({ id: p.id, title: p.title })),
+    ).toEqual([{ id: 's-active', title: '交叉核验专员（Gemini）' }]);
+  });
+
+  it('never starves other teams to 0 when the current team has more than 200 visible sessions', () => {
+    const multiTeamWorkspaces: SessionWorkspaceMeta[] = [
+      { path: '/w/agenteam', name: 'AgenTeam', id: 'p-ag', agentId: 'a-ag' },
+      { path: '/w/advisor', name: '顾问团队', id: 'p-adv', agentId: 'a-adv' },
+      { path: '/w/butler', name: '管家团队', id: 'p-but', agentId: 'a-but' },
+      { path: '/w/eent', name: 'EENT', id: 'p-eent', agentId: 'a-eent' },
+    ];
+    const manySessions = [
+      ...Array.from({ length: 225 }, (_, i) => ({
+        id: `ag-${i}`,
+        agentDir: '/w/agenteam',
+        title: `执行员工 ${i}`,
+        lastActiveAt: `2026-12-23T00:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`,
+      })),
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `adv-${i}`,
+        agentDir: '/w/advisor',
+        title: `顾问 ${i}`,
+        lastActiveAt: `2026-12-22T01:00:${String(i).padStart(2, '0')}Z`,
+      })),
+      ...Array.from({ length: 5 }, (_, i) => ({
+        id: `but-${i}`,
+        agentDir: '/w/butler',
+        title: `管家 ${i}`,
+        lastActiveAt: `2026-12-22T02:00:${String(i).padStart(2, '0')}Z`,
+      })),
+      ...Array.from({ length: 14 }, (_, i) => ({
+        id: `eent-${i}`,
+        agentDir: '/w/eent',
+        title: `EENT 成员 ${i}`,
+        lastActiveAt: `2026-12-22T03:00:${String(i).padStart(2, '0')}Z`,
+      })),
+    ];
+
+    const groups = buildMentionTeamGroups(
+      manySessions,
+      '/w/agenteam',
+      null,
+      multiTeamWorkspaces,
+    );
+    const countsByTeam = Object.fromEntries(groups.map((g) => [g.name, g.sessions.length]));
+    expect(countsByTeam).toEqual({
+      AgenTeam: 225,
+      顾问团队: 12,
+      管家团队: 5,
+      EENT: 14,
+    });
+
+    // Cross-team search also finds agents in other teams even when current team has >200 sessions
+    const searchHits = sessionMentionPicks(
+      manySessions,
+      'EENT 成员 7',
+      '/w/agenteam',
+      null,
+      multiTeamWorkspaces,
+    );
+    expect(searchHits.map((p) => p.id)).toEqual(['eent-7']);
+  });
 });

@@ -361,4 +361,70 @@ describe("cascading mention picker (Plan A: Teams -> Agents)", () => {
     const ids = groups.flatMap((group) => group.sessions.map((session) => session.id)).sort();
     expect(ids).toEqual(["s-missing", "s-old-id"]);
   });
+
+  it("recomputes immediately without stale cache when employees or deletedSessions update", async () => {
+    const workspaces: SessionWorkspaceMeta[] = [
+      { path: "/ws", name: "主力团队", id: "proj-1", agentId: "agent-1" },
+    ];
+    mocks.sessions.mockResolvedValue([
+      sessionItem("s-active", "新会话", "/ws", { lastActiveAt: "2026-12-23T10:00:00.000Z", employeeId: "emp-1" }),
+      sessionItem("s-old", "旧换轮会话", "/ws", { lastActiveAt: "2026-12-23T09:00:00.000Z", employeeId: "emp-1" }),
+      sessionItem("s-fired", "待解雇会话", "/ws", { lastActiveAt: "2026-12-23T08:00:00.000Z" }),
+    ]);
+
+    const { result, rerender } = renderHook(
+      ({
+        employees,
+        deletedSessions,
+      }: {
+        employees: Array<{
+          id: string;
+          name?: string;
+          teamAgentId?: string;
+          activeSessionId?: string;
+          archivedSessionIds?: string[];
+        }>;
+        deletedSessions: ReadonlySet<string>;
+      }) => useMentionPicker(true, "", "/ws", null, workspaces, employees, deletedSessions),
+      {
+        initialProps: {
+          employees: [
+            {
+              id: "emp-1",
+              name: "研发一号",
+              teamAgentId: "agent-1",
+              activeSessionId: "s-active",
+              archivedSessionIds: [] as string[],
+            },
+          ],
+          deletedSessions: new Set<string>(),
+        },
+      },
+    );
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.teamGroups[0]?.sessions.map((s) => s.id)).toEqual([
+      "s-active",
+      "s-old",
+      "s-fired",
+    ]);
+
+    // After employee reset archives s-old and firing tombstones s-fired, picker updates immediately
+    rerender({
+      employees: [
+        {
+          id: "emp-1",
+          name: "研发一号（改名）",
+          teamAgentId: "agent-1",
+          activeSessionId: "s-active",
+          archivedSessionIds: ["s-old"],
+        },
+      ],
+      deletedSessions: new Set<string>(["s-fired"]),
+    });
+
+    expect(result.current.teamGroups[0]?.sessions.map((s) => ({ id: s.id, title: s.title }))).toEqual([
+      { id: "s-active", title: "研发一号（改名）" },
+    ]);
+  });
 });
