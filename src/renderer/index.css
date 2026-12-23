@@ -3726,7 +3726,8 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
 
 .global-sidebar-nav-row {
   width: 100%;
-  height: 30px;
+  height: 34px;
+  font-size: 0.9375rem;
   padding: 0 8px;
   border: none;
   border-radius: 8px;
@@ -3742,6 +3743,8 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
 }
 
 .global-sidebar-nav-row-icon {
+  width: 17px;
+  height: 17px;
   color: var(--ink-secondary);
   transition: color 150ms var(--ease-default);
 }
@@ -3775,6 +3778,7 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
 }
 
 .global-sidebar-nav-meta {
+  font-size: 0.8125rem;
   margin-left: auto;
   display: inline-flex;
   align-items: center;
