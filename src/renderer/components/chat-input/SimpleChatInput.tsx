@@ -17,7 +17,6 @@ import {
   CloseIcon,
   FolderIcon,
   FolderPlusIcon,
-  QuoteIcon,
 } from '@/components/icons';
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, forwardRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -1843,16 +1842,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
             return (
               <div
                 data-testid="composer-quote-bar"
-                className="mx-3 mt-2.5 flex items-center gap-2 rounded-lg border border-[var(--line)]/70 bg-[var(--paper-inset)]/60 px-2.5 py-1.5"
+                className="message-quote mx-4 mt-3 flex gap-2.5 bg-transparent text-xs leading-4.5"
               >
-                <span className="h-4 w-0.5 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-                <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
-                  <QuoteIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
-                  <span className="shrink-0 font-medium text-[var(--ink-muted)]">
-                    {t('input.quote.prefix')} · {authorLabel}
+                <span className="my-0.75 w-0.5 shrink-0 bg-[var(--quote-rule)]" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-[var(--quote-author)]">
+                    {authorLabel}
                   </span>
                   {previewText && (
-                    <span className="min-w-0 flex-1 truncate text-[var(--ink-secondary)]">
+                    <span className="line-clamp-2 wrap-anywhere text-[var(--quote-excerpt)]">
                       {previewText}
                     </span>
                   )}
@@ -1864,7 +1862,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     aria-label={t('input.quote.clear')}
                     title={t('input.quote.clear')}
                     onClick={onClearQuotedMessage}
-                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    className="flex h-5 w-5 shrink-0 self-start cursor-pointer items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   >
                     <CloseIcon className="h-3 w-3" />
                   </button>

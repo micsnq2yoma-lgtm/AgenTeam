@@ -846,10 +846,15 @@ describe('MeetingView', () => {
       expect(userCopyBtn).toHaveAttribute('data-copied', 'true');
     });
 
-    // Click quote on assistant reply -> quote bar appears & can be cancelled.
+    // Click quote on assistant reply -> quote bar appears with neutral message-quote styling & can be cancelled.
     fireEvent.click(within(replyFooter).getByTestId('meeting-quote-button'));
-    expect(screen.getByTestId('meeting-quote-bar')).toHaveTextContent('引用 公公（会议助理）：');
-    expect(screen.getByTestId('meeting-quote-bar')).toHaveTextContent('目前已有 3 个团队完成交付。');
+    const meetingQuoteBar = screen.getByTestId('meeting-quote-bar');
+    expect(meetingQuoteBar).toHaveClass('message-quote', 'bg-transparent', 'gap-2.5');
+    expect(meetingQuoteBar.className).not.toContain('border-[var(--accent)]');
+    const meetingQuoteRule = meetingQuoteBar.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+    expect(meetingQuoteRule).toHaveClass('w-0.5', 'my-0.75', 'bg-[var(--quote-rule)]');
+    expect(meetingQuoteBar).toHaveTextContent('公公（会议助理）');
+    expect(meetingQuoteBar).toHaveTextContent('目前已有 3 个团队完成交付。');
 
     fireEvent.click(screen.getByTestId('meeting-quote-clear'));
     expect(screen.queryByTestId('meeting-quote-bar')).toBeNull();
