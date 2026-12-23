@@ -79,6 +79,76 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     };
   });
 
+  it('delays hover, bridges the gap, pins until Escape and supports focus', () => {
+    render(<ContextUsageIndicator />);
+    const button = screen.getByRole('button');
+    expect(button).toHaveClass('usage-gauge');
+    expect(button.querySelector('[data-gauge-arc]')).toHaveClass('usage-arc');
+    fireEvent.mouseEnter(button);
+    act(() => vi.advanceTimersByTime(74));
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.mouseLeave(button);
+    act(() => vi.advanceTimersByTime(180));
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.mouseEnter(button);
+    act(() => vi.advanceTimersByTime(75));
+    const panel = screen.getByRole('region').parentElement!;
+    fireEvent.mouseLeave(button);
+    fireEvent.mouseEnter(panel);
+    act(() => vi.advanceTimersByTime(200));
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(button);
+    fireEvent.mouseLeave(panel);
+    act(() => vi.advanceTimersByTime(200));
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.focus(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it.each([[0, 'normal'], [2, 'normal'], [74, 'normal'], [75, 'warning'], [85, 'warning'], [89, 'warning'], [90, 'critical']] as const)(
+    'aligns both bars at %i', async (usedPercent, level) => {
+      mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
+      mocks.invoke.mockResolvedValue({ readings: [quotaReading({ utilization: usedPercent, status: 'allowed' })] });
+      render(<ContextUsageIndicator quotaProvider="claude" />);
+      const button = await screen.findByRole('button', { name: /Claude/ });
+      expect(!!button.querySelector('[data-gauge-dot]')).toBe(usedPercent >= 85);
+      fireEvent.click(button);
+      expect(screen.getAllByRole('region')[0]).toHaveClass('usage-context');
+      const bars = document.querySelectorAll('.usage-bar > i');
+      expect(bars).toHaveLength(2);
+      bars.forEach(bar => {
+        expect(bar).toHaveStyle({ minWidth: usedPercent ? '4px' : '0', width: usedPercent + '%' });
+        expect(bar.closest('[data-level]')).toHaveAttribute('data-level', level);
+      });
+    });
+
+  it.each(['zh-CN', 'en-US'])('keeps four %s windows accessible by keyboard including a stale reading', async language => {
+    await i18n.changeLanguage(language);
+    const windows = ['five_hour', 'seven_day_opus', 'seven_day_sonnet', 'seven_day_overage_included'];
+    mocks.invoke.mockResolvedValue({ readings: windows.map((windowKey, i) =>
+      quotaReading({ windowKey, resetsAt: i ? NOW + 82_740_000 : NOW - 1, utilization: 100 })
+    ) });
+    render(<ContextUsageIndicator quotaProvider="claude" onCompact={vi.fn()} onSwitchModel={vi.fn()} />);
+    const button = await screen.findByRole('button', { name: /Claude/ });
+    act(() => button.focus());
+    fireEvent.keyDown(button, { key: 'Tab' });
+    const compact = screen.getAllByRole('button')[1];
+    expect(compact).toHaveFocus();
+    expect(screen.getAllByRole('listitem')).toHaveLength(4);
+    expect(document.querySelector('[data-level=stale] strong')).toBeNull();
+    fireEvent.keyDown(compact, { key: 'Escape' });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    fireEvent.mouseDown(document.body);
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('shows the injected compact action for context-only sessions without circular background fill', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const onCompact = vi.fn();
@@ -131,7 +201,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
 
     const claudeSection = screen.getByRole('region', { name: 'Claude' });
     expect(within(claudeSection).getByText('Claude 额度')).toBeInTheDocument();
-    expect(within(claudeSection).getByText('77% · 4 天后重置')).toBeInTheDocument();
+    expect(within(claudeSection).getByText('4 天后重置')).toBeInTheDocument();
     // Other subscriptions are not summarised in this session's panel.
     expect(screen.queryByText(/Codex/)).not.toBeInTheDocument();
     expect(screen.queryByText('18%')).not.toBeInTheDocument();
@@ -259,12 +329,12 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       const section = await screen.findByRole('region', { name: 'Antigravity' });
       expect(refreshCalls).toBe(2);
       expect(within(section).getByText('Antigravity 额度')).toBeInTheDocument();
-      expect(within(section).getByText('16% · 3 天后重置')).toBeInTheDocument();
+      expect(within(section).getByText('3 天后重置')).toBeInTheDocument();
 
       expect(within(section).getByText('Gemini · 5 小时额度')).toBeInTheDocument();
       expect(within(section).getByText('2%')).toBeInTheDocument();
       expect(section).not.toHaveTextContent(/Claude|GPT|3p-|100%/);
-      expect(section.querySelector('.rounded-full')).toHaveClass('bg-[var(--ink-muted)]');
+      expect(section.querySelector('.usage-bar')).toBeInTheDocument();
 
       await act(async () => { vi.advanceTimersByTime(60_000); });
       expect(refreshCalls).toBe(3);
@@ -317,9 +387,9 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       const normalBtn = await screen.findByRole('button', { name: /Claude 周额度：30%/ });
       expect(normalBtn.querySelector('[data-gauge="speedometer"]')).not.toBeNull();
       expect(normalBtn.querySelector('[data-gauge-track]')).not.toBeNull();
-      expect(normalBtn.querySelector('[data-gauge-arc]')?.getAttribute('stroke')).toBe('var(--accent)');
-      expect(normalBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('var(--ink-secondary)');
-      expect(normalBtn.querySelector('[data-gauge-hub]')?.getAttribute('fill')).toBe('var(--ink-secondary)');
+      expect(normalBtn.querySelector('[data-gauge-arc]')?.getAttribute('stroke')).toBe('currentColor');
+      expect(normalBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('currentColor');
+      expect(normalBtn.querySelector('[data-gauge-hub]')?.getAttribute('fill')).toBe('currentColor');
       first.unmount();
 
       // 2. Warning: quota 82% (warning) + context 80% (warning)
@@ -335,8 +405,8 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       });
       const second = render(<ContextUsageIndicator quotaProvider="claude" />);
       const warnBtn = await screen.findByRole('button', { name: /Claude 周额度：82%/ });
-      expect(warnBtn.querySelector('[data-gauge-arc]')?.getAttribute('stroke')).toBe('var(--warning)');
-      expect(warnBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('var(--warning)');
+      expect(warnBtn.querySelector('[data-gauge-arc]')?.getAttribute('stroke')).toBe('currentColor');
+      expect(warnBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('currentColor');
       second.unmount();
 
       // 3. Critical / exhausted: quota 100% (rejected) + context 95% (critical)
@@ -353,9 +423,9 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       render(<ContextUsageIndicator quotaProvider="claude" />);
       const critBtn = await screen.findByRole('button', { name: /Claude 周额度：100%/ });
       const critArc = critBtn.querySelector('[data-gauge-arc]');
-      expect(critArc?.getAttribute('stroke')).toBe('var(--error)');
+      expect(critArc?.getAttribute('stroke')).toBe('currentColor');
       expect(Number(critArc?.getAttribute('stroke-dashoffset'))).toBeCloseTo(0, 4);
-      expect(critBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('var(--error)');
+      expect(critBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('currentColor');
     });
 
     it('rotates the needle tip smoothly across 0%, 50%, and 100% for context-only sessions', () => {
@@ -385,11 +455,11 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
 
       // Single-metric context-only matches outer arc semantic color.
       expect(atZero.arcStroke).toBeNull();
-      expect(atZero.stroke).toBe('var(--accent)');
-      expect(atHalf.arcStroke).toBe('var(--accent)');
-      expect(atHalf.stroke).toBe('var(--accent)');
-      expect(atFull.arcStroke).toBe('var(--error)');
-      expect(atFull.stroke).toBe('var(--error)');
+      expect(atZero.stroke).toBe('currentColor');
+      expect(atHalf.arcStroke).toBe('currentColor');
+      expect(atHalf.stroke).toBe('currentColor');
+      expect(atFull.arcStroke).toBe('currentColor');
+      expect(atFull.stroke).toBe('currentColor');
 
       // 0% points bottom-left (-125°), 50% points straight up (0°), 100% points bottom-right (+125°).
       expect(atZero.x2).toBeLessThan(12);
@@ -412,9 +482,9 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       const hub = btn.querySelector('[data-gauge-hub]');
 
       expect(btn.querySelector('[data-gauge="speedometer"]')).not.toBeNull();
-      expect(arc?.getAttribute('stroke')).toBe('var(--warning)');
-      expect(needle?.getAttribute('stroke')).toBe('var(--warning)');
-      expect(hub?.getAttribute('fill')).toBe('var(--warning)');
+      expect(arc?.getAttribute('stroke')).toBe('currentColor');
+      expect(needle?.getAttribute('stroke')).toBe('currentColor');
+      expect(hub?.getAttribute('fill')).toBe('currentColor');
       // 82% is past the 50% midpoint, so the needle points to the right half (x2 > 12).
       expect(Number(needle?.getAttribute('x2'))).toBeGreaterThan(12);
     });

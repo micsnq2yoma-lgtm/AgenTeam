@@ -264,8 +264,8 @@ export function readingsFromAntigravityUsage(
 
 export type QuotaSeverity = 'normal' | 'warning' | 'critical' | 'stale';
 
-export const QUOTA_WARNING_PERCENT = 80;
-export const QUOTA_CRITICAL_PERCENT = 95;
+export const QUOTA_WARNING_PERCENT = 75;
+export const QUOTA_CRITICAL_PERCENT = 90;
 
 /** A reading whose window already reset says nothing about the new window. */
 export function isQuotaReadingStale(reading: SubscriptionQuotaReading, now: number): boolean {
