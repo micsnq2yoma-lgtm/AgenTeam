@@ -189,7 +189,7 @@ html[data-font-size='xl'] {
   cursor: pointer !important;
 }
 
-/* Plan 2: Seamless same-color breathing drag band (24px on Windows, 44px on macOS).
+/* Plan 2: Seamless drag band (12px in the expanded Windows sidebar, 24px in its main titlebar, 44px on macOS).
  * Zero gray overlay and zero bottom divider so left sidebar (--global-sidebar-bg) and
  * center/right workspace (--paper-elevated) extend continuously to the top window edge. */
 .custom-titlebar.global-titlebar,
@@ -646,6 +646,7 @@ html[data-color-scheme='dark'] {
 }
 
 .global-sidebar[data-global-sidebar-mode='expanded'] .global-sidebar-brand {
+  --global-sidebar-brand-icon-size: 28px;
   top: 0;
   left: 14px;
   right: 48px;
@@ -702,7 +703,7 @@ html[data-color-scheme='dark'] {
   min-width: 0;
   align-items: center;
   justify-content: flex-start;
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1;
 }
 
@@ -3715,6 +3716,10 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.global-sidebar-nav-meta[data-global-sidebar-create-target] {
+  color: var(--accent);
 }
 
 .global-sidebar-nav-dot {

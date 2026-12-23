@@ -3390,6 +3390,27 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
+  it('centers the brand and toggle together below a compact Windows drag region', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    try {
+      mocks.forcedRail = false;
+      window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+        version: 1, preferredMode: 'expanded', collapsedWorkspaceKeys: [],
+      }));
+      renderSidebar();
+      const row = document.querySelector('[data-global-sidebar-brand-row]') as HTMLElement;
+      expect(row.previousElementSibling).toHaveClass('h-3');
+      expect(row).toHaveClass('items-center', 'h-8');
+      expect(row.querySelector('[data-global-sidebar-brand]')).toHaveClass('items-center');
+      const toggle = row.querySelector('[data-global-sidebar-toggle]') as HTMLElement;
+      expect(toggle).toHaveClass('items-center', 'absolute');
+      fireEvent.click(toggle);
+      expect(row.previousElementSibling).toHaveClass('h-11');
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it('places expanded collapse toggle on the brand row right edge and aligns symmetric footer toolbar with nav horizontal inset', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
@@ -3410,7 +3431,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(header).toContainElement(titlebarSpacer);
     expect(titlebarSpacer).toHaveClass(
       'custom-titlebar',
-      navigator.platform?.includes('Win') ? 'h-6' : 'h-11',
+      navigator.platform?.includes('Win') ? 'h-3' : 'h-11',
       'shrink-0',
     );
     expect(titlebarSpacer).not.toHaveClass('h-2');
@@ -4067,6 +4088,12 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       expect(branch.querySelector('[data-global-sidebar-leader-section]')).toBeNull();
     });
     expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
+  });
+
+  it('uses the brand accent only for the create-session team name, keeping nav counts secondary', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    expect(css).toMatch(/\.global-sidebar-nav-meta\[data-global-sidebar-create-target\]\s*\{\s*color: var\(--accent\);\s*\}/);
+    expect(css).toMatch(/\.global-sidebar-nav-meta\s*\{[^}]*color: var\(--ink-secondary\);/);
   });
 
   it('defines A3 lightweight segmented mode switch and 1B soft-inset nav rows in index.css', () => {

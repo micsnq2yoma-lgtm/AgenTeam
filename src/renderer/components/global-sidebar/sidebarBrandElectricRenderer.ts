@@ -13,8 +13,7 @@ import {
 export const SIDEBAR_BRAND_ELECTRIC_THRESHOLD_WIDTH = GLOBAL_SIDEBAR_DEFAULT_WIDTH + 8;
 export const SIDEBAR_BRAND_ELECTRIC_MAX_WIDTH = GLOBAL_SIDEBAR_MAX_WIDTH;
 
-// Scaled ×0.95 from 48px to stay in the same proportion to the shrunk brand row
-// (static mark 36.1px, electric CSS box 43.7px, both ×0.95 from 38px/46px).
+// Center the glow in the 43.7px CSS box independently of the static icon slot.
 export const ELECTRIC_LOGO_CSS_SIZE = 45.6;
 export const ELECTRIC_ARC_CANVAS_HEIGHT = 44;
 export const ELECTRIC_ARC_BLEED_X = 4;
