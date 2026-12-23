@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "agenteam-document-worker"
-version = "0.8.29"
+version = "0.8.30"
 dependencies = [
  "anydoc",
  "image",
