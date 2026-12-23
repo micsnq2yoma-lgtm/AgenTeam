@@ -170,26 +170,26 @@ describe('production Theme contrast', () => {
     const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
     const dark = scheme === 'dark';
     expect(Object.fromEntries(tokens)).toMatchObject({
-      '--user-bubble-bg': dark ? '#111111' : '#141414',
-      '--user-bubble-border': dark ? '1px solid #464646' : '1px solid #141414',
-      '--user-bubble-shadow': dark ? 'none' : '0 1px 2px rgba(0, 0, 0, 0.16)',
-      '--user-bubble-ink': '#FFFFFF',
-      '--user-bubble-ink-secondary': '#D4D4D4',
-      '--user-bubble-ink-muted': '#BDBDBD',
-      '--user-bubble-line': dark ? '#3D3D3D' : '#3A3A3A',
-      '--user-bubble-link': '#FFFFFF',
-      '--user-bubble-link-hover': '#E5E5E5',
-      '--user-bubble-surface-subtle': dark ? '#242424' : '#2A2A2A',
-      '--user-bubble-accent-bg': dark ? '#202020' : '#242424',
-      '--user-bubble-accent-ink': '#FFFFFF',
-      '--user-bubble-selection-bg': 'rgb(255 255 255 / 0.24)',
-      '--user-quote-rule': dark ? '#7A7A7A' : '#707070',
-      '--user-quote-author': '#FFFFFF',
-      '--user-quote-excerpt': '#BDBDBD',
-      '--channel-badge-bg': dark ? '#202020' : '#242424',
-      '--channel-badge-text': '#F2F2F2',
-      '--channel-badge-border': dark ? '#3D3D3D' : '#3A3A3A',
-      '--channel-badge-dot-weixin': '#3DDC84',
+      '--user-bubble-bg': dark ? '#1B1715' : '#2A2420',
+      '--user-bubble-border': dark ? '1px solid #4B433D' : '1px solid #2A2420',
+      '--user-bubble-shadow': dark ? 'inset 0 1px 0 rgba(255, 245, 235, 0.05)' : '0 1px 2px rgba(25, 25, 25, 0.14), 0 4px 12px rgba(25, 25, 25, 0.08)',
+      '--user-bubble-ink': '#F6EFE7',
+      '--user-bubble-ink-secondary': dark ? '#DFD5CA' : '#DED4CA',
+      '--user-bubble-ink-muted': dark ? '#CDBFB2' : '#C9BCB0',
+      '--user-bubble-line': dark ? '#4D443D' : '#4C423A',
+      '--user-bubble-link': dark ? '#F4B990' : '#F2B48A',
+      '--user-bubble-link-hover': '#F6EFE7',
+      '--user-bubble-surface-subtle': dark ? '#2B2521' : '#3B332D',
+      '--user-bubble-accent-bg': dark ? '#2A2420' : '#3A322C',
+      '--user-bubble-accent-ink': dark ? '#EFE5DA' : '#EDE3D8',
+      '--user-bubble-selection-bg': 'rgb(246 239 231 / 0.24)',
+      '--user-quote-rule': dark ? '#9C8B7C' : '#8F7F71',
+      '--user-quote-author': '#F6EFE7',
+      '--user-quote-excerpt': dark ? '#CDBFB2' : '#C9BCB0',
+      '--channel-badge-bg': dark ? '#2A2420' : '#3A322C',
+      '--channel-badge-text': dark ? '#EFE5DA' : '#EDE3D8',
+      '--channel-badge-border': dark ? '#4D443D' : '#4C423A',
+      '--channel-badge-dot-weixin': '#4ADE80',
       '--channel-badge-dot-feishu': '#22B8CF',
       '--channel-badge-dot-wecom': '#5B93F5',
       '--channel-badge-dot-other': '#9CA3AF',
@@ -197,6 +197,8 @@ describe('production Theme contrast', () => {
     for (const platform of ['weixin', 'feishu', 'wecom', 'other']) {
       expect(contrast(tokens.get('--channel-badge-dot-' + platform)!, tokens.get('--channel-badge-bg')!)).toBeGreaterThanOrEqual(3);
     }
+    expect(contrast(tokens.get('--user-bubble-ink')!, tokens.get('--user-bubble-surface-subtle')!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(tokens.get('--user-bubble-accent-ink')!, tokens.get('--user-bubble-accent-bg')!)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(tokens.get('--channel-badge-text')!, tokens.get('--channel-badge-bg')!)).toBeGreaterThanOrEqual(4.5);
     for (const key of ['--user-quote-author', '--user-quote-excerpt', '--user-bubble-ink', '--user-bubble-ink-muted', '--user-bubble-link']) {
       expect(contrast(tokens.get(key)!, tokens.get('--user-bubble-bg')!)).toBeGreaterThanOrEqual(4.5);
