@@ -1,4 +1,4 @@
-import { isSilentAssistantChannelText } from '../session-core/channel-delivery';
+import { assistantChannelBody } from '../session-core/channel-delivery';
 
 export type ImReplyPayload = Record<string, unknown> & {
   text?: string;
@@ -15,8 +15,9 @@ export function formatImResumeFailure(text: string): string {
 }
 
 export function buildImCompletePayload(text: string): ImTerminalPayload {
+  const body = assistantChannelBody(text);
   return {
-    finalPayloads: text.trim() && !isSilentAssistantChannelText(text) ? [{ text }] : [],
+    finalPayloads: body.trim() ? [{ text: body }] : [],
   };
 }
 

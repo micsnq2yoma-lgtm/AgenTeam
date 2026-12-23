@@ -365,6 +365,8 @@ pub(crate) async fn push_assistant_text_for_session(
     session_id: &str,
     text: &str,
 ) -> Result<bool, String> {
+    let body = super::outbound_sanitize::channel_body(text);
+    let text = body.as_str();
     if text.trim().is_empty() {
         return Ok(false);
     }
@@ -415,7 +417,9 @@ pub(crate) async fn push_assistant_text(
     target: &SessionChannelTarget,
     text: &str,
 ) -> Result<(), String> {
-    if should_suppress_silent_reply(&target.source_type, text) {
+    let body = super::outbound_sanitize::channel_body(text);
+    let text = body.as_str();
+    if text.trim().is_empty() || should_suppress_silent_reply(&target.source_type, text) {
         return Ok(());
     }
     let delivery_chat_id = resolve_delivery_chat_id(target);
