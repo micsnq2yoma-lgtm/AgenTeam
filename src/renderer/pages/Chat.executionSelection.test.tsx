@@ -1596,6 +1596,7 @@ it("workspace transition to overlay closes immediately and permits reopening", (
 it.each(["isMaximized", "isFullscreen"] as const)("workspace restore from %s closes once even on a wide screen", async (state) => {
   vi.stubGlobal("__TAURI_INTERNALS__", {
     transformCallback: () => 1,
+    unregisterCallback: vi.fn(),
     invoke: async () => 1,
   });
   vi.stubGlobal("__TAURI_EVENT_PLUGIN_INTERNALS__", { unregisterListener: vi.fn() });

@@ -1299,10 +1299,10 @@ export default function Chat({
     browserPresented: browserUrl !== null && splitActiveView === 'browser',
     onResize: handleChatContainerResize,
   });
-  const resetWorkspace = useCallback((visible: boolean) => {
+  const closeWorkspaceImmediately = useCallback(() => {
     defaultWorkspacePendingRef.current = false;
     clearWorkspacePanelUnmountTimer();
-    dispatchWorkspacePanelDisclosure({ type: 'initialize', visible });
+    dispatchWorkspacePanelDisclosure({ type: 'initialize', visible: false });
   }, [clearWorkspacePanelUnmountTimer]);
 
   const previousWorkspaceMode = useRef<typeof workspacePanelMode | null>(null);
@@ -1310,10 +1310,13 @@ export default function Chat({
     if (!chatLayoutReady) return;
     const wasInline = previousWorkspaceMode.current === 'inline';
     previousWorkspaceMode.current = workspacePanelMode;
-    if (defaultWorkspacePendingRef.current || (wasInline && workspacePanelMode === 'overlay')) {
-      resetWorkspace(workspacePanelMode === 'inline');
+    if (defaultWorkspacePendingRef.current) {
+      defaultWorkspacePendingRef.current = false;
+      dispatchWorkspacePanelDisclosure({ type: 'initialize', visible: workspacePanelMode === 'inline' });
+    } else if (wasInline && workspacePanelMode === 'overlay') {
+      closeWorkspaceImmediately();
     }
-  }, [chatLayoutReady, workspacePanelMode, resetWorkspace]);
+  }, [chatLayoutReady, workspacePanelMode, closeWorkspaceImmediately]);
 
   // A restored window can still be wide enough for inline layout.
   useEffect(() => {
@@ -1333,7 +1336,7 @@ export default function Chat({
         expanded = maximized || fullscreen;
         // A manual open after this resize takes precedence over late IPC.
         if (wasExpanded && !expanded && revision === workspaceOpenRevision.current) {
-          resetWorkspace(false);
+          closeWorkspaceImmediately();
         }
       } catch {
         // Keep the last valid sample while the native window is unavailable.
@@ -1345,7 +1348,7 @@ export default function Chat({
       sequence++;
       window.removeEventListener('resize', sample);
     };
-  }, [isActive, resetWorkspace]);
+  }, [isActive, closeWorkspaceImmediately]);
 
   // Should the terminal component stay mounted? (for xterm.js state preservation)
   const terminalMounted =
