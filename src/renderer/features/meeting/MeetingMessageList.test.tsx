@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -54,17 +56,20 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
       />,
     );
 
-    // User avatar on right
+    // User avatar on right (pure head asset)
     const userAvatar = screen.getByTestId('meeting-user-avatar');
     expect(userAvatar).toHaveClass('meeting-avatar', 'meeting-avatar--emperor');
     expect(userAvatar.querySelector('img')?.getAttribute('alt')).toBe('皇上');
+    expect(userAvatar.querySelector('img')?.getAttribute('src')).toContain('emperor-head.png');
 
-    // Left avatars: eunuch & minister
+    // Left avatars: eunuch & minister (pure head assets)
     const speakerAvatars = screen.getAllByTestId('meeting-speaker-avatar');
     expect(speakerAvatars).toHaveLength(2);
     expect(speakerAvatars[0]).toHaveClass('meeting-avatar', 'meeting-avatar--eunuch');
+    expect(speakerAvatars[0]?.querySelector('img')?.getAttribute('src')).toContain('eunuch-head.png');
     expect(speakerAvatars[0]).toHaveAttribute('title', '点击 @ 公公（会议助理）');
     expect(speakerAvatars[1]).toHaveClass('meeting-avatar', pickSpeakerAvatarTone('核心研发'));
+    expect(speakerAvatars[1]?.querySelector('img')?.getAttribute('src')).toContain('minister-head.png');
     expect(speakerAvatars[1]).toHaveAttribute('title', '点击 @ 研发负责人');
 
     fireEvent.click(speakerAvatars[0]!);
@@ -87,6 +92,29 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
     const agentReply = screen.getByTestId('meeting-agent-reply');
     expect(assistantReply.querySelector('.markdown-content.markdown-content--compact')).toBeTruthy();
     expect(agentReply.querySelector('.markdown-content.markdown-content--compact')).toBeTruthy();
+  });
+
+  it('unifies circular 3x pure-head meeting avatars and 6-color pure cool minister palette across meeting & sidebar', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');
+
+    // Circular 38x38 avatar with 3x pixelated 14x10 pure-head framing
+    expect(css).toContain('.meeting-avatar {\n  position: relative;\n  width: 38px;\n  height: 38px;\n  border-radius: 9999px;');
+    expect(css).toContain('width: 42px;\n  height: 30px;\n  max-width: none;\n  image-rendering: pixelated;');
+
+    // Exclusive Emperor warm yellow & Eunuch cinnabar red (light + dark)
+    expect(css).toContain('background-color: #f5e2b8;');
+    expect(css).toContain('background-color: #5c4d2e;');
+    expect(css).toContain('background-color: #f0cdcb;');
+    expect(css).toContain('background-color: #5e3636;');
+
+    // 6 pure cool minister tones unified across sidebar team cards and meeting avatars (no warm yellow/red collisions)
+    for (const coolHex of ['#d3e1ec', '#d4e4d8', '#e0d8ec', '#cfe4e4', '#d6dcf0', '#dde2e8']) {
+      expect(css).toContain(`background-color: ${coolHex};`);
+    }
+    expect(css).toContain('--team-card-morandi-0: #d3e1ec;');
+    expect(css).toContain('--team-card-morandi-5: #dde2e8;');
+    expect(css).not.toContain('--team-card-morandi-0: #f3d8c7;');
+    expect(css).not.toContain('--team-card-morandi-4: #efe4c6;');
   });
 
   it('inserts centered time dividers on first message, >= 5 min gap, and cross-day boundaries', () => {

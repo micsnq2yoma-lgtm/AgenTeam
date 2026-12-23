@@ -24,9 +24,9 @@ import type {
   MeetingDispatchRecord,
   MeetingMessageMeta,
 } from '../../../shared/types/meeting';
-import emperorAvatar from './assets/emperor-1.png';
-import eunuchAvatar from './assets/eunuch-1.png';
-import ministerAvatar from './assets/minister-1.png';
+import emperorHeadAvatar from './assets/emperor-head.png';
+import eunuchHeadAvatar from './assets/eunuch-head.png';
+import ministerHeadAvatar from '@/assets/brand/minister-head.png';
 
 export interface MeetingTimelineMessage {
   attachments?: AttachmentPreviewItem[];
@@ -558,7 +558,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                         title="皇上（你）"
                         data-testid="meeting-user-avatar"
                       >
-                        <img src={emperorAvatar} alt="皇上" />
+                        <img src={emperorHeadAvatar} alt="皇上" />
                       </div>
                     )}
                   </div>
@@ -605,7 +605,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                       aria-label={`点击 @ ${meta.speakerName}`}
                       data-testid="meeting-speaker-avatar"
                     >
-                      <img src={ministerAvatar} alt={meta.speakerName} />
+                      <img src={ministerHeadAvatar} alt={meta.speakerName} />
                     </button>
                   )}
 
@@ -705,7 +705,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                     aria-label="点击 @ 公公（会议助理）"
                     data-testid="meeting-speaker-avatar"
                   >
-                    <img src={eunuchAvatar} alt="公公（会议助理）" />
+                    <img src={eunuchHeadAvatar} alt="公公（会议助理）" />
                   </button>
                 )}
 
@@ -756,7 +756,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
 
         {activeThinkingList.map((speaker, idx) => {
           const isEunuch = speaker.id === 'eunuch';
-          const avatarSrc = isEunuch ? eunuchAvatar : ministerAvatar;
+          const avatarSrc = isEunuch ? eunuchHeadAvatar : ministerHeadAvatar;
           const avatarTone = isEunuch
             ? 'meeting-avatar--eunuch'
             : pickSpeakerAvatarTone(speaker.teamName || speaker.name);
