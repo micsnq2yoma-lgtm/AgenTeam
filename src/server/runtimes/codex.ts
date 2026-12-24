@@ -37,6 +37,7 @@ import {
   type McpStartupDemand,
   type McpStartupLease,
 } from '../session-core/mcp-startup-admission-client';
+import { bindDeferredTools } from './codex-deferred-tools';
 import { CODEX_PERMISSION_MODES } from '../../shared/types/runtime';
 import { coerceFileChanges, formatFileChangeForResult } from '../../shared/fileChange';
 import type { AgentPlanTodo, AgentRuntime, ConversationBranchBoundary, ConversationBranchResult, RuntimeConfigCapabilities, RuntimeProcess, SessionStartOptions, UnifiedEvent, UnifiedEventCallback, ResolvedImagePayload, SubAgentScope } from './types';
@@ -2904,7 +2905,12 @@ class CodexProcess implements RuntimeProcess {
   workspacePolicy?: CodexWorkspacePolicy;
   additionalWritableRoots: string[] = [];
   sandbox: CodexSandboxMode = 'workspace-write';
+  deferredTools?: ReturnType<typeof bindDeferredTools>;
   permissionMode = '';
+
+  requiresPermissionModeRestart(mode: string | undefined): boolean {
+    return (mode === 'read-only-unattended') !== (this.permissionMode === 'read-only-unattended');
+  }
   defaultPermissionMode = 'full-auto';
   /** #324 — NORMALIZED effort level ('' = Codex default). Carried on every
    *  turn/start (its `effort` overrides "this turn and subsequent turns"),
@@ -3007,6 +3013,8 @@ function mapPermissionMode(mode: string, source: RuntimeSource): {
   approval: CodexApprovalPolicy; sandbox: CodexSandboxMode; reviewer: CodexApprovalsReviewer;
 } {
   switch (mode) {
+    case 'read-only-unattended':
+      return { approval: 'never', sandbox: 'read-only', reviewer: 'user' };
     case 'suggest':
       return { approval: 'untrusted', sandbox: 'read-only', reviewer: 'user' };
     case 'auto-edit':
@@ -3828,7 +3836,8 @@ export class CodexRuntime implements AgentRuntime {
       ? options.managedCodexExtensions
       : undefined;
     const extensionMaterialization = materializeManagedCodexExtensions(extensionSnapshot);
-    let runtimeMcpServers = extensionSnapshot?.mcpServers ?? options.mcpServers;
+    let runtimeMcpServers = options.permissionMode === 'read-only-unattended'
+      ? [] : extensionSnapshot?.mcpServers ?? options.mcpServers;
     const usesManagedBrowserHost = runtimeSource === 'managed-provider'
       && runtimeMcpServers?.some(
         server => server.id === MANAGED_BROWSER_MCP_ID && server.command === '__browser_host__',
@@ -4433,7 +4442,11 @@ export class CodexRuntime implements AgentRuntime {
         publishMcpToolCatalog([]);
         scheduleMcpToolCatalogRefresh();
       } else {
-        // New thread
+        // The 0.177.3 namespace schema is experimental and start-only.
+        if (enableManagedRawEvents && context.version === '0.177.3' && extensionSnapshot
+          && process.env.AGENTEAM_CODEX_DEFER_LOADING === '1' && permMode !== 'read-only-unattended') {
+          codexProc.deferredTools = bindDeferredTools(extensionSnapshot, codexProc.processGeneration);
+        }
         const startParams = {
           cwd: effectiveCwd,
           model: options.model || null,
@@ -4443,8 +4456,8 @@ export class CodexRuntime implements AgentRuntime {
           sandbox,
           developerInstructions: options.systemPromptAppend || null,
           ephemeral: options.ephemeral ?? false,
-          ...(extensionSnapshot?.dynamicTools.length
-            ? { dynamicTools: extensionSnapshot.dynamicTools }
+          ...(permMode !== 'read-only-unattended' && extensionSnapshot?.dynamicTools.length
+            ? { dynamicTools: codexProc.deferredTools?.declarations ?? extensionSnapshot.dynamicTools }
             : {}),
           ...(enableManagedRawEvents ? { experimentalRawEvents: true } : {}),
         };
@@ -4827,6 +4840,7 @@ export class CodexRuntime implements AgentRuntime {
       throw new Error('This Codex CLI does not support Approve for me. Update Codex or select Ask for approval / Full Access.');
     }
     codexProc.approvalsReviewer = reviewer;
+    if (nextMode === 'read-only-unattended') codexProc.abortPendingHostCalls('Read-only review');
     codexProc.permissionMode = nextMode;
     codexProc.approvalPolicy = approval;
     codexProc.sandbox = sandbox;
@@ -6157,10 +6171,18 @@ export class CodexRuntime implements AgentRuntime {
     const threadId = stringValue(params.threadId);
     const turnId = stringValue(params.turnId);
     const callId = stringValue(params.callId);
-    const tool = stringValue(params.tool);
+    const wireName = stringValue(params.tool);
+    const tool = codexProc.deferredTools
+      ? codexProc.deferredTools.resolve(params.namespace, wireName ?? '')
+      : params.namespace == null ? wireName : undefined;
     const reject = (message: string): void => {
       codexProc.rpc.respond(rpcId, codexHostToolFailure(message));
     };
+    // Host tools execute outside the filesystem sandbox.
+    if (codexProc.permissionMode === 'read-only-unattended') {
+      reject('Read-only review');
+      return;
+    }
     if (!snapshot || !dispatcher) {
       reject('Managed Codex Host tools are not enabled for this Session.');
       return;
@@ -6196,7 +6218,7 @@ export class CodexRuntime implements AgentRuntime {
       callId,
       threadId,
       turnId,
-      params,
+      params: { ...params, tool },
       controller,
       settled: false,
     };
@@ -6287,13 +6309,20 @@ export class CodexRuntime implements AgentRuntime {
       return;
     }
     const requestId = String(rpcId);
-    const track = (pending: PendingCodexRequest): void => {
+    const track = (pending: PendingCodexRequest): boolean => {
+      if (codexProc.permissionMode === 'read-only-unattended') {
+        const action = serializeCodexPermissionResponse(pending, 'deny');
+        if (action.type === 'error') codexProc.rpc.respondError(rpcId, action.code, action.message);
+        else codexProc.rpc.respond(rpcId, action.result);
+        return false;
+      }
       codexProc.pendingRequests.set(requestId, pending);
+      return true;
     };
 
     switch (method) {
       case 'item/commandExecution/requestApproval': {
-        track({ kind: 'command_approval', rpcId, method, params: p });
+        if (!track({ kind: 'command_approval', rpcId, method, params: p })) return;
         onEvent({
           kind: 'permission_request',
           requestId,
@@ -6309,7 +6338,7 @@ export class CodexRuntime implements AgentRuntime {
       }
 
       case 'item/fileChange/requestApproval': {
-        track({ kind: 'file_approval', rpcId, method, params: p });
+        if (!track({ kind: 'file_approval', rpcId, method, params: p })) return;
         onEvent({
           kind: 'permission_request',
           requestId,
@@ -6334,7 +6363,7 @@ export class CodexRuntime implements AgentRuntime {
           codexProc.rpc.respond(rpcId, action.type === 'result' ? action.result : null);
           break;
         }
-        track({ kind: 'tool_user_input', rpcId, method, params: p });
+        if (!track({ kind: 'tool_user_input', rpcId, method, params: p })) return;
         onEvent({
           kind: 'permission_request',
           requestId,
@@ -6363,7 +6392,7 @@ export class CodexRuntime implements AgentRuntime {
             }
             break;
           }
-          track({ kind: 'mcp_elicitation', rpcId, method, params: p });
+          if (!track({ kind: 'mcp_elicitation', rpcId, method, params: p })) return;
           onEvent({
             kind: 'permission_request',
             requestId,
@@ -6373,7 +6402,7 @@ export class CodexRuntime implements AgentRuntime {
           });
           break;
         }
-        track({ kind: 'mcp_elicitation', rpcId, method, params: p });
+        if (!track({ kind: 'mcp_elicitation', rpcId, method, params: p })) return;
         const isToolApproval = isCodexMcpApprovalElicitation(p);
         onEvent({
           kind: 'permission_request',
@@ -6391,7 +6420,7 @@ export class CodexRuntime implements AgentRuntime {
       }
 
       case 'item/permissions/requestApproval': {
-        track({ kind: 'permissions_approval', rpcId, method, params: p });
+        if (!track({ kind: 'permissions_approval', rpcId, method, params: p })) return;
         onEvent({
           kind: 'permission_request',
           requestId,
@@ -6408,7 +6437,7 @@ export class CodexRuntime implements AgentRuntime {
 
       case 'execCommandApproval':
       case 'applyPatchApproval': {
-        track({ kind: method === 'execCommandApproval' ? 'command_approval' : 'file_approval', rpcId, method, params: p });
+        if (!track({ kind: method === 'execCommandApproval' ? 'command_approval' : 'file_approval', rpcId, method, params: p })) return;
         onEvent({
           kind: 'permission_request',
           requestId,

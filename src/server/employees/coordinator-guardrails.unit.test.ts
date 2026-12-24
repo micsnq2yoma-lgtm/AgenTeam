@@ -28,6 +28,12 @@ it('coordinator enforces the current employee policy against the team root, incl
       expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'antigravity' }, mode)).toThrow('COORDINATOR');
     }
     expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'codex' }, 'suggest')).not.toThrow();
+    const codex = { ...context, runtime: 'codex' as const };
+    for (const mode of ['accept-edits', 'auto-edit', 'full-auto', 'no-restrictions']) {
+      expect(() => assertCoordinatorRuntimePermission(codex, mode)).toThrow('COORDINATOR_WRITE_DENIED');
+    }
+    expect(() => assertCoordinatorRuntimePermission(codex, 'read-only-unattended')).not.toThrow();
+    expect(coerceExternalRuntimePermissionMode('read-only-unattended', 'codex', 'start')).toBe('read-only-unattended');
     expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'antigravity' }, 'plan')).not.toThrow();
     for (const path of ['hard.md', join(repo, 'new.md'), 'escape/sub/plan.md', 'dangling/day.md', '../Team-Hub/new.md', 'workspace/app.ts', '~/a.md', repo, '../Team-Hub/a.ts', '..\\Team-Hub/a.ts', 'escape/new/a.ts', 'escape', 'escape/../x', 'C:\\other\\x', '']) {
       expect(deny(path)).toContain('employee send');

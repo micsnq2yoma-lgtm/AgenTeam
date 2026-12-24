@@ -1,3 +1,4 @@
+import { bindDeferredTools } from '../codex-deferred-tools';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -61,8 +62,16 @@ describe('Managed Codex Host tool dispatcher', () => {
     const [first, second] = await Promise.all([attach(), attach()]);
     expect(first.dynamicTools).toHaveLength(1);
     expect(second.dynamicTools).toEqual(first.dynamicTools);
+    const old = bindDeferredTools(first, 'generation-one')!;
+    const fresh = bindDeferredTools(second, 'generation-two')!;
+    const namespace = old.declarations[0].name;
+    expect(old.resolve(namespace, 'echo')).toBe(first.dynamicTools[0].name);
+    expect(fresh.resolve(namespace, 'echo')).toBeUndefined();
+    expect(fresh.resolve(fresh.declarations[0].name, 'echo')).toBe(second.dynamicTools[0].name);
+    expect(bindDeferredTools({ ...first, dynamicTools: [...first.dynamicTools, ...first.dynamicTools] }, 'collision')).toBeUndefined();
     await expect(first.hostToolDispatcher!.dispatch(call(first.dynamicTools[0]!.name, {}))).resolves.toMatchObject({ success: true });
     first.hostToolDispatcher!.dispose('replacement accepted');
+    expect(old.resolve(namespace, 'echo')).toBeUndefined();
     first.hostToolDispatcher!.dispose('duplicate disposal');
     await expect(second.hostToolDispatcher!.dispatch(call(second.dynamicTools[0]!.name, {}, 'generation-two'))).resolves.toMatchObject({ success: true });
     second.hostToolDispatcher!.dispose('end');
