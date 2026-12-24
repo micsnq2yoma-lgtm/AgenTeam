@@ -408,7 +408,11 @@ export function evaluateRegressionGate({ baseline, candidate, thresholds = {} })
 
   const baseQ = normalizeMetric(baseline.qualityPassRate);
   const candQ = normalizeMetric(candidate.qualityPassRate);
-  if (baseQ !== null && candQ !== null && candQ < baseQ - maxQualityDrop) {
+  if (baseQ !== null && candQ === null) {
+    blockers.push(
+      `quality_degraded_to_na: pass rate degraded from ${(baseQ * 100).toFixed(1)}% to NA`,
+    );
+  } else if (baseQ !== null && candQ !== null && candQ < baseQ - maxQualityDrop) {
     blockers.push(
       `quality_regression: pass rate dropped from ${(baseQ * 100).toFixed(1)}% to ${(candQ * 100).toFixed(1)}%`,
     );
@@ -416,7 +420,11 @@ export function evaluateRegressionGate({ baseline, candidate, thresholds = {} })
 
   const baseCost = normalizeMetric(baseline.costPerSuccessfulTaskUsd);
   const candCost = normalizeMetric(candidate.costPerSuccessfulTaskUsd);
-  if (baseCost !== null && candCost !== null) {
+  if (baseCost !== null && candCost === null) {
+    blockers.push(
+      `cost_degraded_to_na: cost/successful task degraded from ${baseCost} USD to NA`,
+    );
+  } else if (baseCost !== null && candCost !== null) {
     if (baseCost === 0 && candCost > 0) {
       blockers.push(
         `cost_regression: cost/successful task regressed from 0 USD to ${candCost} USD`,
@@ -431,9 +439,21 @@ export function evaluateRegressionGate({ baseline, candidate, thresholds = {} })
     }
   }
 
+  const baseTtft50 = normalizeMetric(baseline.ttftP50Ms);
+  const candTtft50 = normalizeMetric(candidate.ttftP50Ms);
+  if (baseTtft50 !== null && candTtft50 === null) {
+    blockers.push(
+      `ttft_p50_degraded_to_na: TTFT P50 degraded from ${baseTtft50}ms to NA`,
+    );
+  }
+
   const baseTtft95 = normalizeMetric(baseline.ttftP95Ms);
   const candTtft95 = normalizeMetric(candidate.ttftP95Ms);
-  if (baseTtft95 !== null && candTtft95 !== null) {
+  if (baseTtft95 !== null && candTtft95 === null) {
+    blockers.push(
+      `ttft_p95_degraded_to_na: TTFT P95 degraded from ${baseTtft95}ms to NA`,
+    );
+  } else if (baseTtft95 !== null && candTtft95 !== null) {
     if (baseTtft95 === 0 && candTtft95 > 0) {
       blockers.push(
         `ttft_p95_regression: TTFT P95 regressed from 0ms to ${candTtft95}ms`,
@@ -450,7 +470,11 @@ export function evaluateRegressionGate({ baseline, candidate, thresholds = {} })
 
   const baseTotal95 = normalizeMetric(baseline.totalLatencyP95Ms);
   const candTotal95 = normalizeMetric(candidate.totalLatencyP95Ms);
-  if (baseTotal95 !== null && candTotal95 !== null) {
+  if (baseTotal95 !== null && candTotal95 === null) {
+    blockers.push(
+      `tail_latency_p95_degraded_to_na: total P95 degraded from ${baseTotal95}ms to NA`,
+    );
+  } else if (baseTotal95 !== null && candTotal95 !== null) {
     if (baseTotal95 === 0 && candTotal95 > 0) {
       blockers.push(
         `tail_latency_p95_regression: total P95 regressed from 0ms to ${candTotal95}ms`,

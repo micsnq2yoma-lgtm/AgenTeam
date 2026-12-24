@@ -16,6 +16,7 @@ import {
 } from '../../scripts/bench/iss039/metrics.mjs';
 import { generateReplaySuite } from '../../scripts/bench/iss039/replay-suite.mjs';
 import * as liveSampler from '../../scripts/bench/iss039/live-sampler.mjs';
+import * as benchRunner from '../../scripts/bench/iss039/run.mjs';
 
 function makeSample(overrides: Partial<BenchSample> = {}): BenchSample {
   return {
@@ -647,5 +648,138 @@ describe('ISS-039 Stage 1 benchmark metrics & regression gate', () => {
     });
     expect(check.realDataDirUnchanged).toBe(false);
     expect(check.isolationClean).toBe(false);
+  });
+
+  // --- Final regression gate hardening (3 P1 bypass fixes) ---
+  it('P1-gate-1: blocks when candidate is missing a required baseline cell instead of silently skipping it', () => {
+    const runner = benchRunner as unknown as {
+      compareSummariesWithGate: (
+        base: Record<string, Record<string, unknown>>,
+        cand: Record<string, Record<string, unknown>>,
+      ) => {
+        passed: boolean;
+        blockers: string[];
+        groups: Record<string, Record<string, { passed: boolean; blockers: string[] }>>;
+      };
+    };
+
+    const goodCell = {
+      sampleCount: 30,
+      successCount: 30,
+      qualityPassRate: 1.0,
+      isolationClean: true,
+      ttftP50Ms: 300,
+      ttftP95Ms: 450,
+      totalLatencyP50Ms: 900,
+      totalLatencyP95Ms: 1200,
+      costPerSuccessfulTaskUsd: 0.02,
+      avgPrimaryUsd: 0.02,
+      avgAuxTitleGenUsd: 0,
+      cacheReadRatio: 0.5,
+    };
+
+    const verdict = runner.compareSummariesWithGate(
+      { builtin: { N0: goodCell, AT: goodCell } },
+      { builtin: { N0: goodCell } }, // AT cell missing!
+    );
+    expect(verdict.passed).toBe(false);
+    expect(verdict.groups.builtin?.N0?.passed).toBe(true);
+    expect(verdict.groups.builtin?.AT?.passed).toBe(false);
+    expect(verdict.blockers.some((b) => b.includes('builtin/AT') && b.includes('missing_candidate_cell'))).toBe(true);
+  });
+
+  it('P1-gate-2: blocks when baseline has valid numeric metrics but candidate degrades to NA (null)', () => {
+    const degraded = evaluateRegressionGate({
+      baseline: {
+        costPerSuccessfulTaskUsd: 0.025,
+        ttftP50Ms: 400,
+        ttftP95Ms: 650,
+        totalLatencyP95Ms: 1800,
+        qualityPassRate: 1.0,
+        cacheReadRatio: 0.6,
+        isolationClean: true,
+      },
+      candidate: {
+        costPerSuccessfulTaskUsd: null,
+        ttftP50Ms: null,
+        ttftP95Ms: null,
+        totalLatencyP95Ms: null,
+        qualityPassRate: null,
+        cacheReadRatio: null,
+        isolationClean: true,
+      },
+    });
+    expect(degraded.passed).toBe(false);
+    expect(degraded.blockers.some((b) => b.includes('quality') && b.includes('degraded_to_na'))).toBe(true);
+    expect(degraded.blockers.some((b) => b.includes('cost') && b.includes('degraded_to_na'))).toBe(true);
+    expect(degraded.blockers.some((b) => b.includes('ttft_p95') && b.includes('degraded_to_na'))).toBe(true);
+    expect(degraded.blockers.some((b) => b.includes('tail_latency_p95') && b.includes('degraded_to_na'))).toBe(true);
+  });
+
+  it('P1-gate-3: in both mode splits fixtureGate and liveGate and never lets fixture PASS mask live isolation/sampling failure', () => {
+    const runner = benchRunner as unknown as {
+      evaluateCompareVerdict?: (opts: {
+        mode: string;
+        compareSource?: string | null;
+        baselineRaw: Record<string, unknown>;
+        replaySummary: Record<string, unknown> | null;
+        liveSummary: Record<string, unknown> | null;
+        liveIsolationCheck: { isolationClean: boolean; realDataDirUnchanged: boolean } | null;
+      }) => {
+        passed: boolean;
+        fixtureGate: { passed: boolean; status: string } | null;
+        liveGate: { passed: boolean; status: string; blockers: string[] } | null;
+      };
+    };
+
+    expect(typeof runner.evaluateCompareVerdict).toBe('function');
+
+    const goodCell = {
+      sampleCount: 30,
+      successCount: 30,
+      qualityPassRate: 1.0,
+      isolationClean: true,
+      ttftP50Ms: 300,
+      ttftP95Ms: 450,
+      totalLatencyP50Ms: 900,
+      totalLatencyP95Ms: 1200,
+      costPerSuccessfulTaskUsd: 0.02,
+      avgPrimaryUsd: 0.02,
+      avgAuxTitleGenUsd: 0,
+      cacheReadRatio: 0.5,
+    };
+
+    // Case A: fixtureGate passes, but live isolation check fails -> overall MUST FAIL, liveGate=FAIL, fixtureGate=PASS.
+    const verdictDirtyLive = runner.evaluateCompareVerdict!({
+      mode: 'both',
+      baselineRaw: {
+        replay: { builtin: { AT: goodCell } },
+        live: { 'claude-code': { N0: goodCell } },
+      },
+      replaySummary: { builtin: { AT: goodCell } },
+      liveSummary: { 'claude-code': { N0: goodCell } },
+      liveIsolationCheck: { isolationClean: false, realDataDirUnchanged: false },
+    });
+    expect(verdictDirtyLive.fixtureGate?.passed).toBe(true);
+    expect(verdictDirtyLive.fixtureGate?.status).toBe('PASS');
+    expect(verdictDirtyLive.liveGate?.passed).toBe(false);
+    expect(verdictDirtyLive.liveGate?.status).toBe('FAIL');
+    expect(verdictDirtyLive.passed).toBe(false);
+
+    // Case B: fixtureGate passes, but live baseline/cells are incomplete (0 compared) -> liveGate=INCOMPLETE, overall MUST FAIL.
+    const verdictIncompleteLive = runner.evaluateCompareVerdict!({
+      mode: 'both',
+      baselineRaw: {
+        replay: { builtin: { AT: goodCell } },
+        live: null,
+      },
+      replaySummary: { builtin: { AT: goodCell } },
+      liveSummary: { 'claude-code': { N0: { ...goodCell, sampleCount: 0, successCount: 0, qualityPassRate: null, isolationClean: null } } },
+      liveIsolationCheck: { isolationClean: true, realDataDirUnchanged: true },
+    });
+    expect(verdictIncompleteLive.fixtureGate?.passed).toBe(true);
+    expect(verdictIncompleteLive.liveGate?.passed).toBe(false);
+    expect(verdictIncompleteLive.liveGate?.status).toBe('INCOMPLETE');
+    expect(verdictIncompleteLive.passed).toBe(false);
   });
 });

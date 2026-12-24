@@ -72,26 +72,41 @@ function buildPairedDeltas(samples, runtimeGroup, baseArm, candArm, selector) {
 
 /**
  * Compare candidate summary against a baseline summary JSON using `evaluateRegressionGate`.
+ * Missing candidate cells for any baseline cell are NEVER skipped — they fail the gate.
  */
 export function compareSummariesWithGate(baselineSummaryByGroup, candidateSummaryByGroup, thresholds = {}) {
   const groups = {};
   const allBlockers = [];
   let comparedCells = 0;
+  let missingCells = 0;
 
   for (const rt of Object.keys(baselineSummaryByGroup ?? {})) {
     const baseArms = baselineSummaryByGroup[rt] ?? {};
     const candArms = candidateSummaryByGroup?.[rt] ?? {};
     for (const arm of Object.keys(baseArms)) {
       const baseCell = baseArms[arm];
-      const candCell = candArms[arm];
-      if (!baseCell || !candCell) continue;
+      if (!baseCell) continue;
       comparedCells += 1;
+      const candCell = candArms[arm];
+      if (!groups[rt]) groups[rt] = {};
+
+      if (!candCell) {
+        missingCells += 1;
+        const msg = `missing_candidate_cell: candidate is missing required baseline cell ${rt}/${arm}`;
+        groups[rt][arm] = {
+          passed: false,
+          blockers: [msg],
+          diagnostics: [],
+        };
+        allBlockers.push(`${rt}/${arm}: ${msg}`);
+        continue;
+      }
+
       const verdict = evaluateRegressionGate({
         baseline: baseCell,
         candidate: candCell,
         thresholds,
       });
-      if (!groups[rt]) groups[rt] = {};
       groups[rt][arm] = verdict;
       for (const b of verdict.blockers) {
         allBlockers.push(`${rt}/${arm}: ${b}`);
@@ -101,9 +116,113 @@ export function compareSummariesWithGate(baselineSummaryByGroup, candidateSummar
 
   return {
     comparedCells,
-    passed: comparedCells > 0 && allBlockers.length === 0,
+    missingCells,
+    passed: comparedCells > 0 && missingCells === 0 && allBlockers.length === 0,
     blockers: allBlockers,
     groups,
+  };
+}
+
+function finalizeGateBucket(result, dataKind, extraBlockers = []) {
+  const blockers = [...(result?.blockers ?? []), ...extraBlockers];
+  const comparedCells = result?.comparedCells ?? 0;
+  const missingCells = result?.missingCells ?? 0;
+  let status;
+  if (blockers.length > 0 || missingCells > 0) {
+    status = 'FAIL';
+  } else if (comparedCells === 0) {
+    status = 'INCOMPLETE';
+  } else {
+    status = 'PASS';
+  }
+  return {
+    dataKind,
+    status,
+    passed: status === 'PASS',
+    comparedCells,
+    missingCells,
+    blockers,
+    groups: result?.groups ?? {},
+  };
+}
+
+/**
+ * Evaluate `--compare` regression gate across replay (`fixture_only`), live, or both.
+ * In `both` mode, `fixtureGate` and `liveGate` are explicitly separated and a passing
+ * `fixtureGate` NEVER masks a failing or incomplete `liveGate` / live isolation violation.
+ */
+export function evaluateCompareVerdict({
+  mode,
+  compareSource = null,
+  baselineRaw,
+  replaySummary = null,
+  liveSummary = null,
+  liveIsolationCheck = null,
+  thresholds = {},
+}) {
+  const effectiveSource = compareSource || (mode === 'both' ? 'both' : mode === 'live' ? 'live' : 'replay');
+
+  const liveIsolationBlockers = [];
+  if (effectiveSource === 'live' || effectiveSource === 'both') {
+    if (!liveIsolationCheck || liveIsolationCheck.isolationClean !== true || liveIsolationCheck.realDataDirUnchanged !== true) {
+      liveIsolationBlockers.push(
+        `live_isolation_violation: isolationClean=${liveIsolationCheck?.isolationClean ?? 'missing'}, realDataDirUnchanged=${liveIsolationCheck?.realDataDirUnchanged ?? 'missing'}`,
+      );
+    }
+  }
+
+  if (effectiveSource === 'both') {
+    const baseReplay = baselineRaw?.replay ?? null;
+    const baseLive = baselineRaw?.live ?? null;
+    const rawFixture = baseReplay ? compareSummariesWithGate(baseReplay, replaySummary ?? {}, thresholds) : null;
+    const rawLive = baseLive ? compareSummariesWithGate(baseLive, liveSummary ?? {}, thresholds) : null;
+
+    const fixtureGate = finalizeGateBucket(rawFixture, 'fixture_only');
+    const liveGate = finalizeGateBucket(rawLive, 'live', liveIsolationBlockers);
+    const allBlockers = [
+      ...fixtureGate.blockers.map((b) => `[fixture] ${b}`),
+      ...liveGate.blockers.map((b) => `[live] ${b}`),
+      ...(liveGate.status === 'INCOMPLETE' ? ['[live] incomplete_live_baseline_or_samples'] : []),
+      ...(fixtureGate.status === 'INCOMPLETE' ? ['[fixture] incomplete_fixture_baseline_or_samples'] : []),
+    ];
+
+    return {
+      mode: 'both',
+      passed: fixtureGate.passed && liveGate.passed,
+      comparedCells: fixtureGate.comparedCells + liveGate.comparedCells,
+      blockers: allBlockers,
+      fixtureGate,
+      liveGate,
+      groups: fixtureGate.groups,
+    };
+  }
+
+  if (effectiveSource === 'live') {
+    const baseLive = baselineRaw?.live ?? (baselineRaw?.replay ? null : baselineRaw);
+    const rawLive = baseLive ? compareSummariesWithGate(baseLive, liveSummary ?? {}, thresholds) : null;
+    const liveGate = finalizeGateBucket(rawLive, 'live', liveIsolationBlockers);
+    return {
+      mode: 'live',
+      passed: liveGate.passed,
+      comparedCells: liveGate.comparedCells,
+      blockers: liveGate.blockers,
+      fixtureGate: null,
+      liveGate,
+      groups: liveGate.groups,
+    };
+  }
+
+  const baseReplay = baselineRaw?.replay ?? baselineRaw;
+  const rawFixture = baseReplay ? compareSummariesWithGate(baseReplay, replaySummary ?? {}, thresholds) : null;
+  const fixtureGate = finalizeGateBucket(rawFixture, 'fixture_only');
+  return {
+    mode: 'replay',
+    passed: fixtureGate.passed,
+    comparedCells: fixtureGate.comparedCells,
+    blockers: fixtureGate.blockers,
+    fixtureGate,
+    liveGate: null,
+    groups: fixtureGate.groups,
   };
 }
 
@@ -185,7 +304,13 @@ function renderMarkdownReport({ generatedAt, staticAudit, replay, live, gateVerd
   if (gateVerdict) {
     lines.push('## 四、单开关回归门禁裁决（`--compare`）');
     lines.push('');
-    lines.push(`- **门禁结论**：\`${gateVerdict.passed ? 'PASS' : 'BLOCK'}\`（比对格数：${gateVerdict.comparedCells}）`);
+    lines.push(`- **总体结论**：\`${gateVerdict.passed ? 'PASS' : 'BLOCK'}\`（比对格数：${gateVerdict.comparedCells}）`);
+    if (gateVerdict.fixtureGate) {
+      lines.push(`- **夹具门禁（\`fixtureGate\` / \`fixture_only\`）**：\`${gateVerdict.fixtureGate.status}\`（比对格数：${gateVerdict.fixtureGate.comparedCells}）`);
+    }
+    if (gateVerdict.liveGate) {
+      lines.push(`- **实测门禁（\`liveGate\` / \`live\`）**：\`${gateVerdict.liveGate.status}\`（比对格数：${gateVerdict.liveGate.comparedCells}）`);
+    }
     if (gateVerdict.blockers.length > 0) {
       lines.push('- **阻断项**：');
       for (const b of gateVerdict.blockers) {
@@ -237,12 +362,14 @@ async function main() {
   let gateVerdict = null;
   if (opts.compare) {
     const baselineRaw = JSON.parse(readFileSync(opts.compare, 'utf8'));
-    const sourceKey =
-      opts.compareSource
-      ?? (opts.mode === 'live' ? 'live' : 'replay');
-    const baseSummary = baselineRaw[sourceKey] ?? baselineRaw;
-    const candSummary = sourceKey === 'live' ? liveResult?.summary : replayResult?.summary;
-    gateVerdict = compareSummariesWithGate(baseSummary, candSummary);
+    gateVerdict = evaluateCompareVerdict({
+      mode: opts.mode,
+      compareSource: opts.compareSource,
+      baselineRaw,
+      replaySummary: replayResult?.summary ?? null,
+      liveSummary: liveResult?.summary ?? null,
+      liveIsolationCheck: liveResult?.isolationCheck ?? null,
+    });
     writeFileSync(
       resolve(opts.outDir, 'gate-verdict.json'),
       `${JSON.stringify(gateVerdict, null, 2)}\n`,
