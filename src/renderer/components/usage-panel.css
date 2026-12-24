@@ -83,7 +83,6 @@
 .usage-panel button { flex: none; padding-block: 0; }
 .usage-panel .usage-muted { color: var(--usage-muted); font-size: 12px; }
 .usage-row strong { flex: none; min-width: 38px; text-align: right; color: var(--level-text, var(--ink)); transition: color 160ms ease-out; }
-:is(.usage-panel, .usage-gauge) [data-level=ample] { --level: var(--usage-ample); --level-text: var(--usage-ample-text); }
 :is(.usage-panel, .usage-gauge) [data-level=steady] { --level: var(--usage-steady); --level-text: var(--usage-steady-text); }
 :is(.usage-panel, .usage-gauge) [data-level=warning] { --level: var(--usage-warning); --level-text: var(--usage-warning-text); }
 :is(.usage-panel, .usage-gauge) [data-level=critical] { --level: var(--usage-critical); --level-text: var(--usage-critical-text); }

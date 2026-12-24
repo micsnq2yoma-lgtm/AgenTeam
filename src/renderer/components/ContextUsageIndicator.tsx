@@ -299,7 +299,7 @@ function UnifiedUsageRingView({
         <UnifiedSingleRing
           outerPercent={outerPercent}
           needlePercent={needlePercent}
-          gaugeLevel={quotaLevel ?? ctxLevel ?? 'ample'}
+          gaugeLevel={quotaLevel ?? ctxLevel ?? 'steady'}
           high={high}
         />
       </button>

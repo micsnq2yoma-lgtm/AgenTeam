@@ -74,7 +74,9 @@ function resolvedColorToken(tokens: Map<string, string>, tokenName: string): str
 describe('production Theme contrast', () => {
   it('pairs usage fills with percentage colors and preserves motion', () => {
     const css = readFileSync(resolve(import.meta.dirname, '../components/usage-panel.css'), 'utf8');
-    for (const level of ['ample', 'steady', 'warning', 'critical']) {
+    expect(css).not.toContain('usage-ample');
+    expect(css).not.toContain('[data-level=ample]');
+    for (const level of ['steady', 'warning', 'critical']) {
       expect(css).toContain(`[data-level=${level}] { --level: var(--usage-${level}); --level-text: var(--usage-${level}-text); }`);
     }
     for (const value of ['color: var(--level-text, var(--ink))', 'background: var(--level, var(--ink))',
@@ -84,34 +86,37 @@ describe('production Theme contrast', () => {
     }
   });
 
-  it.each(['light', 'dark'] as const)('keeps %s usage text, bars and resting gauge readable across all 4 tiers', scheme => {
+  it.each(['light', 'dark'] as const)('keeps %s usage text, bars and resting gauge readable across all 3 tiers (blue/orange/red) with zero green ample tokens', scheme => {
+    const indexCss = readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8');
+    expect(indexCss).not.toContain('--usage-ample');
     const base = new Map<string, string>();
-    parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8')).walkRules(rule => {
+    parse(indexCss).walkRules(rule => {
       if (rule.selector === ':root' || rule.selector === "html[data-color-scheme='" + scheme + "']") {
         rule.walkDecls(/^--usage-/, decl => { base.set(decl.prop, decl.value); });
       }
     });
     const keys = [
-      'ample', 'steady', 'warning', 'critical',
-      'ample-text', 'steady-text', 'warning-text', 'critical-text',
+      'steady', 'warning', 'critical',
+      'steady-text', 'warning-text', 'critical-text',
       'track', 'gauge-track',
     ];
     const expectedByTheme: Record<string, Record<'light' | 'dark', string[]>> = {
       'agenteam-warm': {
-        light: ['#378e46', '#1671b7', '#cb6100', '#be2a24', '#217b35', '#0669af', '#ac5104', '#ba2621', '#ebe7e1', '#e6e2dc'],
-        dark: ['#5cb268', '#4799e2', '#f98f2b', '#e75347', '#6ac076', '#57a9f3', '#ff9c47', '#fe7062', '#36322d', '#383530'],
+        light: ['#1671b7', '#cb6100', '#be2a24', '#0669af', '#ac5104', '#ba2621', '#ebe7e1', '#e6e2dc'],
+        dark: ['#4799e2', '#f98f2b', '#e75347', '#57a9f3', '#ff9c47', '#fe7062', '#36322d', '#383530'],
       },
       'agenteam-light': {
-        light: ['#1c9150', '#1f6fca', '#cd6204', '#c5242c', '#027c41', '#1166c0', '#ae5203', '#be1a26', '#e8e9eb', '#e3e4e7'],
-        dark: ['#57c17d', '#5ba3fe', '#fea454', '#fb5c59', '#68d18c', '#7ab4fe', '#feb06f', '#fe8880', '#3c3d3f', '#3f4041'],
+        light: ['#1f6fca', '#cd6204', '#c5242c', '#1166c0', '#ae5203', '#be1a26', '#e8e9eb', '#e3e4e7'],
+        dark: ['#5ba3fe', '#fea454', '#fb5c59', '#7ab4fe', '#feb06f', '#fe8880', '#3c3d3f', '#3f4041'],
       },
       court: {
-        light: ['#1d865a', '#3063c6', '#bb5f05', '#b4223e', '#06734a', '#2759bc', '#9e4e00', '#af1b3a', '#d8dce6', '#d3d8e1'],
-        dark: ['#40a174', '#4e83ea', '#da8714', '#d44457', '#4bab7d', '#5990f8', '#e18d21', '#eb5969', '#21242b', '#24282f'],
+        light: ['#3063c6', '#bb5f05', '#b4223e', '#2759bc', '#9e4e00', '#af1b3a', '#d8dce6', '#d3d8e1'],
+        dark: ['#4e83ea', '#da8714', '#d44457', '#5990f8', '#e18d21', '#eb5969', '#21242b', '#24282f'],
       },
     };
     expect(keys.map(key => base.get('--usage-' + key)?.toLowerCase())).toEqual(expectedByTheme['agenteam-warm'][scheme]);
     for (const theme of themeRegistry.getAcceptedDefinitions()) {
+      expect(theme.stylesheetText, `${theme.id} must not define --usage-ample`).not.toContain('--usage-ample');
       const tokens = new Map([...base, ...tokensFor(theme.stylesheetText, theme.id, scheme)]);
       const color = (key: string) => resolvedColorToken(tokens, '--' + key);
       expect(keys.map(key => color('usage-' + key).toLowerCase()), `${theme.id}.${scheme}`).toEqual(expectedByTheme[theme.id][scheme]);
@@ -119,12 +124,12 @@ describe('production Theme contrast', () => {
         for (const key of ['ink', 'usage-muted']) {
           expect(contrast(color(key), bg), `${theme.id}.${scheme} ${key} on ${bg}`).toBeGreaterThanOrEqual(4.5);
         }
-        for (const key of ['usage-ample-text', 'usage-steady-text', 'usage-warning-text', 'usage-critical-text']) {
+        for (const key of ['usage-steady-text', 'usage-warning-text', 'usage-critical-text']) {
           expect(contrast(color(key), bg), `${theme.id}.${scheme} ${key} on ${bg}`).toBeGreaterThanOrEqual(4.8);
           expect(contrast(color(key), composite(color('usage-track'), bg)), `${theme.id}.${scheme} ${key} on track`).toBeGreaterThanOrEqual(3);
         }
       }
-      for (const key of ['ample', 'steady', 'warning', 'critical']) {
+      for (const key of ['steady', 'warning', 'critical']) {
         const fill = color('usage-' + key);
         expect(contrast(fill, color('usage-track')), `${theme.id}.${scheme} ${key} on track`).toBeGreaterThanOrEqual(3.08);
         expect(contrast(fill, color('usage-gauge-track')), `${theme.id}.${scheme} ${key} on gauge-track`).toBeGreaterThanOrEqual(3.08);

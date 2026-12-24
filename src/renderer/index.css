@@ -4265,11 +4265,9 @@ html[data-theme-id='agenteam-warm'] .global-sidebar-mode-seg-slider {
 }
 
 :root {
-  --usage-ample: #378e46;
   --usage-steady: #1671b7;
   --usage-warning: #cb6100;
   --usage-critical: #be2a24;
-  --usage-ample-text: #217b35;
   --usage-steady-text: #0669af;
   --usage-warning-text: #ac5104;
   --usage-critical-text: #ba2621;
@@ -4279,11 +4277,9 @@ html[data-theme-id='agenteam-warm'] .global-sidebar-mode-seg-slider {
   --usage-tint: #0000000a;
 }
 html[data-color-scheme='dark'] {
-  --usage-ample: #5cb268;
   --usage-steady: #4799e2;
   --usage-warning: #f98f2b;
   --usage-critical: #e75347;
-  --usage-ample-text: #6ac076;
   --usage-steady-text: #57a9f3;
   --usage-warning-text: #ff9c47;
   --usage-critical-text: #fe7062;
