@@ -1,4 +1,8 @@
 //! Host-owned scheduling. No model prompts or caller-supplied routing tables.
+mod desktop;
+pub(crate) use desktop::*;
+mod wave;
+use wave::*;
 mod admission;
 mod observation;
 mod pool_health;
@@ -30,10 +34,17 @@ fn access<T>(
     f: impl FnOnce(&mut Queue, &Path) -> Result<T, String>,
 ) -> Result<T, String> {
     let data = crate::app_dirs::agenteam_data_dir().ok_or("Data directory unavailable")?;
+    access_in(&data, write, f)
+}
+fn access_in<T>(
+    data: &Path,
+    write: bool,
+    f: impl FnOnce(&mut Queue, &Path) -> Result<T, String>,
+) -> Result<T, String> {
     let path = data.join("dispatch-v1.json");
     let _guard = LOCK.lock().map_err(|_| "Scheduler lock failed")?;
     let mut q = Queue::load(&path)?;
-    let result = f(&mut q, &data)?;
+    let result = f(&mut q, data)?;
     if write {
         // Waiting on a dependency or cooldown must not rewrite the queue.
         if std::fs::read(&path).ok().as_deref()
@@ -67,7 +78,21 @@ pub(crate) fn cmd_dispatch_policy(policy: Policy) -> Result<(), String> {
                 return Err("Quota window bound more than once".into());
             }
         }
-        for s in &policy.seats {
+        if policy
+            .backup_targets
+            .iter()
+            .any(|b| !b.valid() || !policy.seats.contains(&b.primary))
+        {
+            return Err("Invalid backup approval".into());
+        }
+        if q.policy.backup_targets != policy.backup_targets {
+            q.borrowed.clear();
+        }
+        for s in policy
+            .seats
+            .iter()
+            .chain(policy.backup_targets.iter().map(|b| &b.target))
+        {
             if s.pool.is_empty()
                 || s.fingerprint.is_empty()
                 || s.account_scope.is_empty()
@@ -76,15 +101,14 @@ pub(crate) fn cmd_dispatch_policy(policy: Policy) -> Result<(), String> {
             {
                 return Err("Incomplete seat".into());
             }
-            if policy.seats.iter().any(|t| {
+            if policy.routes().any(|t| {
                 t.pool == s.pool
                     && (t.fingerprint != s.fingerprint || t.account_scope != s.account_scope)
             }) {
                 return Err("Inconsistent pool".into());
             }
             if q.policy
-                .seats
-                .iter()
+                .routes()
                 .any(|t| t.pool == s.pool && t.fingerprint != s.fingerprint)
             {
                 q.health.entry(s.pool.clone()).or_default().rotate()
@@ -186,6 +210,7 @@ pub(crate) fn receipt(
         return;
     }
     let _ = access(true, |q, _| {
+        let mut completed = vec![];
         for i in &mut q.items {
             if i.team != *team || i.root != root || i.state != State::Running {
                 continue;
@@ -195,6 +220,13 @@ pub(crate) fn receipt(
                 .as_ref()
                 .filter(|a| a.session == *child && requests.contains(&a.message))
             {
+                completed.push(a.message.clone());
+                if let Some(l) = q.borrowed.get_mut(&a.session) {
+                    l.proven = !failed
+                        && !q.health.get(&a.pool).is_some_and(|h| {
+                            h.disabled || h.blocked || h.debt || h.retry_at > now()
+                        });
+                }
                 i.settled = Some(now());
                 i.state = if failed { State::Failed } else { State::Done };
                 let h = q.health.entry(a.pool.clone()).or_default();
@@ -205,6 +237,9 @@ pub(crate) fn receipt(
                     h.refreshed = false
                 }
             }
+        }
+        for id in completed {
+            q.finish_count(&id, true)?;
         }
         Ok(())
     });
@@ -238,6 +273,18 @@ fn reserve() -> Result<Option<Reservation>, String> {
                 continue;
             }
             let Ok(a) = q.choose(n, data) else { continue };
+            q.reserve_count(n, &a)?;
+            if let Some(key) = &a.borrowed_for {
+                q.borrowed
+                    .entry(key.clone())
+                    .or_insert_with(|| Borrow::new(&a.pool, a.started));
+            } else if q
+                .borrowed
+                .get(&a.session)
+                .is_some_and(|l| l.restore(a.started, true))
+            {
+                q.borrowed.remove(&a.session);
+            }
             let h = q.health.entry(a.pool.clone()).or_default();
             h.probe = h.retry_at != 0;
             let i = &mut q.items[n];
@@ -265,7 +312,11 @@ fn reserve() -> Result<Option<Reservation>, String> {
 
 pub(crate) async fn run() {
     use crate::inbox::deliver::{prepare_existing_delivery, DeliverOutcome};
+    if let Err(reason) = access(true, bootstrap) {
+        crate::ulog_warn!("[dispatch] cannot initialize team defaults: {}", reason);
+    }
     loop {
+        reap_finished().await;
         let pending =
             access(false, |q, _| Ok((0..q.items.len()).any(|n| q.runnable(n)))).unwrap_or(false);
         if !pending {
@@ -291,15 +342,21 @@ pub(crate) async fn run() {
                     let outcome = if let Some(seat) = fresh {
                         start_temporary(app, manager, msg, seat).await
                     } else {
-                        match prepare_existing_delivery(app, manager, msg, path).await {
-                            Ok(prepared) => {
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(120),
+                            prepare_existing_delivery(app, manager, msg, path),
+                        )
+                        .await
+                        {
+                            Ok(Ok(prepared)) => {
                                 prepared
                                     .admit(app, None, || {
                                         access(false, |q, data| recheck(q, data, &id))
                                     })
                                     .await
                             }
-                            Err(outcome) => outcome,
+                            Ok(Err(outcome)) => outcome,
+                            Err(_) => DeliverOutcome::SessionNotFound,
                         }
                     };
                     if matches!(
@@ -311,18 +368,20 @@ pub(crate) async fn run() {
                                 ..
                             }
                     ) {
-                        let _ =
-                            access(true, |q, _| {
-                                if let Some(i) = q.items.iter_mut().find(|i| {
-                                    i.assignment.as_ref().is_some_and(|a| a.message == id)
-                                }) {
-                                    i.state = State::Failed;
-                                    if let Some(a) = &i.assignment {
-                                        q.health.entry(a.pool.clone()).or_default().probe = false
-                                    }
+                        let _ = access(true, |q, _| {
+                            q.finish_count(&id, false)?;
+                            if let Some(i) = q.items.iter_mut().find(|i| {
+                                i.state == State::Running
+                                    && i.assignment.as_ref().is_some_and(|a| a.message == id)
+                            }) {
+                                i.state = State::Failed;
+                                i.settled = Some(now());
+                                if let Some(a) = &i.assignment {
+                                    q.health.entry(a.pool.clone()).or_default().probe = false
                                 }
-                                Ok(())
-                            });
+                            }
+                            Ok(())
+                        });
                     }
                     continue;
                 }
@@ -379,7 +438,7 @@ fn status(q: &Queue, team: &str, root: &str, data: &Path) -> Value {
         .filter(|i| i.team == team && i.root == root && i.state == State::Waiting)
         .count();
     json!({"paused":q.paused,"offlineUntil":q.offline_until,"queueLength":waiting,
-        "pools":pools,"quotaSnapshot":quotas,"metered":q.policy.metered,
+        "pools":pools,"quotaSnapshot":quotas,"metered":q.teams.get(team).and_then(|t|t.metered.as_ref()),
         "diskFloorGiB":10,"diskRecoveryGiB":15,"heavyFloorGiB":20})
 }
 
@@ -398,15 +457,27 @@ fn recheck(queue: &Queue, data: &Path, id: &str) -> Result<(), String> {
         .assignment
         .take()
         .ok_or("Missing assignment")?;
+    if original.paid && original.started / 86400 != now() / 86400 {
+        return Err("Billing day changed".into());
+    }
     trial.items[n].state = State::Waiting;
     trial.health.entry(original.pool.clone()).or_default().probe = false;
-    trial.policy.seats.retain(|s| {
-        s.session == original.session
-            && s.pool == original.pool
-            && s.account_scope == original.account
-    });
+    if let Some(source) = &original.borrowed_for {
+        trial.policy.seats.retain(|s| &s.session == source);
+        trial
+            .policy
+            .backup_targets
+            .retain(|b| &b.primary.session == source && Some(&b.target) == original.fresh.as_ref());
+    } else {
+        trial.policy.seats.retain(|s| {
+            s.session == original.session
+                && s.pool == original.pool
+                && s.account_scope == original.account
+        });
+    }
     let selected = trial.choose(n, data)?;
-    if selected.fresh != original.fresh
+    if selected.borrowed_for != original.borrowed_for
+        || selected.fresh != original.fresh
         || selected.paid != original.paid
         || selected.peak != original.peak
         || selected.workspace != original.workspace
@@ -424,22 +495,56 @@ async fn start_temporary(
 ) -> crate::inbox::deliver::DeliverOutcome {
     use crate::inbox::deliver::{prepare_fresh_session, DeliverOutcome, FreshSessionStartRequest};
     let id = msg.message_id;
+    let workspace = if seat.write {
+        let repo = seat.workspace.clone();
+        let key = id.clone();
+        let Ok(Ok(lease)) = tokio::task::spawn_blocking(move || {
+            crate::task_worktree::prepare_dispatch(&repo, &key)
+        })
+        .await
+        else {
+            return DeliverOutcome::SessionNotFound;
+        };
+        if access(true, |q, _| {
+            q.trees.insert(id.clone(), lease.clone());
+            Ok(())
+        })
+        .is_err()
+        {
+            return DeliverOutcome::SessionNotFound;
+        }
+        lease.worktree_path
+    } else {
+        seat.workspace.clone()
+    };
     let request = FreshSessionStartRequest {
         agent_id: seat.team.clone(),
-        workspace_path: seat.workspace.to_string_lossy().into_owned(),
+        workspace_path: workspace.to_string_lossy().into_owned(),
         from_session_id: msg.from_session_id,
         from_label: msg.from_label,
         source_kind: msg.source_kind,
         reply_back: true,
         result_mode: None,
-        title: Some("Temporary review".into()),
+        title: Some(
+            if seat.write {
+                "Temporary worktree"
+            } else {
+                "Temporary review"
+            }
+            .into(),
+        ),
         model: Some(seat.model.clone()),
         reasoning_effort: seat.effort.clone(),
         prompt: msg.text,
     };
-    let mut prepared = match prepare_fresh_session(app, manager, request, Some(id.clone())).await {
-        Ok(p) => p,
-        Err(_) => return DeliverOutcome::SessionNotFound,
+    let mut prepared = match tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        prepare_fresh_session(app, manager, request, Some(id.clone())),
+    )
+    .await
+    {
+        Ok(Ok(p)) => p,
+        _ => return DeliverOutcome::SessionNotFound,
     };
     prepared.temporary = Some((seat.provider.clone(), seat.permission.clone()));
     let session = prepared.session_id().to_owned();
@@ -447,6 +552,14 @@ async fn start_temporary(
         .admit(app, None, || {
             access(true, |q, data| {
                 recheck(q, data, &id)?;
+                if seat.write {
+                    let lease = q.trees.get(&id).ok_or("Missing worktree")?;
+                    if lease.worktree_path != workspace {
+                        return Err("Changed workspace".into());
+                    }
+                    crate::task_worktree::verify_dispatch(lease, &id)
+                        .map_err(|e| format!("{e:?}"))?;
+                }
                 let assignment = q
                     .items
                     .iter_mut()
@@ -467,5 +580,56 @@ async fn start_temporary(
         _ => DeliverOutcome::Unconfirmed {
             reason: "Temporary admission unconfirmed".into(),
         },
+    }
+}
+
+// Only attempt automatic retirement once. Dirty or unverifiable trees stay
+// visible until an explicit user decision, even after another restart.
+async fn reap_finished() {
+    let Some(manager) = crate::management_api::get_sidecar_state() else {
+        return;
+    };
+    let Ok(trees) = access(false, |q, _| {
+        Ok(q.items
+            .iter()
+            .filter(|i| i.state != State::Running)
+            .filter_map(|i| {
+                let a = i.assignment.as_ref()?;
+                if !a.temporary || q.retained.contains(&a.message) {
+                    return None;
+                }
+                Some((
+                    a.message.clone(),
+                    a.session.clone(),
+                    q.trees.get(&a.message)?.clone(),
+                ))
+            })
+            .collect::<Vec<_>>())
+    }) else {
+        return;
+    };
+    for (id, session, lease) in trees {
+        let _guard = crate::sidecar::acquire_session_lifecycle(&[&session]).await;
+        let clean = tokio::task::spawn_blocking(move || {
+            if !session.is_empty()
+                && crate::sidecar::session_lifecycle::retire_session_writer_strict(
+                    manager, &session,
+                )
+                .is_err()
+            {
+                return false;
+            }
+            crate::task_worktree::release(&lease.repo_root, &lease, false).is_ok()
+        })
+        .await
+        .unwrap_or(false);
+        let _ = access(true, |q, _| {
+            if clean {
+                q.trees.remove(&id);
+            } else {
+                q.retained.insert(id);
+            }
+            Ok(())
+        });
     }
 }

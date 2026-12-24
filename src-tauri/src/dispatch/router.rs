@@ -37,7 +37,8 @@ pub(super) enum Cost {
     Unknown,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
-pub(super) struct Limits {
+#[serde(deny_unknown_fields)]
+pub(crate) struct Limits {
     pub daily: usize,
     pub turns: u32,
     pub concurrent: usize,
@@ -46,13 +47,16 @@ pub(super) struct Limits {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Policy {
     pub(super) seats: Vec<Seat>,
+    pub(super) backup_targets: Vec<Backup>,
     pub(super) metered: Option<Limits>,
     pub(super) quota: BTreeMap<String, Snapshot>,
     // Explicit desktop mapping. Never guess an account from a provider alias.
     pub(super) windows: BTreeMap<String, Vec<(String, String)>>,
 }
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Default)]
 pub(super) struct Assignment {
+    #[serde(default)]
+    pub borrowed_for: Option<String>,
     pub session: String,
     pub pool: String,
     pub volumes: Vec<PathBuf>,
@@ -100,10 +104,13 @@ pub(super) fn rank(
 fn matches_binding(s: &Seat, data: &Path, rows: &[Value]) -> bool {
     if s.employee.is_none() {
         return s.session.is_empty()
-            && !s.write
             && !s.heavy
             && !s.browser
-            && matches!(s.permission.as_str(), "plan" | "suggest")
+            && if s.write {
+                matches!(s.permission.as_str(), "auto-edit" | "acceptEdits")
+            } else {
+                matches!(s.permission.as_str(), "plan" | "suggest")
+            }
             && crate::management_api::matter::team_of(&s.workspace).as_deref() == Some(&s.team);
     }
     let Some(row) = rows.iter().find(|r| r["id"] == s.session) else {
@@ -191,7 +198,64 @@ impl Queue {
             .ok_or("Activity unavailable")?;
         let mut options = Vec::new();
         let mut refusal = "No approved eligible seat".to_string();
-        for s in &self.policy.seats {
+        let backups = self
+            .policy
+            .backup_targets
+            .iter()
+            .filter(|b| b.valid() && self.policy.seats.contains(&b.primary))
+            .map(|b| (&b.target, Some(&b.primary)));
+        for (s, source) in self.policy.seats.iter().map(|s| (s, None)).chain(backups) {
+            let primary = source.unwrap_or(s);
+            let named = j.employee.is_some() && j.employee == primary.employee;
+            if (named || self.borrowed.contains_key(&primary.session))
+                && active.iter().any(|x| {
+                    x.team == i.team
+                        && (x.job.employee == primary.employee
+                            || x.assignment
+                                .as_ref()
+                                .is_some_and(|a| a.session == primary.session))
+                })
+            {
+                continue;
+            }
+            let lease = self.borrowed.get(&primary.session);
+            if source.is_some() {
+                if !named
+                    || j.continuity.is_some()
+                    || j.review
+                    || primary.expires <= time
+                    || primary.quality < j.quality
+                    || !matches_binding(primary, data, &rows)
+                    || activity.is_live_busy(&primary.session)
+                    || activity
+                        .interactive()
+                        .iter()
+                        .any(|b| b.session_id == primary.session)
+                {
+                    continue;
+                }
+                let h = self.health.get(&primary.pool).cloned().unwrap_or_default();
+                let Some(v) = self.policy.snapshot(&primary.account_scope) else {
+                    continue;
+                };
+                if h.disabled
+                    || h.probe
+                    || v.expires <= time
+                    || lease.is_some_and(|l| l.pool != s.pool)
+                {
+                    continue;
+                }
+                let unavailable = !h.ready(time) || h.debt || v.used >= 90 || v.overage;
+                if !unavailable
+                    && !lease.is_some_and(|l| l.proven && !l.restore(time, j.continuity.is_none()))
+                {
+                    continue;
+                }
+            } else if let Some(l) = lease {
+                if !named || j.continuity.is_some() || (l.proven && !l.restore(time, true)) {
+                    continue;
+                }
+            }
             let temp = s.employee.is_none();
             let context = rows
                 .iter()
@@ -205,7 +269,7 @@ impl Queue {
                 || s.expires <= time
                 || s.role != j.role
                 || s.quality < j.quality
-                || j.employee.is_some() && j.employee != s.employee
+                || j.employee.is_some() && j.employee != primary.employee
                 || j.write != s.write
                 || !j.write && !matches!(s.permission.as_str(), "plan" | "suggest")
                 || j.browser && !s.browser
@@ -250,7 +314,7 @@ impl Queue {
                 continue;
             }
             if paid {
-                let Some(limits) = &self.policy.metered else {
+                let Some(limits) = self.teams.get(&i.team).and_then(|t| t.metered.as_ref()) else {
                     continue;
                 };
                 // One direct inbox request. No automatic continuations or retries on paid seats.
@@ -258,14 +322,21 @@ impl Queue {
                     || limits.turns < 1
                     || active
                         .iter()
-                        .filter(|x| x.assignment.as_ref().is_some_and(|a| a.paid))
+                        .filter(|x| {
+                            x.team == i.team && x.assignment.as_ref().is_some_and(|a| a.paid)
+                        })
                         .count()
                         >= limits.concurrent
                     || self
                         .items
                         .iter()
+                        .filter(|x| x.team == i.team)
                         .filter_map(|x| x.assignment.as_ref())
-                        .filter(|a| a.paid && a.started / 86400 == time / 86400)
+                        .filter(|a| {
+                            a.paid
+                                && !self.refunded.contains(&a.message)
+                                && a.started / 86400 == time / 86400
+                        })
                         .count()
                         >= limits.daily
                 {
@@ -332,6 +403,7 @@ impl Queue {
                     last,
                 ),
                 Assignment {
+                    borrowed_for: source.map(|p| p.session.clone()),
                     session: s.session.clone(),
                     pool: s.pool.clone(),
                     volumes: free.into_keys().collect(),
@@ -363,6 +435,11 @@ impl Queue {
 }
 
 impl Policy {
+    pub(super) fn routes(&self) -> impl Iterator<Item = &Seat> {
+        self.seats
+            .iter()
+            .chain(self.backup_targets.iter().map(|b| &b.target))
+    }
     pub(super) fn snapshot(&self, scope: &str) -> Option<Snapshot> {
         let Some(keys) = self.windows.get(scope) else {
             return self.quota.get(scope).cloned();

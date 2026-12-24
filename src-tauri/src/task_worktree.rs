@@ -33,8 +33,17 @@ impl From<io::Error> for Error {
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum WorktreeOwner {
+    #[serde(rename = "task_id")]
+    Task(String),
+    #[serde(rename = "dispatch_job_id")]
+    DispatchJob(String),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Lease {
-    pub task_id: String,
+    #[serde(flatten)]
+    pub owner_id: WorktreeOwner,
     pub lease_id: String,
     pub repo_root: PathBuf,
     pub worktree_path: PathBuf,
@@ -304,7 +313,11 @@ impl Isolation {
         self.validate()?;
         {
             let registry = Registry::open(&self.repo_root)?;
-            if let Some(current) = registry.leases.iter().find(|l| l.task_id == task_id) {
+            if let Some(current) = registry
+                .leases
+                .iter()
+                .find(|l| matches!(&l.owner_id,WorktreeOwner::Task(id) if id==task_id))
+            {
                 if !registry.owns(current, &registry.trees()?)? {
                     return Err(Error::OwnershipChanged);
                 }
@@ -379,7 +392,35 @@ pub fn prepare(
     branch: &str,
     baseline: &str,
 ) -> Result<Lease> {
-    if task_id.trim().is_empty()
+    prepare_owned(
+        repo,
+        WorktreeOwner::Task(task_id.into()),
+        directory,
+        branch,
+        baseline,
+    )
+}
+
+pub fn prepare_dispatch(repo: &Path, id: &str) -> Result<Lease> {
+    let suffix = uuid::Uuid::new_v4().simple();
+    prepare_owned(
+        repo,
+        WorktreeOwner::DispatchJob(id.into()),
+        &format!("agenteam-{suffix}"),
+        &format!("dispatch/{suffix}"),
+        "HEAD",
+    )
+}
+
+fn prepare_owned(
+    repo: &Path,
+    owner_id: WorktreeOwner,
+    directory: &str,
+    branch: &str,
+    baseline: &str,
+) -> Result<Lease> {
+    let (WorktreeOwner::Task(id) | WorktreeOwner::DispatchJob(id)) = &owner_id;
+    if id.trim().is_empty()
         || !valid_leaf(directory)
         || !valid_name(branch)
         || !valid_name(baseline)
@@ -397,7 +438,7 @@ pub fn prepare(
     }
     let path = root.parent().ok_or(Error::InvalidInput)?.join(directory);
     let trees = registry.trees()?;
-    if registry.leases.iter().any(|l| l.task_id == task_id) {
+    if registry.leases.iter().any(|l| l.owner_id == owner_id) {
         return Err(Error::TaskBusy);
     }
     if registry
@@ -436,7 +477,7 @@ pub fn prepare(
     )?;
     let lease = Lease {
         lease_id: uuid::Uuid::new_v4().to_string(),
-        task_id: task_id.into(),
+        owner_id,
         repo_root: root.clone(),
         worktree_path: path,
         branch: branch.into(),
@@ -451,8 +492,39 @@ pub fn prepare(
     Ok(lease)
 }
 
-pub fn list(repo: &Path) -> Result<Vec<Lease>> {
-    Ok(Registry::open(repo)?.leases)
+// The task management API must never offer a dispatch checkout for force removal.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct TaskLease {
+    #[serde(skip)]
+    pub task_id: String,
+    lease: Lease,
+}
+impl std::ops::Deref for TaskLease {
+    type Target = Lease;
+    fn deref(&self) -> &Lease {
+        &self.lease
+    }
+}
+impl PartialEq<Lease> for TaskLease {
+    fn eq(&self, other: &Lease) -> bool {
+        self.lease == *other
+    }
+}
+pub fn list(repo: &Path) -> Result<Vec<TaskLease>> {
+    Ok(Registry::open(repo)?
+        .leases
+        .into_iter()
+        .filter_map(|lease| {
+            let WorktreeOwner::Task(id) = &lease.owner_id else {
+                return None;
+            };
+            Some(TaskLease {
+                task_id: id.clone(),
+                lease,
+            })
+        })
+        .collect())
 }
 
 pub fn reconcile(repo: &Path) -> Result<Reconciliation> {
@@ -476,6 +548,17 @@ pub fn reconcile(repo: &Path) -> Result<Reconciliation> {
 }
 
 /// The exact lease is required so delayed cleanup cannot remove a newer checkout.
+pub(crate) fn verify_dispatch(lease: &Lease, id: &str) -> Result<()> {
+    let registry = Registry::open(&lease.repo_root)?;
+    if !matches!(&lease.owner_id,WorktreeOwner::DispatchJob(key) if key==id)
+        || !registry.leases.contains(lease)
+        || !registry.owns(lease, &registry.trees()?)?
+    {
+        return Err(Error::OwnershipChanged);
+    }
+    Ok(())
+}
+
 pub fn release(repo: &Path, lease: &Lease, force: bool) -> Result<()> {
     let mut registry = Registry::open(repo)?;
     let index = registry
@@ -494,20 +577,55 @@ pub fn release(repo: &Path, lease: &Lease, force: bool) -> Result<()> {
         return Err(Error::OwnershipChanged);
     }
     let path = &lease.worktree_path;
-    if !force
-        && !git(
+    if matches!(lease.owner_id, WorktreeOwner::DispatchJob(_)) && force {
+        return Err(Error::InvalidInput);
+    }
+    if !force {
+        // The main checkout is the integration target. Never count the leased branch itself.
+        if !git(
+            path,
+            &[
+                "rev-list",
+                "--max-count=1",
+                "HEAD",
+                "--not",
+                git(&registry.root, &["rev-parse", "HEAD"])?.trim(),
+            ],
+        )?
+        .is_empty()
+        {
+            return Err(Error::Dirty);
+        }
+        let status = git(
             path,
             &[
                 "status",
                 "--porcelain=v1",
+                "--ignored",
                 "-z",
                 "--untracked-files=all",
                 "--ignore-submodules=none",
             ],
-        )?
-        .is_empty()
-    {
-        return Err(Error::Dirty);
+        )?;
+        for entry in status.split_terminator('\0') {
+            let Some(file) = entry.strip_prefix("!! ") else {
+                return Err(Error::Dirty);
+            };
+            let leaf = file
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if leaf.starts_with(".env")
+                || leaf.ends_with(".pem")
+                || leaf.ends_with(".key")
+                || !file
+                    .split('/')
+                    .any(|part| matches!(part, "target" | "node_modules" | ".cache" | "dist"))
+            {
+                return Err(Error::Dirty);
+            }
+        }
     }
     #[cfg(windows)]
     disconnect_links(path)?;
@@ -529,6 +647,7 @@ pub(crate) mod tests {
 
     pub(crate) fn repo() -> Result<TempDir> {
         let tmp = tempfile::tempdir()?;
+        assert!(tmp.path().starts_with(std::env::temp_dir()));
         let root = tmp.path().join("repo");
         fs::create_dir(&root)?;
         git(&root, &["init", "-b", "main"])?;
@@ -794,4 +913,28 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(shared.join("sentinel"))?, "safe");
         Ok(())
     }
+}
+#[test]
+fn dispatch_ignored() -> Result<()> {
+    let tmp = tests::repo()?;
+    let repo = tmp.path().join("repo");
+    let l = prepare_dispatch(&repo, "job")?;
+    fs::write(l.worktree_path.join(".env"), "secret")?;
+    fs::write(repo.join(".git/info/exclude"), ".env\n")?;
+    assert!(matches!(release(&repo, &l, false), Err(Error::Dirty)));
+    assert!(l.worktree_path.join(".env").exists());
+    Ok(())
+}
+
+#[test]
+fn dispatch_unique_commit() -> Result<()> {
+    let tmp = tests::repo()?;
+    let root = tmp.path().join("repo");
+    let l = prepare_dispatch(&root, "job")?;
+    assert!(list(&root)?.is_empty());
+    verify_dispatch(&l, "job")?;
+    git(&l.worktree_path, &["commit", "--allow-empty", "-m", "new"])?;
+    assert!(matches!(release(&root, &l, false), Err(Error::Dirty)));
+    assert!(l.worktree_path.is_dir());
+    Ok(())
 }
