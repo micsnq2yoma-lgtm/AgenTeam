@@ -1,12 +1,12 @@
 /**
- * ISS-039 Stage 1 — Deterministic Offline Replay Suite (30–50 pairs).
+ * ISS-039 Stage 1 — Deterministic Offline Replay Fixture Suite (`fixture_only`, 30–50 pairs).
  *
- * Reuses Wave 0 perf-trace phases (`process_spawn`, `handshake`, `prompt_dispatched`,
- * `first_text_delta`) and `aux_title_gen` attribution across scenarios S1..S5,
- * all 5 runtime groups (`builtin`, `codex-managed`, `codex-system-cli`,
- * `claude-code`, `antigravity`), and all 3 arms (`N0`, `N1`, `AT`).
+ * Synthetic statistical & regression-gate validation fixture reusing Wave 0 perf-trace
+ * phases (`process_spawn`, `handshake`, `prompt_dispatched`, `first_text_delta`) and
+ * `aux_title_gen` attribution across S1..S5, all 5 runtime groups, and N0/N1/AT arms.
  *
- * Clearly tagged as `mode: "replay"` so it is NEVER confused with live measurements.
+ * Strictly tagged as `mode: "replay"` and `dataKind: "fixture_only"` so it is NEVER
+ * presented or aggregated as a real measured product performance baseline.
  */
 
 import { BENCH_ARMS, BENCH_SCENARIOS, RUNTIME_GROUPS } from './metrics.mjs';
@@ -128,6 +128,8 @@ export function generateReplaySuite(options = {}) {
           scenario,
           runtimeGroup,
           arm,
+          dataKind: 'fixture_only',
+          skipped: false,
           success: true,
           isolationClean: true,
           promptDispatchedMs: dispatchAt,
@@ -153,6 +155,7 @@ export function generateReplaySuite(options = {}) {
 
   return {
     mode: 'replay',
+    dataKind: 'fixture_only',
     pairsPerGroup,
     totalSamples: samples.length,
     samples,

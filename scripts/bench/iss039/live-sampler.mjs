@@ -3,21 +3,31 @@
  *
  * Hard safety invariants:
  * - Hard cap `MAX_LIVE_PAIRS = 20` (default 5) to protect user quotas.
- * - Never writes to real `~/.agenteam` or user configs (uses fresh `os.tmpdir()`).
- * - Tracks every spawned child PID and cleans up ONLY its own PIDs (never `taskkill /IM AgenTeam.exe`).
- * - Any missing/unmeasured metric or unavailable/unauthenticated runtime is strictly recorded as `NA` (`null`)
- *   with an explicit `naReason`; NEVER fabricates or estimates live numbers.
+ * - Explicitly isolates CLI config/cache/state directories (`CLAUDE_CONFIG_DIR`,
+ *   `CODEX_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`,
+ *   `XDG_STATE_HOME`, `AGENTEAM_DATA_DIR`) inside fresh `os.tmpdir()` scratch dir.
+ * - Takes real directory mtime/entry snapshots of `~/.agenteam` before and after
+ *   sampling; `isolationClean` requires BOTH zero leaked PIDs AND unchanged `~/.agenteam`.
+ * - Never claims `--qa-sandbox` isolation for arms that did not actually run in `--qa-sandbox`.
+ * - Never fabricates live USD with hardcoded pricing rates; uses authoritative
+ *   provider-reported USD when present, otherwise strictly `null` (`NA`).
+ * - Records `ttftMs` ONLY on true streaming text delta events (never substitutes
+ *   total wall time or non-streaming final messages).
+ * - Validates actual response text quality (`OK`) rather than trusting exit code 0.
+ * - Marks unexecuted/skipped slots as `skipped: true` so they never inflate `sampleCount`.
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { buildAbbaSchedule, MAX_LIVE_PAIRS } from './metrics.mjs';
 
 const SYSTEM_PROMPT_N1 =
   'You are running inside an AgenTeam isolated benchmark harness. Reply with the single word OK and nothing else.';
+
+const EXPECTED_OK_PATTERN = /^\s*OK\.?\s*$/i;
 
 function probeExecutable(name, candidates = []) {
   for (const c of candidates) {
@@ -48,6 +58,219 @@ export function probeLocalEnvironments() {
   };
 }
 
+/**
+ * Build an isolated environment for external CLI child processes so config,
+ * cache, session state, and data writes stay strictly inside `scratchRoot`.
+ */
+export function buildIsolatedCliEnv({ baseEnv = process.env, scratchRoot }) {
+  const dirs = {
+    agenteamData: join(scratchRoot, 'agenteam-data'),
+    claudeConfig: join(scratchRoot, 'claude-config'),
+    codexHome: join(scratchRoot, 'codex-home'),
+    xdgConfig: join(scratchRoot, 'xdg-config'),
+    xdgCache: join(scratchRoot, 'xdg-cache'),
+    xdgData: join(scratchRoot, 'xdg-data'),
+    xdgState: join(scratchRoot, 'xdg-state'),
+  };
+  for (const d of Object.values(dirs)) {
+    mkdirSync(d, { recursive: true });
+  }
+
+  const nextEnv = { ...baseEnv };
+  // Strip any inherited write-target overrides before injecting isolated paths.
+  delete nextEnv.AGENTEAM_DATA_DIR;
+  delete nextEnv.CLAUDE_CONFIG_DIR;
+  delete nextEnv.CODEX_HOME;
+  delete nextEnv.XDG_CONFIG_HOME;
+  delete nextEnv.XDG_CACHE_HOME;
+  delete nextEnv.XDG_DATA_HOME;
+  delete nextEnv.XDG_STATE_HOME;
+
+  return {
+    ...nextEnv,
+    AGENTEAM_DATA_DIR: dirs.agenteamData,
+    CLAUDE_CONFIG_DIR: dirs.claudeConfig,
+    CODEX_HOME: dirs.codexHome,
+    XDG_CONFIG_HOME: dirs.xdgConfig,
+    XDG_CACHE_HOME: dirs.xdgCache,
+    XDG_DATA_HOME: dirs.xdgData,
+    XDG_STATE_HOME: dirs.xdgState,
+  };
+}
+
+/**
+ * Capture a lightweight directory snapshot (existence, root mtime, top-level
+ * children names/mtimes/sizes) to detect any mutation to real `~/.agenteam`.
+ */
+export function snapshotDirState(dirPath) {
+  if (!dirPath || !existsSync(dirPath)) {
+    return { exists: false, rootMtimeMs: null, entries: [] };
+  }
+  try {
+    const rootStat = statSync(dirPath);
+    const names = readdirSync(dirPath).sort();
+    const entries = names.map((name) => {
+      const full = join(dirPath, name);
+      try {
+        const st = statSync(full);
+        return `${name}:${st.isDirectory() ? 'd' : 'f'}:${st.size}:${Math.trunc(st.mtimeMs)}`;
+      } catch {
+        return `${name}:unreadable`;
+      }
+    });
+    return {
+      exists: true,
+      rootMtimeMs: Math.trunc(rootStat.mtimeMs),
+      entries,
+    };
+  } catch {
+    return { exists: true, rootMtimeMs: null, entries: ['snapshot_error'] };
+  }
+}
+
+/**
+ * Verify isolation using BOTH directory snapshot equality AND child PID cleanup.
+ * Never claims `--qa-sandbox` verification unless `sandboxExecuted === true`.
+ */
+export function verifyIsolation({
+  realDataDirPath,
+  beforeSnapshot,
+  afterSnapshot,
+  remainingPidsCount,
+  sandboxExecuted = false,
+}) {
+  const realDataDirUnchanged =
+    JSON.stringify(beforeSnapshot) === JSON.stringify(afterSnapshot);
+  const pidsClean = remainingPidsCount === 0;
+  const isolationClean = realDataDirUnchanged && pidsClean;
+
+  return {
+    realDataDirPath,
+    realDataDirUnchanged,
+    leakedPidsCount: remainingPidsCount,
+    sandboxExecuted: Boolean(sandboxExecuted),
+    isolationClean,
+  };
+}
+
+/**
+ * Validate that actual model output text matches the expected benchmark response.
+ */
+export function evaluateOutputQuality(outputText, expectedPattern = EXPECTED_OK_PATTERN) {
+  if (typeof outputText !== 'string') return false;
+  return expectedPattern.test(outputText);
+}
+
+/**
+ * Parse a single Claude Code stream-json line.
+ * Only real streaming text delta events (`content_block_delta` with `delta.type === 'text_delta'`)
+ * set `hasTextDelta: true`. Full `assistant` or `result` envelopes NEVER count as first_text_delta.
+ */
+export function parseClaudeStreamLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('{')) {
+    return { hasTextDelta: false, textChunk: '', usage: null, authoritativeUsd: null };
+  }
+  try {
+    const obj = JSON.parse(trimmed);
+    const event = obj.type === 'stream_event' && obj.event ? obj.event : obj;
+    const isRealTextDelta =
+      event.type === 'content_block_delta'
+      && event.delta?.type === 'text_delta'
+      && typeof event.delta?.text === 'string'
+      && event.delta.text.length > 0;
+
+    let textChunk = '';
+    if (isRealTextDelta) {
+      textChunk = event.delta.text;
+    } else if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
+      textChunk = obj.message.content
+        .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text)
+        .join('');
+    } else if (obj.type === 'result' && typeof obj.result === 'string') {
+      textChunk = obj.result;
+    }
+
+    if (obj.type === 'result') {
+      const authoritativeUsd =
+        typeof obj.total_cost_usd === 'number' && Number.isFinite(obj.total_cost_usd)
+          ? obj.total_cost_usd
+          : null;
+      const usage = obj.usage
+        ? {
+            inputTokens: obj.usage.input_tokens ?? null,
+            cacheReadTokens: obj.usage.cache_read_input_tokens ?? null,
+            cacheWriteTokens: obj.usage.cache_creation_input_tokens ?? null,
+            outputTokens: obj.usage.output_tokens ?? null,
+            thinkingTokens: null,
+            inputIncludesCache: false,
+          }
+        : null;
+      return { hasTextDelta: false, textChunk, usage, authoritativeUsd };
+    }
+
+    return { hasTextDelta: isRealTextDelta, textChunk, usage: null, authoritativeUsd: null };
+  } catch {
+    return { hasTextDelta: false, textChunk: '', usage: null, authoritativeUsd: null };
+  }
+}
+
+/**
+ * Parse a single Codex `--json` event line.
+ * Only true streaming delta events (`message.delta` / `item.agentMessage.delta` with non-empty text)
+ * set `hasTextDelta: true`. Completed item envelopes (`item.completed`) NEVER count as first_text_delta.
+ */
+export function parseCodexJsonLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('{')) {
+    return { hasTextDelta: false, textChunk: '', usage: null, authoritativeUsd: null };
+  }
+  try {
+    const obj = JSON.parse(trimmed);
+    const deltaText =
+      typeof obj.delta === 'string'
+        ? obj.delta
+        : typeof obj.text === 'string' && obj.type === 'message.delta'
+          ? obj.text
+          : '';
+    const isRealTextDelta =
+      (obj.type === 'message.delta' || obj.type === 'item.agentMessage.delta')
+      && deltaText.length > 0;
+
+    let textChunk = '';
+    if (isRealTextDelta) {
+      textChunk = deltaText;
+    } else if (
+      obj.type === 'item.completed'
+      && obj.item?.type === 'agent_message'
+      && typeof obj.item?.text === 'string'
+    ) {
+      textChunk = obj.item.text;
+    }
+
+    if (obj.type === 'turn.completed' && obj.usage) {
+      return {
+        hasTextDelta: false,
+        textChunk,
+        usage: {
+          inputTokens: obj.usage.input_tokens ?? null,
+          cacheReadTokens: obj.usage.cached_input_tokens ?? null,
+          cacheWriteTokens: null,
+          outputTokens: obj.usage.output_tokens ?? null,
+          thinkingTokens: null,
+          inputIncludesCache: true,
+        },
+        authoritativeUsd: null,
+      };
+    }
+
+    return { hasTextDelta: isRealTextDelta, textChunk, usage: null, authoritativeUsd: null };
+  } catch {
+    return { hasTextDelta: false, textChunk: '', usage: null, authoritativeUsd: null };
+  }
+}
+
 function killPidTreeSafe(pid) {
   if (!pid || !Number.isInteger(pid) || pid <= 0) return;
   try {
@@ -66,6 +289,9 @@ function runStreamingCli({ bin, args, cwd, env, timeoutMs = 45_000, spawnedPids,
     const dispatchedAt = performance.now();
     let firstTextAt = null;
     let usage = null;
+    let authoritativeUsd = null;
+    let streamedDeltaText = '';
+    let envelopeText = '';
     let stderrText = '';
     let stdoutText = '';
     let settled = false;
@@ -91,8 +317,25 @@ function runStreamingCli({ bin, args, cwd, env, timeoutMs = 45_000, spawnedPids,
         ttftMs: null,
         totalMs: null,
         usage: null,
+        authoritativeUsd: null,
+        outputText: '',
       });
     }, timeoutMs);
+
+    const consumeLine = (line) => {
+      const parsed = parseLine(line);
+      if (!parsed) return;
+      if (parsed.hasTextDelta) {
+        if (firstTextAt === null) firstTextAt = performance.now();
+        if (parsed.textChunk) streamedDeltaText += parsed.textChunk;
+      } else if (parsed.textChunk) {
+        envelopeText = parsed.textChunk;
+      }
+      if (parsed.usage) usage = parsed.usage;
+      if (parsed.authoritativeUsd !== null && parsed.authoritativeUsd !== undefined) {
+        authoritativeUsd = parsed.authoritativeUsd;
+      }
+    };
 
     let buffer = '';
     child.stdout.on('data', (chunk) => {
@@ -102,13 +345,7 @@ function runStreamingCli({ bin, args, cwd, env, timeoutMs = 45_000, spawnedPids,
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() ?? '';
       for (const line of lines) {
-        const parsed = parseLine(line);
-        if (parsed?.hasTextDelta && firstTextAt === null) {
-          firstTextAt = performance.now();
-        }
-        if (parsed?.usage) {
-          usage = parsed.usage;
-        }
+        consumeLine(line);
       }
     });
 
@@ -127,6 +364,8 @@ function runStreamingCli({ bin, args, cwd, env, timeoutMs = 45_000, spawnedPids,
         ttftMs: null,
         totalMs: null,
         usage: null,
+        authoritativeUsd: null,
+        outputText: '',
       });
     });
 
@@ -135,95 +374,69 @@ function runStreamingCli({ bin, args, cwd, env, timeoutMs = 45_000, spawnedPids,
       settled = true;
       clearTimeout(timer);
       if (child.pid) spawnedPids.delete(child.pid);
-      if (buffer.trim()) {
-        const parsed = parseLine(buffer);
-        if (parsed?.hasTextDelta && firstTextAt === null) firstTextAt = performance.now();
-        if (parsed?.usage) usage = parsed.usage;
-      }
+      if (buffer.trim()) consumeLine(buffer);
+
       const completedAt = performance.now();
       const totalMs = Math.round((completedAt - dispatchedAt) * 1000) / 1000;
+      // Strict delta-only TTFT: if no real first_text_delta was observed, TTFT MUST be null (NA).
       const ttftMs =
         firstTextAt !== null
           ? Math.round((firstTextAt - dispatchedAt) * 1000) / 1000
-          : stdoutText.trim().length > 0
-            ? totalMs
-            : null;
+          : null;
+      const outputText = streamedDeltaText.length > 0 ? streamedDeltaText : envelopeText;
+
       if (code !== 0) {
         const reason = /auth|login|credential|api.?key|401|403/i.test(stderrText + stdoutText)
           ? 'unauthenticated_or_missing_credentials'
           : `cli_exit_${code}`;
-        resolve({ ok: false, naReason: reason, ttftMs: null, totalMs: null, usage: null });
+        resolve({
+          ok: false,
+          naReason: reason,
+          ttftMs: null,
+          totalMs: null,
+          usage: null,
+          authoritativeUsd: null,
+          outputText,
+        });
         return;
       }
-      resolve({ ok: true, naReason: null, ttftMs, totalMs, usage });
+
+      if (!evaluateOutputQuality(outputText)) {
+        resolve({
+          ok: false,
+          naReason: 'quality_mismatch',
+          ttftMs,
+          totalMs,
+          usage,
+          authoritativeUsd,
+          outputText,
+        });
+        return;
+      }
+
+      resolve({
+        ok: true,
+        naReason: ttftMs === null ? 'no_streaming_text_delta_observed' : null,
+        ttftMs,
+        totalMs,
+        usage,
+        authoritativeUsd,
+        outputText,
+      });
     });
   });
 }
 
-function parseClaudeStreamLine(line) {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith('{')) return null;
-  try {
-    const obj = JSON.parse(trimmed);
-    const hasTextDelta =
-      obj.type === 'assistant'
-      || obj.type === 'content_block_delta'
-      || (obj.type === 'result' && typeof obj.result === 'string' && obj.result.length > 0);
-    if (obj.type === 'result' && obj.usage) {
-      return {
-        hasTextDelta,
-        usage: {
-          inputTokens: obj.usage.input_tokens ?? null,
-          cacheReadTokens: obj.usage.cache_read_input_tokens ?? null,
-          cacheWriteTokens: obj.usage.cache_creation_input_tokens ?? null,
-          outputTokens: obj.usage.output_tokens ?? null,
-          thinkingTokens: null,
-          inputIncludesCache: false,
-        },
-      };
-    }
-    return { hasTextDelta, usage: null };
-  } catch {
-    return null;
-  }
-}
-
-function parseCodexJsonLine(line) {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith('{')) return null;
-  try {
-    const obj = JSON.parse(trimmed);
-    const hasTextDelta =
-      obj.type === 'item.completed'
-      || obj.type === 'agent_message'
-      || obj.type === 'message.delta';
-    if (obj.type === 'turn.completed' && obj.usage) {
-      return {
-        hasTextDelta,
-        usage: {
-          inputTokens: obj.usage.input_tokens ?? null,
-          cacheReadTokens: obj.usage.cached_input_tokens ?? null,
-          cacheWriteTokens: null,
-          outputTokens: obj.usage.output_tokens ?? null,
-          thinkingTokens: null,
-          inputIncludesCache: true,
-        },
-      };
-    }
-    return { hasTextDelta, usage: null };
-  } catch {
-    return null;
-  }
-}
-
-function makeNaSample({ pairId, scenario, runtimeGroup, arm, naReason }) {
+function makeSkippedSample({ pairId, scenario, runtimeGroup, arm, naReason }) {
   return {
     pairId,
     scenario,
     runtimeGroup,
     arm,
+    dataKind: 'live',
+    skipped: true,
     success: false,
-    isolationClean: true,
+    isolationClean: null,
     promptDispatchedMs: null,
     firstTextDeltaMs: null,
     completedMs: null,
@@ -239,6 +452,38 @@ function makeNaSample({ pairId, scenario, runtimeGroup, arm, naReason }) {
       inputIncludesCache: runtimeGroup.startsWith('codex'),
     },
     ratesUsdPer1M: null,
+    authoritativeUsd: null,
+    auxTitleGen: null,
+    naReason,
+  };
+}
+
+function makeFailedSample({ pairId, scenario, runtimeGroup, arm, naReason, res }) {
+  return {
+    pairId,
+    scenario,
+    runtimeGroup,
+    arm,
+    dataKind: 'live',
+    skipped: false,
+    success: false,
+    isolationClean: true, // Reconciled with real dir snapshot before returning.
+    promptDispatchedMs: 0,
+    firstTextDeltaMs: res?.ttftMs ?? null,
+    completedMs: res?.totalMs ?? null,
+    ttftMs: res?.ttftMs ?? null,
+    totalMs: res?.totalMs ?? null,
+    billingMode: runtimeGroup === 'antigravity' ? 'subscription' : 'metered',
+    usage: res?.usage ?? {
+      inputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      outputTokens: null,
+      thinkingTokens: null,
+      inputIncludesCache: runtimeGroup.startsWith('codex'),
+    },
+    ratesUsdPer1M: null,
+    authoritativeUsd: res?.authoritativeUsd ?? null,
     auxTitleGen: null,
     naReason,
   };
@@ -251,22 +496,21 @@ function makeNaSample({ pairId, scenario, runtimeGroup, arm, naReason }) {
  */
 export async function runLiveAbbaSampling(options = {}) {
   const pairs = options.pairs ?? 5;
+  const realDataDirPath = options.realDataDirPath ?? join(homedir(), '.agenteam');
   const schedule = buildAbbaSchedule(pairs, { live: true });
   const envProbes = probeLocalEnvironments();
   const scratchRoot = join(tmpdir(), `iss039-live-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
   mkdirSync(scratchRoot, { recursive: true });
   const spawnedPids = new Set();
   const samples = [];
+  const beforeSnapshot = snapshotDirState(realDataDirPath);
 
   try {
-    // Run isolated claude-code N0 vs N1 ABBA if claude CLI is installed and authenticated.
-    const probeEnv = {
-      ...process.env,
-      AGENTEAM_DATA_DIR: join(scratchRoot, 'agenteam-data'),
-    };
+    const isolatedEnv = buildIsolatedCliEnv({ baseEnv: process.env, scratchRoot });
     const workDir = join(scratchRoot, 'workspace');
     mkdirSync(workDir, { recursive: true });
 
+    // 1. Isolated claude-code N0 vs N1 ABBA (if CLI installed)
     if (envProbes.claude) {
       let claudeBlockedReason = null;
       for (let i = 0; i < schedule.length; i++) {
@@ -277,12 +521,12 @@ export async function runLiveAbbaSampling(options = {}) {
 
         if (claudeBlockedReason) {
           samples.push(
-            makeNaSample({
+            makeSkippedSample({
               pairId,
               scenario: 'S1',
               runtimeGroup: 'claude-code',
               arm,
-              naReason: claudeBlockedReason,
+              naReason: `skipped_after_${claudeBlockedReason}`,
             }),
           );
           continue;
@@ -294,14 +538,17 @@ export async function runLiveAbbaSampling(options = {}) {
           '--output-format',
           'stream-json',
           '--verbose',
+          '--include-partial-messages',
           '--no-session-persistence',
+          '--strict-mcp-config',
+          '--disable-slash-commands',
           ...(arm === 'N1' ? ['--append-system-prompt', SYSTEM_PROMPT_N1] : []),
         ];
         const res = await runStreamingCli({
           bin: envProbes.claude,
           args,
           cwd: workDir,
-          env: probeEnv,
+          env: isolatedEnv,
           timeoutMs: 35_000,
           spawnedPids,
           parseLine: parseClaudeStreamLine,
@@ -309,12 +556,13 @@ export async function runLiveAbbaSampling(options = {}) {
         if (!res.ok) {
           claudeBlockedReason = res.naReason;
           samples.push(
-            makeNaSample({
+            makeFailedSample({
               pairId,
               scenario: 'S1',
               runtimeGroup: 'claude-code',
               arm,
               naReason: res.naReason,
+              res,
             }),
           );
         } else {
@@ -323,6 +571,8 @@ export async function runLiveAbbaSampling(options = {}) {
             scenario: 'S1',
             runtimeGroup: 'claude-code',
             arm,
+            dataKind: 'live',
+            skipped: false,
             success: true,
             isolationClean: true,
             promptDispatchedMs: 0,
@@ -339,15 +589,17 @@ export async function runLiveAbbaSampling(options = {}) {
               thinkingTokens: null,
               inputIncludesCache: false,
             },
-            ratesUsdPer1M: { input: 3.0, cacheRead: 0.3, cacheWrite: 3.75, output: 15.0 },
+            // Never fabricate live USD with hardcoded rates; only authoritative total_cost_usd counts.
+            ratesUsdPer1M: null,
+            authoritativeUsd: res.authoritativeUsd,
             auxTitleGen: null,
-            naReason: null,
+            naReason: res.naReason,
           });
         }
       }
     } else {
       samples.push(
-        makeNaSample({
+        makeSkippedSample({
           pairId: 'live-claude-code-S1-pair-01',
           scenario: 'S1',
           runtimeGroup: 'claude-code',
@@ -357,7 +609,7 @@ export async function runLiveAbbaSampling(options = {}) {
       );
     }
 
-    // Run isolated codex-system-cli N0 vs N1 ABBA if codex CLI is installed.
+    // 2. Isolated codex-system-cli N0 vs N1 ABBA (if CLI installed)
     if (envProbes.codex) {
       let codexBlockedReason = null;
       for (let i = 0; i < schedule.length; i++) {
@@ -368,12 +620,12 @@ export async function runLiveAbbaSampling(options = {}) {
 
         if (codexBlockedReason) {
           samples.push(
-            makeNaSample({
+            makeSkippedSample({
               pairId,
               scenario: 'S1',
               runtimeGroup: 'codex-system-cli',
               arm,
-              naReason: codexBlockedReason,
+              naReason: `skipped_after_${codexBlockedReason}`,
             }),
           );
           continue;
@@ -386,7 +638,7 @@ export async function runLiveAbbaSampling(options = {}) {
           bin: envProbes.codex,
           args,
           cwd: workDir,
-          env: probeEnv,
+          env: isolatedEnv,
           timeoutMs: 35_000,
           spawnedPids,
           parseLine: parseCodexJsonLine,
@@ -394,12 +646,13 @@ export async function runLiveAbbaSampling(options = {}) {
         if (!res.ok) {
           codexBlockedReason = res.naReason;
           samples.push(
-            makeNaSample({
+            makeFailedSample({
               pairId,
               scenario: 'S1',
               runtimeGroup: 'codex-system-cli',
               arm,
               naReason: res.naReason,
+              res,
             }),
           );
         } else {
@@ -408,6 +661,8 @@ export async function runLiveAbbaSampling(options = {}) {
             scenario: 'S1',
             runtimeGroup: 'codex-system-cli',
             arm,
+            dataKind: 'live',
+            skipped: false,
             success: true,
             isolationClean: true,
             promptDispatchedMs: 0,
@@ -424,15 +679,17 @@ export async function runLiveAbbaSampling(options = {}) {
               thinkingTokens: null,
               inputIncludesCache: true,
             },
-            ratesUsdPer1M: { input: 2.5, cacheRead: 0.25, cacheWrite: 2.5, output: 10.0 },
+            // Never fabricate live USD with hardcoded rates.
+            ratesUsdPer1M: null,
+            authoritativeUsd: null,
             auxTitleGen: null,
-            naReason: null,
+            naReason: res.naReason,
           });
         }
       }
     } else {
       samples.push(
-        makeNaSample({
+        makeSkippedSample({
           pairId: 'live-codex-system-cli-S1-pair-01',
           scenario: 'S1',
           runtimeGroup: 'codex-system-cli',
@@ -442,14 +699,16 @@ export async function runLiveAbbaSampling(options = {}) {
       );
     }
 
-    // Record honest NA entries for arms requiring interactive login/UI automation in --qa-sandbox
+    // 3. Honest skipped NA placeholders for AT arms that did NOT execute --qa-sandbox
     for (const [runtimeGroup, arm, reason] of [
-      ['builtin', 'AT', 'requires_qa_sandbox_provider_credentials'],
-      ['codex-managed', 'AT', 'requires_qa_sandbox_managed_oauth'],
-      ['antigravity', 'AT', 'requires_qa_sandbox_interactive_acp_session'],
+      ['builtin', 'AT', 'not_run_requires_qa_sandbox_provider_credentials'],
+      ['codex-managed', 'AT', 'not_run_requires_qa_sandbox_managed_oauth'],
+      ['claude-code', 'AT', 'not_run_requires_qa_sandbox_session'],
+      ['codex-system-cli', 'AT', 'not_run_requires_qa_sandbox_session'],
+      ['antigravity', 'AT', 'not_run_requires_qa_sandbox_interactive_acp_session'],
     ]) {
       samples.push(
-        makeNaSample({
+        makeSkippedSample({
           pairId: `live-${runtimeGroup}-S1-pair-01`,
           scenario: 'S1',
           runtimeGroup,
@@ -459,12 +718,30 @@ export async function runLiveAbbaSampling(options = {}) {
       );
     }
 
+    const afterSnapshot = snapshotDirState(realDataDirPath);
+    const isolationCheck = verifyIsolation({
+      realDataDirPath,
+      beforeSnapshot,
+      afterSnapshot,
+      remainingPidsCount: spawnedPids.size,
+      sandboxExecuted: false,
+    });
+
+    // Propagate actual directory+PID isolation verification to executed live samples.
+    for (const s of samples) {
+      if (!s.skipped) {
+        s.isolationClean = isolationCheck.isolationClean;
+      }
+    }
+
     return {
       mode: 'live',
+      dataKind: 'live',
       pairsRequested: pairs,
       maxLivePairs: MAX_LIVE_PAIRS,
       envProbes,
-      isolationClean: spawnedPids.size === 0,
+      isolationClean: isolationCheck.isolationClean,
+      isolationCheck,
       samples,
     };
   } finally {

@@ -73,20 +73,23 @@ export function reconcileTurnCost(sample) {
   const thinkingTokens = normalizeMetric(usage.thinkingTokens);
   const inputIncludesCache = usage.inputIncludesCache === true;
 
+  // Never coerce missing required cache/input token fields to 0.
   let uncachedInputTokens = null;
   let totalInputDenominator = null;
 
-  if (inputTokens !== null) {
-    const r = cacheReadTokens ?? 0;
-    const w = cacheWriteTokens ?? 0;
+  if (
+    inputTokens !== null
+    && cacheReadTokens !== null
+    && cacheWriteTokens !== null
+  ) {
     if (inputIncludesCache) {
       // OpenAI / Codex inclusive semantics: I already includes R and W -> U = max(0, I - R - W).
-      uncachedInputTokens = Math.max(0, inputTokens - r - w);
+      uncachedInputTokens = Math.max(0, inputTokens - cacheReadTokens - cacheWriteTokens);
       totalInputDenominator = inputTokens;
     } else {
       // Anthropic / Claude exclusive semantics: I is uncached input; total input = I + R + W.
       uncachedInputTokens = inputTokens;
-      totalInputDenominator = inputTokens + r + w;
+      totalInputDenominator = inputTokens + cacheReadTokens + cacheWriteTokens;
     }
   }
 
@@ -97,23 +100,18 @@ export function reconcileTurnCost(sample) {
     && totalInputDenominator > 0
   ) {
     cacheReadRatio = cacheReadTokens / totalInputDenominator;
-  } else if (
-    cacheReadTokens === 0
-    && totalInputDenominator !== null
-    && totalInputDenominator > 0
-  ) {
-    cacheReadRatio = 0;
   }
 
   const aux = sample.auxTitleGen;
+  const auxTriggered = Boolean(aux && aux.triggered);
   const auxTitleGenUsd =
     sample.billingMode === 'subscription'
       ? null
-      : aux && aux.triggered
+      : auxTriggered
         ? normalizeMetric(aux.usd)
         : 0;
 
-  if (sample.billingMode === 'subscription' || !sample.ratesUsdPer1M) {
+  if (sample.billingMode === 'subscription') {
     return {
       uncachedInputTokens,
       cacheReadRatio,
@@ -123,43 +121,82 @@ export function reconcileTurnCost(sample) {
     };
   }
 
-  const rates = sample.ratesUsdPer1M;
-  const perM = 1_000_000;
-  let primaryUsd = 0;
-  let hasMeasuredToken = false;
+  // If authoritative billing USD was directly reported by the runtime/provider, use it verbatim.
+  const authoritativeUsd = normalizeMetric(sample.authoritativeUsd);
+  if (authoritativeUsd !== null) {
+    const totalWithAuxUsd =
+      auxTriggered && auxTitleGenUsd === null
+        ? null
+        : authoritativeUsd + (auxTitleGenUsd ?? 0);
+    return {
+      uncachedInputTokens,
+      cacheReadRatio,
+      primaryUsd: authoritativeUsd,
+      auxTitleGenUsd,
+      totalWithAuxUsd,
+    };
+  }
 
-  if (uncachedInputTokens !== null && normalizeMetric(rates.input) !== null) {
-    primaryUsd += (uncachedInputTokens / perM) * rates.input;
-    hasMeasuredToken = true;
+  if (!sample.ratesUsdPer1M) {
+    return {
+      uncachedInputTokens,
+      cacheReadRatio,
+      primaryUsd: null,
+      auxTitleGenUsd: auxTriggered ? auxTitleGenUsd : null,
+      totalWithAuxUsd: null,
+    };
   }
-  if (cacheReadTokens !== null && normalizeMetric(rates.cacheRead) !== null) {
-    primaryUsd += (cacheReadTokens / perM) * rates.cacheRead;
-    hasMeasuredToken = true;
+
+  const rates = sample.ratesUsdPer1M;
+  const inputRate = normalizeMetric(rates.input);
+  const cacheReadRate = normalizeMetric(rates.cacheRead);
+  const cacheWriteRate = normalizeMetric(rates.cacheWrite);
+  const outputRate = normalizeMetric(rates.output);
+  const thinkingRate = normalizeMetric(rates.thinking) ?? outputRate;
+
+  // All required token fields & rates must be present; never backfill missing fields with 0.
+  const missingRequiredToken =
+    uncachedInputTokens === null
+    || cacheReadTokens === null
+    || cacheWriteTokens === null
+    || outputTokens === null;
+  const missingRequiredRate =
+    inputRate === null
+    || cacheReadRate === null
+    || cacheWriteRate === null
+    || outputRate === null
+    || (thinkingTokens !== null && thinkingTokens > 0 && thinkingRate === null);
+
+  if (missingRequiredToken || missingRequiredRate) {
+    return {
+      uncachedInputTokens,
+      cacheReadRatio,
+      primaryUsd: null,
+      auxTitleGenUsd,
+      totalWithAuxUsd: null,
+    };
   }
-  if (cacheWriteTokens !== null && normalizeMetric(rates.cacheWrite) !== null) {
-    primaryUsd += (cacheWriteTokens / perM) * rates.cacheWrite;
-    hasMeasuredToken = true;
-  }
-  if (outputTokens !== null && normalizeMetric(rates.output) !== null) {
-    primaryUsd += (outputTokens / perM) * rates.output;
-    hasMeasuredToken = true;
-  }
-  const thinkingRate = normalizeMetric(rates.thinking) ?? normalizeMetric(rates.output);
+
+  const perM = 1_000_000;
+  let primaryUsd =
+    (uncachedInputTokens / perM) * inputRate
+    + (cacheReadTokens / perM) * cacheReadRate
+    + (cacheWriteTokens / perM) * cacheWriteRate
+    + (outputTokens / perM) * outputRate;
   if (thinkingTokens !== null && thinkingRate !== null) {
     primaryUsd += (thinkingTokens / perM) * thinkingRate;
-    hasMeasuredToken = true;
   }
 
-  const resolvedPrimary = hasMeasuredToken ? primaryUsd : null;
+  // When auxTitleGen was triggered but its USD is missing (null), totalWithAuxUsd MUST be null (NA).
   const totalWithAuxUsd =
-    resolvedPrimary === null
+    auxTriggered && auxTitleGenUsd === null
       ? null
-      : resolvedPrimary + (auxTitleGenUsd ?? 0);
+      : primaryUsd + (auxTitleGenUsd ?? 0);
 
   return {
     uncachedInputTokens,
     cacheReadRatio,
-    primaryUsd: resolvedPrimary,
+    primaryUsd,
     auxTitleGenUsd,
     totalWithAuxUsd,
   };
@@ -282,18 +319,24 @@ export function summarizeByRuntimeAndArm(samples) {
   for (const [rt, arms] of Object.entries(grouped)) {
     out[rt] = {};
     for (const [arm, list] of Object.entries(arms)) {
-      const totalTasks = list.length;
-      const successful = list.filter((s) => s.success === true);
+      const executed = list.filter((s) => s.skipped !== true);
+      const skippedCount = list.length - executed.length;
+      const naReasons = [
+        ...new Set(list.map((s) => s.naReason).filter((r) => typeof r === 'string' && r.length > 0)),
+      ];
+
+      const totalTasks = executed.length;
+      const successful = executed.filter((s) => s.success === true);
       const qualityPassRate = totalTasks > 0 ? successful.length / totalTasks : null;
-      const isolationClean = list.every((s) => s.isolationClean === true);
+      const isolationClean = totalTasks > 0 ? executed.every((s) => s.isolationClean === true) : null;
 
-      const ttfts = list.map((s) => normalizeMetric(s.ttftMs));
-      const totals = list.map((s) => normalizeMetric(s.totalMs));
-      const reconciled = list.map((s) => ({ sample: s, cost: reconcileTurnCost(s) }));
+      const ttfts = executed.map((s) => normalizeMetric(s.ttftMs));
+      const totals = executed.map((s) => normalizeMetric(s.totalMs));
+      const reconciled = executed.map((s) => ({ sample: s, cost: reconcileTurnCost(s) }));
 
-      const meteredTotals = reconciled
-        .map((r) => r.cost.totalWithAuxUsd)
-        .filter((v) => v !== null);
+      // Numerator and denominator strictly align on samples with valid metered cost.
+      const meteredEntries = reconciled.filter((r) => r.cost.totalWithAuxUsd !== null);
+      const meteredSuccessCount = meteredEntries.filter((r) => r.sample.success === true).length;
       const meteredPrimary = reconciled
         .map((r) => r.cost.primaryUsd)
         .filter((v) => v !== null);
@@ -304,12 +347,12 @@ export function summarizeByRuntimeAndArm(samples) {
         .map((r) => r.cost.cacheReadRatio)
         .filter((v) => v !== null);
 
-      const sumUsd = meteredTotals.length > 0
-        ? meteredTotals.reduce((a, b) => a + b, 0)
+      const sumUsd = meteredEntries.length > 0
+        ? meteredEntries.reduce((a, r) => a + r.cost.totalWithAuxUsd, 0)
         : null;
       const costPerSuccessfulTaskUsd =
-        sumUsd !== null && successful.length > 0
-          ? sumUsd / successful.length
+        sumUsd !== null && meteredSuccessCount > 0
+          ? sumUsd / meteredSuccessCount
           : null;
       const avgPrimaryUsd = meteredPrimary.length > 0
         ? meteredPrimary.reduce((a, b) => a + b, 0) / meteredPrimary.length
@@ -323,7 +366,9 @@ export function summarizeByRuntimeAndArm(samples) {
 
       out[rt][arm] = {
         sampleCount: totalTasks,
+        skippedCount,
         successCount: successful.length,
+        meteredSampleCount: meteredEntries.length,
         qualityPassRate,
         isolationClean,
         ttftP50Ms: percentile(ttfts, 50),
@@ -334,6 +379,7 @@ export function summarizeByRuntimeAndArm(samples) {
         avgPrimaryUsd,
         avgAuxTitleGenUsd,
         cacheReadRatio: avgCacheReadRatio,
+        naReasons,
       };
     }
   }
@@ -343,7 +389,8 @@ export function summarizeByRuntimeAndArm(samples) {
 /**
  * Single-toggle regression gate per ISS-039 advisory consensus:
  * - Blocks on isolation violation, quality pass-rate regression, unit cost
- *   increase (>5%), TTFT P95 regression (>15%), or total latency P95 regression (>15%).
+ *   increase (>5% or 0 -> >0), TTFT P95 regression (>15% or 0 -> >0), or
+ *   total latency P95 regression (>15% or 0 -> >0).
  * - Explicitly NEVER blocks solely because `cacheReadRatio` decreased (e.g., when
  *   removing redundant cached prompt overhead lowers both cache read ratio & total cost).
  */
@@ -355,8 +402,8 @@ export function evaluateRegressionGate({ baseline, candidate, thresholds = {} })
   const blockers = [];
   const diagnostics = [];
 
-  if (!candidate.isolationClean) {
-    blockers.push('isolation_violation: candidate polluted real data dir or left orphan process');
+  if (candidate.isolationClean !== true) {
+    blockers.push('isolation_violation: candidate polluted real data dir, left orphan process, or lacked isolation verification');
   }
 
   const baseQ = normalizeMetric(baseline.qualityPassRate);
@@ -369,34 +416,52 @@ export function evaluateRegressionGate({ baseline, candidate, thresholds = {} })
 
   const baseCost = normalizeMetric(baseline.costPerSuccessfulTaskUsd);
   const candCost = normalizeMetric(candidate.costPerSuccessfulTaskUsd);
-  if (baseCost !== null && candCost !== null && baseCost > 0) {
-    const ratio = (candCost - baseCost) / baseCost;
-    if (ratio > maxCostRegressionPct) {
+  if (baseCost !== null && candCost !== null) {
+    if (baseCost === 0 && candCost > 0) {
       blockers.push(
-        `cost_regression: cost/successful task increased by ${(ratio * 100).toFixed(1)}%`,
+        `cost_regression: cost/successful task regressed from 0 USD to ${candCost} USD`,
       );
+    } else if (baseCost > 0) {
+      const ratio = (candCost - baseCost) / baseCost;
+      if (ratio > maxCostRegressionPct) {
+        blockers.push(
+          `cost_regression: cost/successful task increased by ${(ratio * 100).toFixed(1)}%`,
+        );
+      }
     }
   }
 
   const baseTtft95 = normalizeMetric(baseline.ttftP95Ms);
   const candTtft95 = normalizeMetric(candidate.ttftP95Ms);
-  if (baseTtft95 !== null && candTtft95 !== null && baseTtft95 > 0) {
-    const ratio = (candTtft95 - baseTtft95) / baseTtft95;
-    if (ratio > maxLatencyP95RegressionPct) {
+  if (baseTtft95 !== null && candTtft95 !== null) {
+    if (baseTtft95 === 0 && candTtft95 > 0) {
       blockers.push(
-        `ttft_p95_regression: TTFT P95 regressed by ${(ratio * 100).toFixed(1)}%`,
+        `ttft_p95_regression: TTFT P95 regressed from 0ms to ${candTtft95}ms`,
       );
+    } else if (baseTtft95 > 0) {
+      const ratio = (candTtft95 - baseTtft95) / baseTtft95;
+      if (ratio > maxLatencyP95RegressionPct) {
+        blockers.push(
+          `ttft_p95_regression: TTFT P95 regressed by ${(ratio * 100).toFixed(1)}%`,
+        );
+      }
     }
   }
 
   const baseTotal95 = normalizeMetric(baseline.totalLatencyP95Ms);
   const candTotal95 = normalizeMetric(candidate.totalLatencyP95Ms);
-  if (baseTotal95 !== null && candTotal95 !== null && baseTotal95 > 0) {
-    const ratio = (candTotal95 - baseTotal95) / baseTotal95;
-    if (ratio > maxLatencyP95RegressionPct) {
+  if (baseTotal95 !== null && candTotal95 !== null) {
+    if (baseTotal95 === 0 && candTotal95 > 0) {
       blockers.push(
-        `tail_latency_p95_regression: total P95 regressed by ${(ratio * 100).toFixed(1)}%`,
+        `tail_latency_p95_regression: total P95 regressed from 0ms to ${candTotal95}ms`,
       );
+    } else if (baseTotal95 > 0) {
+      const ratio = (candTotal95 - baseTotal95) / baseTotal95;
+      if (ratio > maxLatencyP95RegressionPct) {
+        blockers.push(
+          `tail_latency_p95_regression: total P95 regressed by ${(ratio * 100).toFixed(1)}%`,
+        );
+      }
     }
   }
 

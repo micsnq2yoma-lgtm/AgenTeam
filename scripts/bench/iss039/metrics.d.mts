@@ -37,8 +37,10 @@ export interface BenchSample {
   scenario: BenchScenario;
   runtimeGroup: RuntimeGroup;
   arm: BenchArm;
+  dataKind?: 'fixture_only' | 'live';
+  skipped?: boolean;
   success: boolean;
-  isolationClean: boolean;
+  isolationClean: boolean | null;
   promptDispatchedMs: number | null;
   firstTextDeltaMs: number | null;
   completedMs: number | null;
@@ -47,6 +49,7 @@ export interface BenchSample {
   billingMode: 'metered' | 'subscription';
   usage: BenchUsage;
   ratesUsdPer1M: BenchRates | null;
+  authoritativeUsd?: number | null;
   auxTitleGen: AuxTitleGenRecord | null;
   perfTraces?: Array<{ phase: string; runtime: string; durationMs?: number | null }>;
   naReason?: string | null;
@@ -76,9 +79,11 @@ export interface BootstrapResult {
 
 export interface ArmSummary {
   sampleCount: number;
+  skippedCount: number;
   successCount: number;
+  meteredSampleCount: number;
   qualityPassRate: number | null;
-  isolationClean: boolean;
+  isolationClean: boolean | null;
   ttftP50Ms: number | null;
   ttftP95Ms: number | null;
   totalLatencyP50Ms: number | null;
@@ -87,6 +92,7 @@ export interface ArmSummary {
   avgPrimaryUsd: number | null;
   avgAuxTitleGenUsd: number | null;
   cacheReadRatio: number | null;
+  naReasons: string[];
 }
 
 export interface GateMetrics {
@@ -96,7 +102,7 @@ export interface GateMetrics {
   totalLatencyP95Ms: number | null;
   qualityPassRate: number | null;
   cacheReadRatio: number | null;
-  isolationClean: boolean;
+  isolationClean: boolean | null;
 }
 
 export interface GateVerdict {

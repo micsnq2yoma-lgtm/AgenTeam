@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildAbbaSchedule,
@@ -11,6 +15,7 @@ import {
   type BenchSample,
 } from '../../scripts/bench/iss039/metrics.mjs';
 import { generateReplaySuite } from '../../scripts/bench/iss039/replay-suite.mjs';
+import * as liveSampler from '../../scripts/bench/iss039/live-sampler.mjs';
 
 function makeSample(overrides: Partial<BenchSample> = {}): BenchSample {
   return {
@@ -209,5 +214,328 @@ describe('ISS-039 Stage 1 benchmark metrics & regression gate', () => {
       'codex-system-cli',
     ]);
     expect([...arms].sort()).toEqual(['AT', 'N0', 'N1']);
+  });
+
+  // --- P1-1: fixture_only tagging ---
+  it('P1-1: marks replay suite and every replay sample explicitly as fixture_only', () => {
+    const suite = generateReplaySuite({ pairsPerGroup: 30 }) as unknown as {
+      mode: string;
+      dataKind?: string;
+      samples: Array<{ dataKind?: string }>;
+    };
+    expect(suite.mode).toBe('replay');
+    expect(suite.dataKind).toBe('fixture_only');
+    expect(suite.samples.every((s) => s.dataKind === 'fixture_only')).toBe(true);
+  });
+
+  // --- P1-2: isolated CLI env & real ~/.agenteam directory snapshot verification ---
+  it('P1-2: isolates CLI config/cache/home env vars and verifies real data dir snapshot', () => {
+    const sampler = liveSampler as unknown as {
+      buildIsolatedCliEnv?: (opts: { baseEnv: NodeJS.ProcessEnv; scratchRoot: string }) => NodeJS.ProcessEnv;
+      snapshotDirState?: (dirPath: string) => unknown;
+      verifyIsolation?: (opts: {
+        realDataDirPath: string;
+        beforeSnapshot: unknown;
+        afterSnapshot: unknown;
+        remainingPidsCount: number;
+        sandboxExecuted: boolean;
+      }) => {
+        isolationClean: boolean;
+        realDataDirUnchanged: boolean;
+        sandboxExecuted: boolean;
+      };
+    };
+
+    expect(typeof sampler.buildIsolatedCliEnv).toBe('function');
+    expect(typeof sampler.snapshotDirState).toBe('function');
+    expect(typeof sampler.verifyIsolation).toBe('function');
+
+    const scratch = mkdtempSync(join(tmpdir(), 'iss039-p1-2-'));
+    const fakeRealDir = join(scratch, 'fake-real-agenteam');
+    try {
+      const env = sampler.buildIsolatedCliEnv!({
+        baseEnv: {
+          PATH: process.env.PATH,
+          CLAUDE_CONFIG_DIR: 'C:\\real\\.claude',
+          CODEX_HOME: 'C:\\real\\.codex',
+          XDG_CONFIG_HOME: 'C:\\real\\xdg-config',
+          XDG_CACHE_HOME: 'C:\\real\\xdg-cache',
+          AGENTEAM_DATA_DIR: fakeRealDir,
+        },
+        scratchRoot: scratch,
+      });
+
+      expect(env.CLAUDE_CONFIG_DIR).toContain(scratch);
+      expect(env.CODEX_HOME).toContain(scratch);
+      expect(env.XDG_CONFIG_HOME).toContain(scratch);
+      expect(env.XDG_CACHE_HOME).toContain(scratch);
+      expect(env.AGENTEAM_DATA_DIR).toContain(scratch);
+      expect(env.CLAUDE_CONFIG_DIR).not.toBe('C:\\real\\.claude');
+      expect(env.CODEX_HOME).not.toBe('C:\\real\\.codex');
+
+      // Snapshot before/after detects mutation to real data dir even when PIDs are empty.
+      const snapBefore = sampler.snapshotDirState!(fakeRealDir);
+      writeFileSync(join(scratch, 'unrelated.txt'), 'ok', 'utf8');
+      const snapUnchanged = sampler.snapshotDirState!(fakeRealDir);
+      const cleanCheck = sampler.verifyIsolation!({
+        realDataDirPath: fakeRealDir,
+        beforeSnapshot: snapBefore,
+        afterSnapshot: snapUnchanged,
+        remainingPidsCount: 0,
+        sandboxExecuted: false,
+      });
+      expect(cleanCheck.realDataDirUnchanged).toBe(true);
+      expect(cleanCheck.isolationClean).toBe(true);
+      expect(cleanCheck.sandboxExecuted).toBe(false);
+
+      // Mutate fakeRealDir -> must report realDataDirUnchanged=false & isolationClean=false.
+      const dirForMutation = mkdtempSync(join(tmpdir(), 'iss039-p1-2-mut-'));
+      try {
+        const beforeMut = sampler.snapshotDirState!(dirForMutation);
+        writeFileSync(join(dirForMutation, 'polluted.json'), '{}', 'utf8');
+        const afterMut = sampler.snapshotDirState!(dirForMutation);
+        const dirtyCheck = sampler.verifyIsolation!({
+          realDataDirPath: dirForMutation,
+          beforeSnapshot: beforeMut,
+          afterSnapshot: afterMut,
+          remainingPidsCount: 0,
+          sandboxExecuted: false,
+        });
+        expect(dirtyCheck.realDataDirUnchanged).toBe(false);
+        expect(dirtyCheck.isolationClean).toBe(false);
+      } finally {
+        rmSync(dirForMutation, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  // --- P1-3: never coerce missing token/aux/cost fields to 0; align mean numerator/denominator ---
+  it('P1-3: returns NA (null) when any required token field or triggered aux cost is missing, and aligns summary denominators', () => {
+    // Missing outputTokens must NOT coerce to 0 and return a partial USD cost.
+    const missingOutput = makeSample({
+      usage: {
+        inputTokens: 1000,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: null,
+        thinkingTokens: 0,
+        inputIncludesCache: false,
+      },
+    });
+    const missingOutputCost = reconcileTurnCost(missingOutput);
+    expect(missingOutputCost.primaryUsd).toBeNull();
+    expect(missingOutputCost.totalWithAuxUsd).toBeNull();
+
+    // Missing cacheWriteTokens must NOT coerce to 0 for pricing.
+    const missingCacheWrite = makeSample({
+      usage: {
+        inputTokens: 12_000,
+        cacheReadTokens: 4_000,
+        cacheWriteTokens: null,
+        outputTokens: 300,
+        thinkingTokens: 0,
+        inputIncludesCache: true,
+      },
+    });
+    const missingCacheWriteCost = reconcileTurnCost(missingCacheWrite);
+    expect(missingCacheWriteCost.primaryUsd).toBeNull();
+    expect(missingCacheWriteCost.totalWithAuxUsd).toBeNull();
+
+    // Triggered auxTitleGen with null usd must make totalWithAuxUsd null (NA), never +0.
+    const missingAuxUsd = makeSample({
+      auxTitleGen: {
+        triggered: true,
+        inputTokens: 500,
+        outputTokens: 20,
+        usd: null,
+        durationMs: 400,
+      },
+    });
+    const missingAuxCost = reconcileTurnCost(missingAuxUsd);
+    expect(missingAuxCost.primaryUsd).toBeCloseTo(0.024, 6);
+    expect(missingAuxCost.auxTitleGenUsd).toBeNull();
+    expect(missingAuxCost.totalWithAuxUsd).toBeNull();
+
+    // Summary denominator must match valid metered successful samples (NOT all successful samples).
+    const pricedSample = makeSample({ pairId: 'p-priced', runtimeGroup: 'claude-code', arm: 'N0' });
+    const unpricedSample = makeSample({
+      pairId: 'p-unpriced',
+      runtimeGroup: 'claude-code',
+      arm: 'N0',
+      ratesUsdPer1M: null,
+    });
+    const summary = summarizeByRuntimeAndArm([pricedSample, unpricedSample]);
+    // pricedSample cost is 0.024; if divided by 2 successful tasks it would wrongly become 0.012.
+    expect(summary['claude-code']?.N0?.costPerSuccessfulTaskUsd).toBeCloseTo(0.024, 6);
+  });
+
+  // --- P1-4: real delta-only TTFT, content quality check, and excluding skipped slots from sampleCount ---
+  it('P1-4: records TTFT only on real text delta events, validates output text quality, and excludes skipped slots from sampleCount', () => {
+    const sampler = liveSampler as unknown as {
+      parseClaudeStreamLine?: (line: string) => { hasTextDelta: boolean; textChunk?: string };
+      parseCodexJsonLine?: (line: string) => { hasTextDelta: boolean; textChunk?: string };
+      evaluateOutputQuality?: (outputText: string) => boolean;
+    };
+
+    expect(typeof sampler.parseClaudeStreamLine).toBe('function');
+    expect(typeof sampler.parseCodexJsonLine).toBe('function');
+    expect(typeof sampler.evaluateOutputQuality).toBe('function');
+
+    // Claude: full assistant/result messages are NOT streaming first_text_delta events.
+    const ccAssistant = sampler.parseClaudeStreamLine!(
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'OK' }] } }),
+    );
+    expect(ccAssistant.hasTextDelta).toBe(false);
+    const ccDelta = sampler.parseClaudeStreamLine!(
+      JSON.stringify({
+        type: 'content_block_delta',
+        delta: { type: 'text_delta', text: 'OK' },
+      }),
+    );
+    expect(ccDelta.hasTextDelta).toBe(true);
+
+    // Codex: item.completed is NOT a streaming first_text_delta event.
+    const cxCompleted = sampler.parseCodexJsonLine!(
+      JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'OK' } }),
+    );
+    expect(cxCompleted.hasTextDelta).toBe(false);
+    const cxDelta = sampler.parseCodexJsonLine!(
+      JSON.stringify({ type: 'message.delta', delta: 'OK' }),
+    );
+    expect(cxDelta.hasTextDelta).toBe(true);
+
+    // Quality check requires actual expected text ("OK"), not arbitrary text or empty string.
+    expect(sampler.evaluateOutputQuality!('OK')).toBe(true);
+    expect(sampler.evaluateOutputQuality!('  OK.\n')).toBe(true);
+    expect(sampler.evaluateOutputQuality!('')).toBe(false);
+    expect(sampler.evaluateOutputQuality!('I cannot comply with that request.')).toBe(false);
+
+    // Skipped / unexecuted placeholder slots must NOT inflate sampleCount.
+    const skippedPlaceholder = {
+      ...makeSample({
+        pairId: 'p-skip',
+        runtimeGroup: 'builtin',
+        arm: 'AT',
+        success: false,
+        ttftMs: null,
+        totalMs: null,
+        ratesUsdPer1M: null,
+        naReason: 'requires_qa_sandbox_provider_credentials',
+      }),
+      skipped: true,
+    } as BenchSample;
+    const summary = summarizeByRuntimeAndArm([skippedPlaceholder]) as Record<
+      string,
+      Record<string, { sampleCount: number; skippedCount?: number; qualityPassRate: number | null }>
+    >;
+    expect(summary.builtin?.AT?.sampleCount).toBe(0);
+    expect(summary.builtin?.AT?.skippedCount).toBe(1);
+    expect(summary.builtin?.AT?.qualityPassRate).toBeNull();
+  });
+
+  // --- P1-5: zero-baseline regression gate & run.mjs --compare CLI wiring ---
+  it('P1-5: blocks 0 -> >0 regressions in evaluateRegressionGate and wires --compare into run.mjs', () => {
+    const zeroToPositive = evaluateRegressionGate({
+      baseline: {
+        costPerSuccessfulTaskUsd: 0,
+        ttftP50Ms: 0,
+        ttftP95Ms: 0,
+        totalLatencyP95Ms: 0,
+        qualityPassRate: 1.0,
+        cacheReadRatio: 0,
+        isolationClean: true,
+      },
+      candidate: {
+        costPerSuccessfulTaskUsd: 1.0,
+        ttftP50Ms: 500,
+        ttftP95Ms: 999,
+        totalLatencyP95Ms: 1200,
+        qualityPassRate: 1.0,
+        cacheReadRatio: 0,
+        isolationClean: true,
+      },
+    });
+    expect(zeroToPositive.passed).toBe(false);
+    expect(zeroToPositive.blockers.some((b) => b.startsWith('cost_regression'))).toBe(true);
+    expect(zeroToPositive.blockers.some((b) => b.startsWith('ttft_p95_regression'))).toBe(true);
+    expect(zeroToPositive.blockers.some((b) => b.startsWith('tail_latency_p95_regression'))).toBe(true);
+
+    // Zero -> zero must still pass.
+    const zeroToZero = evaluateRegressionGate({
+      baseline: {
+        costPerSuccessfulTaskUsd: 0,
+        ttftP50Ms: 0,
+        ttftP95Ms: 0,
+        totalLatencyP95Ms: 0,
+        qualityPassRate: 1.0,
+        cacheReadRatio: 0,
+        isolationClean: true,
+      },
+      candidate: {
+        costPerSuccessfulTaskUsd: 0,
+        ttftP50Ms: 0,
+        ttftP95Ms: 0,
+        totalLatencyP95Ms: 0,
+        qualityPassRate: 1.0,
+        cacheReadRatio: 0,
+        isolationClean: true,
+      },
+    });
+    expect(zeroToZero.passed).toBe(true);
+
+    // End-to-end run.mjs --compare wiring test: baseline with 0 cost/latency vs replay candidate (>0) MUST block.
+    const tmpDir = mkdtempSync(join(tmpdir(), 'iss039-compare-'));
+    try {
+      const baselineSummaryPath = join(tmpDir, 'baseline-summary.json');
+      const zeroArm = {
+        sampleCount: 30,
+        successCount: 30,
+        qualityPassRate: 1,
+        isolationClean: true,
+        ttftP50Ms: 0,
+        ttftP95Ms: 0,
+        totalLatencyP50Ms: 0,
+        totalLatencyP95Ms: 0,
+        costPerSuccessfulTaskUsd: 0,
+        avgPrimaryUsd: 0,
+        avgAuxTitleGenUsd: 0,
+        cacheReadRatio: 0,
+      };
+      writeFileSync(
+        baselineSummaryPath,
+        JSON.stringify({
+          replay: {
+            builtin: { N0: zeroArm, N1: zeroArm, AT: zeroArm },
+          },
+        }),
+        'utf8',
+      );
+
+      const outDir = join(tmpDir, 'out');
+      const runScript = resolve(process.cwd(), 'scripts/bench/iss039/run.mjs');
+      let exitCode = 0;
+      try {
+        execFileSync(
+          process.execPath,
+          [runScript, '--mode', 'replay', '--pairs', '30', '--bootstrap', '200', '--out-dir', outDir, '--compare', baselineSummaryPath],
+          { encoding: 'utf8', stdio: 'pipe' },
+        );
+      } catch (err) {
+        exitCode = (err as { status?: number }).status ?? 1;
+      }
+      expect(exitCode).not.toBe(0);
+      const verdictPath = join(outDir, 'gate-verdict.json');
+      expect(existsSync(verdictPath)).toBe(true);
+      const verdict = JSON.parse(readFileSync(verdictPath, 'utf8')) as {
+        passed: boolean;
+        groups: Record<string, Record<string, { passed: boolean; blockers: string[] }>>;
+      };
+      expect(verdict.passed).toBe(false);
+      expect(verdict.groups.builtin?.AT?.passed).toBe(false);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
