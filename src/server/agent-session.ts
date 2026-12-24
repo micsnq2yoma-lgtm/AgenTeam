@@ -25,7 +25,7 @@ import {
   configureBuiltinTranscriptBinding,
   confirmBuiltinUserContent,
 } from './builtin-session/transcript';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { assertQueryModelRoutesCompatible, isPerModelProtocolProvider } from '../shared/provider-model-routing';
 import type { Provider } from '../shared/config-types';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
@@ -2443,7 +2443,7 @@ function abortPersistentSession(options: { notifyPendingRequests?: boolean } = {
 
 // ===== Interaction Scenario (unified system prompt) =====
 import { buildSystemPromptAppend, type InteractionScenario } from './system-prompt';
-import { resolveNativeClaudeLayeredSoulInstructions } from './runtimes/workspace-instructions';
+import { readWorkspaceInstructionSnapshot, resolveNativeClaudeLayeredSoulInstructions } from './runtimes/workspace-instructions';
 import {
   isPathWithinAllowedRoots,
   resolveTeamWorkspacePathsForSession,
@@ -7924,8 +7924,21 @@ function applyDeferredRestartIfNeeded(): void {
   schedulePreWarm();
 }
 
-// The query retains its assembled prompt until replacement. This key is a
-// projection of that prompt's scope; the Session snapshot still owns access.
+// Process-local proof only. SDK 0.3.355 replays a recorded prompt even after
+// a snapshot:false request with a new append. Once recording is possible,
+// never re-arm a changed or unknown chain (including forks and cold resumes).
+let promptChain: {
+  product: string;
+  native: string;
+  confirmed?: string;
+  recorded?: string;
+} | undefined;
+
+function promptDigest(inputs: unknown): string {
+  return createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
+}
+
+// The Query retains its assembled prompt until replacement.
 let builtinKnowledgeScopeAtQuery = '[]';
 let builtinOfficialToolsAtQuery = '[]';
 let builtinPluginPathsAtQuery = '[]';
@@ -8598,6 +8611,7 @@ function pushInboxAbortReplyForQueuedItem(
  * Simply interrupting is not enough - we must wait for the session to fully end.
  */
 export async function resetSession(options?: { sessionId?: string }): Promise<void> {
+  promptChain = undefined;
   pendingInitialTranscriptLoad = null;
   return runSerializedSessionMutation(async () => {
   console.log('[agent] resetSession: starting new conversation');
@@ -11807,6 +11821,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
   let queryExitFailed = false;
   let preparedProvider: PreparedProvider | undefined;
   let recoveredRejectedReloadAnchor = false;
+  let restartingForPrompt = false;
 
   const recoverRejectedReloadAnchor = (rawError: string): boolean => {
     if (lifecycleState.abortRequested || sessionId !== queryProductSessionId
@@ -12072,8 +12087,6 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     );
     console.log(`[agent] starting query with model: ${configState.currentModel ?? 'default'}, permissionMode: ${configState.currentPermissionMode} -> SDK: ${sdkPermissionMode}, MCP: ${mcpStatus}, cleanupPeriodDays: ${claudeTranscriptCleanupPeriodDays}, ${resumeFrom ? `resume: ${resumeFrom}` : `sessionId: ${effectiveSdkSessionId}`}${effectiveResumeAt ? `, resumeSessionAt: ${effectiveResumeAt}` : ''}${forkMode ? `, FORK mode (forkPoint: ${forkResumeAt}${rewindResumeAt && rewindResumeAt !== forkResumeAt ? `, rewind→${rewindResumeAt}` : ''})` : ''}`);
 
-    const promptGen = messageGenerator(preparedProvider, rewindInputGate, inputTrace);
-
     // Set session cron context so the im-cron tool can create tasks for non-IM sessions
     // IM sessions set imCronContext separately (in the IM message handler in index.ts)
     //
@@ -12151,11 +12164,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     );
     builtinOfficialToolsAtQuery = JSON.stringify([...enabledOfficialToolIds].sort());
     builtinDiskMcpFingerprintAtQuery = agentDir
-      ? JSON.stringify(
-          resolveWorkspaceConfig(agentDir, currentProductSessionMeta, { includeMcp: true }).mcpServers.map(
-            s => ({ id: s.id, command: s.command, args: s.args, url: s.url, env: s.env, headers: s.headers }),
-          ),
-        )
+      ? mcpConfigFingerprint(resolveWorkspaceConfig(agentDir, currentProductSessionMeta, { includeMcp: true }).mcpServers)
       : '[]';
     const teamPaths = agentDir
       ? resolveTeamWorkspacePathsForSession(agentDir, {
@@ -12176,7 +12185,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     // Managed projects live under ~/.agenteam/projects; the SDK's upward
     // CLAUDE.md walk must not inherit the assistant workspace's own file.
     const claudeMdExcludes = resolveAncestorClaudeMdExcludes(executionCwd);
-    const builtinLayeredSoulSupplement = soulHomeDir
+    const readLayeredSoul = () => soulHomeDir
       ? resolveNativeClaudeLayeredSoulInstructions(soulHomeDir, {
           executionCwd: executionCwd ?? undefined,
         })
@@ -12206,6 +12215,28 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       console.warn(`[skills] Skipping SDK-incompatible Skill ${JSON.stringify(rejected.name)}: ${rejected.reason}`);
     }
 
+    const renderAppend = async (employeeId?: string) => [
+      buildSystemPromptAppend(currentScenario, {
+        // agent-session.ts is the builtin Claude Agent SDK path by definition.
+        runtime: 'builtin',
+        // Universal CLI capability surface (cron / IM media). Was external-runtime
+        // only when builtin still had `cron-tools` / `im-cron` / `im-media` MCPs;
+        // those got dropped in favour of `agenteam` CLI calls so builtin needs the
+        // same prompt now. Single CLI, single source of truth across all runtimes.
+        cliToolsEnabled: true,
+        ...await readChannelPromptOptions(),
+        userCliToolsEnabled: cliToolRegistryEnabled,
+        capabilityCatalogEnabled: true,
+        enabledOfficialToolIds,
+        knowledgeLibraries: queryKnowledgeLibraries,
+        workspacePath: soulHomeDir,
+        executionCwd: executionCwd ?? undefined,
+        additionalReadWriteDirs,
+        sessionId,
+        employeeId,
+      }),
+      readLayeredSoul(),
+    ].filter(Boolean).join('\n\n');
     const commonQueryOptions = {
       ...(configState.currentProviderEnv?.endpointSource ? { abortController: bindingController } : {}),
       enableFileCheckpointing: true,
@@ -12299,28 +12330,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         preset: 'claude_code' as const,
         // Product append changes take effect at Query replacement, including resume.
         snapshot: false,
-        append: [
-          buildSystemPromptAppend(currentScenario, {
-            // agent-session.ts is the builtin Claude Agent SDK path by definition.
-            runtime: 'builtin',
-            // Universal CLI capability surface (cron / IM media). Was external-runtime
-            // only when builtin still had `cron-tools` / `im-cron` / `im-media` MCPs;
-            // those got dropped in favour of `agenteam` CLI calls so builtin needs the
-            // same prompt now. Single CLI, single source of truth across all runtimes.
-            cliToolsEnabled: true,
-            ...await readChannelPromptOptions(),
-            userCliToolsEnabled: cliToolRegistryEnabled,
-            capabilityCatalogEnabled: true,
-            enabledOfficialToolIds,
-            knowledgeLibraries: queryKnowledgeLibraries,
-            workspacePath: soulHomeDir,
-            executionCwd: executionCwd ?? undefined,
-            additionalReadWriteDirs,
-            sessionId,
-            employeeId: currentProductSessionMeta?.employeeId,
-          }),
-          builtinLayeredSoulSupplement,
-        ].filter(Boolean).join('\n\n'),
+        append: await renderAppend(currentProductSessionMeta?.employeeId),
       },
       cwd: executionCwd,
       ...(sdkAdditionalDirectories.length > 0
@@ -12985,6 +12995,48 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       );
     }
 
+    const readRules = () => executionCwd ? readWorkspaceInstructionSnapshot(executionCwd) : [];
+    const permission = configState.currentPermissionMode;
+    const employee = currentProductSessionMeta?.employeeId;
+    const rules = promptDigest(readRules());
+    const mcpConfig = mcpConfigFingerprint(configState.currentMcpServers ?? []);
+    const fingerprint = promptDigest({
+      append: commonQueryOptions.systemPrompt.append, employee, rules, permission, sdkPermissionMode,
+      model: launchModel, provider: configState.currentProviderEnv?.providerId,
+      executionCwd, soulHomeDir, additionalReadWriteDirs, claudeMdExcludes,
+      knowledge: queryKnowledgeLibraries, official: builtinOfficialToolsAtQuery,
+      plugins: builtinPluginPathsAtQuery, skills: commonQueryOptions.skills,
+      tools: commonQueryOptions.tools, allowed: commonQueryOptions.allowedTools,
+      denied: disallowedToolsList, agents: launchAgentDefinitions,
+      mcp: sdkMcpMapFingerprint(sdkMcpServersInitial, initialMcpBuildFailures),
+      mcpConfig, diskMcp: builtinDiskMcpFingerprintAtQuery,
+    });
+    if (!resumeFrom && !forkMode) {
+      promptChain = { product: queryProductSessionId, native: effectiveSdkSessionId };
+    } else if (forkMode || effectiveResumeAt || promptChain?.product !== queryProductSessionId
+      || promptChain.native !== resumeFrom
+      || (promptChain.recorded && promptChain.recorded !== fingerprint)) {
+      promptChain = undefined;
+    }
+    const chain = promptChain;
+    if (chain && resumeFrom && chain.confirmed === fingerprint) {
+      commonQueryOptions.systemPrompt.snapshot = true;
+      // Mark before spawn: even a failed Query may have persisted a record.
+      chain.recorded = fingerprint;
+    }
+    const promptChanged = async () => {
+      const currentEmployee = getCurrentProductSessionMetadata()?.employeeId;
+      const authorizationChanged = permission !== configState.currentPermissionMode
+        || mcpConfig !== mcpConfigFingerprint(configState.currentMcpServers ?? []);
+      return currentEmployee !== employee || (commonQueryOptions.systemPrompt.snapshot && authorizationChanged)
+        || rules !== promptDigest(readRules())
+        || commonQueryOptions.systemPrompt.append !== await renderAppend(currentEmployee);
+    };
+    const promptGen = messageGenerator(preparedProvider, rewindInputGate, inputTrace, {
+      changed: promptChanged,
+      snapshot: commonQueryOptions.systemPrompt.snapshot,
+      onRestart: () => { restartingForPrompt = true; },
+    });
     const sdkSpawnStart = nowMs();
     let sdkQueryResumed = Boolean(resumeFrom);
     try {
@@ -13008,6 +13060,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         console.warn(`[agent] Session ${effectiveSdkSessionId} already exists on disk, switching to resume`);
         sessionRegistered = true;
         sdkQueryResumed = true;
+        promptChain = undefined;
         activeQuery = await createGuardedSdkQuery(claudeCodeExecutable, () => query({
           prompt: promptGen,
           options: {
@@ -14523,6 +14576,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         }
       } else if (sdkMessage.type === 'result') {
         await preparedProvider?.reportTerminal(sdkMessage.subtype === 'success');
+        if (chain && chain === promptChain && isCurrentQueryAuthority(activeQueryAuthority)
+          && sdkMessage.subtype === 'success' && !sdkMessage.is_error && sdkMessage.session_id === chain.native) {
+          chain.confirmed = fingerprint;
+        }
         const resultMessage = sdkMessage as BuiltinSdkResultMessage;
         if (
           rewindResumeAt
@@ -14902,16 +14959,16 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     const turnBoundaryQueueLength = getTurnBoundaryQueue().length;
     if ((messageQueueLength > 0 || turnBoundaryQueueLength > 0) && !lifecycleState.processing && lifecycleState.query === null) {
       const hasOnlyTurnBoundaryQueue = messageQueueLength === 0 && turnBoundaryQueueLength > 0;
-      if (recoveredRejectedReloadAnchor && (lifecycleState.preWarmDisabled
+      if ((recoveredRejectedReloadAnchor || restartingForPrompt) && (lifecycleState.preWarmDisabled
         || lifecycleState.preWarmFailCount >= PRE_WARM_MAX_RETRIES)) {
-        // No speculative pre-warm is available, but this rejected inferred
-        // anchor still has one admitted input to replay against the native head.
+        // No speculative pre-warm is available, but the replacement Query
+        // still has an admitted input waiting for dispatch.
         setTimeout(() => {
           if (sessionId !== queryProductSessionId || isSessionActive()
             || (getMessageQueue().length === 0 && getTurnBoundaryQueue().length === 0)) return;
           resetAbortFlag();
           startStreamingSession().catch(error => {
-            console.error('[agent] failed to restart after inferred anchor rejection', error);
+            console.error('[agent] failed to restart for pending input', error);
           });
         }, 0);
       } else if (lifecycleState.preWarmDisabled || lifecycleState.preWarmFailCount >= PRE_WARM_MAX_RETRIES) {
@@ -15004,8 +15061,9 @@ async function waitForTurnTerminalOrInputRetirement(
 
 async function* messageGenerator(
   preparedProvider: PreparedProvider,
-  rewindInputGate?: RewoundQueryInputGate,
-  inputTrace?: BuiltinInputTrace,
+  rewindInputGate: RewoundQueryInputGate | undefined,
+  inputTrace: BuiltinInputTrace,
+  promptGuard: { changed(): Promise<boolean>; snapshot: boolean; onRestart(): void },
 ): AsyncGenerator<SDKUserMessage> {
   // (v0.2.12) Mid-turn injection restored.
   //
@@ -15355,6 +15413,7 @@ async function* messageGenerator(
       ? lifecycleState.systemInitInfo
       : null;
 
+    let promptDrifted = false;
     // Finish every asynchronous setup step while the item is still
     // cancellable. The prepared-session claim below is the final awaited
     // transition; after it wins, revalidate the domain guard and transfer
@@ -15377,6 +15436,10 @@ async function* messageGenerator(
         );
         item.deferredSessionMetadata = undefined;
       }
+      if (!isTurnInFlight()) {
+        promptDrifted = JSON.stringify(await readBuiltinKnowledgeLibraries()) !== builtinKnowledgeScopeAtQuery
+          || await promptGuard.changed();
+      }
     } catch (error) {
       const admissionError = error instanceof Error ? error.message : String(error);
       console.error('[agent] turn setup failed before admission:', error);
@@ -15388,11 +15451,10 @@ async function* messageGenerator(
       continue;
     }
 
-    const knowledgePromptChanged = !isTurnInFlight()
-      && JSON.stringify(await readBuiltinKnowledgeLibraries()) !== builtinKnowledgeScopeAtQuery;
-    if (knowledgePromptChanged && !isPromotedItemCanceled(item.id)) {
+    if (promptDrifted && !isPromotedItemCanceled(item.id)) {
       // Use the same promotion-preserving restart as a workspace capability
       // change. No input has crossed into the current Query yet.
+      promptGuard.onRestart();
       requeuePromotedItemBeforeSdkDispatch(item);
       scheduleDeferredRestart('capabilities');
       applyDeferredRestartIfNeeded();
@@ -15420,6 +15482,7 @@ async function* messageGenerator(
       const officialToolsDrifted = desiredOfficialToolsKey !== builtinOfficialToolsAtQuery;
       const pluginsDrifted = desiredPluginPathsKey !== builtinPluginPathsAtQuery;
       if (officialToolsDrifted || pluginsDrifted) {
+        promptGuard.onRestart();
         requeuePromotedItemBeforeSdkDispatch(item);
         scheduleDeferredRestart(officialToolsDrifted ? 'official-tools' : 'plugins');
         applyDeferredRestartIfNeeded();
@@ -15429,14 +15492,13 @@ async function* messageGenerator(
 
       if (agentDir) {
         const resolvedMcpServers = resolveWorkspaceConfig(agentDir, turnMeta, { includeMcp: true }).mcpServers;
-        const desiredDiskMcpKey = JSON.stringify(
-          resolvedMcpServers.map(s => ({ id: s.id, command: s.command, args: s.args, url: s.url, env: s.env, headers: s.headers })),
-        );
+        const desiredDiskMcpKey = mcpConfigFingerprint(resolvedMcpServers);
         if (desiredDiskMcpKey !== builtinDiskMcpFingerprintAtQuery) {
           builtinDiskMcpFingerprintAtQuery = desiredDiskMcpKey;
           setCurrentMcpServers(resolvedMcpServers);
-          const synced = await ensureSdkMcpInSync();
+          const synced = !promptGuard.snapshot && await ensureSdkMcpInSync();
           if (!synced) {
+            promptGuard.onRestart();
             requeuePromotedItemBeforeSdkDispatch(item);
             scheduleDeferredRestart('mcp');
             applyDeferredRestartIfNeeded();
