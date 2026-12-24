@@ -48,7 +48,7 @@ export default function ContentLink({ reference, displayReference = reference, n
   const fullPath = target && (info?.resolvedPath ?? (target.scope === 'local' ? target.path : resolveAgainstWorkspace(target.path, fileAction?.workspacePath)));
   const address = displayReference;
   const status = target && !info?.exists ? t(info?.error ? 'fileActions.checkFailed' : info ? 'fileActions.targetUnavailable' : 'fileActions.checking') : '';
-  const plain = native && (insideLink || (!web && (!target || !fileAction || (!info?.exists && !info?.error))));
+  const plain = native && (insideLink || (!web && (!target || !fileAction || !info?.exists)));
   if (!reference.trim()) return <MarkdownLinkLabelContext.Provider value><span>{children}</span></MarkdownLinkLabelContext.Provider>;
   if (insideLink) return <code className="markdown-inline-code font-mono">{children}</code>;
   const label = native ? <code className={plain ? INLINE_CODE_CLASS : 'markdown-inline-code cursor-pointer font-mono'}>{children}</code> : children;

@@ -23,6 +23,18 @@ describe('classifyInlineCodeTarget', () => {
     ['https://example.com/%ZZ', { kind: 'plain' }],
     ['javascript:alert(1)', { kind: 'plain' }],
     ['foo://bar', { kind: 'plain' }],
+    ['<USER_REQUEST>', { kind: 'plain' }],
+    ['<CHANNEL_CONTEXT>', { kind: 'plain' }],
+    ['<ADDITIONAL_METADATA>', { kind: 'plain' }],
+    ['<system-reminder>', { kind: 'plain' }],
+    ['</USER_REQUEST>', { kind: 'plain' }],
+    ['<div>', { kind: 'plain' }],
+    ['<span>', { kind: 'plain' }],
+    ['<tag attr="x">', { kind: 'plain' }],
+    ['Array<string>', { kind: 'plain' }],
+    ['src/renderer/App.tsx', { kind: 'file', path: 'src/renderer/App.tsx' }],
+    ['./brief.md', { kind: 'file', path: './brief.md' }],
+    ['docs/guide.md#L10', { kind: 'file', path: 'docs/guide.md#L10' }],
     ['foo()', { kind: 'file', path: 'foo()' }],
   ])('classifies %s', (input, expected) => {
     expect(classifyInlineCodeTarget(input)).toEqual(expected);
