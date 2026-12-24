@@ -4,8 +4,12 @@ import { classifyRuntimeMediaOrPayloadTooLargeError } from './media-budget-guard
 import { RequestError } from '@agentclientprotocol/sdk/unstable';
 import { describe, expect, it } from 'vitest';
 import {
+  ANTIGRAVITY_CONTENT_SAFETY_MESSAGE,
   classifyAntigravityRpcError,
+  couldBeAntigravitySafetyFilterPrefix,
   isAcpSessionNotFoundError,
+  isAntigravityContentSafetyError,
+  isAntigravitySafetyFilterReply,
 } from './antigravity';
 import {
   ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE,
@@ -200,5 +204,79 @@ describe('malformed media', () => {
     ['HTTP 429 rate limit exceeded: 400 requests for image, malformed', '频繁'],
   ])('keeps %s separate', (detail, expected) => {
     expect(classifyAntigravityRpcError(new RequestError(-32603, detail), 'session/prompt').message).toContain(expected);
+  });
+});
+
+describe('antigravity content safety filter classification', () => {
+  it.each([
+    'transport error (InvalidArgument, HTTP 400): The response was blocked by content safety filters.: FAILED_PRECONDITION (code 400): The response was blocked by content safety filters.',
+    'FAILED_PRECONDITION (code 400): The response was blocked by content safety filters.',
+    'blocked by safety filters',
+    'finishReason=PROHIBITED_CONTENT',
+    'finishReason=RECITATION',
+    'finishReason=BLOCKLIST',
+  ])('classifies RPC content safety error into actionable Chinese message: %s', detail => {
+    expect(isAntigravityContentSafetyError(detail)).toBe(true);
+    const fromMsg = classifyAntigravityRpcError(
+      new RequestError(-32603, detail),
+      'session/prompt',
+      'acp-sess-safety-1',
+    );
+    expect(fromMsg.message).toBe(ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
+    expect(fromMsg.message).toContain('内容安全过滤');
+    expect(fromMsg.message).toContain('/compact');
+    expect(fromMsg.message).not.toContain('ACP -32603');
+
+    const fromData = classifyAntigravityRpcError(
+      new RequestError(-32603, 'Internal error', { detail }),
+      'session/prompt',
+      'acp-sess-safety-2',
+    );
+    expect(fromData.message).toBe(ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
+
+    const fromNestedErrorData = classifyAntigravityRpcError(
+      new RequestError(-32603, 'Internal error', { error: { code: 400, message: detail } }),
+      'session/prompt',
+      'acp-sess-safety-3',
+    );
+    expect(fromNestedErrorData.message).toBe(ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
+  });
+
+  it.each([
+    'InvalidArgument: failed to read blocklist.json',
+    'InvalidArgument: poetry recitation file missing',
+    'failed to parse prohibited_content.md',
+  ])('does not misclassify benign lowercase filenames/messages as content safety errors: %s', detail => {
+    expect(isAntigravityContentSafetyError(detail)).toBe(false);
+    expect(classifyAntigravityRpcError(new RequestError(-32603, detail), 'session/prompt').message).toContain('ACP -32603');
+  });
+
+  it('matches standalone safety warning replies and prefix detection strictly without false positives', () => {
+    expect(isAntigravitySafetyFilterReply('⚠️ The response was blocked by content safety filters.')).toBe(true);
+    expect(isAntigravitySafetyFilterReply('  The response was blocked by content safety filters.  \n')).toBe(true);
+    expect(isAntigravitySafetyFilterReply('⚠ The response was blocked by safety filters')).toBe(true);
+    expect(isAntigravitySafetyFilterReply('Warning: The response was blocked by content safety filters.')).toBe(true);
+
+    // Prefix checks: zero buffering for normal prose, true only for genuine warning prefixes
+    expect(couldBeAntigravitySafetyFilterPrefix('你好，这是正常中文回复')).toBe(false);
+    expect(couldBeAntigravitySafetyFilterPrefix('Hello world')).toBe(false);
+    expect(couldBeAntigravitySafetyFilterPrefix('⚠️ ')).toBe(true);
+    expect(couldBeAntigravitySafetyFilterPrefix('Warning: ')).toBe(true);
+    expect(couldBeAntigravitySafetyFilterPrefix('⚠️ The response was blocked by ')).toBe(true);
+    expect(couldBeAntigravitySafetyFilterPrefix('⚠️ The response was blocked by content safety filters.')).toBe(true);
+    expect(couldBeAntigravitySafetyFilterPrefix('⚠️ The response was blocked by content safety filters.\n这是说明')).toBe(false);
+
+    // Must NEVER false-positive on normal prose that merely mentions/quotes the warning string
+    expect(
+      isAntigravitySafetyFilterReply(
+        '排查结论：底层 agy CLI 返回了 ⚠️ The response was blocked by content safety filters.，建议重试或执行 /compact。',
+      ),
+    ).toBe(false);
+    expect(
+      isAntigravitySafetyFilterReply(
+        '⚠️ The response was blocked by content safety filters.\n\n补充说明：以上是复现日志。',
+      ),
+    ).toBe(false);
+    expect(isAntigravitySafetyFilterReply('')).toBe(false);
   });
 });

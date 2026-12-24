@@ -1562,6 +1562,270 @@ lines.on('line', line => {
   expect(warn).toHaveBeenCalled();
 });
 
+it("turns standalone upstream content safety warning chunk with end_turn into failed turn with actionable Chinese message", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-standalone', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    send({method:'session/update', params:{sessionId:'safety-standalone', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ The response was blocked by content safety filters.'}}}});
+    return send({id:f.id, result:{stopReason:'end_turn'}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "trigger safety filter");
+  await expect.poll(() => events.find(e => e.kind === "turn_complete"), { timeout: 4000 }).toMatchObject({
+    kind: "turn_complete",
+    status: "failed",
+    error: expect.stringContaining("内容安全过滤"),
+  });
+  expect(events.find(e => e.kind === "turn_complete")).toMatchObject({
+    error: expect.stringContaining("/compact"),
+  });
+  // P1: Zero raw English safety warning text_delta or text_stop may leak to transcript / IM delta callbacks
+  const leakedText = events
+    .filter((e): e is Extract<UnifiedEvent, { kind: "text_delta" }> => e.kind === "text_delta")
+    .map(e => e.text)
+    .join("");
+  expect(leakedText).toBe("");
+  expect(events.filter(e => e.kind === "text_stop")).toHaveLength(0);
+});
+
+it("buffers multi-chunk split safety warning with zero text_delta leak, isolates next turn, flushes diverged/short prefixes, and handles refusal", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+let turn = 0;
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-multi', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    turn += 1;
+    if (turn === 1) {
+      // Multi-chunk split standalone safety warning -> 0 text_delta + failed
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ '}}}});
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'The response was blocked by '}}}});
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'content safety filters.'}}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+    if (turn === 2) {
+      // Diverged normal reply starting with the warning string -> must flush full text & complete
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ The response was blocked by content safety filters.'}}}});
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'\\n这是上游错误说明'}}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+    if (turn === 3) {
+      // Ultra-short prefix-only genuine reply -> must flush on end_turn & complete without dropping
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'Warning:'}}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+    if (turn === 4) {
+      // Refusal with buffered safety warning -> discard buffer & emit actionable Chinese safety message
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ The response was blocked by content safety filters.'}}}});
+      return send({id:f.id, result:{stopReason:'refusal'}});
+    }
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+
+  // Turn 1: multi-chunk safety warning -> 0 text_delta & 0 text_stop + failed
+  await runtime.sendMessage(processHandle, "turn 1");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(1);
+  expect(events.filter(e => e.kind === "text_delta")).toHaveLength(0);
+  expect(events.filter(e => e.kind === "text_stop")).toHaveLength(0);
+  expect(events.find(e => e.kind === "turn_complete")).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("内容安全过滤"),
+  });
+
+  // Turn 2: diverged reply starting with warning text -> flushes full text & completes (cross-turn isolation)
+  const turn2Start = events.length;
+  await runtime.sendMessage(processHandle, "turn 2");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(2);
+  const turn2Events = events.slice(turn2Start);
+  const turn2Text = turn2Events
+    .filter((e): e is Extract<UnifiedEvent, { kind: "text_delta" }> => e.kind === "text_delta")
+    .map(e => e.text)
+    .join("");
+  expect(turn2Text).toBe("⚠️ The response was blocked by content safety filters.\n这是上游错误说明");
+  expect(turn2Events.find(e => e.kind === "turn_complete")).toMatchObject({ status: "completed" });
+
+  // Turn 3: ultra-short prefix-only reply "Warning:" -> flushed on end_turn & completed
+  const turn3Start = events.length;
+  await runtime.sendMessage(processHandle, "turn 3");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(3);
+  const turn3Events = events.slice(turn3Start);
+  const turn3Text = turn3Events
+    .filter((e): e is Extract<UnifiedEvent, { kind: "text_delta" }> => e.kind === "text_delta")
+    .map(e => e.text)
+    .join("");
+  expect(turn3Text).toBe("Warning:");
+  expect(turn3Events.find(e => e.kind === "turn_complete")).toMatchObject({ status: "completed" });
+
+  // Turn 4: refusal + safety warning -> 0 text_delta + Chinese safety error
+  const turn4Start = events.length;
+  await runtime.sendMessage(processHandle, "turn 4");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(4);
+  const turn4Events = events.slice(turn4Start);
+  expect(turn4Events.filter(e => e.kind === "text_delta")).toHaveLength(0);
+  expect(turn4Events.filter(e => e.kind === "text_stop")).toHaveLength(0);
+  expect(turn4Events.find(e => e.kind === "turn_complete")).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("内容安全过滤"),
+  });
+});
+
+it("flushes buffered safety prefix cleanly across interleaved thinking, tool_call, and standalone emoji replies (R2 P1-1/P1-2/P2-A)", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+let turn = 0;
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-interleave', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    turn += 1;
+    if (turn === 1) {
+      // Buffered prefix -> thinking -> remaining text -> end_turn
+      send({method:'session/update', params:{sessionId:'safety-interleave', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ The response was blocked by '}}}});
+      send({method:'session/update', params:{sessionId:'safety-interleave', update:{sessionUpdate:'agent_thought_chunk', content:{type:'text', text:'检查'}}}});
+      send({method:'session/update', params:{sessionId:'safety-interleave', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'content safety filters.'}}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+    if (turn === 2) {
+      // Buffered prefix -> tool_call -> end_turn
+      send({method:'session/update', params:{sessionId:'safety-interleave', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ The response was blocked by '}}}});
+      send({method:'session/update', params:{sessionId:'safety-interleave', update:{sessionUpdate:'tool_call', toolCallId:'tc-1', title:'Read', kind:'read', status:'in_progress', rawInput:{file_path:'a.ts'}}}});
+      send({method:'session/update', params:{sessionId:'safety-interleave', update:{sessionUpdate:'tool_call_update', toolCallId:'tc-1', status:'completed', content:[{type:'content', content:{type:'text', text:'ok'}}]}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+    if (turn === 3) {
+      // Standalone emoji "⚠️" -> must flush and complete without dropping
+      send({method:'session/update', params:{sessionId:'safety-interleave', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️'}}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+
+  // Turn 1: interleaved thinking must pair text_delta -> text_stop -> thinking_start -> thinking_delta -> thinking_stop -> text_delta -> text_stop & complete
+  await runtime.sendMessage(processHandle, "interleave thinking");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(1);
+  const t1Kinds = events
+    .filter(e => ["text_delta", "text_stop", "thinking_start", "thinking_delta", "thinking_stop", "turn_complete"].includes(e.kind))
+    .map(e => e.kind);
+  expect(t1Kinds).toEqual([
+    "text_delta",
+    "text_stop",
+    "thinking_start",
+    "thinking_delta",
+    "thinking_stop",
+    "text_delta",
+    "text_stop",
+    "turn_complete",
+  ]);
+  expect(events.find(e => e.kind === "turn_complete")).toMatchObject({ status: "completed" });
+
+  // Turn 2: interleaved tool_call must flush text & text_stop BEFORE tool_use_start and complete
+  const t2Start = events.length;
+  await runtime.sendMessage(processHandle, "interleave tool");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(2);
+  const t2Kinds = events
+    .slice(t2Start)
+    .filter(e => ["text_delta", "text_stop", "tool_use_start", "tool_use_stop", "tool_result", "turn_complete"].includes(e.kind))
+    .map(e => e.kind);
+  expect(t2Kinds).toEqual([
+    "text_delta",
+    "text_stop",
+    "tool_use_start",
+    "tool_use_stop",
+    "tool_result",
+    "turn_complete",
+  ]);
+  expect(events.slice(t2Start).find(e => e.kind === "turn_complete")).toMatchObject({ status: "completed" });
+
+  // Turn 3: standalone "⚠️" flushes and completes without dropping text
+  const t3Start = events.length;
+  await runtime.sendMessage(processHandle, "standalone emoji");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(3);
+  const t3Events = events.slice(t3Start);
+  const t3Text = t3Events
+    .filter((e): e is Extract<UnifiedEvent, { kind: "text_delta" }> => e.kind === "text_delta")
+    .map(e => e.text)
+    .join("");
+  expect(t3Text).toBe("⚠️");
+  expect(t3Events.find(e => e.kind === "turn_complete")).toMatchObject({ status: "completed" });
+});
+
+it("does not misclassify normal prose quoting the content safety warning string as a failed turn", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-quote', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    send({method:'session/update', params:{sessionId:'safety-quote', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'排查报告：日志中出现 "The response was blocked by content safety filters." 是上游内容安全过滤导致。'}}}});
+    return send({id:f.id, result:{stopReason:'end_turn'}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "explain error");
+  await expect.poll(() => events.find(e => e.kind === "turn_complete"), { timeout: 4000 }).toMatchObject({
+    kind: "turn_complete",
+    status: "completed",
+  });
+});
+
+it("classifies session/prompt HTTP 400 FAILED_PRECONDITION content safety RPC error into Chinese message", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-rpc', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    return send({id:f.id, error:{code:-32603, message:'transport error (InvalidArgument, HTTP 400): The response was blocked by content safety filters.: FAILED_PRECONDITION (code 400): The response was blocked by content safety filters.'}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "trigger rpc safety filter").catch(() => {});
+  await expect.poll(() => events.find(e => e.kind === "turn_complete"), { timeout: 4000 }).toMatchObject({
+    kind: "turn_complete",
+    status: "failed",
+    error: expect.stringContaining("内容安全过滤"),
+  });
+  expect(events.find(e => e.kind === "turn_complete")?.error).toContain("/compact");
+  expect(events.find(e => e.kind === "turn_complete")?.error).not.toContain("ACP -32603");
+});
+
 it("enforces read-only guardrail under dangerously-skip-permissions: locks ACP plan, blocks writes, auto-grants unique allow_once reads, and fails closed on ambiguous options", async () => {
   const guardrailFixture = `
 const lines = require('node:readline').createInterface({input: process.stdin});
