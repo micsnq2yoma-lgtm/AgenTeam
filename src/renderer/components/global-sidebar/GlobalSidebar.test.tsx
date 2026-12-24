@@ -4239,16 +4239,16 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(segBlock).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(segBlock).not.toContain('.global-sidebar-pm-icon');
 
-    // Plan A active session highlight: elevated card + 3px accent bar, calm unselected leader row, zero hardcoded hex.
+    // Active session highlight: elevated card without a left accent bar, calm unselected leader row, zero hardcoded hex.
     const activeStart = indexCss.indexOf("[data-global-sidebar-session-row][aria-current='page'],");
     expect(activeStart).toBeGreaterThan(-1);
     const activeEnd = indexCss.indexOf('.global-sidebar-branches {', activeStart);
     expect(activeEnd).toBeGreaterThan(activeStart);
     const activeBlock = indexCss.slice(activeStart, activeEnd);
     expect(activeBlock).toContain('--global-sidebar-row-bg: var(--paper-elevated);');
-    expect(activeBlock).toContain("[data-global-sidebar-session-row][aria-current='page']::before");
-    expect(activeBlock).toContain('width: 3px;');
-    expect(activeBlock).toContain('background-color: var(--accent);');
+    expect(indexCss).not.toContain("[data-global-sidebar-session-row][aria-current='page']::before");
+    expect(activeBlock).not.toContain('width: 3px;');
+    expect(activeBlock).toContain('box-shadow:');
     expect(activeBlock).toContain(":is(.dark, html[data-color-scheme='dark']) [data-global-sidebar-session-row][aria-current='page'],");
     expect(activeBlock).toContain('.global-sidebar-leader-row {\n  --global-sidebar-row-bg: transparent;');
     expect(activeBlock).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);

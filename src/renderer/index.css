@@ -939,8 +939,8 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   --global-sidebar-row-bg: var(--paper-inset);
 }
 
-/* Plan A: Active session row stands out as the sole elevated card + 3px accent bar,
-   while unselected leader rows recede to a calm transparent surface (100% semantic tokens). */
+/* The active session stands out as an elevated card,
+   while unselected leader rows recede to a calm transparent surface. */
 [data-global-sidebar-session-row][aria-current='page'],
 [data-global-sidebar-session-row][aria-current='page']:is(:hover, :focus-within, [data-menu-open='true']) {
   --global-sidebar-row-bg: var(--paper-elevated);
@@ -948,18 +948,6 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--line-strong) 55%, transparent),
     0 1px 3px color-mix(in srgb, var(--ink) 7%, transparent);
-}
-
-[data-global-sidebar-session-row][aria-current='page']::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 5px;
-  bottom: 5px;
-  width: 3px;
-  border-radius: 999px;
-  background-color: var(--accent);
-  pointer-events: none;
 }
 
 :is(.dark, html[data-color-scheme='dark']) [data-global-sidebar-session-row][aria-current='page'],
