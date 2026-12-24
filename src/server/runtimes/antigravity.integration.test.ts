@@ -1589,6 +1589,99 @@ lines.on('line', line => {
   expect(events.find(e => e.kind === "turn_complete")).toMatchObject({
     error: expect.stringContaining("/compact"),
   });
+  // P1: Zero raw English safety warning text_delta may leak to transcript / IM delta callbacks
+  const leakedText = events
+    .filter((e): e is Extract<UnifiedEvent, { kind: "text_delta" }> => e.kind === "text_delta")
+    .map(e => e.text)
+    .join("");
+  expect(leakedText).toBe("");
+});
+
+it("buffers multi-chunk split safety warning with zero text_delta leak, isolates next turn, flushes diverged/short prefixes, and handles refusal", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+let turn = 0;
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-multi', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    turn += 1;
+    if (turn === 1) {
+      // Multi-chunk split standalone safety warning -> 0 text_delta + failed
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ '}}}});
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'The response was blocked by '}}}});
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'content safety filters.'}}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+    if (turn === 2) {
+      // Diverged normal reply starting with the warning string -> must flush full text & complete
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ The response was blocked by content safety filters.'}}}});
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'\\n这是上游错误说明'}}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+    if (turn === 3) {
+      // Ultra-short prefix-only genuine reply -> must flush on end_turn & complete without dropping
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'Warning:'}}}});
+      return send({id:f.id, result:{stopReason:'end_turn'}});
+    }
+    if (turn === 4) {
+      // Refusal with buffered safety warning -> discard buffer & emit actionable Chinese safety message
+      send({method:'session/update', params:{sessionId:'safety-multi', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ The response was blocked by content safety filters.'}}}});
+      return send({id:f.id, result:{stopReason:'refusal'}});
+    }
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+
+  // Turn 1: multi-chunk safety warning -> 0 text_delta + failed
+  await runtime.sendMessage(processHandle, "turn 1");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(1);
+  expect(events.filter(e => e.kind === "text_delta")).toHaveLength(0);
+  expect(events.find(e => e.kind === "turn_complete")).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("内容安全过滤"),
+  });
+
+  // Turn 2: diverged reply starting with warning text -> flushes full text & completes (cross-turn isolation)
+  const turn2Start = events.length;
+  await runtime.sendMessage(processHandle, "turn 2");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(2);
+  const turn2Events = events.slice(turn2Start);
+  const turn2Text = turn2Events
+    .filter((e): e is Extract<UnifiedEvent, { kind: "text_delta" }> => e.kind === "text_delta")
+    .map(e => e.text)
+    .join("");
+  expect(turn2Text).toBe("⚠️ The response was blocked by content safety filters.\n这是上游错误说明");
+  expect(turn2Events.find(e => e.kind === "turn_complete")).toMatchObject({ status: "completed" });
+
+  // Turn 3: ultra-short prefix-only reply "Warning:" -> flushed on end_turn & completed
+  const turn3Start = events.length;
+  await runtime.sendMessage(processHandle, "turn 3");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(3);
+  const turn3Events = events.slice(turn3Start);
+  const turn3Text = turn3Events
+    .filter((e): e is Extract<UnifiedEvent, { kind: "text_delta" }> => e.kind === "text_delta")
+    .map(e => e.text)
+    .join("");
+  expect(turn3Text).toBe("Warning:");
+  expect(turn3Events.find(e => e.kind === "turn_complete")).toMatchObject({ status: "completed" });
+
+  // Turn 4: refusal + safety warning -> 0 text_delta + Chinese safety error
+  const turn4Start = events.length;
+  await runtime.sendMessage(processHandle, "turn 4");
+  await expect.poll(() => events.filter(e => e.kind === "turn_complete").length, { timeout: 4000 }).toBe(4);
+  const turn4Events = events.slice(turn4Start);
+  expect(turn4Events.filter(e => e.kind === "text_delta")).toHaveLength(0);
+  expect(turn4Events.find(e => e.kind === "turn_complete")).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("内容安全过滤"),
+  });
 });
 
 it("does not misclassify normal prose quoting the content safety warning string as a failed turn", async () => {

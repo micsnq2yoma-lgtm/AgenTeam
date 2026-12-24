@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ANTIGRAVITY_CONTENT_SAFETY_MESSAGE,
   classifyAntigravityRpcError,
+  couldBeAntigravitySafetyFilterPrefix,
   isAcpSessionNotFoundError,
   isAntigravityContentSafetyError,
   isAntigravitySafetyFilterReply,
@@ -213,6 +214,7 @@ describe('antigravity content safety filter classification', () => {
     'blocked by safety filters',
     'finishReason=PROHIBITED_CONTENT',
     'finishReason=RECITATION',
+    'finishReason=BLOCKLIST',
   ])('classifies RPC content safety error into actionable Chinese message: %s', detail => {
     expect(isAntigravityContentSafetyError(detail)).toBe(true);
     const fromMsg = classifyAntigravityRpcError(
@@ -231,12 +233,38 @@ describe('antigravity content safety filter classification', () => {
       'acp-sess-safety-2',
     );
     expect(fromData.message).toBe(ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
+
+    const fromNestedErrorData = classifyAntigravityRpcError(
+      new RequestError(-32603, 'Internal error', { error: { code: 400, message: detail } }),
+      'session/prompt',
+      'acp-sess-safety-3',
+    );
+    expect(fromNestedErrorData.message).toBe(ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
   });
 
-  it('matches standalone safety warning replies strictly without false positives on normal discussion text', () => {
+  it.each([
+    'InvalidArgument: failed to read blocklist.json',
+    'InvalidArgument: poetry recitation file missing',
+    'failed to parse prohibited_content.md',
+  ])('does not misclassify benign lowercase filenames/messages as content safety errors: %s', detail => {
+    expect(isAntigravityContentSafetyError(detail)).toBe(false);
+    expect(classifyAntigravityRpcError(new RequestError(-32603, detail), 'session/prompt').message).toContain('ACP -32603');
+  });
+
+  it('matches standalone safety warning replies and prefix detection strictly without false positives', () => {
     expect(isAntigravitySafetyFilterReply('⚠️ The response was blocked by content safety filters.')).toBe(true);
     expect(isAntigravitySafetyFilterReply('  The response was blocked by content safety filters.  \n')).toBe(true);
     expect(isAntigravitySafetyFilterReply('⚠ The response was blocked by safety filters')).toBe(true);
+    expect(isAntigravitySafetyFilterReply('Warning: The response was blocked by content safety filters.')).toBe(true);
+
+    // Prefix checks: zero buffering for normal prose, true only for genuine warning prefixes
+    expect(couldBeAntigravitySafetyFilterPrefix('你好，这是正常中文回复')).toBe(false);
+    expect(couldBeAntigravitySafetyFilterPrefix('Hello world')).toBe(false);
+    expect(couldBeAntigravitySafetyFilterPrefix('⚠️ ')).toBe(true);
+    expect(couldBeAntigravitySafetyFilterPrefix('Warning: ')).toBe(true);
+    expect(couldBeAntigravitySafetyFilterPrefix('⚠️ The response was blocked by ')).toBe(true);
+    expect(couldBeAntigravitySafetyFilterPrefix('⚠️ The response was blocked by content safety filters.')).toBe(true);
+    expect(couldBeAntigravitySafetyFilterPrefix('⚠️ The response was blocked by content safety filters.\n这是说明')).toBe(false);
 
     // Must NEVER false-positive on normal prose that merely mentions/quotes the warning string
     expect(
