@@ -99,6 +99,8 @@ pub enum CompanionOverlayMode {
 #[serde(rename_all = "camelCase")]
 pub struct CompanionVisualSnapshot {
     pub mode: CompanionOverlayMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
     pub generation: u64,
     pub layout_version: u64,
     pub updated_at_ms: i64,
@@ -437,17 +439,21 @@ impl Win32OverlaySink {
     pub fn enforce_styles(&self) -> Result<(), String> {
         use windows_sys::Win32::Foundation::HWND;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
-            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            GetWindowLongPtrW, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+            GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            WDA_EXCLUDEFROMCAPTURE,
         };
         let hwnd = self.hwnd_raw as HWND;
         // SAFETY: `hwnd` is a verified non-null overlay window handle owned by
         // this process; setting `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
         // WS_EX_TOOLWINDOW` and reading back `GWL_EXSTYLE` is standard Win32.
+        // `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` is best-effort
+        // on older Windows builds; fullscreen capture still uses native hiding.
         unsafe {
             let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
             let desired = current | REQUIRED_WIN32_EX_STYLES;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired as isize);
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -630,7 +636,11 @@ impl CompanionOverlayController {
                 }
 
                 let mut current_rect = initial_rect;
-                let mut is_hidden = !thread_enabled.load(Ordering::Acquire);
+                // The overlay window is built with `.visible(false)` and
+                // `Win32OverlaySink::new` never passes `SWP_SHOWWINDOW`, so the
+                // native surface always starts hidden until the first `Clear`/`Moved`
+                // action calls `move_no_activate(rect)` to reveal it.
+                let mut is_hidden = true;
 
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
@@ -1208,6 +1218,7 @@ impl CompanionOverlayController {
     pub fn visual_snapshot(&self, layout_version: u64) -> CompanionVisualSnapshot {
         CompanionVisualSnapshot {
             mode: self.current_mode(),
+            phase: None,
             generation: self.current_generation(),
             layout_version,
             updated_at_ms: now_unix_ms(),
@@ -1386,6 +1397,71 @@ pub fn emit_visual_snapshot<R: Runtime>(
             .map_err(|e| format!("failed to emit companion overlay state: {e}"))?;
     }
     Ok(())
+}
+
+/// Destroy the companion overlay window if it exists (called during app shutdown).
+pub fn destroy_companion_overlay_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(COMPANION_OVERLAY_WINDOW_LABEL) {
+        let _ = window.destroy();
+    }
+}
+
+/// Compute a safe bottom-right dock rectangle on the primary monitor work area.
+/// Never returns an invalid or zero-size rectangle.
+pub fn primary_monitor_dock_layout() -> (PhysicalRect, Vec<MonitorWorkArea>, VirtualDesktopBounds) {
+    #[cfg(target_os = "windows")]
+    let work_rect = {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SystemParametersInfoW, SPI_GETWORKAREA,
+        };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        // SAFETY: `rect` is a valid out-pointer for `SPI_GETWORKAREA`.
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                std::ptr::addr_of_mut!(rect).cast(),
+                0,
+            )
+        };
+        if ok != 0 && rect.right > rect.left && rect.bottom > rect.top {
+            PhysicalRect::new(
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            )
+        } else {
+            PhysicalRect::new(0, 0, 1920, 1040)
+        }
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let work_rect = PhysicalRect::new(0, 0, 1920, 1040);
+
+    let dock_x = (work_rect.x + work_rect.width - COMPANION_OVERLAY_WIDTH - DEFAULT_CORNER_INSET_PX)
+        .max(work_rect.x);
+    let dock_y =
+        (work_rect.y + work_rect.height - COMPANION_OVERLAY_HEIGHT - DEFAULT_CORNER_INSET_PX)
+            .max(work_rect.y);
+    let dock = PhysicalRect::new(
+        dock_x,
+        dock_y,
+        COMPANION_OVERLAY_WIDTH,
+        COMPANION_OVERLAY_HEIGHT,
+    );
+    let monitor = MonitorWorkArea {
+        work_rect,
+        dpi_scale: 1.0,
+    };
+    let bounds = VirtualDesktopBounds { rect: work_rect };
+    (dock, vec![monitor], bounds)
 }
 
 #[cfg(test)]
@@ -1761,6 +1837,48 @@ mod tests {
         });
         assert_eq!(valid_ack.outcome, OverlayActionOutcome::Clear);
         assert_eq!(move_calls.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn first_observing_after_fresh_spawn_calls_move_no_activate_to_show_hidden_window() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let initial = PhysicalRect::new(1684, 836, 220, 188);
+        let move_calls = Arc::new(AtomicU64::new(0));
+        let hide_calls = Arc::new(AtomicU64::new(0));
+        let sink = RecordingOverlaySink {
+            move_calls: Arc::clone(&move_calls),
+            hide_calls: Arc::clone(&hide_calls),
+            fail_move: Arc::new(AtomicBool::new(false)),
+            fail_hide: Arc::new(AtomicBool::new(false)),
+        };
+
+        let ctrl = CompanionOverlayController::spawn(
+            CompanionOverlayConfig { enabled: true },
+            initial,
+            sink,
+        )
+        .expect("spawn controller");
+
+        // Freshly created window is `.visible(false)`. First Observing/Acting
+        // request with `target_rect: None` hits `AvoidancePlan::Clear` and MUST
+        // call `move_no_activate` (with SWP_SHOWWINDOW | SWP_NOACTIVATE) to reveal it.
+        let ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: ctrl.current_generation(),
+            step_seq: 1,
+            layout_version: 1,
+            target_rect: None,
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors,
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(ack.outcome, OverlayActionOutcome::Clear);
+        assert!(
+            move_calls.load(Ordering::Acquire) >= 1,
+            "first Clear after fresh spawn must call move_no_activate to show the .visible(false) window"
+        );
+        assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Working);
     }
 
     #[test]

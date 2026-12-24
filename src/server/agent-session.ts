@@ -2,6 +2,7 @@ import { loadHostSystemSkill, withHostSkill } from './host-system-skill';
 import { hubErrorMessage } from '../shared/terminalReason';
 import { joinAssistantTextBlocks } from '../shared/silentReply';
 import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
+import { reportCusePostToolUse, reportCusePreToolUse } from './tools/cuse-companion-bridge';
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
@@ -12845,6 +12846,16 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               // (see isPlanModeInEffect for the two desync windows this closes).
               const effectiveMode = isPlanModeInEffect(configState.currentPermissionMode, pre.permission_mode) ? 'plan' : configState.currentPermissionMode;
               if (!shouldBlockToolInPlanMode(pre.tool_name, effectiveMode)) {
+                const cuseCheck = await reportCusePreToolUse(pre.tool_name, pre.tool_input);
+                if (cuseCheck.blocked) {
+                  return {
+                    hookSpecificOutput: {
+                      hookEventName: 'PreToolUse' as const,
+                      permissionDecision: 'deny' as const,
+                      permissionDecisionReason: cuseCheck.reason ?? '桌面控制已触发急停。',
+                    },
+                  };
+                }
                 return {}; // not plan mode, or a read-only / control-transfer tool → normal flow
               }
               console.log(`[permission] plan-mode hard gate denied: ${pre.tool_name} (local=${configState.currentPermissionMode}, hook=${pre.permission_mode ?? 'n/a'})`);
@@ -12862,6 +12873,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           hooks: [
             async (input: HookInput, _toolUseId: string | undefined, options: { signal: AbortSignal }): Promise<HookJSONOutput> => {
               const postInput = input as PostToolUseHookInput;
+              void reportCusePostToolUse(postInput.tool_name, postInput.tool_input);
               // Propagate SDK's turn-level AbortSignal so resize aborts when the turn does.
               // Without this, a Jimp/sharp stall here blocks the SDK main loop's stdio drain.
               const resized = await resizeToolImageContent(postInput.tool_response, options?.signal);

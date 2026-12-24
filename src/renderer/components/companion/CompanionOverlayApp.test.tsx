@@ -121,4 +121,77 @@ describe('CompanionOverlayApp (ISS-038 V1 permanently click-through overlay)', (
     expect(container.querySelector('[data-v1-mascot-mode="dodging"]')).not.toBeNull();
     expect(screen.getByText('避让中')).toBeInTheDocument();
   });
+
+  it('renders five-state live phases (observing, acting, handover, emergency_stopped, hidden)', () => {
+    mocks.isTauri = true;
+    const { container } = render(
+      <CompanionOverlayApp
+        initialSnapshot={{
+          mode: 'working',
+          phase: 'observing',
+          generation: 1,
+          layoutVersion: 1,
+          updatedAtMs: 1_700_000_000_000,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('观察中')).toBeInTheDocument();
+    expect(container.querySelector('[data-companion-overlay]')).toHaveAttribute(
+      'data-companion-phase',
+      'observing',
+    );
+
+    act(() => {
+      mocks.listener?.({
+        payload: {
+          mode: 'working',
+          phase: 'acting',
+          generation: 1,
+          layoutVersion: 1,
+          updatedAtMs: 1_700_000_001_000,
+        },
+      });
+    });
+    expect(screen.getByText('操作中')).toBeInTheDocument();
+
+    act(() => {
+      mocks.listener?.({
+        payload: {
+          mode: 'paused',
+          phase: 'handover',
+          generation: 1,
+          layoutVersion: 1,
+          updatedAtMs: 1_700_000_002_000,
+        },
+      });
+    });
+    expect(screen.getByText('等待接管')).toBeInTheDocument();
+
+    act(() => {
+      mocks.listener?.({
+        payload: {
+          mode: 'paused',
+          phase: 'emergency_stopped',
+          generation: 2,
+          layoutVersion: 1,
+          updatedAtMs: 1_700_000_003_000,
+        },
+      });
+    });
+    expect(screen.getByText('已急停')).toBeInTheDocument();
+
+    act(() => {
+      mocks.listener?.({
+        payload: {
+          mode: 'hidden',
+          phase: 'hidden',
+          generation: 2,
+          layoutVersion: 1,
+          updatedAtMs: 1_700_000_004_000,
+        },
+      });
+    });
+    expect(container.querySelector('[data-companion-overlay]')).toBeNull();
+  });
 });

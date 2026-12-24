@@ -32,6 +32,7 @@ use crate::thought;
 use crate::{ulog_debug, ulog_error, ulog_info, ulog_warn};
 
 mod channel_messaging;
+mod desktop_control;
 mod knowledge;
 mod mail;
 pub(crate) mod matter;
@@ -921,6 +922,27 @@ fn build_management_router() -> Router {
         .route(
             "/api/cliproxy/binding/release",
             post(cliproxy_release_handler).layer(DefaultBodyLimit::max(4096)),
+        )
+        // ISS-038 Wave 1B-2: desktop control companion activity & single-authority
+        // emergency stop routes (guarded by `require_internal_cli_request`).
+        .route(
+            "/api/desktop-control/activity",
+            post(desktop_control::desktop_control_activity_handler)
+                .layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/api/desktop-control/emergency-stop",
+            post(desktop_control::desktop_control_emergency_stop_handler)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/desktop-control/resume",
+            post(desktop_control::desktop_control_resume_handler)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/desktop-control/status",
+            get(desktop_control::desktop_control_status_handler),
         )
         // Bridge messages carry base64-encoded media attachments (images/files).
         // Default axum 2MB limit is too small — raise to 50MB for this API.
