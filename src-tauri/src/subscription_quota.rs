@@ -269,6 +269,10 @@ fn read_file(path: &Path) -> Option<QuotaFile> {
 
 static STORE: OnceLock<QuotaStore> = OnceLock::new();
 
+pub(crate) fn dispatch_readings() -> Vec<QuotaReading> {
+    store().state().readings
+}
+
 fn store() -> &'static QuotaStore {
     STORE.get_or_init(|| {
         QuotaStore::load(crate::app_dirs::agenteam_data_dir().map(|dir| {

@@ -5498,6 +5498,22 @@ function wrapMailResponse(mgmt: Record<string, unknown>): AdminResponse {
   return mgmtError(mgmt, 'Mail request failed.');
 }
 
+export async function handleDispatch(route: string, input: Record<string, unknown>): Promise<AdminResponse> {
+  const engine = getSessionEngine();
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
+  const turnId = engine.getExecutionTurnId();
+  const origin = engine.getCurrentTurnOrigin?.();
+  await flushPendingSessionActivityReports();
+  if (!turnId || !sidecarId || !origin || origin === 'im_group' || turnId !== engine.getExecutionTurnId()
+    || origin !== engine.getCurrentTurnOrigin?.()) {
+    return { success: false, code: 'DISPATCH_FORBIDDEN', error: 'Active coordinator turn required.' };
+  }
+  const result = await managementApi('/api/' + route, 'POST', { sidecarId, turnId, origin, input }, {
+    sessionActivityToken: currentSessionActivityToken(),
+  });
+  return result.ok === true ? { success: true, data: result.data } : mgmtError(result, 'Dispatch rejected.');
+}
+
 export async function handleMatter(command: string, input: Record<string, unknown>): Promise<AdminResponse> {
   const engine = getSessionEngine();
   const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();

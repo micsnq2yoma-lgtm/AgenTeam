@@ -78,11 +78,11 @@ pub fn set_sidecar_state(state: crate::sidecar::ManagedSidecarManager) {
     let _ = SIDECAR_STATE.set(state);
 }
 
-fn get_sidecar_state() -> Option<&'static crate::sidecar::ManagedSidecarManager> {
+pub(crate) fn get_sidecar_state() -> Option<&'static crate::sidecar::ManagedSidecarManager> {
     SIDECAR_STATE.get()
 }
 
-async fn egress_restricted_response() -> Option<Response> {
+pub(crate) async fn egress_restricted_response() -> Option<Response> {
     if crate::egress_shell::restarting()
         || crate::egress_restriction::admit_async(
             crate::egress_restriction::ADMISSION_HOLD_TIMEOUT,
@@ -525,6 +525,14 @@ fn usage_reporter_session(headers: &HeaderMap) -> Option<String> {
         .session_for_activity_token(&token)
 }
 
+async fn dispatch_observation(headers: HeaderMap, Json(event): Json<crate::dispatch::Observation>) -> StatusCode {
+    let Some(session) = usage_reporter_session(&headers) else {return StatusCode::FORBIDDEN};
+    match crate::dispatch::observe(&session,event) {
+        Ok(()) => StatusCode::OK,
+        Err(_) => StatusCode::BAD_REQUEST,
+    }
+}
+
 fn usage_report_response(
     result: Result<serde_json::Value, crate::usage_ledger::ReportError>,
 ) -> (StatusCode, Json<serde_json::Value>) {
@@ -629,6 +637,7 @@ pub async fn start_management_api() -> Result<u16, String> {
     });
 
     ulog_info!("[management-api] Started on http://127.0.0.1:{}", port);
+    tauri::async_runtime::spawn(crate::dispatch::run());
     Ok(port)
 }
 
@@ -661,6 +670,9 @@ fn build_management_router() -> Router {
             post(knowledge::validate_bindings),
         )
         .route("/api/knowledge/{action}", post(knowledge::handle))
+        .route("/api/pool/observation", post(dispatch_observation))
+        .route("/api/pool/status", post(matter::pool_status))
+        .route("/api/dispatch/{action}", post(matter::schedule).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/api/matter/{action}", post(matter::handle).layer(DefaultBodyLimit::max(256 * 1024)))
         .route(
             "/api/agent-network/discovery",
@@ -7047,6 +7059,11 @@ async fn inbox_deliver_handler(
         .map(crate::session_activity::InboxAuthority::Request)
         .or_else(|| matter::receipt_authority(&headers, &req.message, caller_source.as_ref()?));
 
+    if let Some(authority) = &delegation {
+        let failed = req.message.session_event.as_ref().is_some_and(|event|
+            event["type"] == "watch.error" || event["status"] == "error" || event["ok"] == false);
+        crate::dispatch::receipt(&req.message.to_session_id, authority, failed);
+    }
     let resume_path = req
         .resume_workspace_path
         .as_ref()
