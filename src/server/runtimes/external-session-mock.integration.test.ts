@@ -8,6 +8,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -2970,35 +2971,11 @@ describe('external SessionEngine with fake runtime', () => {
     const events: UnifiedEvent[] = [];
     const resumes: (string | undefined)[] = [];
     const cc = new ClaudeCodeRuntime();
-    const fixture = `
-      const out = frame => console.log(JSON.stringify(frame));
-      let n = 0;
-      out({type:'system',subtype:'init',session_id:'session-cc-pid',model:'opus',tools:[]});
-      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
-        const frame = JSON.parse(line);
-        if (frame.type !== 'user') return;
-        if (line.includes('crash-now')) process.exit(7);
-        const result = process.pid + '-' + (++n);
-        if (line.includes('updated MCP')) {
-          const helper = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 12000)'], {stdio:'ignore', windowsHide:true});
-          require('node:fs').writeFileSync('cc-helper.pid', String(helper.pid));
-        }
-        if (n === 1) {
-          const stream = event => out({type:'stream_event',event});
-          stream({type:'content_block_start',index:0,content_block:{type:'text',text:''}});
-          stream({type:'content_block_delta',index:0,delta:{type:'text_delta',text:result}});
-          stream({type:'content_block_stop',index:0});
-          stream({type:'message_stop'});
-        }
-        const terminal = {type:'result',uuid:result,subtype:'success',result,usage:{input_tokens:n,output_tokens:n+1}};
-        out(terminal);
-        if (n === 2) out(terminal);
-      });
-    `;
+    const fixture = fileURLToPath(new URL('./__fixtures__/claude-stream-json.mjs', import.meta.url));
     vi.spyOn(subprocess, 'spawn').mockImplementation((_args, opts) => {
       const previous = children.at(-1);
       if (previous) expect(() => process.kill(previous.pid, 0)).toThrow();
-      const child = spawn([process.execPath, '-e', fixture], opts);
+      const child = spawn([process.execPath, fixture], opts);
       children.push(child);
       return child;
     });
