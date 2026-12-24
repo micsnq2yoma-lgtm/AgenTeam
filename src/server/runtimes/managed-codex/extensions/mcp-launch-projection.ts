@@ -245,8 +245,7 @@ export function projectManagedCodexMcpLaunchConfig(
     };
   }
 
-  const args: string[] = [];
-  const serverNames: string[] = [];
+  const launches = new Map<string, string[]>();
   const acceptedServerIds: string[] = [];
   const envPatch: Record<string, string | undefined> = {};
   const failures: ManagedCodexMcpProjectionFailure[] = [];
@@ -396,9 +395,8 @@ export function projectManagedCodexMcpLaunchConfig(
       assignedParentEnv.clear();
       for (const [key, value] of nextAssignedParentEnv)
         assignedParentEnv.set(key, value);
-      args.push(...serverArgs);
+      launches.set(serverName, serverArgs);
       Object.assign(envPatch, serverEnvPatch);
-      serverNames.push(serverName);
       acceptedServerIds.push(server.id);
     } catch (error) {
       const projectionError =
@@ -424,6 +422,10 @@ export function projectManagedCodexMcpLaunchConfig(
     }
   }
 
+  // Preserve first-wins admission (duplicate names and conflicting env).
+  // Sort complete server blocks only, never the arguments within a command.
+  const serverNames = [...launches.keys()].sort();
+  const args = serverNames.flatMap(name => launches.get(name)!);
   if (serverNames.length > 0) {
     envPatch.NO_PROXY = CODEX_MCP_NO_PROXY_VAL;
     envPatch.no_proxy = CODEX_MCP_NO_PROXY_VAL;

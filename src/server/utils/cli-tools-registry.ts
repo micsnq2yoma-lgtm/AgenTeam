@@ -11,12 +11,11 @@
  * - registry.json 是单写者文件 → 所有写入走 withFileLock（pit_of_success.md#withfilelock）。
  * - shim 是运行时读 config.json 注入 per-tool env 的薄启动器：env 变更不需要
  *   重写 shim、密钥不烤进脚本文件（config.json 本就是本地明文，不扩大暴露面）。
- * - prompt 注入走 mtime 缓存的同步读（buildSystemPromptAppend 是同步函数，
- *   模式照抄 model-capabilities 的 mtime 缓存）。
+ * - prompt 每次读取最新授权，跨进程同尺寸改写不能依赖 mtime。
  */
 import {
   closeSync, chmodSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync,
-  readdirSync, renameSync, rmSync, statSync, unlinkSync, writeSync,
+  readdirSync, renameSync, rmSync, unlinkSync, writeSync,
 } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import {
@@ -92,9 +91,6 @@ export async function modifyCliToolsRegistry(
     // fsync 后 rename（writeFileAtomic 内做）：registry 是 prompt 注入的数据源，
     // 半写状态会让所有新 session 的工具清单静默消失
     writeFileAtomic(registryPath, JSON.stringify(next, null, 2));
-    // 写侧顺手清本进程 prompt 缓存：粗粒度 mtime 文件系统上同尺寸快写可能骗过
-    // mtime+size 检查（跨 sidecar 本就靠下次 session start，单进程内消除窗口）
-    promptCache = null;
     return next;
   });
 }
@@ -325,9 +321,7 @@ export function removeCliToolDir(name: string): void {
   rmSync(dir, { recursive: true, force: true });
 }
 
-// ===== Prompt 注入（同步 + mtime 缓存）=====
-
-let promptCache: { mtimeMs: number; size: number; text: string } | null = null;
+// ===== Prompt 注入 =====
 
 /**
  * 构建 `<agenteam-user-tools>` 段（纯函数，单测覆盖保险丝行为）。
@@ -335,7 +329,9 @@ let promptCache: { mtimeMs: number; size: number; text: string } | null = null;
  */
 export function buildUserToolsSectionText(tools: ReadonlyArray<{ name: string; description: string }>): string {
   if (tools.length === 0) return '';
-  const shown = tools.slice(0, CLI_TOOL_PROMPT_MAX_TOOLS);
+  // Registry order determines admission. Only canonicalize the visible set.
+  const shown = tools.slice(0, CLI_TOOL_PROMPT_MAX_TOOLS)
+    .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const overflow = tools.length - shown.length;
   const blocks = shown.map((t) => `## ${t.name}\n${t.description.trim()}`);
   const overflowLine = overflow > 0
@@ -352,32 +348,9 @@ ${blocks.join('\n\n')}${overflowLine}
 </agenteam-user-tools>`;
 }
 
-/**
- * 同步取注入段（buildSystemPromptAppend 是同步函数）。
- * mtime+size 缓存：registry 没变不重读盘（模式照抄 model-capabilities）。
- */
+/** Cross-process revocations may preserve both mtime and file size. */
 export function getUserToolsPromptSection(): string {
-  const registryPath = getCliToolsRegistryPath();
-  let st;
-  try {
-    st = statSync(registryPath);
-  } catch {
-    promptCache = null;
-    return '';
-  }
-  if (promptCache && promptCache.mtimeMs === st.mtimeMs && promptCache.size === st.size) {
-    return promptCache.text;
-  }
-  const registry = readCliToolsRegistry();
-  const enabled = registry.tools.filter((t) => t.enabled);
-  const text = buildUserToolsSectionText(enabled);
-  promptCache = { mtimeMs: st.mtimeMs, size: st.size, text };
-  return text;
-}
-
-/** 测试用：清缓存 */
-export function __resetUserToolsPromptCacheForTest(): void {
-  promptCache = null;
+  return buildUserToolsSectionText(readCliToolsRegistry().tools.filter(t => t.enabled));
 }
 
 // ===== 派生态 =====

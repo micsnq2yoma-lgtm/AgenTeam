@@ -1,6 +1,6 @@
 ---
 name: officecli
-description: Create, analyze, proofread, and modify Office documents (.docx, .xlsx, .pptx) using the officecli CLI tool. Use when the user wants to create, inspect, check formatting, find issues, add charts, or modify Office documents.
+description: Use officecli to create, inspect, proofread or edit Office files (.docx, .xlsx, .pptx), check formatting and add charts.
 ---
 
 # officecli

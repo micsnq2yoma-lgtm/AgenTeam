@@ -1,7 +1,6 @@
 ---
 name: agenteam-task-automation
-description: >-
-  让 Agent 建立 AgenTeam Task 的完整产品心智模型，并创建、验证和治理需要持久追踪、独立 Session 或未来触发的工作：理解 Task 与立即执行/Record/Goal 的边界，以及 once/scheduled/recurring、Session routing、结束条件和 command Detector。用户提到创建 Task、定时、稍后、周期检查、持续关注、满足条件才处理时使用；普通立即执行、仅保存 Record 或明确要求 Goal Mode 的工作不使用。
+description: 创建、验证、管理 AgenTeam Task：持久追踪、独立会话、稍后或定时执行、周期检查、持续关注、条件触发。含会话路由、结束条件与 command Detector。排除普通即时执行、仅存 Record、明确要求 Goal Mode。
 metadata:
   author: AgenTeam
 ---

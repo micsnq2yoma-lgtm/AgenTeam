@@ -489,3 +489,21 @@ describe('Claude SDK context window env', () => {
     expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('MiniMax-M2.7[1m]');
   });
 });
+
+it('disables tool references only on the translating bridge', async () => {
+  const { getSidecarPort, setSidecarPort } = await import('../session-core/sidecar-port');
+  const previous = getSidecarPort();
+  vi.stubEnv('ENABLE_TOOL_SEARCH', 'true');
+  try {
+    setSidecarPort(19191);
+    const env = buildClaudeSessionEnv({
+      apiProtocol: 'openai', baseUrl: 'https://example.invalid', apiKey: 'test',
+    }, 'test', { bridgeToken: 'test' });
+    expect(env.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:19191/bridge/test');
+    expect(buildClaudeSessionEnv().ENABLE_TOOL_SEARCH).not.toBe('false');
+    expect(env.ENABLE_TOOL_SEARCH).toBe('false');
+  } finally {
+    setSidecarPort(previous);
+    vi.unstubAllEnvs();
+  }
+});

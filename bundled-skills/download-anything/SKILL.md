@@ -1,16 +1,6 @@
 ---
 name: download-anything
-description: >
-  Find and download virtually any digital resource from the internet — ebooks, academic papers,
-  movies, TV shows, music, software, images, fonts, courses, and more. Covers both English and
-  Chinese internet ecosystems. Includes CLI tool workflows (yt-dlp, aria2, gallery-dl, spotdl),
-  resource site directories, cloud drive search engines (百度/阿里/夸克网盘搜索), and search
-  techniques (Google dorks). Use when the user wants to: (1) download a video, audio, or media
-  from a URL, (2) find and download an ebook or academic paper, (3) find and download software,
-  (4) search for any digital resource, (5) batch download images or media from a gallery/site,
-  (6) download torrents or magnet links, (7) find free stock assets (images, video, audio, fonts),
-  (8) search Chinese cloud drives for resources, or (9) any task involving finding or downloading
-  digital content from the internet.
+description: 搜索、下载网络资源（download）：URL 视频音频、电子书、论文、软件、图库批量下载、种子磁力、免费素材、字体、中文网盘。按需用 yt-dlp、gallery-dl、aria2、搜索引擎等。
 metadata:
   author: AgenTeam
 ---

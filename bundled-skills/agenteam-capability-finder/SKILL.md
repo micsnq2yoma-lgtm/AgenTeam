@@ -1,7 +1,6 @@
 ---
 name: agenteam-capability-finder
-description: >-
-  当用户的需求明显匹配系统提示词 <agenteam-capability-catalog> 中列出的可选外部工具（例如剪视频、切片、做短视频），或用户点名要使用、安装、查看某个可选外部工具时使用。负责统一流程：先征得用户同意，再检查环境、经 `agenteam capability` 安装固定版本、交给工具自己的技能，并记住用户的拒绝。不用于已安装工具的日常使用，也不用于安装目录以外的来源。
+description: 需求匹配 <agenteam-capability-catalog>（剪视频、切片、短视频等）或点名查看、安装、使用可选工具时，先征同意再检查环境、安装固定版本并转交技能，记住拒绝。排除已装工具日常使用和目录外来源。
 metadata:
   author: AgenTeam
 ---

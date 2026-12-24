@@ -44,34 +44,27 @@ export function translateMessages(
   }
 
   // 2. Collect known tool_use_ids from assistant messages for orphan detection.
-  //    Also detect if ANY assistant message in the conversation has thinking content.
-  //    Some upstream models (e.g. Kimi K2.5) require reasoning_content on ALL assistant
-  //    messages with tool_calls when thinking was used anywhere in the conversation,
-  //    even if the current request's thinking.type is not 'enabled'. See: #69
   const knownToolUseIds = new Set<string>();
-  let conversationHasThinking = false;
   for (const msg of messages) {
     if (msg.role === 'assistant' && Array.isArray(msg.content)) {
       for (const block of msg.content) {
         if (block.type === 'tool_use') {
           knownToolUseIds.add(block.id);
-        } else if (block.type === 'thinking' && block.thinking) {
-          conversationHasThinking = true;
         }
       }
     }
   }
 
-  // Use conversation-level thinking detection as fallback for request-level flag.
-  // The SDK may not always include thinking.type === 'enabled' on every request,
-  // but upstream models still require reasoning_content if thinking was used earlier.
-  const effectiveThinkingEnabled = thinkingEnabled || conversationHasThinking;
-
-  // 3. Translate each message
+  // Keep the #69 fallback for later calls, but never let a future turn
+  // retroactively add reasoning_content to a previously sent tool call.
+  let effectiveThinkingEnabled = thinkingEnabled;
   for (const msg of messages) {
     if (msg.role === 'user') {
       translateUserMessage(msg, result, knownToolUseIds, imageSaver, promptCacheBreakpoints);
     } else if (msg.role === 'assistant') {
+      if (Array.isArray(msg.content) && msg.content.some(b => b.type === 'thinking' && b.thinking)) {
+        effectiveThinkingEnabled = true;
+      }
       translateAssistantMessage(msg, result, effectiveThinkingEnabled, promptCacheBreakpoints);
     }
   }

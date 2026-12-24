@@ -1,7 +1,6 @@
 ---
 name: agenteam-anydoc
-description: >-
-  当用户要读取、解析、提取或转换本地 Office、PDF、扫描件、图片、OpenDocument、RTF、EPUB 或 CSV，尤其需要离线 OCR、文档转 Markdown、处理加密文档或追踪转换任务时使用。通过 AgenTeam 内置 `agenteam anydoc` CLI 提交和管理本地异步转换；不用于 URL 抓取、目录批量处理、云 OCR、GPT/VLM 识别或文档索引。
+description: 用 agenteam anydoc 异步读取、提取、转换本地 Office/PDF/扫描件/图片/ODF/RTF/EPUB/CSV，离线 OCR、解密、转 Markdown、跟踪任务。排除网址、批量目录、云 OCR、模型识别和索引。
 metadata:
   author: AgenTeam
 ---
