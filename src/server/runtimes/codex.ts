@@ -3023,7 +3023,7 @@ function isCodexReadOnlyUnattendedEffective(
   codexProc: Pick<CodexProcess, 'permissionMode' | 'enforceReadOnlyGuardrail'>,
 ): boolean {
   return codexProc.permissionMode === 'read-only-unattended'
-    || (Boolean(codexProc.enforceReadOnlyGuardrail) && codexProc.permissionMode !== 'suggest');
+    || Boolean(codexProc.enforceReadOnlyGuardrail);
 }
 
 // ─── Permission mode mapping ───
@@ -4407,7 +4407,7 @@ export class CodexRuntime implements AgentRuntime {
         || options.scenario.type === 'cron';
       const defaultPermissionMode = isHeadlessAutomation ? 'no-restrictions' : 'full-auto';
       const permMode = options.permissionMode || defaultPermissionMode;
-      const effectivePermMode = enforceReadOnlyGuardrail && permMode !== 'suggest'
+      const effectivePermMode = enforceReadOnlyGuardrail
         ? 'read-only-unattended'
         : permMode;
       const { approval, sandbox, reviewer } = mapPermissionMode(effectivePermMode, runtimeSource);
@@ -4860,7 +4860,7 @@ export class CodexRuntime implements AgentRuntime {
     const codexProc = process as CodexProcess;
     if (codexProc.exited) throw new Error('Codex process has exited');
     const nextMode = mode || codexProc.defaultPermissionMode;
-    const effectiveNextMode = codexProc.enforceReadOnlyGuardrail && nextMode !== 'suggest'
+    const effectiveNextMode = codexProc.enforceReadOnlyGuardrail
       ? 'read-only-unattended'
       : nextMode;
     const { approval, sandbox, reviewer } = mapPermissionMode(effectiveNextMode, codexProc.runtimeSource);

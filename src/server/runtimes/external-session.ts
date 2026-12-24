@@ -10715,6 +10715,18 @@ function autoDenyNonInteractiveRequest(
  * auto-approved; control-transfer interactions (plan approval / AskUserQuestion)
  * keep their own handling and are never satisfied by this lane.
  */
+function isExternalSessionReadOnlyGuardedForAutoAllow(
+  active: { runtime: { type: RuntimeType }; process: RuntimeProcess },
+): boolean {
+  if (active.process.isReadOnlyGuardrailEnforced?.()) return true;
+  const sessionId = getExternalLifecycleSessionId() || getCurrentBoundSessionId();
+  return shouldEnforceReadOnlyGuardrail({
+    sessionId,
+    employeeId: sessionId ? getExternalSessionMetadata(sessionId)?.employeeId : undefined,
+    runtime: active.runtime.type,
+  });
+}
+
 function autoAllowCronPermissionRequest(
   event: Extract<UnifiedEvent, { kind: 'permission_request' }>,
 ): boolean {
@@ -10724,6 +10736,7 @@ function autoAllowCronPermissionRequest(
   if (event.toolName === 'AskUserQuestion') return false;
   const active = getExternalActivePair();
   if (!active) return false;
+  if (isExternalSessionReadOnlyGuardedForAutoAllow(active)) return false;
   console.log(
     `[external-session] cron unattended fast-path: auto-approved ${event.toolName} requestId=${event.requestId}`,
   );
@@ -10755,6 +10768,7 @@ function autoAllowFullAgencyNativeCardRequest(
   }
   const active = getExternalActivePair();
   if (!active) return false;
+  if (isExternalSessionReadOnlyGuardedForAutoAllow(active)) return false;
   console.log(
     `[external-session] native-card fullAgency fast-path: auto-approved ${event.toolName} requestId=${event.requestId}`,
   );

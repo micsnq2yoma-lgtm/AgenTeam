@@ -1667,3 +1667,53 @@ lines.on('line', line => {
   expect(report.outcomes["505"]).toEqual({ outcome: "cancelled" });
   expect(report.outcomes["506"]).toEqual({ outcome: "cancelled" });
 });
+
+it("fails with [ANTIGRAVITY_PLAN_DENIED] when guarded tool is rejected and model ends turn without reply text", async () => {
+  const deniedEmptyFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let mode = 'accept-edits';
+let turn;
+const configOptions = () => [{ id: 'mode', name: 'mode', type: 'select', currentValue: mode, options: [{ value: mode, name: mode }] }];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:false},sessionCapabilities:{}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'guardrail-denied-empty', configOptions:configOptions()}});
+  if (f.method === 'session/set_config_option') {
+    if (f.params.configId === 'mode') mode = f.params.value;
+    return send({id:f.id, result:{configOptions:configOptions()}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+  if (f.method === 'session/prompt') {
+    turn = f.id;
+    send({id:601, method:'session/request_permission', params:{
+      sessionId:'guardrail-denied-empty',
+      toolCall:{toolCallId:'tc-edit-empty', kind:'edit', title:'Edit', rawInput:{file_path:'src/app.ts'}},
+      options:[{kind:'allow_once',optionId:'allow-edit',name:'Allow once'},{kind:'reject_once',optionId:'reject-edit',name:'Reject'}]
+    }});
+    return;
+  }
+  if (f.id === 601) {
+    // Model returns no text after write rejection and ends the turn.
+    send({id:turn, result:{stopReason:'end_turn'}});
+  }
+});
+`;
+  const { options, receive, events } = await setupWithFixture(deniedEmptyFixture);
+  processHandle = await runtime.startSession(
+    {
+      ...options,
+      permissionMode: "dangerously-skip-permissions",
+      enforceReadOnlyGuardrail: true,
+    },
+    receive,
+  );
+  await runtime.sendMessage(processHandle, "edit a file");
+  await expect.poll(() => events.some((event) => event.kind === "turn_complete"), { timeout: 5000 }).toBe(true);
+  expect(events.some((event) => event.kind === "permission_request")).toBe(false);
+  expect(events.find((event) => event.kind === "turn_complete")).toMatchObject({
+    kind: "turn_complete",
+    status: "failed",
+    error: expect.stringContaining("[ANTIGRAVITY_PLAN_DENIED]"),
+  });
+});

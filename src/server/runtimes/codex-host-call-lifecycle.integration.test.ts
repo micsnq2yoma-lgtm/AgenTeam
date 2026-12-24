@@ -17,6 +17,7 @@ describe('Codex native item and Host call lifetime', () => {
   let request: (id: number | string, method: string, params: unknown) => void;
   let runtime: import('./codex').CodexRuntime;
   let respond: MockInstance<import('./codex').JsonRpcClient['respond']>;
+  let respondError: MockInstance<import('./codex').JsonRpcClient['respondError']>;
   let calls: Record<string, Record<string, unknown>>;
   let events: UnifiedEvent[];
   let resolveDispatch: (result: ProductHostToolResult) => void;
@@ -50,6 +51,7 @@ describe('Codex native item and Host call lifetime', () => {
     vi.spyOn(JsonRpcClient.prototype, 'setNotificationHandler').mockImplementation(handler => { notify = handler; });
     vi.spyOn(JsonRpcClient.prototype, 'setServerRequestHandler').mockImplementation(handler => { request = handler; });
     respond = vi.spyOn(JsonRpcClient.prototype, 'respond').mockImplementation(() => {});
+    respondError = vi.spyOn(JsonRpcClient.prototype, 'respondError').mockImplementation(() => {});
     vi.spyOn(JsonRpcClient.prototype, 'call').mockImplementation(async (method, params) => {
       calls[method] = params as Record<string, unknown>;
       if (method === 'turn/start') return { turn: { id: 'native-turn' } };
@@ -111,6 +113,31 @@ describe('Codex native item and Host call lifetime', () => {
     await runtime.setPermissionMode(proc, 'full-auto');
     await runtime.sendMessage(proc, 'review-again', undefined, { clientUserMessageId: 'review-2' });
     expect(calls['turn/start']).toMatchObject({ sandboxPolicy: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
+  });
+
+  it('locks read-only unattended sandbox under enforceReadOnlyGuardrail even in suggest mode and when hot-switching to suggest', async () => {
+    const proc = await start('suggest', 'managed-provider', undefined, true);
+    expect(proc.isReadOnlyGuardrailEnforced?.()).toBe(true);
+    expect(calls['thread/start']).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never' });
+    expect(calls['thread/start']).not.toHaveProperty('dynamicTools');
+    await runtime.sendMessage(proc, 'review-suggest', undefined, { clientUserMessageId: 'review-suggest-1' });
+    expect(calls['turn/start']).toMatchObject({ sandboxPolicy: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
+    request(42, 'item/fileChange/requestApproval', {});
+    request(43, 'item/permissions/requestApproval', { permissions: { fileSystem: { write: ['/tmp/x'] } } });
+    expect(respond).toHaveBeenCalledWith(42, { decision: 'decline' });
+    expect(respondError).toHaveBeenCalledWith(43, expect.any(Number), expect.any(String));
+    expect(respond).toHaveBeenCalledWith(41, expect.objectContaining({ success: false }));
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(events.some(e => e.kind === 'permission_request')).toBe(false);
+
+    // Hot switching to suggest must never relax approvalPolicy or allow approval prompts.
+    notify('turn/completed', { threadId: 'native-thread', turn: { id: 'native-turn', status: 'completed' } });
+    await runtime.setPermissionMode(proc, 'suggest');
+    await runtime.sendMessage(proc, 'review-suggest-2', undefined, { clientUserMessageId: 'review-suggest-2' });
+    expect(calls['turn/start']).toMatchObject({ sandboxPolicy: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
+    request(44, 'item/fileChange/requestApproval', {});
+    expect(respond).toHaveBeenCalledWith(44, { decision: 'decline' });
+    expect(events.some(e => e.kind === 'permission_request')).toBe(false);
   });
 
   it('locks unattended review at thread and turn and rejects host writes without prompts', async () => {
