@@ -3076,46 +3076,21 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   pointer-events: none;
 }
 
-/* Plan 1: Full-width edge-to-edge court stage backdrop with centered aspect-locked interactive canvas. */
+/* Full-width edge-to-edge court stage: canvas scales proportionally across 100% width with no blurred backdrop. */
 .meeting-stage-frame {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   width: 100%;
   container-type: inline-size;
   overflow: hidden;
   border-bottom: 1px solid var(--line);
-  background-color: var(--paper-inset);
-}
-
-.meeting-stage-backdrop {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 45%;
-  filter: brightness(0.76) blur(6px);
-  transform: scale(1.06);
-  pointer-events: none;
-  user-select: none;
-}
-
-.meeting-stage-canvas-wrap {
-  position: relative;
-  z-index: 2;
-  width: min(100%, calc(clamp(180px, 27vh, 280px) * 330 / 113));
-  aspect-ratio: 330 / 113;
-  flex-shrink: 0;
-  mask-image: linear-gradient(to right, transparent 0%, #000 36px, #000 calc(100% - 36px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 36px, #000 calc(100% - 36px), transparent 100%);
+  background-color: var(--paper-elevated);
 }
 
 .meeting-stage-canvas {
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
+  aspect-ratio: 330 / 113;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   cursor: pointer;

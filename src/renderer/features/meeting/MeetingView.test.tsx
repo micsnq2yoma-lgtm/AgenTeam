@@ -57,6 +57,10 @@ describe('MeetingView', () => {
     const frame = screen.getByTestId('court-stage-frame');
     expect(frame).toHaveClass('w-full');
     expect(frame).not.toHaveClass('max-w-3xl');
+    expect(frame.querySelector('.meeting-stage-backdrop')).toBeNull();
+    expect(frame.querySelector('.meeting-stage-canvas-wrap')).toBeNull();
+    expect(screen.getByTestId('court-stage-canvas').parentElement).toBe(frame);
+    expect(screen.getByTestId('court-plaque-layer').parentElement).toBe(frame);
 
     const inner = screen.getByTestId('meeting-composer-inner');
     const add = within(inner).getByRole('button', { name: '添加图片' });
