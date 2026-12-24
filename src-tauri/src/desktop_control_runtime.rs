@@ -238,6 +238,26 @@ impl DesktopControlCoordinator {
         }
     }
 
+    fn send_avoid_or_hide(inner: &mut CoordinatorInner, force_hide_for_fullscreen: bool) {
+        if let Some(ctrl) = inner.controller.as_ref() {
+            let (_, monitors, bounds) = companion_overlay::primary_monitor_dock_layout();
+            inner.step_seq = inner.step_seq.saturating_add(1);
+            let gen = ctrl.current_generation();
+            inner.generation = gen;
+            let _ = ctrl.request_avoid_or_hide(AvoidanceRequest {
+                generation: gen,
+                step_seq: inner.step_seq,
+                layout_version: 1,
+                target_rect: None,
+                margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+                monitors,
+                virtual_bounds: bounds,
+                force_hide_for_fullscreen,
+                timeout: Duration::from_millis(120),
+            });
+        }
+    }
+
     /// Report a desktop control activity transition from Sidecar (`cuse`) or
     /// managed desktop control. Fail-closed when emergency-stopped.
     pub fn report_activity<R: Runtime>(
@@ -292,24 +312,7 @@ impl DesktopControlCoordinator {
                         );
                     }
 
-                    if let Some(ctrl) = inner.controller.as_ref() {
-                        let (_, monitors, bounds) =
-                            companion_overlay::primary_monitor_dock_layout();
-                        inner.step_seq = inner.step_seq.saturating_add(1);
-                        let gen = ctrl.current_generation();
-                        inner.generation = gen;
-                        let _ = ctrl.request_avoid_or_hide(AvoidanceRequest {
-                            generation: gen,
-                            step_seq: inner.step_seq,
-                            layout_version: 1,
-                            target_rect: None,
-                            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
-                            monitors,
-                            virtual_bounds: bounds,
-                            force_hide_for_fullscreen: false,
-                            timeout: Duration::from_millis(120),
-                        });
-                    }
+                    Self::send_avoid_or_hide(&mut inner, false);
 
                     inner.phase = target_phase;
                     if !inner.hotkey_active {
@@ -322,24 +325,7 @@ impl DesktopControlCoordinator {
                 }
                 DesktopControlActivityPhase::CaptureStart => {
                     inner.idle_hide_seq = inner.idle_hide_seq.saturating_add(1);
-                    if let Some(ctrl) = inner.controller.as_ref() {
-                        let (_, monitors, bounds) =
-                            companion_overlay::primary_monitor_dock_layout();
-                        inner.step_seq = inner.step_seq.saturating_add(1);
-                        let gen = ctrl.current_generation();
-                        inner.generation = gen;
-                        let _ = ctrl.request_avoid_or_hide(AvoidanceRequest {
-                            generation: gen,
-                            step_seq: inner.step_seq,
-                            layout_version: 1,
-                            target_rect: None,
-                            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
-                            monitors,
-                            virtual_bounds: bounds,
-                            force_hide_for_fullscreen: true,
-                            timeout: Duration::from_millis(120),
-                        });
-                    }
+                    Self::send_avoid_or_hide(&mut inner, true);
                     inner.phase = DesktopControlPhase::Hidden;
                     let snap = Self::build_snapshot(inner.phase, inner.generation, 1);
                     inner.last_snapshot = Some(snap.clone());
@@ -347,24 +333,7 @@ impl DesktopControlCoordinator {
                 }
                 DesktopControlActivityPhase::CaptureEnd => {
                     inner.idle_hide_seq = inner.idle_hide_seq.saturating_add(1);
-                    if let Some(ctrl) = inner.controller.as_ref() {
-                        let (_, monitors, bounds) =
-                            companion_overlay::primary_monitor_dock_layout();
-                        inner.step_seq = inner.step_seq.saturating_add(1);
-                        let gen = ctrl.current_generation();
-                        inner.generation = gen;
-                        let _ = ctrl.request_avoid_or_hide(AvoidanceRequest {
-                            generation: gen,
-                            step_seq: inner.step_seq,
-                            layout_version: 1,
-                            target_rect: None,
-                            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
-                            monitors,
-                            virtual_bounds: bounds,
-                            force_hide_for_fullscreen: false,
-                            timeout: Duration::from_millis(120),
-                        });
-                    }
+                    Self::send_avoid_or_hide(&mut inner, false);
                     inner.phase = DesktopControlPhase::Observing;
                     let snap = Self::build_snapshot(inner.phase, inner.generation, 1);
                     inner.last_snapshot = Some(snap.clone());
@@ -433,22 +402,7 @@ impl DesktopControlCoordinator {
             if inner.idle_hide_seq != expected_seq || inner.emergency_stopped {
                 return false;
             }
-            if let Some(ctrl) = inner.controller.as_ref() {
-                let (_, monitors, bounds) = companion_overlay::primary_monitor_dock_layout();
-                inner.step_seq = inner.step_seq.saturating_add(1);
-                let gen = ctrl.current_generation();
-                let _ = ctrl.request_avoid_or_hide(AvoidanceRequest {
-                    generation: gen,
-                    step_seq: inner.step_seq,
-                    layout_version: 1,
-                    target_rect: None,
-                    margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
-                    monitors,
-                    virtual_bounds: bounds,
-                    force_hide_for_fullscreen: true,
-                    timeout: Duration::from_millis(120),
-                });
-            }
+            Self::send_avoid_or_hide(&mut inner, true);
             inner.phase = DesktopControlPhase::Hidden;
             if inner.hotkey_active {
                 inner.hotkey_active = false;

@@ -3,7 +3,7 @@ import {
   detectCuseInvocation,
   reportCusePostToolUse,
   reportCusePreToolUse,
-} from './cuse-companion-bridge';
+} from '../tools/cuse-companion-bridge';
 
 describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
   it('detects bundled cuse.exe observe, act, and screenshot commands without leaking arguments', () => {
