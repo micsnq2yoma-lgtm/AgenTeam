@@ -1059,6 +1059,11 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   display: none;
 }
 
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
+  .global-sidebar-capsule {
+  min-width: 0;
+}
+
 /* Primary top navigation (v0.8.10 high-contrast meeting hero + 3-col width-adaptive row via CSS Container Query). */
 .global-sidebar-nav-tray {
   padding: 0;
