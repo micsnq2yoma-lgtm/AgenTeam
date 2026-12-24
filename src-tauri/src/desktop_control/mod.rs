@@ -1,9 +1,12 @@
 //! Native pilot boundary. No renderer command or implicit grant from skill discovery.
 #![allow(dead_code)] // Private until the signed driver and native overlay adapters land together.
+mod avoidance;
 mod cua_pilot_installer;
 mod process;
 #[cfg(test)]
 mod tests;
+#[path = "../../../crates/agenteam-cua-driver/src/wire.rs"]
+mod wire;
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -32,11 +35,24 @@ struct Lease {
     engine: Engine,
 }
 impl Host {
-    fn freeze(&mut self, session: u128, opt_in: bool) -> Engine {
+    fn freeze(
+        &mut self,
+        session: u128,
+        opt_in: bool,
+        verified: Option<&cua_pilot_installer::VerifiedImage>,
+    ) -> Engine {
         *self
             .sessions
             .entry(session)
-            .or_insert(if opt_in { Engine::Pilot } else { Engine::Cuse })
+            .or_insert(if opt_in && verified.is_some() {
+                Engine::Pilot
+            } else {
+                Engine::Cuse
+            })
+    }
+    // Called after the session is drained. Existing leases retain the OS mutex.
+    fn close(&mut self, session: u128) {
+        self.sessions.remove(&session);
     }
     fn acquire(&self, session: u128) -> Option<Lease> {
         let engine = *self.sessions.get(&session)?;
@@ -81,6 +97,7 @@ struct Action<'a> {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PrepareStep {
+    grant: wire::Step,
     generation: u64,
     seq: u64,
     action_kind: Kind,
@@ -138,7 +155,8 @@ impl Gate {
     }
     // Called exclusively by native consent handling after the user brings the target forward.
     fn approve(&mut self, task: u128, window: u128, obs: Observation) -> bool {
-        if self.seq != 0
+        if self.pending.is_some()
+            || self.foreground
             || task != self.task
             || window != self.window
             || !obs.focused
@@ -162,7 +180,7 @@ impl Gate {
     fn observe(&mut self, o: Observation) -> bool {
         if self.window == 0
             || o.window != self.window
-            || o.layout.is_none()
+            || matches!(o.layout, None | Some(0))
             || !o.safe
             || o.takeover
             || (self.foreground && !o.focused)
@@ -197,7 +215,8 @@ impl Gate {
         }
         self.ledger
             .insert(a.id, (self.fingerprint(a), Receipt::NotExecuted));
-        if (a.kind == Kind::Physical && (!self.foreground || a.rect.is_none()))
+        if a.id == 0
+            || (a.kind == Kind::Physical && (!self.foreground || a.rect.is_none()))
             || a.rect.is_some_and(|[x, y, w, h]| {
                 w <= 0 || h <= 0 || x.checked_add(w).is_none() || y.checked_add(h).is_none()
             })
@@ -206,17 +225,37 @@ impl Gate {
             return None;
         }
         self.seq = self.seq.checked_add(1)?;
+        let timeout_ms = match self.timeout {
+            Timeout::Short => 120,
+            Timeout::Long => 250,
+        };
+        let deadline = now + Duration::from_millis(timeout_ms);
+        let clock = wire::clock_ms()?;
+        let remaining = deadline.checked_duration_since(Instant::now())?.as_millis() as u64;
         let step = PrepareStep {
+            grant: wire::Step {
+                generation: self.generation,
+                seq: self.seq,
+                layout: o.layout?,
+                hwnd: u64::try_from(self.window).ok()?,
+                deadline_ms: clock.checked_add(remaining.min(timeout_ms))?,
+                op: match a.kind {
+                    Kind::Invoke => wire::Operation::Invoke,
+                    Kind::Edit => wire::Operation::Edit,
+                    Kind::Scroll => wire::Operation::Scroll,
+                    Kind::CaptureWindow => wire::Operation::Capture,
+                    Kind::Physical => wire::Operation::Physical,
+                },
+                rect: a.rect,
+                nonce: *Uuid::new_v4().as_bytes(),
+                binding: self.fingerprint(a),
+            },
             generation: self.generation,
             seq: self.seq,
             action_kind: a.kind,
             target_rect_phys: a.rect,
             layout_version: o.layout?,
-            deadline: now
-                + Duration::from_millis(match self.timeout {
-                    Timeout::Short => 120,
-                    Timeout::Long => 250,
-                }),
+            deadline,
         };
         self.pending = Some((step, a.id));
         Some(step)
@@ -239,6 +278,7 @@ impl Gate {
             self.pause();
             return false;
         }
+        self.foreground = false;
         self.ledger.get_mut(&id).expect("pending action").1 = Receipt::Dispatched;
         true
     }

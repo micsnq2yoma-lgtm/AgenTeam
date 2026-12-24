@@ -21,7 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 /// Dedicated Tauri window label bound to `capabilities/companion-overlay.json`.
 pub const COMPANION_OVERLAY_WINDOW_LABEL: &str = "companion-overlay";
@@ -613,8 +615,7 @@ impl CompanionOverlayController {
                 #[cfg(target_os = "windows")]
                 {
                     use windows_sys::Win32::UI::HiDpi::{
-                        SetThreadDpiAwarenessContext,
-                        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                        SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
                     };
                     // SAFETY: Locks this dedicated worker thread to PMv2 so all
                     // Win32 physical coordinates stay unscaled across monitors.
@@ -716,7 +717,8 @@ impl CompanionOverlayController {
                             let ack = match plan {
                                 AvoidancePlan::Clear { rect } => {
                                     if is_hidden {
-                                        let recheck_stopped = thread_stopped.load(Ordering::Acquire);
+                                        let recheck_stopped =
+                                            thread_stopped.load(Ordering::Acquire);
                                         let recheck_gen = thread_gen.load(Ordering::Acquire);
                                         if recheck_stopped || req.generation != recheck_gen {
                                             OverlayActionAck {
@@ -754,7 +756,9 @@ impl CompanionOverlayController {
                                                     outcome: OverlayActionOutcome::Failed,
                                                     applied_rect: None,
                                                     hide_reason: Some(HideReason::NativeError),
-                                                    settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                                    settled_at_mono_ns: elapsed_mono_ns(
+                                                        mono_origin,
+                                                    ),
                                                     settled_at_unix_ms: now_unix_ms(),
                                                 }
                                             } else {
@@ -777,7 +781,8 @@ impl CompanionOverlayController {
                                                         None
                                                     }
                                                 };
-                                                if let Some((post_stopped, post_gen)) = post_invalid {
+                                                if let Some((post_stopped, post_gen)) = post_invalid
+                                                {
                                                     is_hidden = sink.hide_window().is_ok();
                                                     if is_hidden {
                                                         OverlayActionAck {
@@ -858,7 +863,9 @@ impl CompanionOverlayController {
                                                     } else {
                                                         HideReason::StaleGeneration
                                                     }),
-                                                    settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                                    settled_at_mono_ns: elapsed_mono_ns(
+                                                        mono_origin,
+                                                    ),
                                                     settled_at_unix_ms: now_unix_ms(),
                                                 }
                                             } else {
@@ -869,7 +876,9 @@ impl CompanionOverlayController {
                                                     outcome: OverlayActionOutcome::Failed,
                                                     applied_rect: None,
                                                     hide_reason: Some(HideReason::NativeError),
-                                                    settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                                    settled_at_mono_ns: elapsed_mono_ns(
+                                                        mono_origin,
+                                                    ),
                                                     settled_at_unix_ms: now_unix_ms(),
                                                 }
                                             }
@@ -967,7 +976,9 @@ impl CompanionOverlayController {
                                                     outcome: OverlayActionOutcome::Moved,
                                                     applied_rect: Some(rect),
                                                     hide_reason: None,
-                                                    settled_at_mono_ns: elapsed_mono_ns(mono_origin),
+                                                    settled_at_mono_ns: elapsed_mono_ns(
+                                                        mono_origin,
+                                                    ),
                                                     settled_at_unix_ms: now_unix_ms(),
                                                 }
                                             }
@@ -1142,6 +1153,11 @@ impl CompanionOverlayController {
         self.enabled.load(Ordering::Acquire)
     }
 
+    /// Sample at acquisition, never when an already buffered frame is delivered.
+    pub fn capture_clock_ns(&self) -> u64 {
+        elapsed_mono_ns(self.mono_origin)
+    }
+
     pub fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
@@ -1152,7 +1168,7 @@ impl CompanionOverlayController {
     pub fn set_enabled(&self, enabled: bool) -> Result<OverlayActionAck, String> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.tx
-            .send(NativeCommand::SetEnabled {
+            .try_send(NativeCommand::SetEnabled {
                 enabled,
                 reply: reply_tx,
             })
@@ -1167,7 +1183,7 @@ impl CompanionOverlayController {
     pub fn resume_after_stop(&self) -> Result<u64, String> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.tx
-            .send(NativeCommand::ResumeAfterStop { reply: reply_tx })
+            .try_send(NativeCommand::ResumeAfterStop { reply: reply_tx })
             .map_err(|_| "companion overlay native thread is unavailable".to_string())?;
         reply_rx
             .recv_timeout(Duration::from_millis(250))
@@ -1209,7 +1225,7 @@ impl CompanionOverlayController {
 
         if self
             .tx
-            .send(NativeCommand::AvoidOrHide {
+            .try_send(NativeCommand::AvoidOrHide {
                 req,
                 reply: reply_tx,
             })
@@ -1261,7 +1277,7 @@ impl CompanionOverlayController {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         if self
             .tx
-            .send(NativeCommand::EmergencyStop {
+            .try_send(NativeCommand::EmergencyStop {
                 source,
                 generation: next_gen,
                 reply: reply_tx,
@@ -1296,7 +1312,7 @@ impl CompanionOverlayController {
 
 impl Drop for CompanionOverlayController {
     fn drop(&mut self) {
-        let _ = self.tx.send(NativeCommand::Shutdown);
+        let _ = self.tx.try_send(NativeCommand::Shutdown);
     }
 }
 
@@ -1319,7 +1335,10 @@ pub fn build_companion_overlay_window<R: Runtime>(
     let url = WebviewUrl::App(COMPANION_OVERLAY_URL_QUERY.into());
     let builder = WebviewWindowBuilder::new(app, COMPANION_OVERLAY_WINDOW_LABEL, url)
         .title("AgenTeam Companion")
-        .inner_size(f64::from(COMPANION_OVERLAY_WIDTH), f64::from(COMPANION_OVERLAY_HEIGHT))
+        .inner_size(
+            f64::from(COMPANION_OVERLAY_WIDTH),
+            f64::from(COMPANION_OVERLAY_HEIGHT),
+        )
         .transparent(true)
         .decorations(false)
         .always_on_top(true)
@@ -1347,7 +1366,9 @@ pub fn build_companion_overlay_window<R: Runtime>(
             .map_err(|e| format!("failed to read companion overlay HWND: {e}"))?;
         let sink = Win32OverlaySink::new(hwnd.0 as isize)?;
         if !sink.verify_clickthrough_styles() {
-            return Err("companion overlay failed Win32 click-through style self-check".to_string());
+            return Err(
+                "companion overlay failed Win32 click-through style self-check".to_string(),
+            );
         }
     }
 
@@ -1413,8 +1434,14 @@ mod tests {
         match plan {
             AvoidancePlan::Moved { rect } => {
                 assert!(rect.is_valid());
-                assert!(rect.x < 0, "should stay on negative secondary monitor when closest");
-                assert!(rect.y < 0, "should preserve negative y virtual desktop coordinates");
+                assert!(
+                    rect.x < 0,
+                    "should stay on negative secondary monitor when closest"
+                );
+                assert!(
+                    rect.y < 0,
+                    "should preserve negative y virtual desktop coordinates"
+                );
                 let guarded = target.expanded(DEFAULT_AVOIDANCE_MARGIN_PX).unwrap();
                 assert!(!rect.intersects(&guarded));
                 assert!(bounds.rect.contains_rect(&rect));
@@ -1583,7 +1610,10 @@ mod tests {
             serde_json::from_str(&raw).expect("valid companion-overlay.json");
 
         assert_eq!(doc["identifier"], "companion-overlay");
-        assert_eq!(doc["windows"], serde_json::json!([COMPANION_OVERLAY_WINDOW_LABEL]));
+        assert_eq!(
+            doc["windows"],
+            serde_json::json!([COMPANION_OVERLAY_WINDOW_LABEL])
+        );
 
         let perms: Vec<&str> = doc["permissions"]
             .as_array()
@@ -1591,7 +1621,10 @@ mod tests {
             .iter()
             .filter_map(|v| v.as_str())
             .collect();
-        assert_eq!(perms, vec!["core:event:allow-listen", "core:event:allow-unlisten"]);
+        assert_eq!(
+            perms,
+            vec!["core:event:allow-listen", "core:event:allow-unlisten"]
+        );
         assert!(
             !raw.contains("fs:")
                 && !raw.contains("shell:")
@@ -1709,7 +1742,10 @@ mod tests {
             timeout: Duration::from_millis(250),
         });
         assert_eq!(stale_after_resume.outcome, OverlayActionOutcome::Rejected);
-        assert_eq!(stale_after_resume.hide_reason, Some(HideReason::StaleGeneration));
+        assert_eq!(
+            stale_after_resume.hide_reason,
+            Some(HideReason::StaleGeneration)
+        );
         assert_eq!(move_calls.load(Ordering::Acquire), 0);
 
         let valid_ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
@@ -1772,7 +1808,9 @@ mod tests {
 
         // Once native hide succeeds, set_enabled(false) immediately hides the native window.
         fail_hide.store(false, Ordering::Release);
-        let disable_ack = ctrl.set_enabled(false).expect("set_enabled(false) succeeds");
+        let disable_ack = ctrl
+            .set_enabled(false)
+            .expect("set_enabled(false) succeeds");
         assert_eq!(disable_ack.outcome, OverlayActionOutcome::Hidden);
         assert_eq!(disable_ack.hide_reason, Some(HideReason::PilotDisabled));
         assert_eq!(hide_calls.load(Ordering::Acquire), 3);
@@ -2095,4 +2133,29 @@ mod tests {
         assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Paused);
         assert_ne!(ctrl.visual_snapshot(1).mode, CompanionOverlayMode::Hidden);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn emergency_stop_does_not_wait_for_space_in_native_queue() {
+    let (tx, rx) = mpsc::sync_channel(1);
+    tx.try_send(NativeCommand::Shutdown).unwrap();
+    let ctrl = CompanionOverlayController {
+        enabled: Arc::new(AtomicBool::new(true)),
+        stopped: Arc::new(AtomicBool::new(false)),
+        generation: Arc::new(AtomicU64::new(1)),
+        mode: Arc::new(Mutex::new(CompanionOverlayMode::Idle)),
+        last_stop_source: Arc::new(Mutex::new(None)),
+        tx,
+        mono_origin: Instant::now(),
+    };
+    let (done, wait) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let ack = ctrl.request_emergency_stop(CompanionStopSource::HostTray);
+        let _ = done.send((ack.outcome, ctrl.is_stopped()));
+    });
+    let result = wait.recv_timeout(Duration::from_millis(500));
+    drop(rx);
+    worker.join().unwrap();
+    assert_eq!(result, Ok((OverlayActionOutcome::Failed, true)));
 }

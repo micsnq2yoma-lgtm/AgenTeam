@@ -1,5 +1,6 @@
 //! In-process boundary for the signed host adapter. No deserializable grants.
 pub mod dpi;
+pub mod wire;
 mod snapshot;
 use serde::{Deserialize, Serialize};
 pub use snapshot::*;

@@ -1,10 +1,12 @@
 # ISS-038 Wave 1A Windows engine
 
 The library is the trusted adapter boundary. The executable retains the local
-diagnostic protocol below. Its stdin cannot issue grants. The existing host
-25-byte ACK does not transport an action, an authenticated grant or a window
-binding. Wave 1B must bind those on the signed, job-contained channel before
-enabling this outside a fixture. No installer or Tauri integration here.
+diagnostic protocol below. Its stdin cannot issue grants. The V2 wire module compares a bounded
+112-byte receipt against a staged step on the trusted side. This is not a
+standalone authorization mechanism. There is no authenticated staging
+handshake or external-window command in the executable yet. Do not enable
+the pilot until the host owns legacy launches, establishes the trusted
+channel and supplies independent observations. No installer integration.
 
 * Initialize PMv2 on the worker and COM MTA for UIA. Keep a Control per host
   generation and attach listen to a dedicated stop reader. Stop on takeover,

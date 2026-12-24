@@ -45,3 +45,12 @@ fn never_echo() {
         vec![serde_json::json!({"action_id":0,"status":"not_executed"})]
     );
 }
+
+#[test]
+fn external_action_is_never_a_diagnostic_request() {
+    let input = r#"{"generation":1,"seq":1,"layout":1,"hwnd":42,"op":"invoke","token":[1,2,3]}"#;
+    assert_eq!(
+        exchange(&format!("{input}\n")),
+        vec![serde_json::json!({"action_id":0,"status":"not_executed"})]
+    );
+}

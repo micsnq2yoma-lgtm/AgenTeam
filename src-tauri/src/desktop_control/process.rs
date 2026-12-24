@@ -2,7 +2,7 @@ use super::{
     cua_pilot_installer::VerifiedImage, Ack, Action, Engine, Gate, Lease, Observation, PrepareStep,
 };
 use std::{
-    io::{self, PipeReader, PipeWriter, Read, Write},
+    io::{self, PipeReader, PipeWriter, Read},
     mem::{size_of, zeroed},
     os::windows::{
         ffi::OsStrExt,
@@ -60,11 +60,14 @@ struct Control {
     process: OwnedHandle,
     revoked: AtomicBool,
     _lease: Lease,
+    cancel: Mutex<Option<PipeWriter>>,
     gate: Mutex<Gate>,
 }
 impl Control {
     fn stop(&self) {
         self.revoked.store(true, Ordering::Release);
+        // Drop the sole writer before touching the window or waiting on the gate.
+        drop(self.cancel.lock().unwrap_or_else(|e| e.into_inner()).take());
         unsafe {
             TerminateJobObject(self.job.as_raw_handle(), 1);
         }
@@ -104,7 +107,7 @@ impl Driver {
         let job = job()?;
         let (input, commands) = io::pipe()?;
         let (events, output) = io::pipe()?;
-        let (stop, emergency) = io::pipe()?;
+        let (emergency, stop) = io::pipe()?;
         let handles = [
             input.as_raw_handle(),
             output.as_raw_handle(),
@@ -117,19 +120,13 @@ impl Driver {
             process,
             revoked: AtomicBool::new(false),
             _lease: lease,
+            cancel: Mutex::new(Some(stop)),
             gate: Mutex::new(gate),
         });
         let driver = Self {
             control: control.clone(),
             commands,
         };
-        // A byte or EOF on the independent stop channel revokes without waiting for an action.
-        let cancel = control.clone();
-        thread::Builder::new().spawn(move || {
-            let mut stop = stop;
-            let _ = stop.read_exact(&mut [0]);
-            cancel.stop()
-        })?;
         thread::Builder::new().spawn(move || {
             let mut events: PipeReader = events;
             let mut byte = [0];
@@ -252,8 +249,38 @@ impl Driver {
             self.control.stop()
         }
     }
-    // Only acknowledge a previously staged operation. No arbitrary writer escapes.
-    pub(super) fn acknowledge(&mut self, step: PrepareStep, ack: Ack, obs: Observation) -> bool {
+    pub(super) fn emergency_handle(
+        &self,
+        overlay: Arc<crate::companion_overlay::CompanionOverlayController>,
+    ) -> impl Fn(crate::companion_overlay::CompanionStopSource) + Send + Sync + 'static {
+        let weak = Arc::downgrade(&self.control);
+        move |source| {
+            if let Some(control) = weak.upgrade() {
+                control.stop();
+            }
+            overlay.request_emergency_stop(source);
+        }
+    }
+
+    pub(super) fn authorize<'a>(
+        &mut self,
+        step: PrepareStep,
+        layout: super::avoidance::Layout<'a>,
+        observe: impl FnOnce() -> Observation,
+    ) -> Option<super::avoidance::Settled<'a>> {
+        let Some(settled) = layout.settle(step) else {
+            self.control.stop();
+            return None;
+        };
+        let obs = observe();
+        if !settled.active() || !self.acknowledge(step, settled.outcome, obs) {
+            self.control.stop();
+            return None;
+        }
+        Some(settled)
+    }
+
+    fn acknowledge(&mut self, step: PrepareStep, ack: Ack, obs: Observation) -> bool {
         let c = &self.control;
         let admitted = c
             .gate
@@ -266,16 +293,14 @@ impl Driver {
             c.stop();
             return false;
         }
-        let mut frame = [0u8; 25];
-        frame[..8].copy_from_slice(&step.generation.to_le_bytes());
-        frame[8..16].copy_from_slice(&step.seq.to_le_bytes());
-        frame[16..24].copy_from_slice(&step.layout_version.to_le_bytes());
-        frame[24] = match ack {
-            Ack::Clear => 1,
-            Ack::Moved => 2,
-            Ack::Hidden => 3,
+        use super::wire::{clock_ms, Outcome};
+        let outcome = match ack {
+            Ack::Clear => Outcome::Clear,
+            Ack::Moved => Outcome::Moved,
+            Ack::Hidden => Outcome::Hidden,
         };
-        if self.commands.write_all(&frame).is_err() {
+        if !clock_ms().is_some_and(|now| step.grant.send(&mut self.commands, outcome, now).is_ok())
+        {
             c.stop();
             return false;
         }
