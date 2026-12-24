@@ -230,4 +230,132 @@ describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
     await Promise.all([prePromise, postPromise]);
     expect(receivedPhases).toEqual(['capture_start', 'capture_end', 'idle']);
   });
+
+  it('detects and blocks Claude Code streaming Bash cuse calls assembled across tool_use_start -> tool_input_delta -> tool_use_stop (P1-A)', async () => {
+    const tracker = new ExternalCuseBridgeTracker();
+    const phases: string[] = [];
+    const fetchOk = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { phase: string };
+      phases.push(body.phase);
+      return new Response(
+        JSON.stringify({ ok: true, allowed: true, emergencyStopped: false }),
+        { status: 200 },
+      );
+    });
+    const depsOk = { managementPort: '43123', fetchFn: fetchOk as unknown as typeof fetch, headers: {} };
+
+    // 1. Normal path: tool_use_start has empty input {}, deltas stream JSON, tool_use_stop finalizes
+    const startRes = await tracker.handleToolUseStart({
+      toolUseId: 'cc-stream-1',
+      toolName: 'Bash',
+      toolInput: {},
+      onBlocked: vi.fn(),
+      deps: depsOk,
+    });
+    expect(startRes).toBeNull();
+    tracker.recordToolInputDelta('cc-stream-1', '{"command":"cuse.exe --json ');
+    tracker.recordToolInputDelta('cc-stream-1', 'screenshot"}');
+    const stopRes = await tracker.handleToolUseStop({
+      toolUseId: 'cc-stream-1',
+      toolName: 'Bash',
+      onBlocked: vi.fn(),
+      deps: depsOk,
+    });
+    expect(stopRes).toEqual({ detected: true, blocked: false, subcommand: 'screenshot' });
+    await tracker.handleToolResult('cc-stream-1', depsOk);
+    expect(phases).toEqual(['capture_start', 'capture_end', 'idle']);
+
+    // 2. Emergency-stopped path: tool_use_stop must trigger onBlocked turn interrupt
+    const fetchStopped = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ ok: true, allowed: false, emergencyStopped: true }),
+        { status: 200 },
+      ),
+    );
+    const depsStopped = { managementPort: '43123', fetchFn: fetchStopped as unknown as typeof fetch, headers: {} };
+    const onBlocked = vi.fn();
+
+    await tracker.handleToolUseStart({
+      toolUseId: 'cc-stream-2',
+      toolName: 'Bash',
+      toolInput: {},
+      onBlocked,
+      deps: depsStopped,
+    });
+    tracker.recordToolInputDelta('cc-stream-2', '{"command":"cuse.exe click 10 20"}');
+    const stopBlocked = await tracker.handleToolUseStop({
+      toolUseId: 'cc-stream-2',
+      toolName: 'Bash',
+      onBlocked,
+      deps: depsStopped,
+    });
+    expect(stopBlocked?.blocked).toBe(true);
+    expect(onBlocked).toHaveBeenCalledTimes(1);
+    expect(onBlocked.mock.calls[0][0]).toContain('急停');
+    expect(tracker.activeToolCount).toBe(0);
+    expect(tracker.pendingInputCount).toBe(0);
+  });
+
+  it('cleans up activeTools on deny/discard/clear and re-verifies emergency stop between permission_request and tool_use_start (P1-B & P2)', async () => {
+    const tracker = new ExternalCuseBridgeTracker();
+    let emergencyStopped = false;
+    const fetchDynamic = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ ok: true, allowed: !emergencyStopped, emergencyStopped }),
+        { status: 200 },
+      ),
+    );
+    const deps = { managementPort: '43123', fetchFn: fetchDynamic as unknown as typeof fetch, headers: {} };
+
+    // 1. User denies permission later -> discardToolUse removes activeTools entry (zero leak)
+    const onAllow = vi.fn();
+    await tracker.gatePermissionRequest({
+      toolUseId: 'ext-user-deny',
+      toolName: 'Bash',
+      toolInput: { command: 'cuse.exe click 1 2' },
+      onDeny: vi.fn(),
+      onAllow,
+      deps,
+    });
+    expect(onAllow).toHaveBeenCalledTimes(1);
+    expect(tracker.activeToolCount).toBe(1);
+    tracker.discardToolUse('ext-user-deny');
+    expect(tracker.activeToolCount).toBe(0);
+
+    // 2. P2: Emergency stop triggered AFTER permission_request allowed, BEFORE tool_use_start -> must NOT reuse stale allow
+    await tracker.gatePermissionRequest({
+      toolUseId: 'ext-stale-allow',
+      toolName: 'Bash',
+      toolInput: { command: 'cuse.exe click 3 4' },
+      onDeny: vi.fn(),
+      onAllow: vi.fn(),
+      deps,
+    });
+    emergencyStopped = true;
+    const onBlocked = vi.fn();
+    const startDecision = await tracker.handleToolUseStart({
+      toolUseId: 'ext-stale-allow',
+      toolName: 'Bash',
+      toolInput: { command: 'cuse.exe click 3 4' },
+      onBlocked,
+      deps,
+    });
+    expect(startDecision?.blocked).toBe(true);
+    expect(onBlocked).toHaveBeenCalledTimes(1);
+    expect(tracker.activeToolCount).toBe(0);
+
+    // 3. Session reset / clear empties both maps completely
+    emergencyStopped = false;
+    await tracker.handleToolUseStart({
+      toolUseId: 'ext-leak-check',
+      toolName: 'Bash',
+      toolInput: {},
+      onBlocked: vi.fn(),
+      deps,
+    });
+    expect(tracker.pendingInputCount).toBe(1);
+    tracker.clear();
+    expect(tracker.activeToolCount).toBe(0);
+    expect(tracker.pendingInputCount).toBe(0);
+  });
 });

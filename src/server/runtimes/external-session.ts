@@ -1800,6 +1800,7 @@ function resetModuleState(): void {
     watchdogTimer = null;
   }
   activeWatchdogTools.clear();
+  externalCuseBridge.clear();
   currentWatchdogDecision = {
     timeoutMs: EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS,
     reason: 'default',
@@ -7858,6 +7859,12 @@ export async function respondExternalPermission(
     await active.runtime.respondPermissionOption(active.process, requestId, optionId);
   }
   if (responseTurn !== getExternalExecutionTurnId() || getExternalActivePair()?.process !== active.process) return true;
+  if (decision === 'deny') {
+    const pendingToolUseId = pending.data.toolUseId;
+    if (typeof pendingToolUseId === 'string') {
+      externalCuseBridge.discardToolUse(pendingToolUseId);
+    }
+  }
   reportInteraction('permission', requestId, decision === 'deny' ? 'denied' : 'answered');
   // Integrated runtimes may synchronously emit interactive_request_resolved while
   // the response call is awaiting its authoritative effect. Do not settle twice.
@@ -8427,6 +8434,7 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
   const stoppedExecutionTurnId = getExternalExecutionTurnId() ?? undefined;
   const turnWasCompleted = isExternalTurnCompleted();
   clearWatchdog();
+  externalCuseBridge.clear();
   const preserveQueue = options?.preserveQueue === true;
   const preserveCurrentPromotion = Boolean(
     options?.preservePromotion &&
@@ -10721,6 +10729,27 @@ function autoAllowFullAgencyNativeCardRequest(
   return true;
 }
 
+function interruptExternalTurnForDesktopEmergencyStop(
+  toolUseId: string,
+  reason: string,
+): void {
+  console.warn(
+    `[external-session] desktop control emergency stop blocked cuse tool toolUseId=${toolUseId}: ${reason}`,
+  );
+  const active = getExternalActivePair();
+  if (active?.runtime.interruptTurn) {
+    void active.runtime.interruptTurn(active.process).catch((err) => {
+      console.error(
+        `[external-session] interruptTurn failed after desktop emergency stop; falling back to stopExternalSession:`,
+        err,
+      );
+      void stopExternalSession({ preserveQueue: false }).catch(() => {});
+    });
+  } else {
+    void stopExternalSession({ preserveQueue: false }).catch(() => {});
+  }
+}
+
 function handleUnifiedEvent(event: UnifiedEvent): void {
   if (
     event.kind !== 'subagent_lifecycle' ||
@@ -11061,30 +11090,20 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         event.toolName,
         !!event.subAgent,
       );
-      if (detectCuseInvocation(event.toolName, event.input)) {
-        void externalCuseBridge.handleToolUseStart({
+      void externalCuseBridge
+        .handleToolUseStart({
           toolUseId: event.toolUseId,
           toolName: event.toolName,
           toolInput: event.input,
-          onBlocked: (reason) => {
-            console.warn(
-              `[external-session] desktop control emergency stop blocked cuse tool_use_start toolUseId=${event.toolUseId}: ${reason}`,
-            );
-            const active = getExternalActivePair();
-            if (active?.runtime.interruptTurn) {
-              void active.runtime.interruptTurn(active.process).catch((err) => {
-                console.error(
-                  `[external-session] interruptTurn failed after desktop emergency stop; falling back to stopExternalSession:`,
-                  err,
-                );
-                void stopExternalSession({ preserveQueue: false }).catch(() => {});
-              });
-            } else {
-              void stopExternalSession({ preserveQueue: false }).catch(() => {});
-            }
-          },
-        });
-      }
+          onBlocked: (reason) =>
+            interruptExternalTurnForDesktopEmergencyStop(event.toolUseId, reason),
+        })
+        .catch((err) =>
+          console.error(
+            `[external-session] externalCuseBridge.handleToolUseStart failed for toolUseId=${event.toolUseId}:`,
+            err,
+          ),
+        );
       // PRD 0.2.27 — sub-agent tool nests under its spawn card. If the parent
       // card is still streaming, the call is cached and attached when the parent
       // tool_use block is finalized; known sub-agent events never render flat.
@@ -11116,6 +11135,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       break;
 
     case 'tool_input_delta': {
+      externalCuseBridge.recordToolInputDelta(event.toolUseId, event.delta);
       // Route by the LATCHED map (set when the start nested), not by event.subAgent,
       // so all events for one tool stay on the same rendering path.
       const product = presentation?.content;
@@ -11159,6 +11179,21 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
           }
         }
         if (input) product.confirmInput(target, input as TranscriptObject);
+        const resolvedToolName = typeof tool.name === 'string' ? tool.name : null;
+        void externalCuseBridge
+          .handleToolUseStop({
+            toolUseId: event.toolUseId,
+            toolName: resolvedToolName,
+            toolInput: input,
+            onBlocked: (reason) =>
+              interruptExternalTurnForDesktopEmergencyStop(event.toolUseId, reason),
+          })
+          .catch((err) =>
+            console.error(
+              `[external-session] externalCuseBridge.handleToolUseStop failed for toolUseId=${event.toolUseId}:`,
+              err,
+            ),
+          );
         const parentId = target.subagentToolId
           ? ((product.readBlock(target)?.tool as TranscriptObject | undefined)
               ?.id as string | undefined)
@@ -11166,7 +11201,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         broadcastExternalToolUseStop(
           { ...event, input },
           parentId,
-          typeof tool.name === 'string' ? tool.name : null,
+          resolvedToolName,
         );
         break;
       }
@@ -11179,6 +11214,20 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       const finalToolName = event.input
         ? replaceExternalToolUseInput(event.toolUseId, event.input)
         : null;
+      void externalCuseBridge
+        .handleToolUseStop({
+          toolUseId: event.toolUseId,
+          toolName: finalToolName,
+          toolInput: event.input,
+          onBlocked: (reason) =>
+            interruptExternalTurnForDesktopEmergencyStop(event.toolUseId, reason),
+        })
+        .catch((err) =>
+          console.error(
+            `[external-session] externalCuseBridge.handleToolUseStop failed for toolUseId=${event.toolUseId}:`,
+            err,
+          ),
+        );
       // PRD 0.2.27 — sub-agent tool: finalize its nested input, no flat block / stop.
       // Routed by the latched map (consistent with how the start was rendered).
       const parentForStop = getExternalChildToolParent(event.toolUseId);
@@ -11250,7 +11299,14 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     }
 
     case 'tool_result': {
-      void externalCuseBridge.handleToolResult(event.toolUseId);
+      void externalCuseBridge
+        .handleToolResult(event.toolUseId)
+        .catch((err) =>
+          console.error(
+            `[external-session] externalCuseBridge.handleToolResult failed for toolUseId=${event.toolUseId}:`,
+            err,
+          ),
+        );
       if (activeWatchdogTools.delete(event.toolUseId)) {
         refreshWatchdogTimeout();
       }
@@ -11469,7 +11525,10 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 
     case 'permission_request': {
       const dispatchExternalPermissionRequest = () => {
-        if (autoDenyNonInteractiveRequest(event)) return;
+        if (autoDenyNonInteractiveRequest(event)) {
+          externalCuseBridge.discardToolUse(event.toolUseId);
+          return;
+        }
         if (autoAllowCronPermissionRequest(event)) return;
         if (autoAllowFullAgencyNativeCardRequest(event)) return;
         const blocksRoot = event.affectsRootActivity ?? (event.review?.actor
@@ -11618,7 +11677,15 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
             }
           },
           onAllow: dispatchExternalPermissionRequest,
-        });
+        })
+          .catch((err) => {
+            console.error(
+              `[external-session] externalCuseBridge.gatePermissionRequest failed for requestId=${event.requestId}:`,
+              err,
+            );
+            externalCuseBridge.discardToolUse(event.toolUseId);
+            dispatchExternalPermissionRequest();
+          });
         break;
       }
 

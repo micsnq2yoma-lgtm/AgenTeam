@@ -452,10 +452,17 @@ export async function reportCusePostToolUse(
   );
 }
 
+const MAX_PENDING_TOOL_INPUT_CHARS = 32 * 1024;
+
 interface ActiveExternalCuseEntry {
   toolName: string;
   toolInput: unknown;
   prePromise: Promise<CusePreToolDecision>;
+}
+
+interface PendingExternalToolInput {
+  toolName: string;
+  inputJson: string;
 }
 
 const DEFAULT_EMERGENCY_STOP_REASON =
@@ -465,13 +472,26 @@ const DEFAULT_EMERGENCY_STOP_REASON =
  * Per-session coordinator for External Runtime `cuse` calls:
  * 1. Fail-closed permission gating (`gatePermissionRequest`): denies before UI/auto-allow
  *    when the Rust host is emergency-stopped.
- * 2. Fail-closed auto-approved tool start (`handleToolUseStart`): triggers immediate
- *    turn interruption when `reportCusePreToolUse` returns `blocked: true`.
+ * 2. Fail-closed auto-approved tool start / streaming stop (`handleToolUseStart`,
+ *    `recordToolInputDelta`, `handleToolUseStop`): handles both immediate-input runtimes
+ *    and Claude Code streaming inputs (`tool_use_start` empty -> `tool_input_delta` ->
+ *    `tool_use_stop` assembled), and re-verifies emergency stop instead of reusing a
+ *    potentially stale `allowed` decision from an earlier `permission_request`.
  * 3. Strict `pre -> post` serialization per `toolUseId` (`handleToolResult`): ensures
  *    `capture_end` / `idle` never overtakes an in-flight `pre` report.
+ * 4. Explicit cleanup (`discardToolUse`, `clear`): zero memory leak on deny/abort/reset.
  */
 export class ExternalCuseBridgeTracker {
   private readonly activeTools = new Map<string, ActiveExternalCuseEntry>();
+  private readonly pendingToolInputs = new Map<string, PendingExternalToolInput>();
+
+  get activeToolCount(): number {
+    return this.activeTools.size;
+  }
+
+  get pendingInputCount(): number {
+    return this.pendingToolInputs.size;
+  }
 
   async gatePermissionRequest(params: {
     toolUseId?: string;
@@ -484,11 +504,13 @@ export class ExternalCuseBridgeTracker {
     const detected = detectCuseInvocation(params.toolName, params.toolInput);
     if (!detected) return false;
 
-    const prePromise = reportCusePreToolUse(
-      params.toolName,
-      params.toolInput,
-      params.deps,
-    );
+    const existing = params.toolUseId ? this.activeTools.get(params.toolUseId) : undefined;
+    const prePromise = existing
+      ? existing.prePromise
+          .catch(() => null)
+          .then(() => reportCusePreToolUse(params.toolName, params.toolInput, params.deps))
+      : reportCusePreToolUse(params.toolName, params.toolInput, params.deps);
+
     if (params.toolUseId) {
       this.activeTools.set(params.toolUseId, {
         toolName: params.toolName,
@@ -501,6 +523,7 @@ export class ExternalCuseBridgeTracker {
     if (decision.blocked) {
       if (params.toolUseId) {
         this.activeTools.delete(params.toolUseId);
+        this.pendingToolInputs.delete(params.toolUseId);
       }
       await params.onDeny(decision.reason ?? DEFAULT_EMERGENCY_STOP_REASON);
       return true;
@@ -508,6 +531,15 @@ export class ExternalCuseBridgeTracker {
 
     params.onAllow();
     return true;
+  }
+
+  recordToolInputDelta(toolUseId: string, delta: string): void {
+    if (!delta) return;
+    const pending = this.pendingToolInputs.get(toolUseId);
+    if (!pending) return;
+    if (pending.inputJson.length < MAX_PENDING_TOOL_INPUT_CHARS) {
+      pending.inputJson += delta.slice(0, MAX_PENDING_TOOL_INPUT_CHARS - pending.inputJson.length);
+    }
   }
 
   handleToolUseStart(params: {
@@ -518,25 +550,85 @@ export class ExternalCuseBridgeTracker {
     deps?: CuseBridgeDeps;
   }): Promise<CusePreToolDecision | null> {
     const detected = detectCuseInvocation(params.toolName, params.toolInput);
-    if (!detected) return Promise.resolve(null);
-
-    const existing = this.activeTools.get(params.toolUseId);
-    const prePromise =
-      existing?.prePromise ??
-      reportCusePreToolUse(params.toolName, params.toolInput, params.deps);
-    if (!existing) {
-      this.activeTools.set(params.toolUseId, {
-        toolName: params.toolName,
-        toolInput: params.toolInput,
-        prePromise,
-      });
+    if (!detected) {
+      // Claude Code external runtimes emit `tool_use_start` with empty input and
+      // stream the command via `tool_input_delta` until `tool_use_stop`. Buffer
+      // shell tool inputs so `handleToolUseStop` can detect & enforce emergency stop.
+      if (SHELL_TOOL_NAMES.has(params.toolName.trim().toLowerCase())) {
+        this.pendingToolInputs.set(params.toolUseId, {
+          toolName: params.toolName,
+          inputJson: '',
+        });
+      }
+      return Promise.resolve(null);
     }
+
+    this.pendingToolInputs.delete(params.toolUseId);
+    const existing = this.activeTools.get(params.toolUseId);
+    // Never reuse a potentially stale `allowed` decision from an earlier
+    // `permission_request`: chain a fresh host check after the prior promise so
+    // an emergency stop triggered in between still blocks execution and ordering
+    // stays serialized.
+    const prePromise = existing
+      ? existing.prePromise
+          .catch(() => null)
+          .then(() => reportCusePreToolUse(params.toolName, params.toolInput, params.deps))
+      : reportCusePreToolUse(params.toolName, params.toolInput, params.deps);
+
+    this.activeTools.set(params.toolUseId, {
+      toolName: params.toolName,
+      toolInput: params.toolInput,
+      prePromise,
+    });
 
     return prePromise.then(async (decision) => {
       if (decision.blocked) {
+        this.activeTools.delete(params.toolUseId);
         await params.onBlocked(decision.reason ?? DEFAULT_EMERGENCY_STOP_REASON);
       }
       return decision;
+    });
+  }
+
+  handleToolUseStop(params: {
+    toolUseId: string;
+    toolName?: string | null;
+    toolInput?: unknown;
+    onBlocked: (reason: string) => Promise<void> | void;
+    deps?: CuseBridgeDeps;
+  }): Promise<CusePreToolDecision | null> {
+    const pending = this.pendingToolInputs.get(params.toolUseId);
+    this.pendingToolInputs.delete(params.toolUseId);
+
+    // Already detected & reported at `tool_use_start` (or `permission_request`).
+    if (this.activeTools.has(params.toolUseId)) {
+      return Promise.resolve(null);
+    }
+
+    const effectiveToolName = (params.toolName ?? pending?.toolName ?? '').trim();
+    if (!effectiveToolName) {
+      return Promise.resolve(null);
+    }
+
+    let effectiveInput = params.toolInput;
+    if (!detectCuseInvocation(effectiveToolName, effectiveInput) && pending?.inputJson) {
+      try {
+        effectiveInput = JSON.parse(pending.inputJson) as unknown;
+      } catch {
+        effectiveInput = pending.inputJson;
+      }
+    }
+
+    if (!detectCuseInvocation(effectiveToolName, effectiveInput)) {
+      return Promise.resolve(null);
+    }
+
+    return this.handleToolUseStart({
+      toolUseId: params.toolUseId,
+      toolName: effectiveToolName,
+      toolInput: effectiveInput,
+      onBlocked: params.onBlocked,
+      deps: params.deps,
     });
   }
 
@@ -544,6 +636,7 @@ export class ExternalCuseBridgeTracker {
     toolUseId: string,
     deps?: CuseBridgeDeps,
   ): Promise<void> {
+    this.pendingToolInputs.delete(toolUseId);
     const active = this.activeTools.get(toolUseId);
     if (!active) return;
     this.activeTools.delete(toolUseId);
@@ -558,7 +651,14 @@ export class ExternalCuseBridgeTracker {
     await reportCusePostToolUse(active.toolName, active.toolInput, deps);
   }
 
+  discardToolUse(toolUseId: string | undefined): void {
+    if (!toolUseId) return;
+    this.activeTools.delete(toolUseId);
+    this.pendingToolInputs.delete(toolUseId);
+  }
+
   clear(): void {
     this.activeTools.clear();
+    this.pendingToolInputs.clear();
   }
 }
