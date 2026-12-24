@@ -80,13 +80,14 @@ describe('buildExternalTitleSessionOptions', () => {
     model: 'gpt-5.6-sol',
   };
 
-  it('keeps Managed Codex identity while disabling workspace MCP for the utility turn', () => {
+  it('keeps Managed Codex identity and same-model lightweight options while disabling workspace MCP', () => {
     const options = buildExternalTitleSessionOptions({
       ...base,
       runtimeSource: 'managed-provider',
     });
 
     expect(options).toMatchObject({
+      model: 'gpt-5.6-sol',
       runtimeSource: 'managed-provider',
       mcpServers: [],
       permissionMode: 'suggest',
@@ -96,25 +97,69 @@ describe('buildExternalTitleSessionOptions', () => {
       scenario: { type: 'desktop' },
     });
     expect(options).not.toHaveProperty('initialTurn');
+    expect(options).not.toHaveProperty('additionalArgs');
   });
 
-  it('preserves system-cli ownership without pretending an empty injected set clears user config', () => {
+  it('applies same-model lightweight effort and ephemeral flags to system-cli Codex without touching user MCP config', () => {
     const options = buildExternalTitleSessionOptions({
       ...base,
       runtimeSource: 'system-cli',
     });
 
     expect(options).toMatchObject({
+      model: 'gpt-5.6-sol',
       runtimeSource: 'system-cli',
+      permissionMode: 'suggest',
+      reasoningEffort: 'low',
+      ephemeral: true,
+      maxTurns: 1,
+      scenario: { type: 'desktop' },
     });
     expect(options).not.toHaveProperty('initialTurn');
     expect(options).not.toHaveProperty('mcpServers');
-    expect(options).not.toHaveProperty('reasoningEffort');
-    expect(options).not.toHaveProperty('ephemeral');
+    expect(options).not.toHaveProperty('additionalArgs');
   });
 
-  it('preserves the Claude Code initial-turn contract', () => {
-    expect(buildExternalTitleSessionOptions({ ...base, runtimeType: 'claude-code' }).initialTurn)
-      .toEqual({ message: 'Write the title', clientUserMessageId: 'title-user-message' });
+  it('applies same-model lightweight effort, non-persistence, and strict MCP/slash suppression to Claude Code', () => {
+    const options = buildExternalTitleSessionOptions({
+      ...base,
+      runtimeType: 'claude-code',
+      model: 'claude-opus-5-5',
+    });
+
+    expect(options).toMatchObject({
+      model: 'claude-opus-5-5',
+      initialTurn: { message: 'Write the title', clientUserMessageId: 'title-user-message' },
+      permissionMode: 'fullAgency',
+      reasoningEffort: 'low',
+      ephemeral: true,
+      maxTurns: 1,
+      additionalArgs: [
+        '--no-session-persistence',
+        '--strict-mcp-config',
+        '--disable-slash-commands',
+      ],
+      scenario: { type: 'desktop' },
+    });
+    expect(options.disallowedTools?.length).toBeGreaterThan(0);
+    expect(options).not.toHaveProperty('pluginDirs');
+    expect(options).not.toHaveProperty('mcpConfigPath');
+  });
+
+  it('does not substitute a fallback model when caller model is empty', () => {
+    const ccOptions = buildExternalTitleSessionOptions({
+      ...base,
+      runtimeType: 'claude-code',
+      model: '',
+    });
+    const codexOptions = buildExternalTitleSessionOptions({
+      ...base,
+      runtimeType: 'codex',
+      runtimeSource: 'system-cli',
+      model: '',
+    });
+
+    expect(ccOptions).not.toHaveProperty('model');
+    expect(codexOptions).not.toHaveProperty('model');
   });
 });
