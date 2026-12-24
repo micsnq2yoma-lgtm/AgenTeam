@@ -92,11 +92,24 @@ export type MatterWaitClear = MatterMutation & { waitKey: string } & (
   } }
 );
 
+export interface MatterAttribution {
+  matterId: string;
+  reportedTurns: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCacheReadTokens: number;
+  totalCacheWriteTokens: number;
+  humanInterventions: number;
+  firstPassAccepted: boolean | null;
+}
+
 export interface MatterRecord extends MatterFields {
   hostAutoTitle?: boolean;
   hostGoalActive?: boolean;
   hostBlocked?: boolean;
   pendingDelegations?: number;
+  candidateActive?: boolean;
+  attribution?: MatterAttribution;
   reviewGate?: { enabled: boolean };
   revisionOfMatterId?: string | null;
   externalWaits?: ExternalWait[];

@@ -3,9 +3,17 @@ use super::*;
 use regex::Regex;
 use std::sync::LazyLock;
 
-const MAX_KEYS: usize = 96;
-const MAX_TURNS: usize = 128;
+const MAX_KEYS: usize = 512;
+const MAX_TURNS: usize = 1024;
 const MAX_SUGGESTIONS: usize = 8;
+
+pub(super) fn is_short_confirmation(text: &str) -> bool {
+    let trimmed = text.trim().trim_matches(|c: char| {
+        c.is_whitespace() || "，。；、！？,.!?;:()（）【】[]\"'「」".contains(c)
+    });
+    let count = trimmed.chars().filter(|c| !c.is_whitespace()).count();
+    count > 0 && count < 6
+}
 
 fn remember(list: &mut Vec<String>, value: &str, limit: usize) {
     if value.is_empty() || value.len() > 512 {
@@ -167,7 +175,8 @@ fn equivalent(left: &str, right: &str) -> bool {
 
 impl Evidence<'_> {
     pub fn resolve(&mut self, state: &State, input: &Create) -> Option<MatterRecord> {
-        if self.keys.is_empty() {
+        let short_confirm = self.keys.is_empty() && is_short_confirmation(&input.source_anchor.quote);
+        if self.keys.is_empty() && !short_confirm {
             return None;
         }
         let mut hits = Vec::new();
@@ -192,6 +201,17 @@ impl Evidence<'_> {
             {
                 continue;
             }
+            if short_confirm {
+                // Short confirmations (e.g. "1A2A", "B2") only bind to a unique
+                // active decision in the same scope; never guess by recency.
+                if row.blocked() {
+                    hits.push(row);
+                    if hits.len() == MAX_SUGGESTIONS {
+                        break;
+                    }
+                }
+                continue;
+            }
             let Some(trace) = &row.host_trace else {
                 continue;
             };
@@ -208,6 +228,9 @@ impl Evidence<'_> {
             }
         }
         if let [only] = hits.as_slice() {
+            if short_confirm {
+                self.matched.get_or_insert_with(|| "decision:unique".into());
+            }
             return Some((*only).clone());
         }
         hits.sort_by_key(|r| (r.created_at_ms, &r.id));

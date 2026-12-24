@@ -10,7 +10,7 @@ mod storage;
 #[cfg(test)]
 mod tests;
 mod types;
-mod waits;
+pub(crate) mod waits;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -49,8 +49,101 @@ const EDITABLE: &[&str] = &[
 ];
 
 impl MatterRecord {
+    fn is_candidate_active(&self) -> bool {
+        self.confidence_tier == Confidence::Candidate
+            && self
+                .host_trace
+                .as_ref()
+                .is_some_and(|t| !t.pending.is_empty())
+    }
+
+    fn is_stale_legacy_candidate(&self, ts: i64) -> bool {
+        if self.confidence_tier != Confidence::Candidate {
+            return false;
+        }
+        if self.expires_at_ms.is_some_and(|at| at <= ts) {
+            return true;
+        }
+        if !self.is_candidate_active()
+            && ts.saturating_sub(self.updated_at_ms) >= lifecycle::CANDIDATE_TTL_MS
+        {
+            return true;
+        }
+        evidence::has_wrapper_noise(&self.title)
+            || evidence::has_wrapper_noise(&self.source_anchor.quote)
+    }
+
+    fn attribution_projection(&self) -> Value {
+        let mut turns = std::collections::HashSet::new();
+        if !self.source_anchor.turn_id.is_empty() {
+            turns.insert(self.source_anchor.turn_id.as_str());
+        }
+        if let Some(trace) = &self.host_trace {
+            for t in &trace.source_turn_ids {
+                if !t.is_empty() {
+                    turns.insert(t.as_str());
+                }
+            }
+        }
+        let mut total_input: u64 = 0;
+        let mut total_output: u64 = 0;
+        let mut total_cache_read: u64 = 0;
+        let mut total_cache_write: u64 = 0;
+        let mut reported_turns: u64 = 0;
+        if !self.source_anchor.session_id.is_empty() && !turns.is_empty() {
+            if let Some(ledger) = crate::usage_ledger::global() {
+                let mut seen_turns = std::collections::HashSet::new();
+                for row in ledger.rows_between(0, u64::MAX) {
+                    if row.session_id == self.source_anchor.session_id
+                        && turns.contains(row.turn_id.as_str())
+                    {
+                        seen_turns.insert(row.turn_id);
+                        total_input = total_input.saturating_add(row.input_tokens.unwrap_or(0));
+                        total_output = total_output.saturating_add(row.output_tokens.unwrap_or(0));
+                        total_cache_read =
+                            total_cache_read.saturating_add(row.cache_read_tokens.unwrap_or(0));
+                        total_cache_write =
+                            total_cache_write.saturating_add(row.cache_write_tokens.unwrap_or(0));
+                    }
+                }
+                reported_turns = seen_turns.len() as u64;
+            }
+        }
+        let resolved_decisions = self
+            .decisions
+            .iter()
+            .filter(|d| matches!(d.status, DecisionStatus::Resolved | DecisionStatus::Dismissed))
+            .count();
+        let manual_edits = self
+            .undo_history
+            .iter()
+            .filter(|u| u.manual && u.revision > 1)
+            .count();
+        let first_pass_accepted = if self.status == Status::Delivered {
+            Some(
+                !self
+                    .undo_history
+                    .iter()
+                    .any(|u| u.before.contains_key("deliverables") || u.after.contains_key("deliverables")),
+            )
+        } else {
+            None
+        };
+        json!({
+            "matterId": self.id,
+            "reportedTurns": reported_turns,
+            "totalInputTokens": total_input,
+            "totalOutputTokens": total_output,
+            "totalCacheReadTokens": total_cache_read,
+            "totalCacheWriteTokens": total_cache_write,
+            "humanInterventions": resolved_decisions + manual_edits,
+            "firstPassAccepted": first_pass_accepted,
+        })
+    }
+
     fn visible(&self, caller: Option<&Caller>) -> bool {
-        self.expires_at_ms.is_none_or(|at| at > now())
+        !self.is_stale_legacy_candidate(now())
+            && self.expires_at_ms.is_none_or(|at| at > now())
             && caller.is_none_or(|c| {
                 if self.team_id != c.team_id || self.source_anchor.channel_kind == "im_group" {
                     return false;
@@ -132,6 +225,8 @@ impl MatterRecord {
         let mut out = serde_json::to_value(self).map_err(err)?;
         out.as_object_mut().unwrap().remove("watcherGenerations");
         out["awaitingAcceptance"] = json!(self.awaiting_acceptance(root));
+        out["candidateActive"] = json!(self.is_candidate_active());
+        out["attribution"] = self.attribution_projection();
         if let Some(trace) = &self.host_trace {
             if !trace.suggested_merge_matter_ids.is_empty() {
                 out["suggestedMergeMatterIds"] = json!(trace.suggested_merge_matter_ids);
@@ -415,7 +510,7 @@ impl MatterStore {
             } else {
                 Confidence::Confirmed
             },
-            expires_at_ms: caller.map(|_| ts + 7 * 86_400_000),
+            expires_at_ms: caller.map(|_| ts.saturating_add(lifecycle::CANDIDATE_TTL_MS)),
             undo_history: vec![UndoStep {
                 revision: 1,
                 manual: !candidate,

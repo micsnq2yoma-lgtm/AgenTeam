@@ -172,7 +172,7 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
   it('groups automatic items by owner and confirms or ignores the exact revision', async () => {
     mockMatterApi.matterList.mockResolvedValue(Array.from({length:7}, (_,i) => makeRecord({
       id:'auto'+i, title:'任务'+i, confidenceTier:'candidate', ownerEmployeeId:i===6?'emp-2':'emp-1',
-      hostBlocked:i===1, pendingDelegations:i===2?1:0, updatedAtMs:2000-i,
+      hostBlocked:i===1, pendingDelegations:1, candidateActive:true, updatedAtMs:2000-i,
     })));
     render(<ToastProvider><ProjectManagementPage /></ToastProvider>);
     const section = within((await screen.findByText('任务0')).closest('section')!);
@@ -187,6 +187,28 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     expect(mockMatterApi.matterConfirmCandidate).toHaveBeenCalledWith({id:'auto0',expectedRevision:1});
     await userEvent.click(card.getByText('忽略'));
     expect(mockMatterApi.matterArchive).toHaveBeenCalledWith({id:'auto0',expectedRevision:1});
+  });
+
+  it('separates finished candidates out of in_progress into pending_candidates with ignore-all', async () => {
+    mockMatterApi.matterList.mockResolvedValue([
+      makeRecord({ id: 'conf-1', title: '正式事项', confidenceTier: 'confirmed', status: 'in_progress' }),
+      makeRecord({ id: 'cand-active', title: '活跃候选', confidenceTier: 'candidate', pendingDelegations: 1, candidateActive: true }),
+      makeRecord({ id: 'cand-stale-1', title: '已结束候选一', confidenceTier: 'candidate', pendingDelegations: 0, hostGoalActive: false, candidateActive: false, revision: 2 }),
+      makeRecord({ id: 'cand-stale-2', title: '已结束候选二', confidenceTier: 'candidate', pendingDelegations: 0, hostGoalActive: false, candidateActive: false, revision: 3 }),
+    ]);
+    render(<ToastProvider><ProjectManagementPage /></ToastProvider>);
+    await screen.findByText('正式事项');
+    const inProgress = document.querySelector<HTMLElement>('[data-matter-section="in_progress"]')!;
+    expect(within(inProgress).getByText('推进中 (2)')).toBeVisible();
+    expect(within(inProgress).getByText('活跃候选')).toBeVisible();
+    expect(within(inProgress).queryByText('已结束候选一')).toBeNull();
+
+    const pendingSection = document.querySelector<HTMLElement>('[data-matter-section="pending_candidates"]')!;
+    expect(pendingSection).not.toBeNull();
+    expect(within(pendingSection).getByText('待确认候选 (2)')).toBeVisible();
+    await userEvent.click(within(pendingSection).getByRole('button', { name: '全部忽略' }));
+    expect(mockMatterApi.matterArchive).toHaveBeenCalledWith({ id: 'cand-stale-1', expectedRevision: 2 });
+    expect(mockMatterApi.matterArchive).toHaveBeenCalledWith({ id: 'cand-stale-2', expectedRevision: 3 });
   });
 
   it('shows anchored history, reads a diff and submits an annotation and gate choice', async () => {
@@ -354,10 +376,11 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     expect(within(needsSection).getByText('第二项审批')).toBeVisible();
     expect(screen.getByText('等别的')).toBeVisible();
     expect(screen.getByText(/等 1 个子任务/)).toBeVisible();
-    // Automatic items share the in-progress section.
-    const candSection = document.querySelector('[data-matter-section="in_progress"]') as HTMLElement;
+    // Finished candidates are separated into pending_candidates (collapsed by default).
+    const candSection = document.querySelector('[data-matter-section="pending_candidates"]') as HTMLElement;
     expect(screen.queryByText(/不计入红点/)).toBeNull();
     expect(candSection).not.toBeNull();
+    await user.click(within(candSection).getByRole('button', { name: /待确认候选/ }));
     expect(within(candSection).getByText('中置信候选事项')).toBeVisible();
 
     // Archived is collapsed by default
