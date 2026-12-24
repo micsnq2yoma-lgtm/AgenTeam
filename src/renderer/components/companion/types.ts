@@ -25,8 +25,55 @@ export const DEFAULT_COMPANION_SNAPSHOT: CompanionVisualSnapshot = {
   updatedAtMs: 0,
 };
 
+const ALLOWED_MODES = new Set<CompanionOverlayMode>([
+  'hidden',
+  'idle',
+  'working',
+  'dodging',
+  'paused',
+]);
+
+const ALLOWED_PHASES = new Set<CompanionOverlayPhase>([
+  'hidden',
+  'idle',
+  'observing',
+  'acting',
+  'handover',
+  'emergency_stopped',
+]);
+
 export function isCompanionOverlayRoute(search: string): boolean {
   return new URLSearchParams(search).get('companionOverlay') === '1';
+}
+
+/**
+ * Strictly parse whitelisted initial enum query parameters passed by the Rust
+ * host when creating the companion overlay window (`?companionOverlay=1&mode=...&phase=...`).
+ * Any unknown or malformed parameter safely falls back to `DEFAULT_COMPANION_SNAPSHOT`
+ * (`hidden`) with zero free-text or PII surface.
+ */
+export function parseInitialCompanionSnapshot(search: string): CompanionVisualSnapshot {
+  if (!search) {
+    return DEFAULT_COMPANION_SNAPSHOT;
+  }
+  const params = new URLSearchParams(search);
+  const rawMode = params.get('mode');
+  if (!rawMode || !ALLOWED_MODES.has(rawMode as CompanionOverlayMode)) {
+    return DEFAULT_COMPANION_SNAPSHOT;
+  }
+  const mode = rawMode as CompanionOverlayMode;
+  const rawPhase = params.get('phase');
+  if (rawPhase !== null && !ALLOWED_PHASES.has(rawPhase as CompanionOverlayPhase)) {
+    return DEFAULT_COMPANION_SNAPSHOT;
+  }
+  const phase = rawPhase ? (rawPhase as CompanionOverlayPhase) : undefined;
+  return {
+    mode,
+    ...(phase ? { phase } : {}),
+    generation: 0,
+    layoutVersion: 0,
+    updatedAtMs: 0,
+  };
 }
 
 /**

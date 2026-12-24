@@ -7,14 +7,36 @@
 
 use axum::{http::StatusCode, response::IntoResponse, Json};
 
-use crate::companion_overlay::CompanionStopSource;
-use crate::desktop_control_runtime::{self, DesktopControlActivityRequest};
+use crate::companion_overlay::{CompanionOverlayMode, CompanionStopSource};
+use crate::desktop_control_runtime::{
+    self, DesktopControlActivityRequest, DesktopControlActivityResponse, DesktopControlPhase,
+};
 
 pub(super) async fn desktop_control_activity_handler(
     Json(req): Json<DesktopControlActivityRequest>,
 ) -> impl IntoResponse {
     let app = crate::logger::get_app_handle();
-    let res = desktop_control_runtime::global_coordinator().report_activity(app, req);
+    let res = match tokio::task::spawn_blocking(move || {
+        desktop_control_runtime::global_coordinator().report_activity(app, req)
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            crate::ulog_warn!(
+                "[management_api/desktop_control] report_activity blocking task failed: {err}"
+            );
+            DesktopControlActivityResponse {
+                ok: false,
+                allowed: false,
+                emergency_stopped: true,
+                generation: 0,
+                mode: CompanionOverlayMode::Paused,
+                phase: DesktopControlPhase::EmergencyStopped,
+                overlay_active: false,
+            }
+        }
+    };
     (StatusCode::OK, Json(res))
 }
 

@@ -1,10 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   detectCuseInvocation,
   ExternalCuseBridgeTracker,
   reportCusePostToolUse,
   reportCusePreToolUse,
+  resetCuseBridgeEmergencyStopCacheForTests,
 } from '../tools/cuse-companion-bridge';
+
+afterEach(() => {
+  resetCuseBridgeEmergencyStopCacheForTests();
+});
 
 describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
   it('detects bundled cuse.exe observe, act, and screenshot commands without leaking arguments', () => {
@@ -66,6 +71,113 @@ describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
         command: 'cd /tmp && cuse.exe --json windows',
       }),
     ).toEqual({ subcommand: 'windows', isCapture: false, prePhase: 'observing' });
+  });
+
+  it('detects Windows PowerShell / pwsh tools, variable calls, cuse_client.py, nested powershell -Command, and v2 subcommands (P0-3)', () => {
+    // 1. PowerShell / pwsh tool names
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '"C:\\Users\\alice\\.agenteam\\skills\\cuse\\scripts\\cuse.exe" observe --session s.json',
+      }),
+    ).toEqual({ subcommand: 'observe', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('pwsh', {
+        command: 'cuse.exe act --session s.json --file plan.json',
+      }),
+    ).toEqual({ subcommand: 'act', isCapture: false, prePhase: 'acting' });
+
+    // 2. PowerShell variable assignment followed by `& $var <subcommand>`
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine:
+          '$cuse = "C:\\Users\\alice\\.agenteam\\skills\\cuse\\scripts\\cuse.exe"; & $cuse read-tree --session s.json',
+      }),
+    ).toEqual({ subcommand: 'read-tree', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "$exe = 'cuse.exe'; & $exe session open hwnd:123 --mode foreground",
+      }),
+    ).toEqual({ subcommand: 'session', isCapture: false, prePhase: 'acting' });
+
+    // 3. Python cuse_client.py wrapper
+    expect(
+      detectCuseInvocation('PowerShell', {
+        command: 'python "C:\\Users\\alice\\tools\\cuse_client.py" observe --window hwnd:1',
+      }),
+    ).toEqual({ subcommand: 'observe', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('Bash', {
+        command: 'python3 ./cuse_client.py act --plan plan.json',
+      }),
+    ).toEqual({ subcommand: 'act', isCapture: false, prePhase: 'acting' });
+
+    // 4. Nested powershell -Command / -c invocation
+    expect(
+      detectCuseInvocation('Bash', {
+        command: 'powershell -NoProfile -Command "& \'C:\\tools\\cuse.exe\' action-status --id 1"',
+      }),
+    ).toEqual({ subcommand: 'action-status', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        command: 'pwsh -c "cuse.exe capture-status --id 2"',
+      }),
+    ).toEqual({ subcommand: 'capture-status', isCapture: false, prePhase: 'observing' });
+
+    // 5. Additional observe subcommands (doctor, schema, readme)
+    for (const sub of ['observe', 'read-tree', 'action-status', 'capture-status', 'doctor', 'schema', 'readme']) {
+      expect(
+        detectCuseInvocation('PowerShell', { command: `cuse.exe ${sub}` }),
+      ).toEqual({ subcommand: sub, isCapture: false, prePhase: 'observing' });
+    }
+
+    // 6. Zero false positives on non-cuse variables or string literals
+    expect(
+      detectCuseInvocation('PowerShell', { command: '$x = "excuse.exe"; & $x status' }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', { command: '$cuse = "cuse.exe"; echo "$cuse observe"' }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', { command: 'git commit -m "cuse_client.py observe"' }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', { command: 'powershell -Command "echo \'cuse.exe click\'"' }),
+    ).toBeNull();
+  });
+
+  it('logs zero-PII warning on non-200 or fetch error instead of swallowing silently (P0-3)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fetch500 = vi.fn(async () => new Response('err', { status: 503 }));
+      await reportCusePreToolUse(
+        'PowerShell',
+        { command: 'cuse.exe type "top-secret-password"' },
+        { managementPort: '43123', fetchFn: fetch500 as unknown as typeof fetch, headers: {} },
+      );
+      expect(warnSpy).toHaveBeenCalled();
+      const firstLog = warnSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+      expect(firstLog).toContain('503');
+      expect(firstLog).not.toContain('top-secret-password');
+
+      warnSpy.mockClear();
+      const fetchErr = vi.fn(async () => {
+        throw new Error('AbortError: timed out');
+      });
+      await reportCusePreToolUse(
+        'PowerShell',
+        { command: 'cuse.exe click --title "PrivateWindow"' },
+        { managementPort: '43123', fetchFn: fetchErr as unknown as typeof fetch, headers: {} },
+      );
+      expect(warnSpy).toHaveBeenCalled();
+      const errLog = warnSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+      expect(errLog).not.toContain('PrivateWindow');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('reports activity with zero plaintext and fails closed when host is emergency-stopped', async () => {
@@ -357,5 +469,240 @@ describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
     tracker.clear();
     expect(tracker.activeToolCount).toBe(0);
     expect(tracker.pendingInputCount).toBe(0);
+  });
+
+  it('detects no-space PowerShell assignments, $env:VAR, ${var}, nested var propagation, wrappers, backtick continuations, and -comm (P0-3 & P1-3)', () => {
+    // No-space PowerShell assignment
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$cuse="C:\\tools\\cuse.exe"; & $cuse click 10 20',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    // $env:CUSE and ${cuse} forms
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$env:CUSE = "cuse.exe"; & $env:CUSE observe --window hwnd:1',
+      }),
+    ).toEqual({ subcommand: 'observe', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '${cuse} = "C:\\tools\\cuse.exe"; & ${cuse} screenshot',
+      }),
+    ).toEqual({ subcommand: 'screenshot', isCapture: true, prePhase: 'capture_start' });
+
+    // Outer PowerShell variable propagated into nested powershell -Command / -comm
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$cuse = "cuse.exe"; powershell -Command "& $cuse click 1 2"',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'powershell -NoProfile -comm "cuse.exe windows --json"',
+      }),
+    ).toEqual({ subcommand: 'windows', isCapture: false, prePhase: 'observing' });
+
+    // PowerShell backtick line continuation
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'cuse.exe --json `\r\n  click 10 20',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    // cmd /c, cmd.exe /c, bash -c, sh -c, Start-Process wrappers
+    expect(
+      detectCuseInvocation('Bash', { command: 'cmd /c cuse.exe click 10 20' }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', { command: 'cmd.exe /c "cuse.exe --json screenshot"' }),
+    ).toEqual({ subcommand: 'screenshot', isCapture: true, prePhase: 'capture_start' });
+
+    expect(
+      detectCuseInvocation('Bash', { command: 'bash -c "cuse.exe click 5 6"' }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('Bash', { command: "sh -c 'cuse.exe observe --session s.json'" }),
+    ).toEqual({ subcommand: 'observe', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -FilePath "C:\\tools\\cuse.exe" -ArgumentList "click 10 20"',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process cuse.exe -ArgumentList "--json screenshot"',
+      }),
+    ).toEqual({ subcommand: 'screenshot', isCapture: true, prePhase: 'capture_start' });
+
+    // Zero false positives on echo/git commit inside wrappers
+    expect(
+      detectCuseInvocation('Bash', { command: 'cmd /c echo "cuse.exe click"' }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('Bash', { command: 'bash -c "git commit -m \'cuse.exe click\'"' }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', { CommandLine: 'Start-Process notepad.exe -ArgumentList "cuse.exe"' }),
+    ).toBeNull();
+  });
+
+  it('detects quoted tracked PowerShell vars, Start-Process array/comma/switch args, and unquoted multi-token powershell -Command (R2 P1-1/2/3)', () => {
+    // P1-1: Double-quoted tracked PowerShell variables in command/FilePath/RHS positions
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$cuse="C:\\tools\\cuse.exe"; & "$cuse" click 10 20',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$cuse="cuse.exe"; Start-Process -FilePath "$cuse" -ArgumentList "click 10 20"',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$env:CUSE="cuse.exe"; $cuse="$env:CUSE"; & $cuse click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    // P1-1 false-positive guard: single-quoted literal or ordinary argument must NOT trigger
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$cuse="cuse.exe"; echo "$cuse observe"',
+      }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "$cuse='cuse.exe'; & '$cuse' click",
+      }),
+    ).toBeNull();
+
+    // P1-2: Start-Process array/comma ArgumentList & valueless switches
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "Start-Process -FilePath cuse.exe -ArgumentList 'click','10','20'",
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "Start-Process -FilePath cuse.exe -ArgumentList @('click','--json')",
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -Wait cuse.exe -ArgumentList click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "Start-Process -NoNewWindow -Wait cuse.exe -ArgumentList @('--json', 'screenshot')",
+      }),
+    ).toEqual({ subcommand: 'screenshot', isCapture: true, prePhase: 'capture_start' });
+
+    // P1-3: Unquoted multi-token powershell/pwsh -Command
+    expect(
+      detectCuseInvocation('Bash', {
+        command: 'powershell -Command cuse.exe click 1 2',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'pwsh -Command cuse.exe screenshot',
+      }),
+    ).toEqual({ subcommand: 'screenshot', isCapture: true, prePhase: 'capture_start' });
+
+    // R3 P1-1: Start-Process -Verbose / colon-valued switches (-Confirm:$false, -Wait:$false)
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -Verbose cuse.exe -ArgumentList click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -Confirm:$false cuse.exe -ArgumentList click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -Wait:$false cuse.exe -ArgumentList click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -FilePath:cuse.exe -ArgumentList:click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+  });
+
+  it('keeps emergency stop fail-closed across subsequent 5xx/timeouts until host explicitly reports resumed (P1-3)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // 1. Host explicitly reports emergencyStopped=true
+      const fetchStopped = vi.fn(async () =>
+        new Response(
+          JSON.stringify({ ok: true, allowed: false, emergencyStopped: true }),
+          { status: 200 },
+        ),
+      );
+      const first = await reportCusePreToolUse(
+        'PowerShell',
+        { CommandLine: '$cuse="cuse.exe"; & $cuse click 1 2' },
+        { managementPort: '43123', fetchFn: fetchStopped as unknown as typeof fetch, headers: {} },
+      );
+      expect(first.blocked).toBe(true);
+
+      // 2. Subsequent host call fails with 503 or timeout -> MUST stay blocked (sticky fail-closed)
+      const fetch503 = vi.fn(async () => new Response('busy', { status: 503 }));
+      const second = await reportCusePreToolUse(
+        'PowerShell',
+        { CommandLine: 'cuse.exe click 3 4' },
+        { managementPort: '43123', fetchFn: fetch503 as unknown as typeof fetch, headers: {} },
+      );
+      expect(second.detected).toBe(true);
+      expect(second.blocked).toBe(true);
+
+      const fetchTimeout = vi.fn(async () => {
+        throw new Error('AbortError');
+      });
+      const third = await reportCusePreToolUse(
+        'PowerShell',
+        { CommandLine: 'cuse.exe observe' },
+        { managementPort: '43123', fetchFn: fetchTimeout as unknown as typeof fetch, headers: {} },
+      );
+      expect(third.detected).toBe(true);
+      expect(third.blocked).toBe(true);
+
+      // 3. Host explicitly reports resumed (allowed: true, emergencyStopped: false) -> clears latch
+      const fetchResumed = vi.fn(async () =>
+        new Response(
+          JSON.stringify({ ok: true, allowed: true, emergencyStopped: false }),
+          { status: 200 },
+        ),
+      );
+      const fourth = await reportCusePreToolUse(
+        'PowerShell',
+        { CommandLine: 'cuse.exe observe' },
+        { managementPort: '43123', fetchFn: fetchResumed as unknown as typeof fetch, headers: {} },
+      );
+      expect(fourth.detected).toBe(true);
+      expect(fourth.blocked).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

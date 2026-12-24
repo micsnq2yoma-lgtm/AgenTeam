@@ -22,6 +22,7 @@ import {
   DEFAULT_COMPANION_SNAPSHOT,
   EVENT_COMPANION_STATE,
   isCompanionOverlayRoute,
+  parseInitialCompanionSnapshot,
   type CompanionVisualSnapshot,
 } from './types';
 import { listenWithCleanup } from '@/utils/tauriListen';
@@ -29,6 +30,7 @@ import { listenWithCleanup } from '@/utils/tauriListen';
 afterEach(() => {
   mocks.isTauri = false;
   mocks.listener = null;
+  window.history.replaceState({}, '', '/');
   vi.clearAllMocks();
 });
 
@@ -193,5 +195,35 @@ describe('CompanionOverlayApp (ISS-038 V1 permanently click-through overlay)', (
       });
     });
     expect(container.querySelector('[data-companion-overlay]')).toBeNull();
+  });
+
+  it('renders frame-0 synchronously from whitelisted URL query params without requiring emit permission (P0-2)', () => {
+    expect(
+      parseInitialCompanionSnapshot('?companionOverlay=1&mode=working&phase=observing'),
+    ).toMatchObject({ mode: 'working', phase: 'observing' });
+
+    expect(
+      parseInitialCompanionSnapshot('?companionOverlay=1&mode=paused&phase=emergency_stopped'),
+    ).toMatchObject({ mode: 'paused', phase: 'emergency_stopped' });
+
+    // Unknown/injected params must safely fall back to hidden with zero free-text leakage.
+    expect(
+      parseInitialCompanionSnapshot('?companionOverlay=1&mode=<script>&phase=secret-title'),
+    ).toEqual(DEFAULT_COMPANION_SNAPSHOT);
+
+    window.history.replaceState({}, '', '/index.html?companionOverlay=1&mode=working&phase=observing');
+    mocks.isTauri = true;
+    const { container } = render(<CompanionOverlayApp />);
+
+    expect(container.querySelector('[data-companion-overlay]')).toHaveAttribute(
+      'data-companion-phase',
+      'observing',
+    );
+    expect(screen.getByText('观察中')).toBeInTheDocument();
+    expect(listenWithCleanup).toHaveBeenCalledWith(
+      EVENT_COMPANION_STATE,
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
   });
 });
