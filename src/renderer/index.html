@@ -12,8 +12,11 @@
         var root = document.documentElement;
         var themeId = 'agenteam-warm';
         // Legacy and retired Theme IDs (LEGACY_THEME_IDS in src/shared/theme.ts).
+        var originalIds = { classic: 'myagents-default', light: 'myagents-light' };
         var legacyThemeIds = {
-          'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light',
+          'agenteam-default': 'agenteam-warm', default: 'agenteam-warm',
+          'default-black': 'agenteam-warm', sage: 'agenteam-warm',
+          [originalIds.classic]: 'agenteam-warm', [originalIds.light]: 'agenteam-light',
           absolutely: 'agenteam-warm',
           linear: 'agenteam-warm',
           proof: 'agenteam-warm',
@@ -49,7 +52,7 @@
                 : rawThemeId;
               var explicitTheme = snapshot.version === 2
                 ? snapshot.themeSelectionExplicit === true
-                : storedThemeId !== '' && storedThemeId !== 'agenteam-default';
+                : storedThemeId !== '' && rawThemeId !== 'agenteam-default' && rawThemeId !== originalIds.classic;
               if (explicitTheme && storedThemeId) themeId = storedThemeId;
               if (snapshot.appearanceMode === 'light' || snapshot.appearanceMode === 'dark' || snapshot.appearanceMode === 'system') {
                 appearanceMode = snapshot.appearanceMode;

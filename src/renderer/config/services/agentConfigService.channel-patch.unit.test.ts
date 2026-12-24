@@ -23,7 +23,7 @@ import {
 function initialConfig(): AppConfig {
   return {
     defaultPermissionMode: 'auto',
-    themeId: 'agenteam-default',
+    themeId: 'agenteam-warm',
     appearanceMode: 'system',
     minimizeToTray: true,
     showDevTools: false,

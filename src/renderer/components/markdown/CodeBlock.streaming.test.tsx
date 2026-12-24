@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ThemeRegistry, ThemeRuntimeProvider } from '@/theme';
-import { agenTeamDefaultTheme } from '@/theme/themes/agenteam-default';
+import { agenTeamWarmTheme } from '@/theme/themes/agenteam-warm';
 
 const prism = vi.hoisted(() => ({
   languages: [] as string[],
@@ -24,8 +24,8 @@ vi.mock('react-syntax-highlighter', () => ({
 
 import CodeBlock, { STREAMING_HIGHLIGHT_IDLE_MS } from './CodeBlock';
 
-const registry = new ThemeRegistry([agenTeamDefaultTheme]);
-const selection = { themeId: agenTeamDefaultTheme.id, appearanceMode: 'light' as const };
+const registry = new ThemeRegistry([agenTeamWarmTheme]);
+const selection = { themeId: agenTeamWarmTheme.id, appearanceMode: 'light' as const };
 
 function wrap(node: ReactNode) {
   return (

@@ -24,24 +24,6 @@ function rendererSourceFiles(directory = resolve(root, 'src/renderer')): string[
   });
 }
 
-function ruleBodyAfter(css: string, selector: string): string {
-  const selectorIndex = css.indexOf(selector);
-  expect(selectorIndex).toBeGreaterThanOrEqual(0);
-  const open = css.indexOf('{', selectorIndex);
-  const close = css.indexOf('}', open);
-  expect(open).toBeGreaterThan(selectorIndex);
-  expect(close).toBeGreaterThan(open);
-  return css.slice(open + 1, close);
-}
-
-function sourceSection(contents: string, startMarker: string, endMarker: string): string {
-  const start = contents.indexOf(startMarker);
-  const end = contents.indexOf(endMarker, start + startMarker.length);
-  expect(start).toBeGreaterThanOrEqual(0);
-  expect(end).toBeGreaterThan(start);
-  return contents.slice(start, end);
-}
-
 describe('Theme architecture guardrails', () => {
   it.each([
     'src/renderer/components/TerminalPanel.tsx',
@@ -69,7 +51,7 @@ describe('Theme architecture guardrails', () => {
 
   it('keeps every optional package scoped, side-effect free, and independent from Space', () => {
     const optionalThemeIds = [
-      'agenteam-warm', 'agenteam-light', 'default-black', 'sage', 'court',
+      'agenteam-light', 'court',
     ];
     for (const themeId of optionalThemeIds) {
       const manifest = source(`src/renderer/theme/themes/${themeId}.ts`);
@@ -85,7 +67,7 @@ describe('Theme architecture guardrails', () => {
       expect(css).not.toContain('@font-face');
       expect(css).not.toMatch(/https?:\/\//);
     }
-    expect(source('src/renderer/theme/themes/preset-theme.ts')).not.toContain('agenteam-default');
+    expect(source('src/renderer/theme/themes/preset-theme.ts')).not.toContain('agenteam-warm');
   });
 
   it('keeps the global sidebar structural surface scoped to App Shell chrome', () => {
@@ -105,46 +87,9 @@ describe('Theme architecture guardrails', () => {
     ]);
   });
 
-  it('keeps Default Black equal to canonical host tokens except its light primary button pair', () => {
-    const canonicalStylesheet = parseThemeStylesheet(
-      source('src/renderer/theme/themes/agenteam-default.css'),
-    );
-    const variantStylesheet = parseThemeStylesheet(
-      source('src/renderer/theme/themes/default-black.css'),
-    );
-    const canonicalRoot = "html[data-theme-id='agenteam-default']";
-    const variantRoot = "html[data-theme-id='default-black']";
-    const collect = (
-      stylesheet: ReturnType<typeof parseThemeStylesheet>,
-      selector: string,
-      allowedSelectorLists: string[][],
-    ) => collectDeclaredTokens(collectContractBlocks(
-      stylesheet.topLevelBlocks,
-      selector,
-      allowedSelectorLists,
-      `Default Black equality selector ${selector}`,
-    ));
-
-    expect(collect(variantStylesheet, variantRoot, [[variantRoot]])).toEqual(
-      collect(canonicalStylesheet, canonicalRoot, [[':root', canonicalRoot]]),
-    );
-
-    for (const scheme of ['light', 'dark'] as const) {
-      const canonicalScheme = `${canonicalRoot}[data-color-scheme='${scheme}']`;
-      const variantScheme = `${variantRoot}[data-color-scheme='${scheme}']`;
-      const canonicalTokens = collect(
-        canonicalStylesheet,
-        canonicalScheme,
-        [[`html[data-color-scheme='${scheme}']`, canonicalScheme]],
-      );
-      const variantTokens = collect(variantStylesheet, variantScheme, [[variantScheme]]);
-
-      if (scheme === 'light') {
-        canonicalTokens.set('--button-primary-bg', '#111111');
-        canonicalTokens.set('--button-primary-bg-hover', '#2b2b2b');
-      }
-      expect(variantTokens).toEqual(canonicalTokens);
-    }
+  it('ships only the registered production stylesheets', () => {
+    expect(readdirSync(resolve(root, 'src/renderer/theme/themes')).filter(file => file.endsWith('.css')).sort())
+      .toEqual(['agenteam-light.css', 'agenteam-warm.css', 'court.css']);
   });
 
   it('provides the complete default palette and motion scale in both schemes', () => {
@@ -197,8 +142,8 @@ describe('Theme architecture guardrails', () => {
 
 
   it('keeps a complete default visual fallback for unknown pre-React Theme IDs', () => {
-    const css = source('src/renderer/theme/themes/agenteam-default.css');
-    expect(css).toContain(":root,\nhtml[data-theme-id='agenteam-default']");
+    const css = source('src/renderer/theme/themes/agenteam-warm.css');
+    expect(css).toContain(":root,\nhtml[data-theme-id='agenteam-warm']");
     expect(css).toContain('--font-body:');
     expect(css).toContain('--theme-radius-full:');
     expect(css).toContain("html[data-color-scheme='light']");
@@ -208,7 +153,7 @@ describe('Theme architecture guardrails', () => {
 
   it('keeps Tailwind utility generation bridged to runtime Theme tokens', () => {
     const entry = source('src/renderer/index.css');
-    const theme = source('src/renderer/theme/themes/agenteam-default.css');
+    const theme = source('src/renderer/theme/themes/agenteam-warm.css');
     expect(entry).toContain('@theme inline');
     expect(entry).toContain('--font-mono: var(--font-code)');
     expect(entry).toContain('--radius-full: var(--theme-radius-full)');
@@ -217,59 +162,45 @@ describe('Theme architecture guardrails', () => {
     expect(theme).not.toContain('@theme');
   });
 
-  it('keeps the restored warm default action palette aligned with embedded adapters', () => {
-    const theme = source('src/renderer/theme/themes/agenteam-default.css');
-    const themeLight = ruleBodyAfter(theme, "html[data-color-scheme='light'],");
-    const themeDark = ruleBodyAfter(theme, "html[data-color-scheme='dark'],");
-    const expectedThemeByScheme = {
-      light: [
-        '--hover-bg: rgba(194, 109, 58, 0.07)',
-        '--accent: #c26d3a', '--accent-warm: #c26d3a', '--accent-warm-hover: #e18a58',
-        '--accent-warm-subtle: rgba(194, 109, 58, 0.08)',
-        '--accent-warm-muted: rgba(194, 109, 58, 0.15)',
-        '--accent-warm-subtle-a0: rgba(194, 109, 58, 0)', '--on-accent: #ffffff',
-        '--button-primary-bg: #c26d3a', '--button-primary-bg-hover: #b05e2d',
-        '--button-primary-text: var(--on-accent)', '--focus-border: #1c1612', '--toggle-thumb: #ffffff',
-      ],
-      dark: [
-        '--hover-bg: rgba(194, 109, 58, 0.12)',
-        '--accent: #d4803f', '--accent-warm: #d4803f', '--accent-warm-hover: #e89860',
-        '--accent-warm-subtle: rgba(212, 128, 63, 0.12)',
-        '--accent-warm-muted: rgba(212, 128, 63, 0.20)',
-        '--accent-warm-subtle-a0: rgba(212, 128, 63, 0)', '--on-accent: #ffffff',
-        '--button-primary-bg: #b05e2d', '--button-primary-bg-hover: #9c5027',
-        '--button-primary-text: var(--on-accent)', '--focus-border: var(--accent)', '--toggle-thumb: #ffffff',
-      ],
-    } as const;
-    for (const declaration of expectedThemeByScheme.light) {
-      expect(themeLight).toContain(declaration);
+  it('keeps Warm host and embedded action palettes aligned', async () => {
+    const { agenTeamWarmTheme } = await import('./themes/agenteam-warm');
+    for (const scheme of ['light', 'dark'] as const) {
+      const accent = scheme === 'light' ? '#b8593a' : '#d97757';
+      const adapters = agenTeamWarmTheme.schemes[scheme];
+      const light = scheme === 'light';
+      const selector = "html[data-theme-id='agenteam-warm'][data-color-scheme='" + scheme + "']";
+      const fallback = "html[data-color-scheme='" + scheme + "']";
+      const tokens = collectDeclaredTokens(collectContractBlocks(
+        parseThemeStylesheet(agenTeamWarmTheme.stylesheetText).topLevelBlocks,
+        selector, [[fallback, selector]], selector,
+      ));
+      expect(Object.fromEntries(tokens)).toMatchObject({
+        '--accent': accent,
+        '--accent-warm': accent,
+        '--accent-warm-hover': light ? '#a34d31' : '#e48b6e',
+        '--accent-warm-subtle': light ? 'rgb(184 89 58 / 0.08)' : 'rgb(217 119 87 / 0.12)',
+        '--accent-warm-muted': light ? 'rgb(184 89 58 / 0.15)' : 'rgb(217 119 87 / 0.20)',
+        '--accent-warm-subtle-a0': light ? 'rgb(184 89 58 / 0)' : 'rgb(217 119 87 / 0)',
+        '--hover-bg': light ? 'rgb(70 56 42 / 0.07)' : 'rgb(255 242 228 / 0.075)',
+        '--on-accent': light ? '#ffffff' : '#251a16',
+        '--button-primary-bg': light ? '#191919' : '#ba5b3c',
+        '--button-primary-bg-hover': light ? '#3c3c3c' : '#a34d31',
+        '--button-primary-text': '#ffffff',
+        '--focus-border': 'var(--control-accent)',
+        '--toggle-thumb': '#ffffff',
+      });
+      expect(adapters.widget.variables).toMatchObject({
+        '--widget-accent': accent,
+        '--widget-accent-hover': tokens.get('--accent-warm-hover'),
+        '--widget-accent-subtle': tokens.get('--accent-warm-subtle'),
+        '--widget-primary-text': tokens.get('--on-accent'),
+      });
+      expect(adapters.xterm.palette).toMatchObject({
+        cursor: accent,
+        selectionBackground: light ? 'rgba(184, 89, 58, 0.2)' : 'rgba(217, 119, 87, 0.28)',
+        selectionInactiveBackground: light ? 'rgba(184, 89, 58, 0.12)' : 'rgba(217, 119, 87, 0.18)',
+      });
     }
-    for (const declaration of expectedThemeByScheme.dark) {
-      expect(themeDark).toContain(declaration);
-    }
-    expect(themeDark).not.toContain('--accent: #c26d3a');
-    expect(themeLight).not.toContain('--accent: #d4803f');
-    const adapters = source('src/renderer/theme/themes/agenteam-default.ts');
-    const lightWidget = sourceSection(adapters, 'const lightWidgetVariables', 'const darkWidgetVariables');
-    const darkWidget = sourceSection(adapters, 'const darkWidgetVariables', 'const light: ThemeSchemeDefinition');
-    const lightAdapter = sourceSection(adapters, 'const light: ThemeSchemeDefinition', 'const dark: ThemeSchemeDefinition');
-    const darkAdapter = sourceSection(adapters, 'const dark: ThemeSchemeDefinition', 'const noHeroBackground');
-    for (const declaration of [
-      "'--widget-accent': '#c26d3a'", "'--widget-accent-hover': '#e18a58'",
-      "'--widget-accent-subtle': 'rgba(194, 109, 58, 0.08)'", "'--widget-primary-text': '#ffffff'",
-    ]) expect(lightWidget).toContain(declaration);
-    for (const declaration of [
-      "'--widget-accent': '#d4803f'", "'--widget-accent-hover': '#e89860'",
-      "'--widget-accent-subtle': 'rgba(212, 128, 63, 0.12)'", "'--widget-primary-text': '#ffffff'",
-    ]) expect(darkWidget).toContain(declaration);
-    for (const declaration of [
-      "cursor: '#c26d3a'", "selectionBackground: 'rgba(194, 109, 58, 0.18)'",
-      "selectionInactiveBackground: 'rgba(194, 109, 58, 0.10)'",
-    ]) expect(lightAdapter).toContain(declaration);
-    for (const declaration of [
-      "cursor: '#c26d3a'", "selectionBackground: 'rgba(194, 109, 58, 0.25)'",
-      "selectionInactiveBackground: 'rgba(194, 109, 58, 0.15)'",
-    ]) expect(darkAdapter).toContain(declaration);
   });
 
   it('keeps action surfaces paired with their Theme-owned foreground tokens', () => {
@@ -333,7 +264,7 @@ describe('Theme architecture guardrails', () => {
   it('keeps product default selection separate from canonical fallback', () => {
     const sharedTheme = source('src/shared/theme.ts');
     const registry = source('src/renderer/theme/registry.ts');
-    expect(sharedTheme).toContain("CANONICAL_THEME_ID = 'agenteam-default'");
+    expect(sharedTheme).toContain("CANONICAL_THEME_ID = 'agenteam-warm'");
     expect(sharedTheme).toContain("DEFAULT_THEME_ID = 'agenteam-warm'");
     expect(sharedTheme).toContain('themeSelectionExplicit');
     expect(registry).toContain('this.definitions.get(CANONICAL_THEME_ID)');

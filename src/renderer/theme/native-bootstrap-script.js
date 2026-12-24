@@ -50,8 +50,11 @@
 
     let themeId = 'agenteam-warm';
     // Legacy and retired Theme IDs (LEGACY_THEME_IDS in src/shared/theme.ts).
+    const originalIds = { classic: 'myagents-default', light: 'myagents-light' };
     const legacyThemeIds = {
-      'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light',
+      'agenteam-default': 'agenteam-warm', default: 'agenteam-warm',
+      'default-black': 'agenteam-warm', sage: 'agenteam-warm',
+      [originalIds.classic]: 'agenteam-warm', [originalIds.light]: 'agenteam-light',
       absolutely: 'agenteam-warm',
       linear: 'agenteam-warm',
       proof: 'agenteam-warm',
@@ -77,7 +80,7 @@
             : rawThemeId;
           themeSelectionExplicit = snapshot.version === 2
             ? snapshot.themeSelectionExplicit === true && storedThemeId !== ''
-            : storedThemeId !== '' && storedThemeId !== 'agenteam-default';
+            : storedThemeId !== '' && rawThemeId !== 'agenteam-default' && rawThemeId !== originalIds.classic;
           if (themeSelectionExplicit) themeId = storedThemeId;
         }
       } catch {

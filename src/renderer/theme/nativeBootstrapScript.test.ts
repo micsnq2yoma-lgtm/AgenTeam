@@ -84,16 +84,17 @@ describe('native Theme bootstrap script', () => {
 
     executeScript(storage, 'light');
 
-    expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-default', themeSelectionExplicit: true });
+    expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-warm', themeSelectionExplicit: true });
   });
 
   it.each([
+    'agenteam-default', 'default', 'default-black', 'sage',
     'absolutely',
     'linear',
     'proof',
     'codex',
     'raycast',
-  ] as const)('falls back retired third-party Theme ID %s to agenteam-warm without error', (retiredId) => {
+  ] as const)('falls back retired Theme ID %s to agenteam-warm without error', (retiredId) => {
     const storage = new MemoryStorage();
     storage.setItem(BOOTSTRAP_KEY, JSON.stringify({
       version: 2,
@@ -123,7 +124,7 @@ describe('native Theme bootstrap script', () => {
 
     executeScript(storage, 'dark');
 
-    expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-default', themeSelectionExplicit: true });
+    expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-warm', themeSelectionExplicit: true });
   });
 
   it('repairs a corrupt snapshot instead of skipping appearance alignment', () => {

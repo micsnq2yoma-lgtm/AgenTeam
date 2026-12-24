@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 
+import { normalizeThemeId } from '../../../../shared/theme';
 import CustomSelect from '@/components/CustomSelect';
 import { themeRegistry } from '@/theme';
 
@@ -10,10 +11,11 @@ interface ThemePresetSelectProps {
 }
 
 export function ThemePresetSelect({
-  value,
+  value: storedValue,
   onPersistTheme,
   onPersistError,
 }: ThemePresetSelectProps) {
+  const value = normalizeThemeId(storedValue);
   const [isSaving, setIsSaving] = useState(false);
   const options = themeRegistry.getAcceptedDefinitions().map(definition => {
     const swatches = themeRegistry.getPreviewSwatches(definition.id);

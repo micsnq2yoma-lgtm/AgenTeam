@@ -128,7 +128,7 @@ describe('agentConfigService template Agent defaults', () => {
   it('creates proactive Atmer Agents from the preset when a project has builtin template provenance', () => {
     const cfg: AppConfig = {
       defaultPermissionMode: 'auto',
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       minimizeToTray: true,
       showDevTools: false,
@@ -170,7 +170,7 @@ describe('agentConfigService template Agent defaults', () => {
   it('preserves an existing linked Agent while normalizing the required identity mirror', () => {
     const cfg: AppConfig = {
       defaultPermissionMode: 'auto',
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       minimizeToTray: true,
       showDevTools: false,
@@ -330,7 +330,7 @@ describe('migrateImBotConfigsToAgents', () => {
     const winPath = 'C:\\Users\\Me\\Project';
     const cfg = {
       defaultPermissionMode: 'auto',
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       minimizeToTray: true,
       showDevTools: false,
@@ -413,7 +413,7 @@ describe('resolveAgentMcpSelectionForConfig', () => {
     };
     const cfg: AppConfig = {
       defaultPermissionMode: 'plan',
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       minimizeToTray: true,
       showDevTools: false,
@@ -450,7 +450,7 @@ describe('resolveAgentMcpSelectionForConfig', () => {
     };
     const cfg: AppConfig = {
       defaultPermissionMode: 'plan',
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       minimizeToTray: true,
       showDevTools: false,
@@ -487,7 +487,7 @@ describe('resolveAgentMcpSelectionForConfig', () => {
     };
     const cfg: AppConfig = {
       defaultPermissionMode: 'plan',
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       minimizeToTray: true,
       showDevTools: false,
@@ -517,7 +517,7 @@ describe('resolveAgentMcpSelectionForConfig', () => {
     };
     const cfg: AppConfig = {
       defaultPermissionMode: 'plan',
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       minimizeToTray: true,
       showDevTools: false,
@@ -562,7 +562,7 @@ describe('resolveAgentMcpSelectionForConfig', () => {
     };
     const cfg: AppConfig = {
       defaultPermissionMode: 'plan',
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       minimizeToTray: true,
       showDevTools: false,
