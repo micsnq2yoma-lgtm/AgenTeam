@@ -168,6 +168,31 @@ describe('production Theme contrast', () => {
     }
   });
 
+  it('uses white interactions on Warm light inset surfaces without whitening canvas controls', () => {
+    const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-warm')!;
+    const tokens = tokensFor(theme.stylesheetText, theme.id, 'light');
+    const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+    const scope = "html[data-theme-id='agenteam-warm'][data-color-scheme='light']";
+    for (const surface of ['.global-sidebar', '.sidebar-dynamic-island', '[data-chat-workspace-panel]', '.launcher-composer-band']) {
+      const values = new Map<string, string>();
+      css.walkRules(rule => {
+        if (rule.selectors.includes(`${scope} ${surface}`)) {
+          rule.walkDecls(decl => { values.set(decl.prop, decl.value); });
+        }
+      });
+      expect(values.get('--hover-bg'), surface).toBe('#ffffff');
+      expect(values.get('--selected-bg'), surface).toBe('#ffffff');
+      if (surface.includes('sidebar')) {
+        expect(values.get('--sidebar-footer-hover-bg')).toBe('var(--hover-bg)');
+        expect(values.get('--sidebar-footer-active-bg')).toBe('var(--selected-bg)');
+      }
+    }
+    expect(tokens.get('--hover-bg')).not.toBe('#ffffff');
+    for (const key of ['--ink', '--ink-secondary', '--ink-muted']) {
+      expect(contrast(tokens.get(key)!, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it.each(['light', 'dark'] as const)('keeps Warm %s bubble and accent text readable', scheme => {
     const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-warm')!;
     const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);

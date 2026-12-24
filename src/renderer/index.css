@@ -3815,6 +3815,59 @@ html[data-color-scheme='dark'] .global-sidebar-mode-seg-slider {
   background: #38383d;
 }
 
+/* White feedback belongs to Warm light's tinted surfaces, not its near-white canvas. */
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] {
+  --warm-canvas-hover: var(--hover-bg);
+  --warm-canvas-selection: var(--selected-bg);
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] :is(.global-sidebar, [data-chat-workspace-panel]) :is([role='menu'], [role='dialog'], [class~="bg-[var(--paper-elevated)]"], [class~="bg-[var(--paper)]"]) {
+  --hover-bg: var(--warm-canvas-hover);
+  --selected-bg: var(--warm-canvas-selection);
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar,
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .sidebar-dynamic-island,
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-chat-workspace-panel],
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .launcher-composer-band {
+  --hover-bg: #ffffff;
+  --selected-bg: #ffffff;
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar,
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .sidebar-dynamic-island {
+  --sidebar-footer-hover-bg: var(--hover-bg);
+  --sidebar-footer-active-bg: var(--selected-bg);
+  --mode-slider-bg: var(--selected-bg);
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar-resource-row[aria-current='page'],
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-session-row][aria-current='page']:is(:hover, :focus-within, [data-menu-open='true']) {
+  --global-sidebar-row-bg: var(--selected-bg);
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar-team-member-pill:hover,
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar-nav-card:is(:hover, :focus-visible, [aria-current='page']):not(:disabled),
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar-mode-seg-btn:hover:not([aria-selected='true']):not(:disabled),
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] :is(.global-sidebar, [data-chat-workspace-panel]) [class~="hover:bg-[var(--paper-inset)]"]:hover {
+  background-color: var(--hover-bg);
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar [aria-current='page'][class~="bg-[var(--paper-inset)]"] {
+  background-color: var(--selected-bg);
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar-meeting-btn:is(:hover, :focus-visible, [aria-current='page']):not(:disabled) {
+  background-color: var(--selected-bg);
+  color: var(--ink);
+}
+
+/* The tree uses distinct active and inactive selection fills. Keep its focus outline and drop targets. */
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-chat-workspace-panel] [data-tree-row]:is([class~="bg-[var(--accent-warm-muted)]"], [class~="bg-[var(--paper-inset)]"]) {
+  background-color: var(--selected-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
 html[data-theme-id='agenteam-warm'] .global-sidebar-mode-seg-slider {
   background: var(--mode-slider-bg);
 }
