@@ -1,4 +1,4 @@
-import { assertCoordinatorRuntimePermission } from '../employees/coordinator-guardrails';
+import { assertCoordinatorRuntimePermission, shouldEnforceReadOnlyGuardrail } from '../employees/coordinator-guardrails';
 import { detectCuseInvocation, ExternalCuseBridgeTracker } from '../tools/cuse-companion-bridge';
 
 const externalCuseBridge = new ExternalCuseBridgeTracker();
@@ -724,6 +724,9 @@ function agyWarmKey(
   const parts = {
     sessionId, workspacePath, scenario, model, permission: permission || undefined, effort: effort || undefined, revision,
     runtimeSource: getCurrentRuntimeSource(), paths, envPolicy, env: process.env,
+    enforceReadOnlyGuardrail: shouldEnforceReadOnlyGuardrail({
+      sessionId, employeeId: metadata?.employeeId, runtime: 'antigravity',
+    }),
     mcp: config.mcpServers, configuredPermission: config.permissionMode, provider: [config.providerEnv, config.providerRoute],
     rules: [...new Set([workspacePath, paths.executionCwd, paths.soulHomeDir])]
       .flatMap(path => path ? readWorkspaceInstructionSnapshot(path) : []),
@@ -3517,7 +3520,19 @@ async function applyExternalRuntimeConfigAtBoundary(
   source: ExternalConfigSource,
 ): Promise<ExternalConfigApplyResult> {
   applyDesiredExternalRuntimeConfigPatch(patch);
-  if (patch.permissionMode !== undefined && getExternalActiveProcess()?.requiresPermissionModeRestart?.(patch.permissionMode)) {
+  const activeProc = getExternalActiveProcess();
+  const boundarySessionId = getExternalLifecycleSessionId() || getCurrentBoundSessionId();
+  const desiredGuardrail = shouldEnforceReadOnlyGuardrail({
+    sessionId: boundarySessionId,
+    employeeId: boundarySessionId ? getExternalSessionMetadata(boundarySessionId)?.employeeId : undefined,
+    runtime: getCurrentRuntimeType(),
+  });
+  const restartForGuardrail = activeProc?.isReadOnlyGuardrailEnforced !== undefined
+    && activeProc.isReadOnlyGuardrailEnforced() !== desiredGuardrail;
+  if (
+    restartForGuardrail ||
+    (patch.permissionMode !== undefined && activeProc?.requiresPermissionModeRestart?.(patch.permissionMode))
+  ) {
     try {
       await applyPendingExternalProcessConfigInvalidation(undefined, true);
       return { warnings: [] };
@@ -5309,6 +5324,11 @@ async function _doStartExternalSession(options: {
       ? agyWarmKey(options.sessionId, options.workspacePath, options.scenario,
           startModel, startPermissionMode, startReasoningEffort, externalSkillAdmission.revision, resolvedEnvPolicy)
       : undefined;
+    const enforceReadOnlyGuardrail = shouldEnforceReadOnlyGuardrail({
+      sessionId: options.sessionId,
+      employeeId: existingMetadataAtStart?.employeeId,
+      runtime: runtimeType,
+    });
     const process = await runtime.startSession(
       {
         sessionId: options.sessionId,
@@ -5329,6 +5349,7 @@ async function _doStartExternalSession(options: {
         model: startModel,
         ...(startModelIsFallback ? { modelIsFallback: true } : {}),
         permissionMode: runtimePermissionMode,
+        ...(enforceReadOnlyGuardrail ? { enforceReadOnlyGuardrail: true } : {}),
         ...(runtimeType === 'codex' ? { readCodexFastMode: () => readCodexFastMode(options.sessionId) } : {}),
         reasoningEffort: startReasoningEffort,
         scenario: options.scenario,
@@ -6314,7 +6335,16 @@ async function dispatchExternalMessageOperation(
   // old process could not be stopped. Never let a later send silently reuse
   // that invalid prompt/env owner: retry invalidation before selecting Case 3.
   const turnPermissionMode = _permissionMode ?? context?.permissionMode ?? getExternalRuntimeDesiredPermissionMode();
-  const restartForPermissionMode = getExternalActiveProcess()?.requiresPermissionModeRestart?.(turnPermissionMode);
+  const activeProcForTurn = getExternalActiveProcess();
+  const desiredGuardrailForTurn = shouldEnforceReadOnlyGuardrail({
+    sessionId: operation.context.sessionId,
+    employeeId: getExternalSessionMetadata(operation.context.sessionId)?.employeeId,
+    runtime: getCurrentRuntimeType(),
+  });
+  const restartForGuardrail = activeProcForTurn?.isReadOnlyGuardrailEnforced !== undefined
+    && activeProcForTurn.isReadOnlyGuardrailEnforced() !== desiredGuardrailForTurn;
+  const restartForPermissionMode = restartForGuardrail
+    || Boolean(activeProcForTurn?.requiresPermissionModeRestart?.(turnPermissionMode));
   if (
     restartForPermissionMode ||
     externalProcessConfigInvalidationInFlight ||
@@ -6785,9 +6815,19 @@ async function dispatchExternalMessageOperation(
       }
       return { queued: !operation.context.asyncQuestionReply };
     }
-    assertCoordinatorRuntimePermission({
-      sessionId: operation.context.sessionId, runtime: activeRuntime.type,
-    }, getExternalEffectivePermissionMode() ?? turnPermissionMode);
+    const turnGuardrailCtx = {
+      sessionId: operation.context.sessionId,
+      employeeId: getExternalSessionMetadata(operation.context.sessionId)?.employeeId,
+      runtime: activeRuntime.type,
+    };
+    assertCoordinatorRuntimePermission(turnGuardrailCtx, getExternalEffectivePermissionMode() ?? turnPermissionMode);
+    if (
+      (activeRuntime.type === 'antigravity' || activeRuntime.type === 'codex')
+      && shouldEnforceReadOnlyGuardrail(turnGuardrailCtx)
+      && activeProcess.isReadOnlyGuardrailEnforced?.() !== true
+    ) {
+      throw new Error('COORDINATOR_WRITE_DENIED: active external runtime process is missing read-only guardrail enforcement.');
+    }
     runtimeDispatchStarted = true;
     captureExternalTurnRecoverySnapshot({
       sessionId: operation.context.sessionId,

@@ -68,11 +68,17 @@ describe('Codex native item and Host call lifetime', () => {
     await rm(fixture.home, { recursive: true, force: true });
   });
 
-  async function start(permissionMode = 'auto-edit', source: 'managed-provider' | 'system-cli' = 'managed-provider', resumeSessionId?: string): Promise<RuntimeProcess> {
+  async function start(
+    permissionMode = 'auto-edit',
+    source: 'managed-provider' | 'system-cli' = 'managed-provider',
+    resumeSessionId?: string,
+    enforceReadOnlyGuardrail = false,
+  ): Promise<RuntimeProcess> {
     const descriptors = [descriptor, { ...descriptor, name: 'agenteam__mcp__other__write' }];
     const process = await runtime.startSession({
       sessionId: 'product-session', workspacePath: fixture.home, scenario: { type: 'desktop' },
       runtimeSource: source, permissionMode, resumeSessionId, reasoningEffort: 'medium',
+      ...(enforceReadOnlyGuardrail ? { enforceReadOnlyGuardrail: true } : {}),
       managedCodexExtensions: {
         revision: 'fixture', workspacePath: fixture.home, scenario: { type: 'desktop' },
         skills: [], commands: [], agents: [], dynamicTools: descriptors, components: [], enabledPluginIds: [], mcpServers: [],
@@ -85,6 +91,27 @@ describe('Codex native item and Host call lifetime', () => {
     });
     return process;
   }
+
+  it('locks read-only unattended sandbox when enforceReadOnlyGuardrail is true even under no-restrictions', async () => {
+    const proc = await start('no-restrictions', 'managed-provider', undefined, true);
+    expect(proc.isReadOnlyGuardrailEnforced?.()).toBe(true);
+    expect(proc.requiresPermissionModeRestart?.('full-auto')).toBe(false);
+    expect(calls['thread/start']).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never' });
+    expect(calls['thread/start']).not.toHaveProperty('dynamicTools');
+    await runtime.sendMessage(proc, 'review', undefined, { clientUserMessageId: 'review-1' });
+    expect(calls['turn/start']).toMatchObject({ sandboxPolicy: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
+    request(42, 'item/fileChange/requestApproval', {});
+    expect(respond).toHaveBeenCalledWith(42, { decision: 'decline' });
+    expect(respond).toHaveBeenCalledWith(41, expect.objectContaining({ success: false }));
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(events.some(e => e.kind === 'permission_request')).toBe(false);
+
+    // Hot switching outer permission mode must keep underlying read-only unattended sandbox locked.
+    notify('turn/completed', { threadId: 'native-thread', turn: { id: 'native-turn', status: 'completed' } });
+    await runtime.setPermissionMode(proc, 'full-auto');
+    await runtime.sendMessage(proc, 'review-again', undefined, { clientUserMessageId: 'review-2' });
+    expect(calls['turn/start']).toMatchObject({ sandboxPolicy: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
+  });
 
   it('locks unattended review at thread and turn and rejects host writes without prompts', async () => {
     const proc = await start('read-only-unattended');

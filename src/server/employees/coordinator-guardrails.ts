@@ -35,11 +35,36 @@ function policyFor(ctx: Context) {
   }
 }
 
-// External adapters can edit without a host permission callback. Refuse writable
-// modes before dispatch instead of relying on the prompt or ACP approvals.
+const ANTIGRAVITY_GUARDRAIL_ENFORCED_MODES = new Set<string>([
+  'plan',
+  'default',
+  'auto',
+  'accept-edits',
+  'dangerously-skip-permissions',
+]);
+
+const CODEX_GUARDRAIL_ENFORCED_MODES = new Set<string>([
+  'suggest',
+  'read-only-unattended',
+  'auto-edit',
+  'full-auto',
+  'no-restrictions',
+]);
+
+export function shouldEnforceReadOnlyGuardrail(ctx: Context): boolean {
+  return policyFor(ctx)?.forbidDirectCodeWrites === true;
+}
+
+// External adapters without host read-only enforcement can edit without a host
+// permission callback. Antigravity and Codex enforce `forbidDirectCodeWrites`
+// underneath via `SessionStartOptions.enforceReadOnlyGuardrail` (locked ACP
+// plan + write rejection for Antigravity; locked read-only-unattended sandbox
+// for Codex). Claude Code has no equivalent host layer and stays fail-closed
+// (`plan` only).
 export function assertCoordinatorRuntimePermission(ctx: Context, mode: string | undefined): void {
   if (!ctx.runtime || ctx.runtime === 'builtin') return;
-  if (ctx.runtime === 'codex' && mode === 'read-only-unattended') return;
+  if (ctx.runtime === 'antigravity' && (mode === undefined || ANTIGRAVITY_GUARDRAIL_ENFORCED_MODES.has(mode))) return;
+  if (ctx.runtime === 'codex' && (mode === undefined || CODEX_GUARDRAIL_ENFORCED_MODES.has(mode))) return;
   if (mode === (ctx.runtime === 'codex' ? 'suggest' : 'plan')) return;
   if (policyFor(ctx)?.forbidDirectCodeWrites) {
     throw new Error('COORDINATOR_WRITE_DENIED: select read-only mode or delegate via agenteam employee send.');

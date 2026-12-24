@@ -2907,8 +2907,23 @@ class CodexProcess implements RuntimeProcess {
   sandbox: CodexSandboxMode = 'workspace-write';
   deferredTools?: ReturnType<typeof bindDeferredTools>;
   permissionMode = '';
+  enforceReadOnlyGuardrail = false;
+
+  isReadOnlyGuardrailEnforced(): boolean {
+    return this.enforceReadOnlyGuardrail;
+  }
+
+  isReadOnlyHostGateActive(): boolean {
+    return this.permissionMode === 'read-only-unattended' || this.enforceReadOnlyGuardrail;
+  }
+
+  isReadOnlyUnattendedEffective(): boolean {
+    return this.permissionMode === 'read-only-unattended'
+      || (this.enforceReadOnlyGuardrail && this.permissionMode !== 'suggest');
+  }
 
   requiresPermissionModeRestart(mode: string | undefined): boolean {
+    if (this.enforceReadOnlyGuardrail) return false;
     return (mode === 'read-only-unattended') !== (this.permissionMode === 'read-only-unattended');
   }
   defaultPermissionMode = 'full-auto';
@@ -3836,7 +3851,9 @@ export class CodexRuntime implements AgentRuntime {
       ? options.managedCodexExtensions
       : undefined;
     const extensionMaterialization = materializeManagedCodexExtensions(extensionSnapshot);
-    let runtimeMcpServers = options.permissionMode === 'read-only-unattended'
+    const enforceReadOnlyGuardrail = Boolean(options.enforceReadOnlyGuardrail);
+    const isReadOnlyGuarded = options.permissionMode === 'read-only-unattended' || enforceReadOnlyGuardrail;
+    let runtimeMcpServers = isReadOnlyGuarded
       ? [] : extensionSnapshot?.mcpServers ?? options.mcpServers;
     const usesManagedBrowserHost = runtimeSource === 'managed-provider'
       && runtimeMcpServers?.some(
@@ -4386,7 +4403,10 @@ export class CodexRuntime implements AgentRuntime {
         || options.scenario.type === 'cron';
       const defaultPermissionMode = isHeadlessAutomation ? 'no-restrictions' : 'full-auto';
       const permMode = options.permissionMode || defaultPermissionMode;
-      const { approval, sandbox, reviewer } = mapPermissionMode(permMode, runtimeSource);
+      const effectivePermMode = enforceReadOnlyGuardrail && permMode !== 'suggest'
+        ? 'read-only-unattended'
+        : permMode;
+      const { approval, sandbox, reviewer } = mapPermissionMode(effectivePermMode, runtimeSource);
       const baseWorkspacePolicy = codexWorkspacePolicyFromConfig(
         await codexProc.rpc.call('config/read', { cwd: effectiveCwd, includeLayers: false }, 10_000) as Parameters<typeof codexWorkspacePolicyFromConfig>[0],
       );
@@ -4400,6 +4420,7 @@ export class CodexRuntime implements AgentRuntime {
         options.model,
       );
       codexProc.defaultPermissionMode = defaultPermissionMode;
+      codexProc.enforceReadOnlyGuardrail = enforceReadOnlyGuardrail;
       codexProc.permissionMode = permMode;
       codexProc.approvalPolicy = approval;
       codexProc.sandbox = sandbox;
@@ -4444,7 +4465,7 @@ export class CodexRuntime implements AgentRuntime {
       } else {
         // The 0.177.3 namespace schema is experimental and start-only.
         if (enableManagedRawEvents && context.version === '0.177.3' && extensionSnapshot
-          && process.env.AGENTEAM_CODEX_DEFER_LOADING === '1' && permMode !== 'read-only-unattended') {
+          && process.env.AGENTEAM_CODEX_DEFER_LOADING === '1' && !isReadOnlyGuarded) {
           codexProc.deferredTools = bindDeferredTools(extensionSnapshot, codexProc.processGeneration);
         }
         const startParams = {
@@ -4456,7 +4477,7 @@ export class CodexRuntime implements AgentRuntime {
           sandbox,
           developerInstructions: options.systemPromptAppend || null,
           ephemeral: options.ephemeral ?? false,
-          ...(permMode !== 'read-only-unattended' && extensionSnapshot?.dynamicTools.length
+          ...(!isReadOnlyGuarded && extensionSnapshot?.dynamicTools.length
             ? { dynamicTools: codexProc.deferredTools?.declarations ?? extensionSnapshot.dynamicTools }
             : {}),
           ...(enableManagedRawEvents ? { experimentalRawEvents: true } : {}),
@@ -4835,12 +4856,17 @@ export class CodexRuntime implements AgentRuntime {
     const codexProc = process as CodexProcess;
     if (codexProc.exited) throw new Error('Codex process has exited');
     const nextMode = mode || codexProc.defaultPermissionMode;
-    const { approval, sandbox, reviewer } = mapPermissionMode(nextMode, codexProc.runtimeSource);
+    const effectiveNextMode = codexProc.enforceReadOnlyGuardrail && nextMode !== 'suggest'
+      ? 'read-only-unattended'
+      : nextMode;
+    const { approval, sandbox, reviewer } = mapPermissionMode(effectiveNextMode, codexProc.runtimeSource);
     if (reviewer === 'auto_review' && !codexProc.supportsApprovalsReviewer) {
       throw new Error('This Codex CLI does not support Approve for me. Update Codex or select Ask for approval / Full Access.');
     }
     codexProc.approvalsReviewer = reviewer;
-    if (nextMode === 'read-only-unattended') codexProc.abortPendingHostCalls('Read-only review');
+    if (codexProc.enforceReadOnlyGuardrail || effectiveNextMode === 'read-only-unattended') {
+      codexProc.abortPendingHostCalls('Read-only review');
+    }
     codexProc.permissionMode = nextMode;
     codexProc.approvalPolicy = approval;
     codexProc.sandbox = sandbox;
@@ -6179,7 +6205,7 @@ export class CodexRuntime implements AgentRuntime {
       codexProc.rpc.respond(rpcId, codexHostToolFailure(message));
     };
     // Host tools execute outside the filesystem sandbox.
-    if (codexProc.permissionMode === 'read-only-unattended') {
+    if (codexProc.isReadOnlyHostGateActive()) {
       reject('Read-only review');
       return;
     }
@@ -6310,7 +6336,7 @@ export class CodexRuntime implements AgentRuntime {
     }
     const requestId = String(rpcId);
     const track = (pending: PendingCodexRequest): boolean => {
-      if (codexProc.permissionMode === 'read-only-unattended') {
+      if (codexProc.isReadOnlyUnattendedEffective()) {
         const action = serializeCodexPermissionResponse(pending, 'deny');
         if (action.type === 'error') codexProc.rpc.respondError(rpcId, action.code, action.message);
         else codexProc.rpc.respond(rpcId, action.result);

@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { coerceExternalRuntimePermissionMode } from '../runtimes/external-session/runtime-config';
-import { assertCoordinatorRuntimePermission, coordinatorPreToolUse, coordinatorToolDenial } from './coordinator-guardrails';
+import {
+  assertCoordinatorRuntimePermission,
+  coordinatorPreToolUse,
+  coordinatorToolDenial,
+  shouldEnforceReadOnlyGuardrail,
+} from './coordinator-guardrails';
 import { writeEmployees } from './employee-store';
 import { buildSystemPromptAppend } from '../system-prompt';
 
@@ -24,17 +29,24 @@ it('coordinator enforces the current employee policy against the team root, incl
     writeEmployees([employee], { homeDir });
     expect(deny(repo)).toBeUndefined();
     writeEmployees([{ ...employee, coordinatorGuardrails: { forbidDirectCodeWrites: true, noWaitDispatch: true } }], { homeDir });
-    for (const mode of ['accept-edits', 'dangerously-skip-permissions', 'full_access', undefined]) {
-      expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'antigravity' }, mode)).toThrow('COORDINATOR');
+    expect(shouldEnforceReadOnlyGuardrail({ ...context, runtime: 'antigravity' })).toBe(true);
+    expect(shouldEnforceReadOnlyGuardrail({ ...context, runtime: 'codex' })).toBe(true);
+    for (const mode of ['plan', 'default', 'auto', 'accept-edits', 'dangerously-skip-permissions', undefined]) {
+      expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'antigravity' }, mode)).not.toThrow();
     }
-    expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'codex' }, 'suggest')).not.toThrow();
+    expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'antigravity' }, 'full_access')).toThrow('COORDINATOR_WRITE_DENIED');
     const codex = { ...context, runtime: 'codex' as const };
-    for (const mode of ['accept-edits', 'auto-edit', 'full-auto', 'no-restrictions']) {
-      expect(() => assertCoordinatorRuntimePermission(codex, mode)).toThrow('COORDINATOR_WRITE_DENIED');
+    for (const mode of ['suggest', 'read-only-unattended', 'auto-edit', 'full-auto', 'no-restrictions', undefined]) {
+      expect(() => assertCoordinatorRuntimePermission(codex, mode)).not.toThrow();
     }
-    expect(() => assertCoordinatorRuntimePermission(codex, 'read-only-unattended')).not.toThrow();
+    expect(() => assertCoordinatorRuntimePermission(codex, 'accept-edits')).toThrow('COORDINATOR_WRITE_DENIED');
     expect(coerceExternalRuntimePermissionMode('read-only-unattended', 'codex', 'start')).toBe('read-only-unattended');
-    expect(() => assertCoordinatorRuntimePermission({ ...context, runtime: 'antigravity' }, 'plan')).not.toThrow();
+    // Claude Code has no equivalent host read-only enforcement layer and MUST stay fail-closed (plan only).
+    const claude = { ...context, runtime: 'claude-code' as const };
+    expect(() => assertCoordinatorRuntimePermission(claude, 'plan')).not.toThrow();
+    for (const mode of ['default', 'acceptEdits', 'bypassPermissions', 'dangerously-skip-permissions', 'auto', undefined]) {
+      expect(() => assertCoordinatorRuntimePermission(claude, mode)).toThrow('COORDINATOR_WRITE_DENIED');
+    }
     for (const path of ['hard.md', join(repo, 'new.md'), 'escape/sub/plan.md', 'dangling/day.md', '../Team-Hub/new.md', 'workspace/app.ts', '~/a.md', repo, '../Team-Hub/a.ts', '..\\Team-Hub/a.ts', 'escape/new/a.ts', 'escape', 'escape/../x', 'C:\\other\\x', '']) {
       expect(deny(path)).toContain('employee send');
     }
