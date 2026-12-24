@@ -2913,15 +2913,6 @@ class CodexProcess implements RuntimeProcess {
     return this.enforceReadOnlyGuardrail;
   }
 
-  isReadOnlyHostGateActive(): boolean {
-    return this.permissionMode === 'read-only-unattended' || this.enforceReadOnlyGuardrail;
-  }
-
-  isReadOnlyUnattendedEffective(): boolean {
-    return this.permissionMode === 'read-only-unattended'
-      || (this.enforceReadOnlyGuardrail && this.permissionMode !== 'suggest');
-  }
-
   requiresPermissionModeRestart(mode: string | undefined): boolean {
     if (this.enforceReadOnlyGuardrail) return false;
     return (mode === 'read-only-unattended') !== (this.permissionMode === 'read-only-unattended');
@@ -3020,6 +3011,19 @@ class CodexProcess implements RuntimeProcess {
     this.cleanupExtensionResources();
     this.cleanupExtensionResources = () => {};
   }
+}
+
+function isCodexReadOnlyHostGateActive(
+  codexProc: Pick<CodexProcess, 'permissionMode' | 'enforceReadOnlyGuardrail'>,
+): boolean {
+  return codexProc.permissionMode === 'read-only-unattended' || Boolean(codexProc.enforceReadOnlyGuardrail);
+}
+
+function isCodexReadOnlyUnattendedEffective(
+  codexProc: Pick<CodexProcess, 'permissionMode' | 'enforceReadOnlyGuardrail'>,
+): boolean {
+  return codexProc.permissionMode === 'read-only-unattended'
+    || (Boolean(codexProc.enforceReadOnlyGuardrail) && codexProc.permissionMode !== 'suggest');
 }
 
 // ─── Permission mode mapping ───
@@ -6205,7 +6209,7 @@ export class CodexRuntime implements AgentRuntime {
       codexProc.rpc.respond(rpcId, codexHostToolFailure(message));
     };
     // Host tools execute outside the filesystem sandbox.
-    if (codexProc.isReadOnlyHostGateActive()) {
+    if (isCodexReadOnlyHostGateActive(codexProc)) {
       reject('Read-only review');
       return;
     }
@@ -6336,7 +6340,7 @@ export class CodexRuntime implements AgentRuntime {
     }
     const requestId = String(rpcId);
     const track = (pending: PendingCodexRequest): boolean => {
-      if (codexProc.isReadOnlyUnattendedEffective()) {
+      if (isCodexReadOnlyUnattendedEffective(codexProc)) {
         const action = serializeCodexPermissionResponse(pending, 'deny');
         if (action.type === 'error') codexProc.rpc.respondError(rpcId, action.code, action.message);
         else codexProc.rpc.respond(rpcId, action.result);
