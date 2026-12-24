@@ -401,10 +401,23 @@ function titlePermissionMode(runtimeType: RuntimeType): string {
 }
 
 /**
+ * CLI flags verified against `claude --help` (and compatible with `--session-id`)
+ * to keep Claude Code title utility turns lightweight, non-persistent, and free
+ * of MCP servers or slash-command/skill loading.
+ */
+const CLAUDE_CODE_TITLE_LIGHTWEIGHT_ARGS = [
+  '--no-session-persistence',
+  '--strict-mcp-config',
+  '--disable-slash-commands',
+];
+
+/**
  * Project a title utility turn onto the shared external-runtime start contract.
- * Runtime identity is preserved, while Managed Codex deliberately receives no
- * workspace MCP injection. Kept pure so the identity/capability boundary is
- * regression-testable without spawning a real CLI process.
+ * Runtime identity and caller model are preserved (no implicit model switching),
+ * while both Claude Code and Codex (managed-provider & system-cli) receive
+ * same-model lightweight constraints (`reasoningEffort: 'low'`, `ephemeral: true`,
+ * and runtime-specific MCP/persistence/skill suppression). Kept pure so the
+ * identity/capability boundary is regression-testable without spawning a CLI.
  */
 export function buildExternalTitleSessionOptions(input: {
   sessionId: string;
@@ -432,6 +445,19 @@ export function buildExternalTitleSessionOptions(input: {
     // Placeholder — title-gen passes its own systemPromptAppend and explicit permissionMode,
     // so scenario-driven branches in each runtime (default-mode/L2-prompt) never fire.
     scenario: { type: 'desktop' },
+    // Title generation is a short text task. Keep the caller's model, cap
+    // reasoning effort at 'low', and mark the throwaway turn ephemeral across
+    // both Codex (managed-provider & system-cli) and Claude Code.
+    ...(input.runtimeType === 'codex' || input.runtimeType === 'claude-code' ? {
+      reasoningEffort: 'low',
+      ephemeral: true,
+    } : {}),
+    // Claude Code honors `--no-session-persistence`, `--strict-mcp-config`
+    // (skip all MCP servers when no `--mcp-config` is passed), and
+    // `--disable-slash-commands` (skip skills/commands).
+    ...(input.runtimeType === 'claude-code' ? {
+      additionalArgs: [...CLAUDE_CODE_TITLE_LIGHTWEIGHT_ARGS],
+    } : {}),
     // Runtime Source is part of Codex identity. Without this, startSession()
     // defaults to system-cli even when the owning Session is Managed Codex.
     ...(input.runtimeType === 'codex' ? {
@@ -441,10 +467,6 @@ export function buildExternalTitleSessionOptions(input: {
       // intentionally keeps its user-owned native config unchanged.
       ...(input.runtimeSource === 'managed-provider' ? {
         mcpServers: [],
-        // Title generation is a short text task. Do not inherit a user's xhigh
-        // effort or persist a throwaway Managed Codex thread.
-        reasoningEffort: 'low',
-        ephemeral: true,
       } : {}),
     } : {}),
   };
