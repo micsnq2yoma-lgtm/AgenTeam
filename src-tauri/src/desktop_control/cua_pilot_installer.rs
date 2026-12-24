@@ -54,7 +54,7 @@ pub(super) fn manifest(bytes: &[u8], signature: &[u8]) -> Result<Manifest, ()> {
     .map(|v| v.parse::<u32>().expect("cargo version"));
     origin(&m.url).map_err(|_| ())?;
     if m.component != "cua-pilot-windows-x86_64"
-        || m.protocol != 1
+        || m.protocol != 2
         || m.min_host > version
         || !(1..=MAX).contains(&m.size)
         || [&m.sha256, &m.certificate_sha256]
