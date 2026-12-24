@@ -2851,6 +2851,14 @@ function WorkspaceTree({
         const memberEarlier = leaderSessions.length > 0
           ? earlier.filter((session) => !isLeaderSession(session))
           : earlier;
+        const hasExpandedMore = sessionLimits[key] !== undefined;
+        const earlierFoldedIntoLoadMore = hiddenRecentCount > 0
+          && memberEarlier.length > 0
+          && !hasExpandedMore
+          && !earlierExpanded;
+        const loadMoreCount = earlierFoldedIntoLoadMore
+          ? hiddenRecentCount + memberEarlier.length
+          : hiddenRecentCount;
         // Chat labels start 3rem from the list edge. Tree controls share the
         // members' 2rem branch indent, while plain rows already inherit it.
         const pagingInset = faceMode === 'meeting' ? 'pl-[30px]' : leaderSessions.length ? 'pl-10' : 'pl-2';
@@ -3036,12 +3044,12 @@ function WorkspaceTree({
                         >
                           <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
                           <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                            <span>{t('globalSidebar.earlierCount', { count: hiddenRecentCount })}</span>
+                            <span>{t('globalSidebar.earlierCount', { count: loadMoreCount })}</span>
                             <ChevronDownIcon className="h-3 w-3 shrink-0" />
                           </span>
                         </button>
                       )}
-                      {memberEarlier.length > 0 && (
+                      {memberEarlier.length > 0 && !earlierFoldedIntoLoadMore && (
                         <div className={memberRecent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
                           <button
                             type="button"
