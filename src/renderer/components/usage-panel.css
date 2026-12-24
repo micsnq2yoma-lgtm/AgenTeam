@@ -8,6 +8,19 @@
   animation: usage-draw 240ms cubic-bezier(.22,1,.36,1);
 }
 @keyframes usage-draw { from { stroke-dashoffset: var(--arc-length); } }
+.usage-gauge .usage-needle {
+  transform-origin: 12px 13px;
+  transform: rotate(var(--needle-angle));
+  transition: transform 280ms cubic-bezier(.22, 1, .36, 1), color 160ms ease-out;
+}
+.usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-needle {
+  animation: usage-needle-sweep 340ms cubic-bezier(.22, 1, .36, 1);
+}
+@keyframes usage-needle-sweep {
+  0% { transform: rotate(-125deg); }
+  62% { transform: rotate(min(125deg, calc(var(--needle-angle) + 18deg))); }
+  100% { transform: rotate(var(--needle-angle)); }
+}
 .usage-panel {
   position: relative;
   color: var(--ink);
@@ -64,5 +77,6 @@
 @media (prefers-reduced-motion: reduce) {
   .usage-gauge [data-level], .usage-row strong,
   .usage-gauge, .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-arc,
+  .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-needle,
   .usage-panel, .usage-bar i { animation: none; transition: none; }
 }

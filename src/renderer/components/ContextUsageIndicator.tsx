@@ -80,7 +80,6 @@ function UnifiedSingleRing({ outerPercent, needlePercent, gaugeLevel, high }: {
   const clampedNeedle = Math.min(100, Math.max(0, needlePercent));
   const dashOffset = GAUGE_ARC_LENGTH * (1 - clampedOuter / 100);
   const needleAngleDeg = GAUGE_START_DEG + (clampedNeedle / 100) * GAUGE_SWEEP_DEG;
-  const needleTip = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_NEEDLE_LENGTH, needleAngleDeg);
 
   return (
     <svg
@@ -116,8 +115,11 @@ function UnifiedSingleRing({ outerPercent, needlePercent, gaugeLevel, high }: {
       <line
         x1={GAUGE_CX}
         y1={GAUGE_CY}
-        x2={needleTip.x}
-        y2={needleTip.y}
+        x2={GAUGE_CX}
+        y2={GAUGE_CY - GAUGE_NEEDLE_LENGTH}
+        className="usage-needle"
+        data-needle-angle={needleAngleDeg}
+        style={{ '--needle-angle': needleAngleDeg + 'deg' } as React.CSSProperties}
         stroke="currentColor"
         strokeWidth={1.7}
         strokeLinecap="round"

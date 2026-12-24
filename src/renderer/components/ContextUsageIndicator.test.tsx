@@ -523,13 +523,18 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
         const view = render(<ContextUsageIndicator />);
         const btn = screen.getByRole('button', { name: `上下文已使用 ${usedPercent}%` });
         const needle = btn.querySelector('[data-gauge-needle]');
-        const x2 = Number(needle?.getAttribute('x2'));
-        const y2 = Number(needle?.getAttribute('y2'));
+        expect(needle).toHaveClass('usage-needle');
+        expect(needle).toHaveAttribute('x1', '12');
+        expect(needle).toHaveAttribute('y1', '13');
+        expect(needle).toHaveAttribute('x2', '12');
+        expect(needle).toHaveAttribute('y2', '7.8');
+        const angle = needle?.getAttribute('data-needle-angle');
+        expect(needle).toHaveStyle({ '--needle-angle': angle + 'deg' });
         const stroke = needle?.getAttribute('stroke');
         const arc = btn.querySelector('[data-gauge-arc]');
         const arcStroke = arc?.getAttribute('stroke') ?? null;
         view.unmount();
-        return { x2, y2, stroke, arcStroke };
+        return { angle, stroke, arcStroke };
       };
 
       const atZero = readTip(0);
@@ -545,13 +550,23 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(atFull.stroke).toBe('currentColor');
 
       // 0% points bottom-left (-125°), 50% points straight up (0°), 100% points bottom-right (+125°).
-      expect(atZero.x2).toBeLessThan(12);
-      expect(atZero.y2).toBeGreaterThan(13);
-      expect(atHalf.x2).toBeCloseTo(12, 1);
-      expect(atHalf.y2).toBeLessThan(13);
-      expect(atFull.x2).toBeGreaterThan(12);
-      expect(atFull.y2).toBeGreaterThan(13);
-      expect(atZero.y2).toBeCloseTo(atFull.y2, 1);
+      expect(atZero.angle).toBe('-125');
+      expect(atHalf.angle).toBe('0');
+      expect(atFull.angle).toBe('125');
+    });
+
+    it('sweeps around the hub on hover, keyboard focus and expansion unless motion is reduced', () => {
+      const css = readFileSync(resolve(import.meta.dirname, 'usage-panel.css'), 'utf8');
+      const [normal, reduced] = css.split('@media (prefers-reduced-motion: reduce)');
+      const selector = '.usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-needle';
+      expect(normal).toContain(selector);
+      expect(normal).toContain('transform-origin: 12px 13px');
+      expect(normal).toContain('transition: transform 280ms');
+      expect(normal).toContain('animation: usage-needle-sweep 340ms');
+      expect(normal).toContain('@keyframes usage-needle-sweep');
+      expect(normal).toContain('rotate(min(125deg, calc(var(--needle-angle) + 18deg)))');
+      expect(reduced).toContain(selector);
+      expect(reduced).toContain('animation: none; transition: none');
     });
 
     it('renders matching arc and needle for quota-only LauncherQuotaRingIndicator', async () => {
@@ -568,8 +583,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(arc?.getAttribute('stroke')).toBe('currentColor');
       expect(needle?.getAttribute('stroke')).toBe('currentColor');
       expect(hub?.getAttribute('fill')).toBe('currentColor');
-      // 82% is past the 50% midpoint, so the needle points to the right half (x2 > 12).
-      expect(Number(needle?.getAttribute('x2'))).toBeGreaterThan(12);
+      expect(needle).toHaveAttribute('data-needle-angle', '80');
     });
 
     it('never leaks rejected Claude quota into non-subscription (DeepSeek / API) sessions', async () => {
