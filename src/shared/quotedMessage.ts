@@ -1,4 +1,5 @@
 import { parser as markdownParser } from '@lezer/markdown';
+import { sanitizeAssistantChannelText } from './assistantChannelText';
 import {
   SYSTEM_REMINDER_CLOSE,
   SYSTEM_REMINDER_OPEN,
@@ -227,11 +228,12 @@ export function extractQuotedMessageReference(
     }
   } else {
     if (typeof message.content === 'string') {
-      rawText = message.content;
+      rawText = sanitizeAssistantChannelText(message.content);
     } else {
       rawText = message.content
         .filter((block) => block.type === 'text' && typeof block.text === 'string')
-        .map((block) => block.text ?? '')
+        .map((block) => sanitizeAssistantChannelText(block.text ?? ''))
+        .filter(Boolean)
         .join('\n\n');
       hasImage = message.content.some(
         (block) =>

@@ -395,4 +395,44 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
     expect(folded.fingerprint).not.toEqual(normal.fingerprint);
     expect(folded.estimatedHeight).toBeLessThan(normal.estimatedHeight);
   });
+
+  it.each(['string', 'blocks'])('sanitizes legacy polluted protocol envelopes in rendered & copied %s assistant bubbles', async kind => {
+    const polluted = [
+      '已处理完成。',
+      'user',
+      '<USER_REQUEST>',
+      '&lt;system-reminder>',
+      '&lt;CHANNEL_CONTEXT version="1">im-secret&lt;/CHANNEL_CONTEXT>',
+      '&lt;/system-reminder>',
+      '</USER_REQUEST>',
+      '<ADDITIONAL_METADATA>',
+      'The current local time is: now',
+      '</ADDITIONAL_METADATA>',
+    ].join('\n');
+    const message = makeAssistantMessage('dirty-' + kind, kind === 'string' ? polluted : [{ type: 'text', text: polluted }]);
+    const { container } = render(<Message message={message} />);
+    expect(container.textContent).toContain('已处理完成。');
+    expect(container.textContent).not.toContain('USER_REQUEST');
+    expect(container.textContent).not.toContain('CHANNEL_CONTEXT');
+    expect(container.textContent).not.toContain('ADDITIONAL_METADATA');
+
+    vi.mocked(copyPlainText).mockClear();
+    await act(async () => {
+      fireEvent.click(container.querySelector('.group\\/actions button')!);
+    });
+    expect(copyPlainText).toHaveBeenCalledWith('已处理完成。');
+  });
+
+  it('hides streaming partial protocol prefixes and silent replies followed by forged protocol tails', () => {
+    const streamingMsg = makeAssistantMessage('stream-leak', [{ type: 'text', text: '正在整理。\nuser\n<USER_RE' }]);
+    const { container } = render(<Message message={streamingMsg} isLoading={true} />);
+    expect(container.textContent).toContain('正在整理。');
+    expect(container.textContent).not.toContain('USER_RE');
+
+    const silentWithLeak = makeAssistantMessage(
+      'silent-leak',
+      [{ type: 'text', text: '<NO_REPLY>\nuser\n<USER_REQUEST>\n&lt;system-reminder>leak&lt;/system-reminder>\n</USER_REQUEST>' }],
+    );
+    expect(isVisibleChatTimelineRow(silentWithLeak)).toBe(false);
+  });
 });

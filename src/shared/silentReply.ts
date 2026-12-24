@@ -7,7 +7,14 @@
  * `im::session_delivery::is_silent_assistant_reply_text`.
  */
 import { SILENT_REPLY_TOKENS, stripTrailingSilentReply } from './assistantChannelText';
-export { sanitizeAssistantChannelText, SILENT_REPLY_TOKENS, stripTrailingSilentReply } from './assistantChannelText';
+export {
+  sanitizeAssistantChannelText,
+  sanitizeAssistantStreamingText,
+  SILENT_REPLY_TOKENS,
+  stripAssistantProtocolEnvelopes,
+  stripAssistantStreamingProtocolEnvelopes,
+  stripTrailingSilentReply,
+} from './assistantChannelText';
 
 function matchesTokens(text: string, streaming: boolean): boolean {
   const trimmed = text.trim();

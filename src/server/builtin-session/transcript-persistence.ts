@@ -1,3 +1,4 @@
+import { stripAssistantProtocolEnvelopes } from '../../shared/assistantChannelText';
 import {
   appendSessionMessages,
   getActiveSessionTranscript,
@@ -115,7 +116,7 @@ export async function persistTranscriptNow(options: {
   }
 
   const tail = transcriptState.messages.slice(cursor.persistedMessageCount, boundedTargetCount);
-  const tailMapped = tail.map(messageWireToSessionMessage);
+  const tailMapped = tail.map(messageWireToSessionMessage).map(sanitizeLegacyAssistantSessionMessage);
   const result = await appendSessionMessages(options.sessionId, cursor, tailMapped);
   if (!result.ok) {
     if ('cursor' in result) {
@@ -335,4 +336,43 @@ function seedThoughtSignatureCacheFromTranscript(): void {
   if (thoughtSigEntries.length > 0) {
     seedBridgeThoughtSignatures(thoughtSigEntries);
   }
+}
+
+function sanitizeLegacyAssistantSessionMessage(message: SessionMessage): SessionMessage {
+  if (message.role !== 'assistant' || message.messageKind === 'diagnostic' || !message.content) {
+    return message;
+  }
+  if (message.content.startsWith('[') && message.content.includes('"type"')) {
+    try {
+      const blocks = JSON.parse(message.content) as Array<{ type?: string; text?: unknown }>;
+      if (Array.isArray(blocks)) {
+        let changed = false;
+        const sanitized = blocks.map(block => {
+          if (block.type !== 'text' || typeof block.text !== 'string') return block;
+          const cleaned = stripAssistantProtocolEnvelopes(block.text);
+          if (cleaned !== block.text) {
+            changed = true;
+            console.warn('[agent-session] sanitized leaked protocol envelope on legacy persist', {
+              messageId: message.id,
+              before: block.text.length,
+              after: cleaned.length,
+            });
+            return { ...block, text: cleaned };
+          }
+          return block;
+        });
+        return changed ? { ...message, content: JSON.stringify(sanitized) } : message;
+      }
+    } catch {
+      // Fall through to plain text sanitization.
+    }
+  }
+  const cleaned = stripAssistantProtocolEnvelopes(message.content);
+  if (cleaned === message.content) return message;
+  console.warn('[agent-session] sanitized leaked protocol envelope on legacy persist', {
+    messageId: message.id,
+    before: message.content.length,
+    after: cleaned.length,
+  });
+  return { ...message, content: cleaned };
 }

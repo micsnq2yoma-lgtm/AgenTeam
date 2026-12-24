@@ -1,4 +1,8 @@
 import type { TranscriptObject, TranscriptOperation } from '../../shared/sessionTranscript';
+import {
+  stripAssistantProtocolEnvelopes,
+  stripAssistantStreamingProtocolEnvelopes,
+} from '../../shared/assistantChannelText';
 import { ProductTranscriptContent, type ProductBlockTarget } from './content';
 
 type NativeBlock = { type: string; target: ProductBlockTarget; index?: number; confirmed: boolean; fragments?: { target: ProductBlockTarget; end?: number }[] };
@@ -18,6 +22,8 @@ export class TranscriptPresentation {
   private readonly nativeStreams = new Map<number, NativeBlock>();
   private readonly retractedUuids = new Set<string>();
   private readonly retractedNativeMessages = new Set<string>();
+  private readonly rawTextByBlock = new Map<string, string>();
+  private readonly warnedSanitizeBlocks = new Set<string>();
 
   constructor(readonly content: ProductTranscriptContent, publish?: (operation: TranscriptOperation) => void, private readonly onTextComplete?: (target: ProductBlockTarget) => void) {
     content.writer.subscribeOperations(operation => {
@@ -30,6 +36,12 @@ export class TranscriptPresentation {
       }
       for (const [id, message] of this.nativeMessages) {
         if (message.blocks.every(block => removed.has(block.target.messageId))) this.nativeMessages.delete(id);
+      }
+      for (const key of this.rawTextByBlock.keys()) {
+        if (operation.messageIds.some(id => key.startsWith(`${id}/`))) {
+          this.rawTextByBlock.delete(key);
+          this.warnedSanitizeBlocks.delete(key);
+        }
       }
     });
     if (publish) content.writer.subscribeOperations(publish);
@@ -145,7 +157,16 @@ export class TranscriptPresentation {
         if (entry.target.subagentToolId) {
           this.content.confirmText(entry.target, field, block.text);
           textDelta = block.text.startsWith(oldText) ? block.text.slice(oldText.length) : '';
-        } else textDelta = this.confirmRootText(entry, 'text', block.text);
+        } else {
+          const cleaned = stripAssistantProtocolEnvelopes(block.text);
+          if (cleaned !== block.text) {
+            this.warnProtocolRemoved(entry.target, block.text.length, cleaned.length);
+          }
+          for (const part of entry.fragments ?? [{ target: entry.target }]) {
+            this.clearRawTextState(part.target);
+          }
+          textDelta = this.confirmRootText(entry, 'text', cleaned);
+        }
       } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
         if (entry.target.subagentToolId) this.content.confirmText(entry.target, 'result', block.thinking);
         else this.confirmRootText(entry, 'thinking', block.thinking);
@@ -264,6 +285,7 @@ export class TranscriptPresentation {
     const start = fragments.length > 1 ? fragments[fragments.length - 2].end! : 0;
     last.end = start + (typeof text === 'string' ? text.length : 0);
     const wasComplete = this.content.readBlock(last.target)?.isComplete;
+    if (type === 'text') this.finalizeTextBlockSanitize(last.target);
     this.content.writer.observe({ kind: 'message-update', messageId: last.target.messageId, details: {}, clear: ['sdkUuid'] });
     this.content.updateBlock(last.target, { isComplete: true });
     if (type === 'text' && !wasComplete) this.onTextComplete?.(last.target);
@@ -313,10 +335,45 @@ export class TranscriptPresentation {
   closeText(details: TranscriptObject = {}): void {
     if (this.text) {
       const wasComplete = this.content.readBlock(this.text)?.isComplete;
+      this.finalizeTextBlockSanitize(this.text);
       this.content.updateBlock(this.text, { ...details, isComplete: true }, true);
       if (!wasComplete) this.onTextComplete?.(this.text);
     }
     this.text = undefined;
+  }
+
+  private clearRawTextState(target: ProductBlockTarget): void {
+    const key = blockKey(target);
+    this.rawTextByBlock.delete(key);
+    this.warnedSanitizeBlocks.delete(key);
+  }
+
+  private warnProtocolRemoved(target: ProductBlockTarget, before: number, after: number): void {
+    const key = blockKey(target);
+    if (this.warnedSanitizeBlocks.has(key)) return;
+    this.warnedSanitizeBlocks.add(key);
+    console.warn('[transcript-sanitize]', {
+      reason: 'protocol_removed',
+      messageId: target.messageId,
+      blockId: target.blockId,
+      before,
+      after,
+    });
+  }
+
+  private finalizeTextBlockSanitize(target: ProductBlockTarget): void {
+    const key = blockKey(target);
+    const raw = this.rawTextByBlock.get(key);
+    if (raw !== undefined) {
+      const cleaned = stripAssistantProtocolEnvelopes(raw);
+      if (cleaned !== raw) {
+        this.warnProtocolRemoved(target, raw.length, cleaned.length);
+      }
+      this.content.confirmText(target, 'text', cleaned);
+      this.clearRawTextState(target);
+      return;
+    }
+    this.content.sanitizeTextBlock(target);
   }
 
   closeThinking(): void {
@@ -337,7 +394,26 @@ export class TranscriptPresentation {
     if (event === 'chat:message-chunk') {
       if (typeof payload === 'string' && payload) {
         const target = this.textTarget();
-        if (!this.isConfirmed(target)) this.content.append(target, 'text', payload);
+        if (!this.isConfirmed(target)) {
+          const key = blockKey(target);
+          const currentVal = this.content.readBlock(target)?.text;
+          const current = typeof currentVal === 'string' ? currentVal : '';
+          const prevRaw = this.rawTextByBlock.get(key) ?? current;
+          const nextRaw = prevRaw + payload;
+          this.rawTextByBlock.set(key, nextRaw);
+          if (!nextRaw.includes('<') && !nextRaw.includes('&lt;')) {
+            this.content.append(target, 'text', payload);
+          } else {
+            const visible = stripAssistantStreamingProtocolEnvelopes(nextRaw);
+            if (visible !== current) {
+              this.content.confirmText(target, 'text', visible);
+            }
+            const completeCleaned = stripAssistantProtocolEnvelopes(nextRaw);
+            if (completeCleaned !== nextRaw) {
+              this.warnProtocolRemoved(target, nextRaw.length, completeCleaned.length);
+            }
+          }
+        }
       }
       return;
     }
@@ -436,6 +512,10 @@ export class TranscriptPresentation {
       }
     }
   }
+}
+
+function blockKey(target: ProductBlockTarget): string {
+  return `${target.messageId}/${target.blockId}`;
 }
 
 function object(value: unknown): TranscriptObject | undefined {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { stripAssistantProtocolEnvelopes } from '../../shared/assistantChannelText';
 import { buildFilePatchDisplayDescriptor, type FilePatchToolLike } from '../../shared/toolDisplay/filePatch';
 import {
   fromStoredTranscriptMessage,
@@ -224,6 +225,22 @@ export class ProductTranscriptContent {
     return false;
   }
 
+  sanitizeTextBlock(target: ProductBlockTarget): boolean {
+    const block = this.readBlock(target);
+    if (!block || block.type !== 'text' || typeof block.text !== 'string' || !block.text) return false;
+    const cleaned = stripAssistantProtocolEnvelopes(block.text);
+    if (cleaned === block.text) return false;
+    this.confirmText(target, 'text', cleaned);
+    console.warn('[transcript-sanitize]', {
+      reason: 'protocol_removed',
+      messageId: target.messageId,
+      blockId: target.blockId,
+      before: block.text.length,
+      after: cleaned.length,
+    });
+    return true;
+  }
+
   finishTurn(status: Exclude<TranscriptTurn['status'], 'running'>, details: Partial<TranscriptMessageDetails> = {}): string | null {
     const turn = this.currentTurn;
     if (!turn) return this.assistantId;
@@ -231,6 +248,9 @@ export class ProductTranscriptContent {
     const messageId = this.assistantId;
     const message = messageId ? this.writer.projection.messages.get(messageId) : undefined;
     if (message && Array.isArray(message.content)) for (const block of message.content) {
+      if (block.type === 'text') {
+        this.sanitizeTextBlock({ messageId: message.id, blockId: block.id });
+      }
       if ((block.type === 'text' || block.type === 'thinking') && !block.isComplete) {
         this.updateBlock({ messageId: message.id, blockId: block.id }, { isComplete: true,
           ...(block.type === 'thinking' && typeof block.thinkingStartedAt === 'number'

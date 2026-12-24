@@ -33,7 +33,7 @@ import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
 import { buildReplyMarkdown, downloadMarkdown, localDateStr } from '@/utils/markdownExport';
 import { formatDuration, formatTokens } from '@/utils/formatTokens';
-import { stripTrailingSilentReply } from '../../shared/silentReply';
+import { sanitizeAssistantChannelText, sanitizeAssistantStreamingText } from '../../shared/silentReply';
 import { userTimelineDisplay, silentRun, silentReplyDisplay, visibleAssistantBlocks } from '@/utils/chatTimelineRows';
 import { groupContentBlocksForDisplay, isToolContentBlock } from '@/utils/contentBlockDisplay';
 import { copyPlainText } from '@/utils/clipboard';
@@ -168,7 +168,7 @@ function formatLocalCommandOutput(content: string): string {
  * Only includes text blocks (excludes thinking/tool content).
  */
 function extractAssistantText(content: MessageType['content']): string {
-  if (typeof content === 'string') return stripTrailingSilentReply(content);
+  if (typeof content === 'string') return sanitizeAssistantChannelText(content);
   return visibleAssistantBlocks(content)
     .filter((b): b is ContentBlock & { type: 'text' } => b.type === 'text')
     .map(b => b.text || '')
@@ -732,7 +732,9 @@ const Message = memo(function Message({
     ? <AttachmentPreviewList attachments={attachmentItems(message)} compact onPreview={openPreview} />
     : null;
   if (typeof message.content === 'string' && !silent) {
-    const text = stripTrailingSilentReply(message.content, isLoading);
+    const text = isLoading
+      ? sanitizeAssistantStreamingText(message.content)
+      : sanitizeAssistantChannelText(message.content);
     const hasWidgets = hasWidgetTags(text);
     return (
       <div className="flex justify-start w-full py-2 select-none" data-role="assistant" data-message-id={message.id}>
