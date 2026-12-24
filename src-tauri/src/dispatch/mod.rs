@@ -225,7 +225,13 @@ pub(crate) fn valid_receipt(team: &str, root: &str, child: &str, requests: &[Str
     .unwrap_or(false)
 }
 
-fn reserve() -> Result<Option<(crate::inbox::PendingInboxMessage, PathBuf)>, String> {
+struct Reservation {
+    msg: crate::inbox::PendingInboxMessage,
+    workspace: PathBuf,
+    fresh: Option<Seat>,
+}
+
+fn reserve() -> Result<Option<Reservation>, String> {
     access(true, |q, data| {
         for n in 0..q.items.len() {
             if !q.runnable(n) {
@@ -244,16 +250,21 @@ fn reserve() -> Result<Option<(crate::inbox::PendingInboxMessage, PathBuf)>, Str
             );
             msg.message_id = a.message.clone();
             let workspace = a.workspace.clone();
+            let fresh = a.fresh.clone();
             i.state = State::Running;
             i.assignment = Some(a);
-            return Ok(Some((msg, workspace)));
+            return Ok(Some(Reservation {
+                msg,
+                workspace,
+                fresh,
+            }));
         }
         Ok(None)
     })
 }
 
 pub(crate) async fn run() {
-    use crate::inbox::deliver::{deliver_with_resume, DeliverOutcome};
+    use crate::inbox::deliver::{prepare_existing_delivery, DeliverOutcome};
     loop {
         let pending =
             access(false, |q, _| Ok((0..q.items.len()).any(|n| q.runnable(n)))).unwrap_or(false);
@@ -270,9 +281,27 @@ pub(crate) async fn run() {
                 .is_none()
             {
                 observation::balance_if_needed().await;
-                if let Ok(Some((msg, path))) = reserve() {
+                if let Ok(Some(Reservation {
+                    msg,
+                    workspace: path,
+                    fresh,
+                })) = reserve()
+                {
                     let id = msg.message_id.clone();
-                    let outcome = deliver_with_resume(app, manager, msg, Some(path)).await;
+                    let outcome = if let Some(seat) = fresh {
+                        start_temporary(app, manager, msg, seat).await
+                    } else {
+                        match prepare_existing_delivery(app, manager, msg, path).await {
+                            Ok(prepared) => {
+                                prepared
+                                    .admit(app, None, || {
+                                        access(false, |q, data| recheck(q, data, &id))
+                                    })
+                                    .await
+                            }
+                            Err(outcome) => outcome,
+                        }
+                    };
                     if matches!(
                         outcome,
                         DeliverOutcome::Rejected { .. }
@@ -352,4 +381,91 @@ fn status(q: &Queue, team: &str, root: &str, data: &Path) -> Value {
     json!({"paused":q.paused,"offlineUntil":q.offline_until,"queueLength":waiting,
         "pools":pools,"quotaSnapshot":quotas,"metered":q.policy.metered,
         "diskFloorGiB":10,"diskRecoveryGiB":15,"heavyFloorGiB":20})
+}
+
+// Cold startup can span a pause, credential change or employee reset. Recheck the
+// original reservation in a private snapshot before handing it to the runtime.
+fn recheck(queue: &Queue, data: &Path, id: &str) -> Result<(), String> {
+    let mut trial = queue.clone();
+    let n = trial
+        .items
+        .iter()
+        .position(|i| {
+            i.state == State::Running && i.assignment.as_ref().is_some_and(|a| a.message == id)
+        })
+        .ok_or("Reservation revoked")?;
+    let original = trial.items[n]
+        .assignment
+        .take()
+        .ok_or("Missing assignment")?;
+    trial.items[n].state = State::Waiting;
+    trial.health.entry(original.pool.clone()).or_default().probe = false;
+    trial.policy.seats.retain(|s| {
+        s.session == original.session
+            && s.pool == original.pool
+            && s.account_scope == original.account
+    });
+    let selected = trial.choose(n, data)?;
+    if selected.fresh != original.fresh
+        || selected.paid != original.paid
+        || selected.peak != original.peak
+        || selected.workspace != original.workspace
+    {
+        return Err("Approved target changed".into());
+    }
+    Ok(())
+}
+
+async fn start_temporary(
+    app: &tauri::AppHandle,
+    manager: &crate::sidecar::ManagedSidecarManager,
+    msg: crate::inbox::PendingInboxMessage,
+    seat: Seat,
+) -> crate::inbox::deliver::DeliverOutcome {
+    use crate::inbox::deliver::{prepare_fresh_session, DeliverOutcome, FreshSessionStartRequest};
+    let id = msg.message_id;
+    let request = FreshSessionStartRequest {
+        agent_id: seat.team.clone(),
+        workspace_path: seat.workspace.to_string_lossy().into_owned(),
+        from_session_id: msg.from_session_id,
+        from_label: msg.from_label,
+        source_kind: msg.source_kind,
+        reply_back: true,
+        result_mode: None,
+        title: Some("Temporary review".into()),
+        model: Some(seat.model.clone()),
+        reasoning_effort: seat.effort.clone(),
+        prompt: msg.text,
+    };
+    let mut prepared = match prepare_fresh_session(app, manager, request, Some(id.clone())).await {
+        Ok(p) => p,
+        Err(_) => return DeliverOutcome::SessionNotFound,
+    };
+    prepared.temporary = Some((seat.provider.clone(), seat.permission.clone()));
+    let session = prepared.session_id().to_owned();
+    let result = prepared
+        .admit(app, None, || {
+            access(true, |q, data| {
+                recheck(q, data, &id)?;
+                let assignment = q
+                    .items
+                    .iter_mut()
+                    .filter(|i| i.state == State::Running)
+                    .filter_map(|i| i.assignment.as_mut())
+                    .find(|a| a.message == id)
+                    .ok_or("Reservation missing")?;
+                assignment.session = session;
+                Ok(())
+            })
+        })
+        .await;
+    match result.status.as_str() {
+        "accepted" => DeliverOutcome::Delivered { message_id: id },
+        "rejected" => DeliverOutcome::Rejected {
+            reason: "Temporary session declined".into(),
+        },
+        _ => DeliverOutcome::Unconfirmed {
+            reason: "Temporary admission unconfirmed".into(),
+        },
+    }
 }

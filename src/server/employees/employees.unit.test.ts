@@ -212,7 +212,9 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
       persona: { present: true, source: 'workspace-identity', truncated: false },
     });
 
-    // send routes to employee.activeSessionId
+    // A persistent automatic-dispatch pause cannot intercept a named employee send.
+    expect(dirname(resolveEmployeesFilePath({ homeDir }))).toBe(homeDir);
+    writeFileSync(join(homeDir, 'dispatch-v1.json'), JSON.stringify({ paused: true, items: [] }));
     const sent = await handleEmployeeSend({ employeeId, prompt: 'Start Phase 2A', resultMode: 'receipt' }, deps);
     expect(sent.success).toBe(true);
     expect(sent.sessionId).toBe(firstSessionId);

@@ -1,7 +1,7 @@
 use super::*;
 use tauri::Manager;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Seat {
     pub team: String,
@@ -36,7 +36,7 @@ pub(super) enum Cost {
     Metered,
     Unknown,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub(super) struct Limits {
     pub daily: usize,
     pub turns: u32,
@@ -51,7 +51,7 @@ pub(crate) struct Policy {
     // Explicit desktop mapping. Never guess an account from a provider alias.
     pub(super) windows: BTreeMap<String, Vec<(String, String)>>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub(super) struct Assignment {
     pub session: String,
     pub pool: String,
@@ -60,6 +60,8 @@ pub(super) struct Assignment {
     pub message: String,
     pub reason: String,
     pub temporary: bool,
+    #[serde(default)]
+    pub fresh: Option<Seat>,
     pub paid: bool,
     pub started: i64,
     pub account: String,
@@ -96,6 +98,14 @@ pub(super) fn rank(
 }
 
 fn matches_binding(s: &Seat, data: &Path, rows: &[Value]) -> bool {
+    if s.employee.is_none() {
+        return s.session.is_empty()
+            && !s.write
+            && !s.heavy
+            && !s.browser
+            && matches!(s.permission.as_str(), "plan" | "suggest")
+            && crate::management_api::matter::team_of(&s.workspace).as_deref() == Some(&s.team);
+    }
     let Some(row) = rows.iter().find(|r| r["id"] == s.session) else {
         return false;
     };
@@ -127,11 +137,7 @@ fn matches_binding(s: &Seat, data: &Path, rows: &[Value]) -> bool {
                     })
             })
     } else {
-        row["hidden"] == true
-            && row["ephemeral"] == true
-            && !s.write
-            && matches!(s.permission.as_str(), "plan" | "suggest")
-            && !employees.iter().any(|e| e.active_session_id == s.session)
+        false
     }
 }
 impl Queue {
@@ -164,6 +170,20 @@ impl Queue {
             &std::fs::read(data.join("sessions.json")).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
+        // A queued grant cannot outlive removal or reassignment of its coordinator.
+        if !rows
+            .iter()
+            .any(|r| r["id"] == i.root && !crate::session_visibility::is_hidden_or_ephemeral(r))
+            || !crate::employee_store::read_employees_snapshot_in_dir(data)
+                .iter()
+                .any(|e| {
+                    e.team_agent_id == i.team
+                        && e.active_session_id == i.root
+                        && e.coordinator_guardrails.is_some()
+                })
+        {
+            return Err("Coordinator authorization expired".into());
+        }
         let activity = crate::logger::get_app_handle()
             .and_then(|app| {
                 app.try_state::<std::sync::Arc<crate::session_activity::SessionActivityRegistry>>()
@@ -204,7 +224,7 @@ impl Queue {
                     .any(|b| b.session_id == s.session)
                 || active.iter().any(|x| {
                     x.assignment.as_ref().is_some_and(|a| {
-                        a.session == s.session || temp && a.temporary && x.team == i.team
+                        !temp && a.session == s.session || temp && a.temporary && x.team == i.team
                     })
                 })
                 || !matches_binding(s, data, &rows)
@@ -326,6 +346,7 @@ impl Queue {
                         load
                     ),
                     temporary: temp,
+                    fresh: temp.then(|| s.clone()),
                     paid,
                     started: time,
                     account: s.account_scope.clone(),

@@ -21,6 +21,7 @@ import {
 import type { PendingInboxMessage } from './types';
 
 export interface FreshSessionStartContext {
+  temporaryDispatch?: boolean;
   sessionId: string;
   workspacePath: string;
   agent: AgentConfig;
@@ -238,6 +239,18 @@ export async function handleFreshSessionStart(
     }
   }
 
+  if (context.temporaryDispatch) {
+    const readOnly = (metadata.runtime ?? context.runtime) === 'codex' ? 'suggest' : 'plan';
+    if (employeeId || metadata.employeeId || metadata.permissionMode !== readOnly
+      || !modelOverride || metadata.model !== modelOverride
+      || !providerIdOverride || metadata.providerId !== providerIdOverride
+      || metadata.reasoningEffort !== reasoningEffortOverride) {
+      return { accepted: false, reason: 'Temporary dispatch requires the exact approved read-only target' };
+    }
+    metadata.hidden = true;
+    metadata.ephemeral = true;
+    metadata.sessionKind = 'ephemeral';
+  }
   metadata.materializationState = 'prepared';
   metadata.materializationSourceSessionId = message.messageId;
   await saveSessionMetadata(metadata);

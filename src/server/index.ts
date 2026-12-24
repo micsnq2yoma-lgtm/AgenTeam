@@ -11716,6 +11716,7 @@ description: >
             model?: unknown;
             reasoningEffort?: unknown;
             permissionMode?: unknown;
+            temporaryDispatch?: boolean;
             employeeId?: unknown;
           } | null;
           const agentId = typeof body?.agentId === 'string' ? body.agentId : '';
@@ -11792,6 +11793,7 @@ description: >
           const result = await handleFreshSessionStart(
             message,
             {
+              temporaryDispatch: body?.temporaryDispatch === true,
               sessionId: message.toSessionId,
               workspacePath: identity.workspacePath,
               agent: identity.agent as unknown as AgentConfig,

@@ -270,6 +270,7 @@ async fn http_post_fresh_start(
     title: Option<&str>,
     model: Option<&str>,
     reasoning_effort: Option<&str>,
+    temporary: Option<&(String, String)>,
 ) -> Result<FreshStartTargetResponse, String> {
     let url = format!("http://127.0.0.1:{}/api/inbox/start", port);
     let client = crate::local_http::json_client(Duration::from_secs(30));
@@ -278,6 +279,11 @@ async fn http_post_fresh_start(
         "message": message
     });
     if let Some(obj) = payload.as_object_mut() {
+        if let Some((provider, permission)) = temporary {
+            obj.insert("temporaryDispatch".into(), true.into());
+            obj.insert("providerId".into(), provider.clone().into());
+            obj.insert("permissionMode".into(), permission.clone().into());
+        }
         if let Some(value) = title {
             obj.insert("title".to_string(), serde_json::json!(value));
         }
@@ -330,6 +336,7 @@ pub async fn start_fresh_session(
 /// reacquire it before the final local handoff. The owner token stays scoped to
 /// this object and is released even if the connector future is cancelled.
 pub(crate) struct PreparedFreshSession {
+    pub(crate) temporary: Option<(String, String)>,
     request: FreshSessionStartRequest,
     session_id: String,
     message: PendingInboxMessage,
@@ -413,6 +420,7 @@ impl PreparedFreshSession {
             self.request.title.as_deref(),
             self.request.model.as_deref(),
             self.request.reasoning_effort.as_deref(),
+            self.temporary.as_ref(),
         )
         .await;
         let result = match target {
@@ -525,6 +533,7 @@ pub(crate) async fn prepare_fresh_session(
         std::sync::Arc::new(crate::sidecar::acquire_session_lifecycle(&[&session_id]).await);
 
     let mut prepared = PreparedFreshSession {
+        temporary: None,
         request,
         session_id: session_id.clone(),
         message,

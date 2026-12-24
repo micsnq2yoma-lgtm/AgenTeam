@@ -60,6 +60,33 @@ describe('handleFreshSessionStart', () => {
     mocks.deleteSession.mockResolvedValue({ deleted: true });
   });
 
+  it('persists hidden ephemeral identity before admitting a read-only dispatch', async () => {
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session', agentDir: context.workspacePath, runtime: 'builtin',
+      providerId: 'deepseek', model: 'deepseek-chat', permissionMode: 'plan',
+    });
+    const result = await handleFreshSessionStart(message, {
+      ...context, runtime: 'builtin', runtimeSource: undefined, temporaryDispatch: true,
+      providerIdOverride: 'deepseek', modelOverride: 'deepseek-chat', permissionModeOverride: 'plan',
+    }, async (_text, options) => ({
+      queueId: options.queueId, queued: true,
+      dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+    }));
+    expect(result.accepted).toBe(true);
+    expect(mocks.saveSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      hidden: true, ephemeral: true, sessionKind: 'ephemeral', permissionMode: 'plan',
+    }));
+    expect(mocks.saveSessionMetadata.mock.calls[0][0].employeeId).toBeUndefined();
+  });
+
+  it('rejects a writable temporary seat before the first metadata write', async () => {
+    const result = await handleFreshSessionStart(message, {
+      ...context, temporaryDispatch: true, permissionModeOverride: 'auto',
+    }, vi.fn());
+    expect(result.accepted).toBe(false);
+    expect(mocks.saveSessionMetadata).not.toHaveBeenCalled();
+  });
+
   it('commits prepared metadata at dispatch acceptance and returns without terminal output', async () => {
     const inject = vi.fn<FreshSessionInjector>(async (_text, options) => {
       const acceptance = await options.beforeDispatch();
