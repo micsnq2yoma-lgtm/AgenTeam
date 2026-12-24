@@ -545,6 +545,15 @@ class AntigravitySession implements RuntimeProcess {
   private readonly childTraces = new Map<string, AntigravityChildTrace>();
   private childPoll?: NodeJS.Timeout;
   private lastReplyText = '';
+  // A prompt may span several text blocks interleaved with thinking/tools.
+  private planPrompt = false;
+  private planDenied = false;
+  private hasReplyText = false;
+
+  private inPlanMode() {
+    return this.permissionMode === "plan" || this.requestedPermissionMode === "plan"
+      || this.selectedOption("mode") === "plan";
+  }
   private parentPlannerStep = -1;
   private readonly settledParentReplies: string[] = [];
   private acknowledgedChildReports = new Set<string>();
@@ -681,11 +690,9 @@ class AntigravitySession implements RuntimeProcess {
 
         // Plan-mode dual-insurance hard gate (PoC-3): block any non-readonly tool
         // immediately via reject_once / reject_always so workspace writes cannot slip through.
-        if (
-          this.permissionMode === "plan" ||
-          this.requestedPermissionMode === "plan"
-        ) {
+        if (this.inPlanMode()) {
           if (isBlockedInAntigravityPlanMode(effectiveToolName, tool.kind ?? undefined)) {
+            this.planDenied = true;
             const rejectOption = resolveAntigravityPermissionOption(permissionOptions, "deny");
             if (rejectOption) {
               choose(rejectOption.optionId);
@@ -1024,6 +1031,9 @@ class AntigravitySession implements RuntimeProcess {
       this.finishBackgroundWork();
       this.parentPlannerStep = readAntigravityParentTailStep(this.brainDirectory, this.sessionId);
     }
+    this.planPrompt = kind === 'prompt' && this.inPlanMode();
+    this.planDenied = false;
+    this.hasReplyText = false;
     this.turnKind = kind;
     this.turnId = randomUUID();
     this.lastReplyText = '';
@@ -1143,6 +1153,7 @@ class AntigravitySession implements RuntimeProcess {
             this.emit({ kind: "thinking_start", index: ++this.thinkingIndex });
         }
         if (stream === "text") {
+          if (update.content.text.trim()) this.hasReplyText = true;
           if (this.childLaunches.size) this.lastReplyText += update.content.text;
           this.emit({ kind: "text_delta", text: update.content.text });
         } else
@@ -1205,6 +1216,13 @@ class AntigravitySession implements RuntimeProcess {
       ...imageBlocks,
     ];
     this.beginTurn('prompt');
+    if (this.planPrompt) {
+      // A denied shell call can abort sibling reads in the same native batch.
+      promptBlocks.push({
+        type: "text",
+        text: "Plan 只读模式：用 read_file、grep_search 等原生只读工具检查文件，不要调用 run_command、Bash 或写入工具。若无法完成检查，请用正文说明受限项，不要空回复。",
+      });
+    }
     const written = new Promise<void>((resolve, reject) => {
       this.dispatched = { resolve, reject };
     });
@@ -1231,7 +1249,16 @@ class AntigravitySession implements RuntimeProcess {
               cacheCreationTokens: result.usage.cachedWriteTokens ?? undefined,
             });
           switch (result.stopReason) {
-            case "end_turn": this.finishTurn("completed"); break;
+            case "end_turn":
+              // end_turn only ends the ACP prompt. Thinking/tool events are not a reply.
+              if (!this.hasReplyText && (this.planPrompt || this.planDenied)) {
+                this.finishTurn("failed", this.planDenied
+                  ? "[ANTIGRAVITY_PLAN_DENIED] 只读模式已拦截工具调用，Antigravity 未返回正文。请改用原生文件读取或搜索工具重试。"
+                  : "[ANTIGRAVITY_PLAN_EMPTY] Antigravity 在只读模式下结束了本轮，但未返回正文。请重试。");
+              } else {
+                this.finishTurn("completed");
+              }
+              break;
             case "cancelled": this.finishTurn("cancelled"); break;
             case "max_tokens": this.finishTurn("failed", "Antigravity 已达到此轮输出长度上限"); break;
             case "max_turn_requests": this.finishTurn("failed", "Antigravity 已达到此轮请求次数上限"); break;

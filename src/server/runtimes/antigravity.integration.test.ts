@@ -96,6 +96,32 @@ lines.on('line', line => {
       return reply({stopReason:'end_turn'});
     }
     const firstText = blocks[0]?.text;
+    if (firstText === 'plan batch' || firstText === 'plan read' || firstText === 'plan blank') {
+      if (mode !== 'plan') return reply({stopReason:'refusal'});
+      const update = data => send({method:'session/update',params:{sessionId:'native',update:data}});
+      update({sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'checking'}});
+      if (firstText === 'plan blank') {
+        update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'  '}});
+        return reply({stopReason:'end_turn'});
+      }
+      if (firstText === 'plan read') {
+        if (!blocks.some(b => b.type === 'text' && b.text.includes('read_file') && b.text.includes('run_command'))) {
+          return reply({stopReason:'refusal'});
+        }
+        return send({id:408,method:'session/request_permission',params:{
+          sessionId:'native',toolCall:{toolCallId:'read',kind:'read',title:'read_file',rawInput:{Path:'README.md'}},
+          options:[{kind:'allow_once',optionId:'read-once',name:'Yes'},{kind:'reject_once',optionId:'no',name:'No'}]
+        }});
+      }
+      for (const id of ['cmd','r1','r2','r3']) update({
+        sessionUpdate:'tool_call', toolCallId:id, kind:id==='cmd'?'execute':'read',
+        title:id==='cmd'?'run_command':'read_file',status:'pending'
+      });
+      return send({id:407,method:'session/request_permission',params:{
+        sessionId:'native',toolCall:{toolCallId:'cmd',kind:'execute',title:'run_command',rawInput:{CommandLine:'echo unsafe > target'}},
+        options:[{kind:'allow_once',optionId:'allow',name:'Yes'},{kind:'reject_once',optionId:'reject',name:'No'}]
+      }});
+    }
     rejectMode = firstText === 'reject mode';
     live = firstText === 'live permissions';
     holdMode = firstText === 'hold mode';
@@ -159,6 +185,18 @@ lines.on('line', line => {
       return;
     }
     for (const id of [101,102]) send({id,method:'session/request_permission',params:{sessionId:'native',toolCall:{toolCallId:String(id),title:'file '+id},options:[{kind:'allow_once',optionId:'a'+id,name:'Yes'},{kind:'reject_once',optionId:'d'+id,name:'No'}]}});
+  } else if (f.id === 408) {
+    if (f.result.outcome.optionId !== 'read-once') return send({id:turn,result:{stopReason:'refusal'}});
+    const update = data => send({method:'session/update',params:{sessionId:'native',update:data}});
+    update({sessionUpdate:'tool_call',toolCallId:'read',kind:'read',title:'read_file',status:'completed',rawOutput:'ok'});
+    update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'review complete'}});
+    send({id:turn,result:{stopReason:'end_turn'}});
+  } else if (f.id === 407) {
+    if (f.result.outcome.optionId !== 'reject') return send({id:turn,result:{stopReason:'refusal'}});
+    for (const id of ['cmd','r1','r2','r3']) send({method:'session/update',params:{sessionId:'native',update:{
+      sessionUpdate:'tool_call_update',toolCallId:id,status:'failed'
+    }}});
+    send({id:turn,result:{stopReason:'end_turn'}});
   } else if (f.id === 103) {
     send({id:turn,result:{stopReason:f.result.outcome.optionId === 'a103' ? 'end_turn' : 'refusal'}});
   } else if ([301,302].includes(f.id)) {
@@ -325,6 +363,34 @@ it("builds compliant spawn args with deduplicated existing --add-dir entries and
   }
   expect(parseAntigravityHttpMcpToolName("mcp_agenteam-host_poc_ping", "agenteam-host")).toBe("poc_ping");
   expect(parseAntigravityHttpMcpToolName("other_tool", "agenteam-host")).toBeNull();
+});
+
+it("fails an empty plan batch after Bash rejection and three failed reads", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession({ ...options, permissionMode: "plan" }, receive);
+  await runtime.sendMessage(processHandle, "plan batch");
+  await expect.poll(() => events.find(e => e.kind === "turn_complete")).toMatchObject({
+    status: "failed", error: expect.stringContaining("ANTIGRAVITY_PLAN_DENIED"),
+  });
+  expect(events.filter(e => e.kind === "tool_result" && e.isError)).toHaveLength(4);
+  expect(events.some(e => e.kind === "permission_request")).toBe(false);
+  expect(events.filter(e => e.kind === "turn_complete")).toHaveLength(1);
+});
+
+it("completes a native read but never reuses previous text for an empty plan turn", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession({ ...options, permissionMode: "plan" }, receive);
+  await runtime.sendMessage(processHandle, "plan read");
+  const approval = () => events.find(e => e.kind === "permission_request");
+  await expect.poll(approval).toMatchObject({ toolName: "Read" });
+  await runtime.respondPermission(processHandle, approval()!.requestId, "allow_once");
+  const terminals = () => events.filter(e => e.kind === "turn_complete");
+  await expect.poll(() => terminals()[0]).toMatchObject({ status: "completed" });
+  expect(events).toContainEqual({ kind: "text_delta", text: "review complete" });
+  await runtime.sendMessage(processHandle, "plan blank");
+  await expect.poll(() => terminals()[1]).toMatchObject({
+    status: "failed", error: expect.stringContaining("ANTIGRAVITY_PLAN_EMPTY"),
+  });
 });
 
 it("auto-denies non-readonly permission requests in plan mode (dual-insurance hard gate)", async () => {
