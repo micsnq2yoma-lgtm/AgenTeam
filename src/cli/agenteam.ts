@@ -417,6 +417,8 @@ Usage: agenteam <command> [options]
 Commands:
   anydoc    Convert one local document to Markdown (including offline OCR)
   speech    Transcribe one Workspace audio attachment through AgenTeam Hub
+  pool      Inspect scheduler health with pool status
+  dispatch  plan/enqueue --input-file jobs.json | list | cancel <id>
   matter    Track matters in the current trusted session
   mail      Search and read connected mailboxes; save reply drafts (never sends)
   memory    Search, read and manage visible memories (alias: kb memory)
@@ -3685,6 +3687,7 @@ export const PUBLISHED_ADMIN_ROUTES = new Set([
   ...Object.keys(KNOWLEDGE_COMMAND_FLAGS),
   'anydoc/convert', 'anydoc/status', 'anydoc/cancel', 'anydoc/list',
   'speech/transcribe', 'speech/status', 'speech/cancel', 'speech/list',
+  'pool/status', 'dispatch/plan', 'dispatch/enqueue', 'dispatch/list', 'dispatch/cancel',
   ...MATTER_COMMANDS.map(command => 'matter/' + command),
   'mail/accounts', 'mail/search', 'mail/read', 'mail/attachment', 'mail/draft-reply',
   'mcp/list', 'mcp/show', 'mcp/add', 'mcp/remove', 'mcp/enable', 'mcp/disable', 'mcp/env', 'mcp/test',
@@ -3717,7 +3720,7 @@ export const PUBLISHED_ADMIN_ROUTES = new Set([
 ]);
 
 const PUBLISHED_COMMAND_GROUPS = new Set([
-  'matter', 'anydoc', 'speech', 'mail', 'memory', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'hub', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
+  'pool', 'dispatch', 'matter', 'anydoc', 'speech', 'mail', 'memory', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'hub', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
   'plugin', 'im-driver', 'cc-plugin', 'skill', 'config', 'task', 'thought', 'record', 'session',
   'status', 'reload', 'version',
 ]);
@@ -4899,6 +4902,15 @@ export function buildRequestBody(
   }
   if (group === 'speech') {
     return buildSpeechRequestBody(action, rest, flags);
+  }
+  if (group === 'dispatch' || group === 'pool') {
+    if (action === 'cancel') return { id: rest[0] ?? flags.id };
+    if (action === 'plan' || action === 'enqueue') {
+      const raw = typeof flags.inputFile === 'string' ? readWorkspaceTextFile(flags.inputFile) : flags.input;
+      if (typeof raw !== 'string') throw new Error('Provide --input or --input-file with {"jobs":[...]}');
+      return JSON.parse(raw);
+    }
+    return {};
   }
   if (group === 'matter') {
     try {

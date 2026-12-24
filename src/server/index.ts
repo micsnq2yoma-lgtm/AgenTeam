@@ -1480,6 +1480,11 @@ async function routeAdminApi(
     return await api.handleSpeechList(
       payload as Parameters<typeof api.handleSpeechList>[0],
     );
+  if (route === 'pool/status' || route === 'dispatch/list' || route === 'dispatch/plan'
+    || route === 'dispatch/enqueue' || route === 'dispatch/cancel') {
+    return await api.handleDispatch(route, payload as Record<string, unknown>);
+  }
+  if (route === 'dispatch/resume') return { success: false, code: 'DISPATCH_FORBIDDEN', error: 'Desktop only.' };
   if (route.startsWith('matter/')) {
     const command = route.slice('matter/'.length);
     const { MATTER_COMMANDS } = await import('../shared/types/matter');
@@ -6295,6 +6300,7 @@ async function main() {
               unconfirmed: result.unconfirmed === true,
             });
           }
+          if (result.code === 'DISPATCH_FORBIDDEN') return jsonResponse(result, 403);
           if (route.startsWith('matter/') && result.code === 'MATTER_FORBIDDEN') return jsonResponse(result, 403);
           return jsonResponse(result, result.success ? 200 : 400);
         } catch (error) {

@@ -54,7 +54,7 @@ export function coordinatorInstructions(ctx: Context): string {
       ctx.workspacePath || '(team path unavailable, defer writes)',
       'The execution directory may be outside it. Delegate code changes via agenteam employee send.',
       builtin
-        ? 'Builtin tool gate active. Use Write/Edit for documents. Run one simple inspection (git status/diff/log, gh pr view/checks/diff, gh issue view, rg, find, head, tail, wc, agenteam list/show commands) or agenteam employee/session send at a time.'
+        ? 'Builtin tool gate active. Use Write/Edit for documents. Run one simple inspection (git status/diff/log, gh pr view/checks/diff, gh issue view, rg, find, head, tail, wc, agenteam list/show commands, pool status, dispatch plan/list/enqueue/cancel) or agenteam employee/session send at a time.'
         : 'External runtimes require read-only mode. Delegate writes.',
     ].join(' '),
     policy?.noWaitDispatch && 'Dispatch with agenteam employee send or agenteam session send --no-wait. Results return asynchronously by default. Never sleep or poll for completion.',
@@ -158,6 +158,8 @@ function shellWords(command: string) {
 function inspectionOrDispatch([bin, ...args]: string[]): boolean {
   const [group, action, ...rest] = args;
   if (bin === 'agenteam') {
+    if (group === 'pool') return action === 'status' && rest.every(arg => arg === '--json');
+    if (group === 'dispatch') return ['plan', 'enqueue', 'list', 'cancel'].includes(action);
     if (group === 'employee' && action === 'guardrails') {
       return rest.filter(arg => arg !== '--json').length === 1
         && rest.every(arg => arg === '--json' || /^[\w.-]+$/.test(arg) && !arg.startsWith('-'));

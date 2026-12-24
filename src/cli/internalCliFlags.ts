@@ -5,6 +5,9 @@ import { KNOWLEDGE_COMMAND_FLAGS } from '../shared/knowledge/cli-contract';
  * Keep each entry with its request-body handler; arbitrary options are not forwarded. */
 export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   ...KNOWLEDGE_COMMAND_FLAGS,
+  "dispatch/plan": ["input","inputFile"],
+  "dispatch/enqueue": ["input","inputFile"],
+  "dispatch/cancel": ["id"],
   "matter/list": ["input","inputFile"],
   "matter/get": ["id"],
   "matter/create": ["input","inputFile"],

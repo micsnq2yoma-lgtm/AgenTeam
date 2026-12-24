@@ -201,7 +201,7 @@ fn refused_origin(origin: TurnOriginKind) -> Reason {
     }
 }
 
-pub(super) fn team_of(workspace: &std::path::Path) -> Option<String> {
+pub(crate) fn team_of(workspace: &std::path::Path) -> Option<String> {
     config_store::project_agent_for_workspace(workspace).unwrap_or_default()
 }
 
@@ -882,6 +882,85 @@ fn check_inbox_turn(
     Ok(())
 }
 
+fn mandate(headers: &HeaderMap, request: &Request) -> Option<(String, String)> {
+    let generation = request_sidecar_generation(headers).ok()?;
+    let session = usage_reporter_session(headers)?;
+    let manager = get_sidecar_state()?;
+    let source = manager
+        .lock()
+        .ok()?
+        .resolve_session_process_source(&request.sidecar_id, generation)?;
+    if source.product_session_id != session
+        || source.active_turn_id.as_ref() != Some(&request.turn_id)
+        || source.active_turn_origin != Some(request.origin)
+        || source.active_delegation.is_some()
+        || source.active_task_id.is_some()
+    {
+        return None;
+    }
+    let team = team_of(&source.workspace_path)?;
+    let data = crate::app_dirs::agenteam_data_dir()?;
+    live_session(&data, &session).ok()?;
+    let rows: Vec<Value> =
+        serde_json::from_slice(&std::fs::read(data.join("sessions.json")).ok()?).ok()?;
+    if crate::session_visibility::is_hidden_or_ephemeral(rows.iter().find(|r| r["id"] == session)?)
+    {
+        return None;
+    }
+    if !crate::employee_store::read_employees_snapshot_in_dir(&data)
+        .iter()
+        .any(|e| {
+            e.team_agent_id == team
+                && e.active_session_id == session
+                && e.coordinator_guardrails.is_some()
+        })
+    {
+        return None;
+    }
+    if request.origin == TurnOriginKind::SessionInbox {
+        let chain = active_receipt(manager, headers, &source)?;
+        if chain.session != session
+            || chain.team != team
+            || !crate::dispatch::valid_receipt(&team, &session, &chain.child, &chain.requests)
+        {
+            return None;
+        }
+    } else {
+        root_for_delegation(&source).ok()?;
+    }
+    Some((team, session))
+}
+
+pub(super) async fn pool_status(
+    headers: HeaderMap,
+    body: Json<Request>,
+) -> (StatusCode, HeaderMap, Json<Value>) {
+    schedule(Path("status".into()), headers, body).await
+}
+pub(super) async fn schedule(
+    Path(action): Path<String>,
+    headers: HeaderMap,
+    Json(request): Json<Request>,
+) -> (StatusCode, HeaderMap, Json<Value>) {
+    let caller = crate::dispatch::agent_action(&action)
+        .ok()
+        .and_then(|_| mandate(&headers, &request));
+    let (status, value) = match caller {
+        None => (
+            StatusCode::FORBIDDEN,
+            json!({"ok":false,"code":"DISPATCH_FORBIDDEN","error":"Coordinator access denied"}),
+        ),
+        Some((team, root)) => {
+            match crate::dispatch::request(&team, &root, &action, request.input) {
+                Ok(data) => (StatusCode::OK, json!({"ok":true,"data":data})),
+                Err(error) => (StatusCode::BAD_REQUEST, json!({"ok":false,"error":error})),
+            }
+        }
+    };
+    let (headers, body) = no_store_json(value);
+    (status, headers, body)
+}
+
 async fn resolve(headers: &HeaderMap, action: &str, request: &mut Request) -> Option<Caller> {
     let generation = request_sidecar_generation(headers).ok()?;
     let session_id = usage_reporter_session(headers)?;
@@ -1437,4 +1516,17 @@ pub(crate) fn desktop_plan_source(session: &str) -> Option<Value> {
     fill_identity(&mut input, identities(&team), &team, session).ok()?;
     input["turnId"] = json!(source.active_turn_id?);
     Some(input)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn dispatch_resume_is_forbidden_even_before_resolving_caller() {
+    let request = Request {
+        sidecar_id: "agent".into(),
+        turn_id: "turn".into(),
+        origin: TurnOriginKind::Desktop,
+        input: json!({}),
+    };
+    let (status, _, _) = schedule(Path("resume".into()), HeaderMap::new(), Json(request)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

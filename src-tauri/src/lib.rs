@@ -56,6 +56,7 @@ mod macos_edit_menu;
 mod macos_traffic_light;
 pub mod managed_codex;
 pub mod managed_team_cleanup;
+mod dispatch;
 pub mod management_api;
 mod mcp_selection;
 pub mod mcp_startup_admission;
@@ -778,6 +779,9 @@ pub fn run() {
             hub_account::cmd_hub_leave_team,
             hub_account::cmd_hub_send_delete_code,
             hub_account::cmd_hub_delete_account,
+            dispatch::cmd_dispatch_pause,
+            dispatch::cmd_dispatch_policy,
+            dispatch::cmd_dispatch_pool,
             employee_store::cmd_list_employees,
             employee_store::cmd_list_deleted_employee_sessions,
             employee_store::cmd_create_employee,

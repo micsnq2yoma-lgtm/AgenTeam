@@ -82,6 +82,27 @@ const THOUGHT_SIG_SKIP_VALIDATOR = 'skip_thought_signature_validator';
  * Last-writer-wins across concurrent sessions is an acceptable trade-off —
  * this is a failure-mode diagnostic, not a correctness surface.
  */
+async function reportDispatchError(url: string, status: number, body: string, retry: string | null, refreshing: boolean) {
+  if (!process.env.AGENTEAM_SIDECAR_ID) return;
+  try {
+    const { currentSessionActivityToken } = await import('../session-engine/activity-reporter');
+    const token = currentSessionActivityToken();
+    if (!token) return;
+    let code: unknown;
+    try {
+      const parsed = JSON.parse(body);
+      code = parsed?.error?.code ?? parsed?.error?.type;
+    } catch { /* Never infer health from free text. */ }
+    const retrySeconds = retry && /^\d+$/.test(retry) ? Number(retry)
+      : retry ? Math.ceil((Date.parse(retry) - Date.now()) / 1000) : 0;
+    const { managementApi } = await import('../utils/management-api-client');
+    await managementApi('/api/pool/observation', 'POST', {
+      status, host: new URL(url).hostname, code: typeof code === 'string' ? code.slice(0, 80) : '',
+      retry: Number.isSafeInteger(retrySeconds) ? retrySeconds : 0, refreshing,
+    }, { sessionActivityToken: token });
+  } catch { /* A reporting failure cannot replace the upstream result. */ }
+}
+
 let lastBridgeError: { message: string; timestamp: number; upstreamUrl: string } | undefined;
 
 export function getLastBridgeError(): { message: string; timestamp: number; upstreamUrl: string } | undefined {
@@ -650,6 +671,10 @@ export function createBridgeHandler(config: BridgeConfig): BridgeHandler {
         // Record for verify-timeout diagnostics (see getLastBridgeError docstring).
         // Only the connect-layer catch path — HTTP error responses (!upstreamResp.ok)
         // are already surfaced through the SDK's assistant.error path to verify.
+        const cause = (err as { cause?: { code?: string } })?.cause?.code;
+        if (cause && ['ENETUNREACH', 'ENETDOWN', 'EAI_AGAIN', 'ERR_PROXY_CONNECTION_FAILED'].includes(cause)) {
+          await reportDispatchError(upstreamUrl, 0, '', null, false);
+        }
         lastBridgeError = { message: errMsg, timestamp: Date.now(), upstreamUrl };
         return {
           ok: false,
@@ -681,6 +706,10 @@ export function createBridgeHandler(config: BridgeConfig): BridgeHandler {
           cleanupAttempt(attempt);
         }
 
+        if ([401, 402, 403, 429].includes(status) || status >= 500) {
+          await reportDispatchError(upstreamUrl, status, errBody, attempt.upstreamResp.headers.get('retry-after'),
+            status === 401 && !!upstream.recoverAuth && activeCredentialVersion !== undefined && !authRecoveryAttempted);
+        }
         if (status === 401
             && upstream.recoverAuth
             && activeCredentialVersion !== undefined
@@ -703,6 +732,10 @@ export function createBridgeHandler(config: BridgeConfig): BridgeHandler {
           }
         }
 
+        if ([401, 402, 403, 429].includes(status) || status >= 500) {
+          await reportDispatchError(upstreamUrl, status, errBody, attempt.upstreamResp.headers.get('retry-after'),
+            status === 401 && !!upstream.recoverAuth && activeCredentialVersion !== undefined && !authRecoveryAttempted);
+        }
         if (status === 401 && authRecoveryAttempted && activeCredentialVersion !== undefined) {
           try {
             await upstream.rejectCredential?.(activeCredentialVersion);
