@@ -1,3 +1,4 @@
+import { DispatchPanel } from '../DispatchPanel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -1338,6 +1339,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   return (
     <div className="h-full overflow-auto px-6 py-4">
       <div className="mx-auto max-w-4xl space-y-3 pb-6">
+        {teamAgentId && <DispatchPanel key={teamAgentId} teamId={teamAgentId} settings />}
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
