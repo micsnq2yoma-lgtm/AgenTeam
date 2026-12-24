@@ -235,6 +235,13 @@ function generateHookSettings(sidecarPort: number): string | null {
 class ClaudeCodeProcess implements RuntimeProcess {
   readonly pid: number;
   exited = false;
+  awaitingResult = false;
+  lastResultId?: string;
+  retiring = false;
+
+  requiresPermissionModeRestart() {
+    return this.retiring;
+  }
   private proc: Subprocess;
   private encoder = new TextEncoder();
 
@@ -415,6 +422,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     onEvent: UnifiedEventCallback,
   ): Promise<RuntimeProcess> {
     // Clear stale state from previous sessions (singleton instance, maps persist)
+    this.lastMainAssistantUsage = null;
     this.nativeMessageIds.clear();
     this.blockIndexToToolUseId.clear();
     this.blockIndexToType.clear();
@@ -623,7 +631,13 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         parent_tool_use_id: null,
       };
       traceRuntimePhase('claude-code', 'prompt_dispatched');
-      await handle.writeLine(JSON.stringify(userMsg));
+      handle.awaitingResult = true;
+      try {
+        await handle.writeLine(JSON.stringify(userMsg));
+      } catch (error) {
+        await this.stopSession(handle);
+        throw error;
+      }
       console.log(`[claude-code] Initial message sent via stdin (${options.initialTurn.message.length} chars, ${options.initialTurn.images?.length ?? 0} images)`);
     }
 
@@ -638,16 +652,29 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     // Read stderr for logging
     void withLogContext({ runtime: 'claude-code' }, () => this.readStderr(proc.stderr!));
 
-    // Track process exit — only emit session_complete if NDJSON parser didn't already
-    let sessionCompleteEmitted = false;
-    const wrappedOnEvent: UnifiedEventCallback = (event) => {
-      if (event.kind === 'session_complete') sessionCompleteEmitted = true;
-      onEvent(event);
+    // A stream-json result ends one stdin request, not the process. Only
+    // settle an outstanding prompt on EOF, after draining buffered results.
+    const wrappedOnEvent: UnifiedEventCallback = event => {
+      if (event.kind !== 'session_complete') {
+        onEvent(event);
+        return;
+      }
+      handle.awaitingResult = false;
+      this.nativeMessageIds.clear();
+      this.blockIndexToToolUseId.clear();
+      this.blockIndexToType.clear();
+      if (event.subtype === 'success') {
+        onEvent({ kind: 'turn_complete', status: 'completed', result: event.result });
+      } else {
+        handle.retiring = true;
+        onEvent({ kind: 'turn_complete', status: 'failed', error: event.result || event.subtype });
+        void handle.closeStdin();
+      }
     };
 
     // Start reading stdout NDJSON in background (uses wrappedOnEvent).
     // Capture the promise so the exit handler can wait for the reader to drain
-    // all buffered data before deciding whether to emit a fallback session_complete.
+    // all buffered data before deciding whether an outstanding prompt failed.
     const readerDone = withLogContext(
       { runtime: 'claude-code' },
       () => this.readEvents(proc.stdout!, wrappedOnEvent, handle),
@@ -659,14 +686,11 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       // CRITICAL: Wait for the NDJSON reader to finish processing all buffered stdout.
       // Without this, the exit handler races with the reader — on short responses,
       // proc.exited resolves before the reader processes the 'result' NDJSON line,
-      // causing a premature session_complete with empty result.
+      // causing a spurious failure after a valid result.
       await readerDone;
-      if (!sessionCompleteEmitted) {
-        onEvent({
-          kind: 'session_complete',
-          result: '',
-          subtype: code === 0 ? 'success' : 'error',
-        });
+      if (handle.awaitingResult) {
+        handle.awaitingResult = false;
+        onEvent({ kind: 'turn_complete', status: 'failed', error: `Claude Code exited before result (code=${code})` });
       }
     });
 
@@ -681,7 +705,18 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       parent_tool_use_id: null,
     };
     traceRuntimePhase('claude-code', 'prompt_dispatched');
-    await process.writeLine(JSON.stringify(userMsg));
+    const handle = process as ClaudeCodeProcess;
+    if (handle.retiring) throw new Error('Claude Code process is retiring');
+    if (handle.awaitingResult) throw new Error('Claude Code is still processing a turn');
+    handle.awaitingResult = true;
+    try {
+      await handle.writeLine(JSON.stringify(userMsg));
+    } catch (error) {
+      handle.awaitingResult = false;
+      handle.retiring = true;
+      void handle.closeStdin();
+      throw error;
+    }
   }
 
   async respondPermission(
@@ -777,11 +812,9 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) {
-          console.log(`[claude-code] stdout stream ended after ${lineCount} lines`);
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
+        // A final result may lack a trailing newline when the child exits.
+        buffer += decoder.decode(value, { stream: !done });
+        if (done) buffer += '\n';
 
         // Process complete lines
         const lines = buffer.split('\n');
@@ -793,7 +826,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
           // Raw NDJSON is transport. With --include-partial-messages it can
           // contain text/thinking/tool deltas, so diagnostics begin only after
           // parseLine() has reduced the frame to a semantic event summary.
-          const parsed = this.parseLine(line);
+          const parsed = this.parseLine(line, handle);
           if (parsed) {
             const events = Array.isArray(parsed) ? parsed : [parsed];
             for (const event of events) {
@@ -855,6 +888,10 @@ export class ClaudeCodeRuntime implements AgentRuntime {
             }
           }
         }
+        if (done) {
+          console.log(`[claude-code] stdout stream ended after ${lineCount} lines`);
+          break;
+        }
       }
     } catch (err) {
       if (!handle.exited) {
@@ -884,7 +921,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
 
   // ─── Private: NDJSON line parser ───
 
-  private parseLine(line: string): UnifiedEvent | UnifiedEvent[] | null {
+  private parseLine(line: string, handle?: ClaudeCodeProcess): UnifiedEvent | UnifiedEvent[] | null {
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(line);
@@ -964,6 +1001,11 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         return this.parseSystemMessage(msg);
 
       case 'result':
+        // Reject duplicates before projecting usage or model changes.
+        if (handle && handle.awaitingResult !== undefined) {
+          if (!handle.awaitingResult || (msg.uuid && msg.uuid === handle.lastResultId)) return null;
+          handle.lastResultId = typeof msg.uuid === 'string' ? msg.uuid : undefined;
+        }
         return this.parseResultMessage(msg);
 
       case 'control_response': {
@@ -1080,10 +1122,8 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       case 'message_stop':
         // NOT turn_complete — CC's -p mode outputs multiple message_stop per turn
         // (one for each API round-trip during tool loops). The true turn-end signal
-        // is the 'result' NDJSON event (mapped to session_complete).
-        // Mapping this to turn_complete causes: (1) premature end-of-message UI after
-        // each tool call, (2) broken multi-turn resume because session_complete's
-        // persistence is skipped when turnCompleted is already true. See: #71
+        // is the 'result' NDJSON event. Settling here loses subsequent tool
+        // rounds and skips persistence of their final output. See #71.
         return null;
 
       case 'message_start':

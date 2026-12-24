@@ -2959,6 +2959,108 @@ describe('external SessionEngine with fake runtime', () => {
     ]);
   });
 
+  it('reuses a Claude Code PID only across compatible turns and settles crashes once', async () => {
+    const harness = await createHarness([], { runtimeType: 'claude-code' });
+    const { ClaudeCodeRuntime } = await import('./claude-code');
+    const subprocess = await import('../utils/subprocess');
+    const reporter = await import('../session-engine/activity-reporter');
+    vi.spyOn(reporter, 'registerExternalCliProcessOrTerminate').mockResolvedValue(true);
+    const spawn = subprocess.spawn;
+    const children: ReturnType<typeof spawn>[] = [];
+    const events: UnifiedEvent[] = [];
+    const resumes: (string | undefined)[] = [];
+    const cc = new ClaudeCodeRuntime();
+    const fixture = `
+      const out = frame => console.log(JSON.stringify(frame));
+      let n = 0;
+      out({type:'system',subtype:'init',session_id:'session-cc-pid',model:'opus',tools:[]});
+      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        const frame = JSON.parse(line);
+        if (frame.type !== 'user') return;
+        if (line.includes('crash-now')) process.exit(7);
+        const result = process.pid + '-' + (++n);
+        if (line.includes('updated MCP')) {
+          const helper = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 12000)'], {stdio:'ignore', windowsHide:true});
+          require('node:fs').writeFileSync('cc-helper.pid', String(helper.pid));
+        }
+        if (n === 1) {
+          const stream = event => out({type:'stream_event',event});
+          stream({type:'content_block_start',index:0,content_block:{type:'text',text:''}});
+          stream({type:'content_block_delta',index:0,delta:{type:'text_delta',text:result}});
+          stream({type:'content_block_stop',index:0});
+          stream({type:'message_stop'});
+        }
+        const terminal = {type:'result',uuid:result,subtype:'success',result,usage:{input_tokens:n,output_tokens:n+1}};
+        out(terminal);
+        if (n === 2) out(terminal);
+      });
+    `;
+    vi.spyOn(subprocess, 'spawn').mockImplementation((_args, opts) => {
+      const previous = children.at(-1);
+      if (previous) expect(() => process.kill(previous.pid, 0)).toThrow();
+      const child = spawn([process.execPath, '-e', fixture], opts);
+      children.push(child);
+      return child;
+    });
+    vi.spyOn(harness.runtime, 'startSession').mockImplementation(async (opts, receive) => {
+      resumes.push(opts.resumeSessionId);
+      return cc.startSession(opts, event => { events.push(event); receive(event); });
+    });
+    vi.spyOn(harness.runtime, 'sendMessage').mockImplementation(cc.sendMessage.bind(cc));
+    vi.spyOn(harness.runtime, 'stopSession').mockImplementation(cc.stopSession.bind(cc));
+    mkdirSync(join(harness.home, 'workspace'), { recursive: true });
+    const sessionId = 'session-cc-pid';
+    const send = async (text: string, permissionMode = getMaxPermissionForRuntime('claude-code'), model = 'opus') => {
+      const sent = await harness.engine.sendDesktopMessage({
+        ...desktopRequest(sessionId, join(harness.home, 'workspace'), text), permissionMode, model,
+      });
+      await expect(sent.dispatchAcceptance).resolves.toEqual({ accepted: true });
+      expect(await harness.engine.waitIdle(5000, 10)).toBe(true);
+    };
+    try {
+      await send('one');
+      await send('two');
+      expect(children).toHaveLength(1);
+      const pid = children[0].pid;
+      const replies = (await harness.sessionStore.getSessionData(sessionId))!.messages
+        .filter(m => m.role === 'assistant').map(m => JSON.parse(m.content)[0].text);
+      expect(replies).toEqual([pid + '-1', pid + '-2']);
+      expect(events.filter(e => e.kind === 'usage').map(e => e.inputTokens)).toEqual([1, 2]);
+      expect(events.filter(e => e.kind === 'turn_complete')).toHaveLength(2);
+      await send('three', 'plan');
+      expect(children).toHaveLength(2);
+      expect(children[1].pid).not.toBe(pid);
+      expect(() => process.kill(pid, 0)).toThrow();
+      await send('crash-now', 'plan');
+      expect(events.filter(e => e.kind === 'turn_complete' && e.status === 'failed')).toHaveLength(1);
+      await send('resume', 'plan');
+      expect(resumes).toEqual([undefined, sessionId, sessionId]);
+      writeFileSync(join(harness.home, 'workspace', 'CLAUDE.md'), 'Updated workspace rules');
+      await send('changed rules', 'plan');
+      expect(children).toHaveLength(4);
+      children[3].kill();
+      await children[3].exited;
+      await send('after idle exit', 'plan');
+      expect(resumes).toEqual([undefined, sessionId, sessionId, sessionId, sessionId]);
+      expect(events.filter(e => e.kind === 'turn_complete')).toHaveLength(7);
+      await send('switch model', 'plan', 'sonnet');
+      expect(children).toHaveLength(6);
+      writeFileSync(join(harness.home, 'workspace', '.mcp.json'), '{"mcpServers":{}}');
+      await send('updated MCP', 'plan', 'sonnet');
+      expect(children).toHaveLength(7);
+      const helperPid = Number(readFileSync(join(harness.home, 'workspace', 'cc-helper.pid'), 'utf8'));
+      expect(helperPid).toBeGreaterThan(0);
+      expect(() => process.kill(helperPid, 0)).not.toThrow();
+      await harness.externalSession.stopExternalSession();
+      await expect.poll(() => {
+        try { process.kill(helperPid, 0); return true; } catch { return false; }
+      }).toBe(false);
+      expect(() => process.kill(children[6].pid, 0)).toThrow();
+    } finally {
+      for (const child of children) child.kill();
+    }
+  }, 30000);
+
   it('records a Claude Code streamed reply once when session_complete repeats its result', async () => {
     const harness = await createHarness([
       { kind: 'session-success', streamedText: 'streamed answer', result: 'streamed answer' },
