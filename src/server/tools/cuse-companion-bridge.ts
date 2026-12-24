@@ -368,6 +368,8 @@ const START_PROCESS_VALUELESS_SWITCHES = new Set([
   '-nonewwindow',
   '-loaduserprofile',
   '-usenewenvironment',
+  '-verbose',
+  '-debug',
   '-whatif',
   '-confirm',
 ]);
@@ -453,15 +455,25 @@ function extractSubcommandFromStartProcess(
 
   for (let p = startIdx; p < tokens.length; p += 1) {
     const tok = tokens[p];
-    const lower = tok.value.toLowerCase();
-    if (!tok.quoted && (lower === '-filepath' || lower === '-file')) {
-      if (p + 1 < tokens.length) {
+    const colonIdx = !tok.quoted && tok.value.startsWith('-') ? tok.value.indexOf(':') : -1;
+    const hasInlineValue = colonIdx > 0;
+    const flagBase = (hasInlineValue ? tok.value.slice(0, colonIdx) : tok.value).toLowerCase();
+    const inlineVal = hasInlineValue ? tok.value.slice(colonIdx + 1) : null;
+
+    if (!tok.quoted && (flagBase === '-filepath' || flagBase === '-file')) {
+      if (inlineVal !== null) {
+        targetFile = { value: inlineVal, quoted: false, quoteChar: null };
+      } else if (p + 1 < tokens.length) {
         targetFile = tokens[p + 1];
         p += 1;
       }
       continue;
     }
-    if (!tok.quoted && (lower === '-argumentlist' || lower === '-args')) {
+    if (!tok.quoted && (flagBase === '-argumentlist' || flagBase === '-args')) {
+      if (inlineVal !== null) {
+        argTokens.push(...normalizeStartProcessArgToken(inlineVal));
+        continue;
+      }
       // Consume one or more PowerShell array/comma-separated tokens belonging to
       // `-ArgumentList` (e.g. `@('--json', 'screenshot')`, `'click','10','20'`, `"click 10"`).
       let q = p + 1;
@@ -500,8 +512,8 @@ function extractSubcommandFromStartProcess(
       p = q - 1;
       continue;
     }
-    if (!tok.quoted && lower.startsWith('-')) {
-      if (START_PROCESS_VALUELESS_SWITCHES.has(lower)) {
+    if (!tok.quoted && flagBase.startsWith('-')) {
+      if (hasInlineValue || START_PROCESS_VALUELESS_SWITCHES.has(flagBase)) {
         continue;
       }
       // Skip other value-taking Start-Process flags (and value if next token is not a flag).

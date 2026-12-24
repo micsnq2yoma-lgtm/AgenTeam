@@ -189,6 +189,7 @@ impl DesktopControlCoordinator {
     fn is_overlay_active(inner: &CoordinatorInner) -> bool {
         inner.controller.is_some()
             && !inner.emergency_stopped
+            && !inner.shutting_down
             && inner.phase != DesktopControlPhase::Hidden
     }
 
@@ -387,15 +388,23 @@ impl DesktopControlCoordinator {
                         overlay_active: false,
                     };
                 };
-                if inner.emergency_stopped {
+                if inner.emergency_stopped || inner.shutting_down {
                     return DesktopControlActivityResponse {
                         ok: true,
                         allowed: false,
-                        emergency_stopped: true,
+                        emergency_stopped: inner.emergency_stopped,
                         generation: inner.generation,
-                        mode: CompanionOverlayMode::Paused,
-                        phase: DesktopControlPhase::EmergencyStopped,
-                        overlay_active: Self::is_overlay_active(&inner),
+                        mode: if inner.emergency_stopped {
+                            CompanionOverlayMode::Paused
+                        } else {
+                            CompanionOverlayMode::Hidden
+                        },
+                        phase: if inner.emergency_stopped {
+                            DesktopControlPhase::EmergencyStopped
+                        } else {
+                            DesktopControlPhase::Hidden
+                        },
+                        overlay_active: false,
                     };
                 }
                 (inner.controller.is_none(), inner.generation)
@@ -428,15 +437,23 @@ impl DesktopControlCoordinator {
                 };
             };
 
-            if inner.emergency_stopped {
+            if inner.emergency_stopped || inner.shutting_down {
                 return DesktopControlActivityResponse {
                     ok: true,
                     allowed: false,
-                    emergency_stopped: true,
+                    emergency_stopped: inner.emergency_stopped,
                     generation: inner.generation,
-                    mode: CompanionOverlayMode::Paused,
-                    phase: DesktopControlPhase::EmergencyStopped,
-                    overlay_active: Self::is_overlay_active(&inner),
+                    mode: if inner.emergency_stopped {
+                        CompanionOverlayMode::Paused
+                    } else {
+                        CompanionOverlayMode::Hidden
+                    },
+                    phase: if inner.emergency_stopped {
+                        DesktopControlPhase::EmergencyStopped
+                    } else {
+                        DesktopControlPhase::Hidden
+                    },
+                    overlay_active: false,
                 };
             }
 
@@ -538,7 +555,10 @@ impl DesktopControlCoordinator {
             let Ok(mut inner) = self.inner.lock() else {
                 return false;
             };
-            if inner.idle_hide_seq != expected_seq || inner.emergency_stopped {
+            if inner.idle_hide_seq != expected_seq
+                || inner.emergency_stopped
+                || inner.shutting_down
+            {
                 return false;
             }
             Self::send_avoid_or_hide(&mut inner, true);

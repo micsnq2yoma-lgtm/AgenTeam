@@ -622,6 +622,31 @@ describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
         CommandLine: 'pwsh -Command cuse.exe screenshot',
       }),
     ).toEqual({ subcommand: 'screenshot', isCapture: true, prePhase: 'capture_start' });
+
+    // R3 P1-1: Start-Process -Verbose / colon-valued switches (-Confirm:$false, -Wait:$false)
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -Verbose cuse.exe -ArgumentList click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -Confirm:$false cuse.exe -ArgumentList click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -Wait:$false cuse.exe -ArgumentList click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -FilePath:cuse.exe -ArgumentList:click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
   });
 
   it('keeps emergency stop fail-closed across subsequent 5xx/timeouts until host explicitly reports resumed (P1-3)', async () => {

@@ -1512,10 +1512,13 @@ pub fn build_and_prime_companion_overlay_on_main_thread<R: Runtime>(
             #[cfg(target_os = "windows")]
             {
                 if let Some(window) = maybe_window {
-                    let hwnd = window
-                        .hwnd()
-                        .map_err(|e| format!("failed to read companion overlay HWND: {e}"))?;
-                    return Ok(Some(hwnd.0 as isize));
+                    match window.hwnd() {
+                        Ok(hwnd) => return Ok(Some(hwnd.0 as isize)),
+                        Err(e) => {
+                            let _ = window.destroy();
+                            return Err(format!("failed to read companion overlay HWND: {e}"));
+                        }
+                    }
                 }
                 Ok(None)
             }
@@ -1525,7 +1528,9 @@ pub fn build_and_prime_companion_overlay_on_main_thread<R: Runtime>(
                 Ok(None)
             }
         })();
-        let _ = tx.send(outcome);
+        if tx.send(outcome).is_err() {
+            destroy_companion_overlay_window(&app_for_main);
+        }
     })
     .map_err(|e| format!("failed to schedule companion overlay init on main thread: {e}"))?;
 
