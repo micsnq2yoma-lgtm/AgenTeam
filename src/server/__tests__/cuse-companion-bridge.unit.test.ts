@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  BuiltinCuseHookCoordinator,
   detectCuseInvocation,
   ExternalCuseBridgeTracker,
   reportCusePostToolUse,
@@ -704,5 +707,137 @@ describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('registers PostToolUseFailure in agent-session SDK hooks and winds down failed/interrupted cuse calls without overriding emergency stop (DEF-026)', async () => {
+    // 1. Contract guard: agent-session.ts must register PostToolUseFailure with PostToolUseFailureHookInput
+    const agentSessionSrc = readFileSync(
+      resolve(import.meta.dirname, '../agent-session.ts'),
+      'utf8',
+    );
+    expect(agentSessionSrc).toContain('PostToolUseFailureHookInput');
+    expect(agentSessionSrc).toMatch(/PostToolUseFailure:\s*\[\{/);
+
+    // 2. BuiltinCuseHookCoordinator: normal cuse failure -> observing -> idle
+    const coordinator = new BuiltinCuseHookCoordinator();
+    const phases: string[] = [];
+    const fetchOk = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { phase: string };
+      phases.push(body.phase);
+      return new Response(
+        JSON.stringify({ ok: true, allowed: true, emergencyStopped: false }),
+        { status: 200 },
+      );
+    });
+    const depsOk = { managementPort: '43123', fetchFn: fetchOk as unknown as typeof fetch, headers: {} };
+
+    const preObs = await coordinator.handlePreToolUse(
+      'tu-fail-1',
+      'Bash',
+      { command: 'cuse.exe windows --json' },
+      depsOk,
+    );
+    expect(preObs).toEqual({ detected: true, blocked: false, subcommand: 'windows' });
+    await coordinator.handlePostToolUseFailure(
+      'tu-fail-1',
+      'Bash',
+      { command: 'cuse.exe windows --json' },
+      depsOk,
+    );
+    expect(phases).toEqual(['observing', 'idle']);
+
+    // 3. Screenshot/capture cuse failure -> capture_start -> capture_end -> idle
+    phases.length = 0;
+    await coordinator.handlePreToolUse(
+      'tu-fail-cap',
+      'Bash',
+      { command: 'cuse.exe screenshot --out C:\\temp\\fail.png' },
+      depsOk,
+    );
+    await coordinator.handlePostToolUseFailure(
+      'tu-fail-cap',
+      'Bash',
+      { command: 'cuse.exe screenshot --out C:\\temp\\fail.png' },
+      depsOk,
+    );
+    expect(phases).toEqual(['capture_start', 'capture_end', 'idle']);
+
+    // 4. Non-cuse tool failure -> completely silent (0 HTTP calls)
+    phases.length = 0;
+    await coordinator.handlePostToolUseFailure('tu-non-cuse', 'Bash', { command: 'git status' }, depsOk);
+    await coordinator.handlePostToolUseFailure('tu-non-cuse-2', 'Read', { file_path: 'a.ts' }, depsOk);
+    expect(phases).toEqual([]);
+
+    // 5. Emergency-stopped PreToolUse followed by spurious PostToolUseFailure -> MUST NOT send idle
+    const stoppedPhases: string[] = [];
+    const fetchStopped = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { phase: string };
+      stoppedPhases.push(body.phase);
+      return new Response(
+        JSON.stringify({ ok: true, allowed: false, emergencyStopped: true }),
+        { status: 200 },
+      );
+    });
+    const depsStopped = { managementPort: '43123', fetchFn: fetchStopped as unknown as typeof fetch, headers: {} };
+    const blocked = await coordinator.handlePreToolUse(
+      'tu-blocked-1',
+      'Bash',
+      { command: 'cuse.exe click 10 20' },
+      depsStopped,
+    );
+    expect(blocked.blocked).toBe(true);
+    await coordinator.handlePostToolUseFailure(
+      'tu-blocked-1',
+      'Bash',
+      { command: 'cuse.exe click 10 20' },
+      depsStopped,
+    );
+    expect(stoppedPhases).toEqual(['acting']);
+
+    // 6. Builtin turn interrupt (windDownActiveTools) drains in-flight cuse call and deduplicates later failure hook
+    resetCuseBridgeEmergencyStopCacheForTests();
+    phases.length = 0;
+    await coordinator.handlePreToolUse(
+      'tu-int-1',
+      'Bash',
+      { command: 'cuse.exe screenshot' },
+      depsOk,
+    );
+    await coordinator.windDownActiveTools(depsOk);
+    await coordinator.handlePostToolUseFailure(
+      'tu-int-1',
+      'Bash',
+      { command: 'cuse.exe screenshot' },
+      depsOk,
+    );
+    expect(phases).toEqual(['capture_start', 'capture_end', 'idle']);
+  });
+
+  it('winds down in-flight external runtime cuse tools on stop/interrupt (DEF-026)', async () => {
+    const tracker = new ExternalCuseBridgeTracker();
+    const phases: string[] = [];
+    const fetchOk = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { phase: string };
+      phases.push(body.phase);
+      return new Response(
+        JSON.stringify({ ok: true, allowed: true, emergencyStopped: false }),
+        { status: 200 },
+      );
+    });
+    const depsOk = { managementPort: '43123', fetchFn: fetchOk as unknown as typeof fetch, headers: {} };
+
+    await tracker.handleToolUseStart({
+      toolUseId: 'ext-int-1',
+      toolName: 'Bash',
+      toolInput: { command: 'cuse.exe screenshot' },
+      onBlocked: vi.fn(),
+      deps: depsOk,
+    });
+    expect(tracker.activeToolCount).toBe(1);
+
+    await tracker.windDownAndClear(depsOk);
+    expect(tracker.activeToolCount).toBe(0);
+    expect(tracker.pendingInputCount).toBe(0);
+    expect(phases).toEqual(['capture_start', 'capture_end', 'idle']);
   });
 });

@@ -1800,7 +1800,7 @@ function resetModuleState(): void {
     watchdogTimer = null;
   }
   activeWatchdogTools.clear();
-  externalCuseBridge.clear();
+  void externalCuseBridge.windDownAndClear();
   currentWatchdogDecision = {
     timeoutMs: EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS,
     reason: 'default',
@@ -8434,7 +8434,7 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
   const stoppedExecutionTurnId = getExternalExecutionTurnId() ?? undefined;
   const turnWasCompleted = isExternalTurnCompleted();
   clearWatchdog();
-  externalCuseBridge.clear();
+  void externalCuseBridge.windDownAndClear();
   const preserveQueue = options?.preserveQueue === true;
   const preserveCurrentPromotion = Boolean(
     options?.preservePromotion &&

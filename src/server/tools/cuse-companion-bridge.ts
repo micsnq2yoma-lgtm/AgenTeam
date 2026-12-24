@@ -1040,6 +1040,17 @@ export class ExternalCuseBridgeTracker {
     await reportCusePostToolUse(active.toolName, active.toolInput, deps);
   }
 
+  async windDownAndClear(deps?: CuseBridgeDeps): Promise<void> {
+    const entries = [...this.activeTools.values()];
+    this.activeTools.clear();
+    this.pendingToolInputs.clear();
+    for (const active of entries) {
+      const preDecision = await active.prePromise.catch(() => null);
+      if (preDecision?.blocked) continue;
+      await reportCusePostToolUse(active.toolName, active.toolInput, deps);
+    }
+  }
+
   discardToolUse(toolUseId: string | undefined): void {
     if (!toolUseId) return;
     this.activeTools.delete(toolUseId);
@@ -1049,5 +1060,115 @@ export class ExternalCuseBridgeTracker {
   clear(): void {
     this.activeTools.clear();
     this.pendingToolInputs.clear();
+  }
+}
+
+const MAX_SETTLED_BUILTIN_IDS = 128;
+
+/**
+ * Per-session coordinator for Builtin Claude Agent SDK `cuse` hooks
+ * (`PreToolUse` / `PostToolUse` / `PostToolUseFailure` / turn interrupt).
+ *
+ * Guarantees:
+ * - Failed `cuse` commands (`PostToolUseFailure`) reliably emit `capture_end` + `idle`.
+ * - Emergency-stopped `PreToolUse` denials never emit a spurious `idle` if a failure
+ *   callback arrives for the same `toolUseId`.
+ * - Turn interruption (`windDownActiveTools`) drains in-flight `cuse` calls and
+ *   deduplicates any late `PostToolUse` / `PostToolUseFailure` for the same `toolUseId`.
+ */
+export class BuiltinCuseHookCoordinator {
+  private readonly activeTools = new Map<string, ActiveExternalCuseEntry>();
+  private readonly settledOrBlockedIds = new Set<string>();
+
+  private rememberSettledId(toolUseId: string): void {
+    if (this.settledOrBlockedIds.size >= MAX_SETTLED_BUILTIN_IDS) {
+      const oldest = this.settledOrBlockedIds.values().next().value;
+      if (oldest !== undefined) {
+        this.settledOrBlockedIds.delete(oldest);
+      }
+    }
+    this.settledOrBlockedIds.add(toolUseId);
+  }
+
+  async handlePreToolUse(
+    toolUseId: string | undefined,
+    toolName: string,
+    toolInput: unknown,
+    deps?: CuseBridgeDeps,
+  ): Promise<CusePreToolDecision> {
+    const detected = detectCuseInvocation(toolName, toolInput);
+    if (!detected) {
+      return { detected: false, blocked: false };
+    }
+
+    const prePromise = reportCusePreToolUse(toolName, toolInput, deps);
+    if (toolUseId) {
+      this.settledOrBlockedIds.delete(toolUseId);
+      this.activeTools.set(toolUseId, { toolName, toolInput, prePromise });
+    }
+
+    const decision = await prePromise;
+    if (decision.blocked && toolUseId) {
+      this.activeTools.delete(toolUseId);
+      this.rememberSettledId(toolUseId);
+    }
+    return decision;
+  }
+
+  private async finishToolUse(
+    toolUseId: string | undefined,
+    toolName: string,
+    toolInput: unknown,
+    deps?: CuseBridgeDeps,
+  ): Promise<void> {
+    if (toolUseId && this.settledOrBlockedIds.delete(toolUseId)) {
+      return;
+    }
+
+    const active = toolUseId ? this.activeTools.get(toolUseId) : undefined;
+    if (active && toolUseId) {
+      this.activeTools.delete(toolUseId);
+      const preDecision = await active.prePromise.catch(() => null);
+      if (preDecision?.blocked) {
+        return;
+      }
+      await reportCusePostToolUse(active.toolName, active.toolInput, deps);
+      return;
+    }
+
+    if (lastKnownEmergencyStopped) {
+      return;
+    }
+
+    await reportCusePostToolUse(toolName, toolInput, deps);
+  }
+
+  handlePostToolUse(
+    toolUseId: string | undefined,
+    toolName: string,
+    toolInput: unknown,
+    deps?: CuseBridgeDeps,
+  ): Promise<void> {
+    return this.finishToolUse(toolUseId, toolName, toolInput, deps);
+  }
+
+  handlePostToolUseFailure(
+    toolUseId: string | undefined,
+    toolName: string,
+    toolInput: unknown,
+    deps?: CuseBridgeDeps,
+  ): Promise<void> {
+    return this.finishToolUse(toolUseId, toolName, toolInput, deps);
+  }
+
+  async windDownActiveTools(deps?: CuseBridgeDeps): Promise<void> {
+    const entries = [...this.activeTools.entries()];
+    this.activeTools.clear();
+    for (const [toolUseId, active] of entries) {
+      this.rememberSettledId(toolUseId);
+      const preDecision = await active.prePromise.catch(() => null);
+      if (preDecision?.blocked) continue;
+      await reportCusePostToolUse(active.toolName, active.toolInput, deps);
+    }
   }
 }
