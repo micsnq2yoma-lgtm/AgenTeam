@@ -30,8 +30,8 @@ html[data-theme-id='agenteam-light'] {
 }
 
 html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
-  --user-bubble-bg: #eaeae8;
-  --user-bubble-border: 1px solid rgb(0 0 0 / 0.08);
+  --user-bubble-bg: color-mix(in srgb, var(--paper-inset) 30%, var(--paper));
+  --user-bubble-border: 1px solid var(--line-subtle);
   --user-quote-author: #3d3d3d;
   --user-quote-excerpt: #5c5c5c;
   --channel-badge-bg: #ffffff;
@@ -55,6 +55,16 @@ html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
   --global-sidebar-bg-a0: rgb(250 250 250 / 0);
   --paper-elevated: #ffffff;
   --toast-bg: var(--paper-elevated);
+  --usage-ample: #1c9150;
+  --usage-steady: #1f6fca;
+  --usage-warning: #cd6204;
+  --usage-critical: #c5242c;
+  --usage-ample-text: #027c41;
+  --usage-steady-text: #1166c0;
+  --usage-warning-text: #ae5203;
+  --usage-critical-text: #be1a26;
+  --usage-track: #e8e9eb;
+  --usage-gauge-track: #e3e4e7;
   --message-user-bg: var(--global-sidebar-bg);
   --paper-inset: #f4f4f4;
   --paper-a0: rgb(255 255 255 / 0);
@@ -191,6 +201,16 @@ html[data-theme-id='agenteam-light'][data-color-scheme='dark'] {
   --global-sidebar-bg-a0: rgb(31 31 31 / 0);
   --paper-elevated: #303030;
   --toast-bg: var(--paper-elevated);
+  --usage-ample: #57c17d;
+  --usage-steady: #5ba3fe;
+  --usage-warning: #fea454;
+  --usage-critical: #fb5c59;
+  --usage-ample-text: #68d18c;
+  --usage-steady-text: #7ab4fe;
+  --usage-warning-text: #feb06f;
+  --usage-critical-text: #fe8880;
+  --usage-track: #3c3d3f;
+  --usage-gauge-track: #3f4041;
   --message-user-bg: var(--global-sidebar-bg);
   --paper-inset: #0b0b0b;
   --paper-a0: rgb(25 25 25 / 0);

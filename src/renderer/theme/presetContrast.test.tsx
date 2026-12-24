@@ -74,49 +74,60 @@ function resolvedColorToken(tokens: Map<string, string>, tokenName: string): str
 describe('production Theme contrast', () => {
   it('pairs usage fills with percentage colors and preserves motion', () => {
     const css = readFileSync(resolve(import.meta.dirname, '../components/usage-panel.css'), 'utf8');
-    for (const level of ['normal', 'warning', 'critical']) {
+    for (const level of ['ample', 'steady', 'warning', 'critical']) {
       expect(css).toContain(`[data-level=${level}] { --level: var(--usage-${level}); --level-text: var(--usage-${level}-text); }`);
     }
     for (const value of ['color: var(--level-text, var(--ink))', 'background: var(--level, var(--ink))',
-      'usage-draw 240ms', 'usage-enter 220ms', 'usage-grow 220ms', 'color 160ms', 'animation-delay: 160ms']) {
+      'usage-draw 240ms', 'usage-enter 220ms', 'usage-grow 220ms', 'color 160ms', 'animation-delay: 160ms',
+      '--veil: 0.32', '--dur: 200ms']) {
       expect(css).toContain(value);
     }
   });
 
-  it.each(['light', 'dark'] as const)('keeps %s usage text, bars and resting gauge readable', scheme => {
+  it.each(['light', 'dark'] as const)('keeps %s usage text, bars and resting gauge readable across all 4 tiers', scheme => {
     const base = new Map<string, string>();
     parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8')).walkRules(rule => {
       if (rule.selector === ':root' || rule.selector === "html[data-color-scheme='" + scheme + "']") {
         rule.walkDecls(/^--usage-/, decl => { base.set(decl.prop, decl.value); });
       }
     });
-    const keys = ['normal', 'warning', 'critical', 'normal-text', 'warning-text', 'critical-text', 'track', 'gauge-track'];
-    expect(keys.map(key => base.get('--usage-' + key))).toEqual(scheme === 'light'
-      ? ['#2F7FE0', '#D9733A', '#E5232B', '#1F67C2', '#B35A26', '#C81D24', '#EFE7DC', '#E6DCCF']
-      : ['#6AAEFF', '#F0985C', '#FF5C5C', '#6AAEFF', '#F0985C', '#FF5C5C', '#3A332B', '#453D34']);
+    const keys = [
+      'ample', 'steady', 'warning', 'critical',
+      'ample-text', 'steady-text', 'warning-text', 'critical-text',
+      'track', 'gauge-track',
+    ];
+    const expectedByTheme: Record<string, Record<'light' | 'dark', string[]>> = {
+      'agenteam-warm': {
+        light: ['#378e46', '#1671b7', '#cb6100', '#be2a24', '#217b35', '#0669af', '#ac5104', '#ba2621', '#ebe7e1', '#e6e2dc'],
+        dark: ['#5cb268', '#4799e2', '#f98f2b', '#e75347', '#6ac076', '#57a9f3', '#ff9c47', '#fe7062', '#36322d', '#383530'],
+      },
+      'agenteam-light': {
+        light: ['#1c9150', '#1f6fca', '#cd6204', '#c5242c', '#027c41', '#1166c0', '#ae5203', '#be1a26', '#e8e9eb', '#e3e4e7'],
+        dark: ['#57c17d', '#5ba3fe', '#fea454', '#fb5c59', '#68d18c', '#7ab4fe', '#feb06f', '#fe8880', '#3c3d3f', '#3f4041'],
+      },
+      court: {
+        light: ['#1d865a', '#3063c6', '#bb5f05', '#b4223e', '#06734a', '#2759bc', '#9e4e00', '#af1b3a', '#d8dce6', '#d3d8e1'],
+        dark: ['#40a174', '#4e83ea', '#da8714', '#d44457', '#4bab7d', '#5990f8', '#e18d21', '#eb5969', '#21242b', '#24282f'],
+      },
+    };
+    expect(keys.map(key => base.get('--usage-' + key)?.toLowerCase())).toEqual(expectedByTheme['agenteam-warm'][scheme]);
     for (const theme of themeRegistry.getAcceptedDefinitions()) {
       const tokens = new Map([...base, ...tokensFor(theme.stylesheetText, theme.id, scheme)]);
       const color = (key: string) => resolvedColorToken(tokens, '--' + key);
+      expect(keys.map(key => color('usage-' + key).toLowerCase()), `${theme.id}.${scheme}`).toEqual(expectedByTheme[theme.id][scheme]);
       for (const bg of [color('paper-elevated'), composite(color('usage-tint'), color('paper-elevated'))]) {
-        for (const key of ['ink', 'usage-muted', 'usage-normal-text', 'usage-warning-text', 'usage-critical-text']) {
-          // Fixed palette: pin the below-AA pairs to their measured contrast.
-          const exceptions: Record<string, number> = {
-            'usage-warning-text:#f5f5f5': 4.37, 'usage-warning-text:#f5f2ed': 4.26,
-            'usage-warning-text:#f1f5ee': 4.31, 'usage-warning-text:#eef1f7': 4.21,
-            'usage-warning-text:#e5e8ed': 3.87, 'usage-critical-text:#303030': 4.36,
-            'usage-critical-text:#3b3b3b': 3.70,
-          };
-          expect(contrast(color(key), bg), theme.id + key).toBeGreaterThanOrEqual(exceptions[key + ':' + bg] ?? 4.5);
-          expect(contrast(color(key), composite(color('usage-track'), bg))).toBeGreaterThanOrEqual(3);
+        for (const key of ['ink', 'usage-muted']) {
+          expect(contrast(color(key), bg), `${theme.id}.${scheme} ${key} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+        for (const key of ['usage-ample-text', 'usage-steady-text', 'usage-warning-text', 'usage-critical-text']) {
+          expect(contrast(color(key), bg), `${theme.id}.${scheme} ${key} on ${bg}`).toBeGreaterThanOrEqual(4.8);
+          expect(contrast(color(key), composite(color('usage-track'), bg)), `${theme.id}.${scheme} ${key} on track`).toBeGreaterThanOrEqual(3);
         }
       }
-      for (const key of ['normal', 'warning', 'critical']) {
+      for (const key of ['ample', 'steady', 'warning', 'critical']) {
         const fill = color('usage-' + key);
-        const orange = scheme === 'light' && key === 'warning';
-        expect(contrast(fill, color('usage-track'))).toBeGreaterThanOrEqual(orange ? 2.65 : 3);
-        expect(contrast(fill, color('usage-gauge-track'))).toBeGreaterThanOrEqual(
-          orange ? 2.39 : scheme === 'light' && key === 'normal' ? 2.96 : 3,
-        );
+        expect(contrast(fill, color('usage-track')), `${theme.id}.${scheme} ${key} on track`).toBeGreaterThanOrEqual(3.08);
+        expect(contrast(fill, color('usage-gauge-track')), `${theme.id}.${scheme} ${key} on gauge-track`).toBeGreaterThanOrEqual(3.08);
       }
     }
   });
@@ -150,8 +161,8 @@ describe('production Theme contrast', () => {
     const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
     const dark = scheme === 'dark';
     expect(Object.fromEntries(tokens)).toMatchObject({
-      '--user-bubble-bg': dark ? '#2b2b2d' : '#eaeae8',
-      '--user-bubble-border': dark ? '1px solid rgb(255 255 255 / 0.10)' : '1px solid rgb(0 0 0 / 0.08)',
+      '--user-bubble-bg': dark ? '#2b2b2d' : 'color-mix(in srgb, var(--paper-inset) 30%, var(--paper))',
+      '--user-bubble-border': dark ? '1px solid rgb(255 255 255 / 0.10)' : '1px solid var(--line-subtle)',
       '--user-quote-author': dark ? '#d6d6d8' : '#3d3d3d',
       '--user-quote-excerpt': dark ? '#a8a8a8' : '#5c5c5c',
       '--channel-badge-bg': dark ? '#1b1d21' : '#ffffff',
@@ -163,9 +174,49 @@ describe('production Theme contrast', () => {
       '--channel-badge-dot-other': dark ? '#9ca3af' : '#747a83',
     });
     expect(contrast(tokens.get('--channel-badge-text')!, tokens.get('--channel-badge-bg')!)).toBeGreaterThanOrEqual(4.5);
+    const bubbleBg = dark
+      ? tokens.get('--user-bubble-bg')!
+      : '#' + [1, 3, 5].map(offset => Math.round(
+          Number.parseInt(tokens.get('--paper-inset')!.slice(offset, offset + 2), 16) * 0.3
+          + Number.parseInt(tokens.get('--paper')!.slice(offset, offset + 2), 16) * 0.7,
+        ).toString(16).padStart(2, '0')).join('');
     for (const key of ['--user-quote-author', '--user-quote-excerpt']) {
-      expect(contrast(tokens.get(key)!, tokens.get('--user-bubble-bg')!)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(tokens.get(key)!, bubbleBg)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it('applies Warm light 1-4 palette calibration and warm-brown composer shadows without altering dark mode', () => {
+    const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-warm')!;
+    const light = tokensFor(theme.stylesheetText, theme.id, 'light');
+    const dark = tokensFor(theme.stylesheetText, theme.id, 'dark');
+    expect(Object.fromEntries(light)).toMatchObject({
+      '--paper': '#faf9f6',
+      '--paper-a0': 'rgb(250 249 246 / 0)',
+      '--global-sidebar-bg': '#f5f3ee',
+      '--global-sidebar-bg-a0': 'rgb(245 243 238 / 0)',
+      '--paper-elevated': '#fffefb',
+      '--paper-elevated-a0': 'rgb(255 254 251 / 0)',
+      '--paper-inset': '#f1eee7',
+      '--paper-inset-a0': 'rgb(241 238 231 / 0)',
+      '--process-surface': '#fdfcf9',
+      '--launcher-tray': '#f5f3ee',
+      '--launcher-card': '#fffefb',
+      '--ink': '#2a2723',
+      '--ink-subtle': '#6e675f',
+      '--accent-text': '#a34d31',
+    });
+    expect(contrast(light.get('--ink')!, light.get('--paper')!)).toBeGreaterThanOrEqual(14);
+    expect(contrast(light.get('--ink-subtle')!, light.get('--paper')!)).toBeGreaterThanOrEqual(5.2);
+    expect(contrast(light.get('--ink-subtle')!, light.get('--global-sidebar-bg')!)).toBeGreaterThanOrEqual(5.0);
+    expect(contrast(light.get('--accent-text')!, light.get('--paper')!)).toBeGreaterThanOrEqual(5.4);
+    // Warm dark mode stays untouched.
+    expect(dark.get('--paper')).toBe('#1e1c19');
+    expect(dark.get('--global-sidebar-bg')).toBe('#151311');
+
+    const css = readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8');
+    expect(css).toContain('0 2px 8px rgb(45 41 37 / 8%)');
+    expect(css).toContain('0 8px 24px rgb(45 41 37 / 10%)');
+    expect(css).toContain('color-mix(in srgb, var(--ink) 18%, transparent)');
   });
 
   it('uses white interactions on Warm light inset surfaces without whitening canvas controls', () => {

@@ -85,7 +85,7 @@ describe('WidgetRenderer iframe transport', () => {
     expect(view.container.querySelector('iframe')).toBe(iframe);
     expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
       type: 'widget:theme',
-      css: expect.stringContaining('--widget-text: #1f1c19;'),
+      css: expect.stringContaining('--widget-text: #2a2723;'),
     }), '*');
     expect(postMessage).not.toHaveBeenLastCalledWith(expect.objectContaining({
       css: expect.stringContaining('synthetic-'),

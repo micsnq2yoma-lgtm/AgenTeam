@@ -16,7 +16,7 @@ describe('Widget Theme projection', () => {
     expect(syntheticCss).toContain('color-scheme: dark;');
 
     const defaultCss = buildWidgetCssVars(registry.resolve('agenteam-warm', 'light', true));
-    expect(defaultCss).toContain('--widget-text: #1f1c19;');
+    expect(defaultCss).toContain('--widget-text: #2a2723;');
     expect(defaultCss).toContain('--widget-radius-card: 12px;');
     expect(defaultCss).toContain('color-scheme: light;');
     expect(defaultCss).not.toContain('synthetic-');

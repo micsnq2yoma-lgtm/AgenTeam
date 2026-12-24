@@ -273,6 +273,15 @@ html[data-font-size='xl'] {
   box-shadow: 0 2px 6px rgb(0 0 0 / 6%), 0 6px 18px rgb(0 0 0 / 6%);
 }
 
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .composer-surface:not(.launcher-composer) {
+  box-shadow: 0 2px 8px rgb(45 41 37 / 8%);
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .composer-surface:not(.launcher-composer):focus-within {
+  border-color: color-mix(in srgb, var(--ink) 18%, transparent);
+  box-shadow: 0 2px 8px rgb(45 41 37 / 8%);
+}
+
 .composer-surface.launcher-composer {
   --radius-composer: 16px;
   --card-edge: rgb(0 0 0 / 9%);
@@ -280,6 +289,11 @@ html[data-font-size='xl'] {
   border-color: var(--card-edge);
   background: var(--launcher-card, var(--paper-elevated));
   box-shadow: var(--launcher-shadow, 0 2px 10px rgb(0 0 0 / 3%));
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .composer-surface.launcher-composer {
+  --launcher-shadow: 0 8px 24px rgb(45 41 37 / 10%);
+  --launcher-focus-shadow: 0 8px 24px rgb(45 41 37 / 10%);
 }
 
 html[data-color-scheme='dark'] .composer-surface.launcher-composer {
@@ -4265,26 +4279,30 @@ html[data-theme-id='agenteam-warm'] .global-sidebar-mode-seg-slider {
 }
 
 :root {
-  --usage-normal: #2F7FE0;
-  --usage-warning: #D9733A;
-  --usage-critical: #E5232B;
-  --usage-normal-text: #1F67C2;
-  --usage-warning-text: #B35A26;
-  --usage-critical-text: #C81D24;
-  --usage-track: #EFE7DC;
-  --usage-gauge-track: #E6DCCF;
+  --usage-ample: #378e46;
+  --usage-steady: #1671b7;
+  --usage-warning: #cb6100;
+  --usage-critical: #be2a24;
+  --usage-ample-text: #217b35;
+  --usage-steady-text: #0669af;
+  --usage-warning-text: #ac5104;
+  --usage-critical-text: #ba2621;
+  --usage-track: #ebe7e1;
+  --usage-gauge-track: #e6e2dc;
   --usage-muted: #646464;
   --usage-tint: #0000000a;
 }
 html[data-color-scheme='dark'] {
-  --usage-normal: #6AAEFF;
-  --usage-warning: #F0985C;
-  --usage-critical: #FF5C5C;
-  --usage-normal-text: #6AAEFF;
-  --usage-warning-text: #F0985C;
-  --usage-critical-text: #FF5C5C;
-  --usage-track: #3A332B;
-  --usage-gauge-track: #453D34;
+  --usage-ample: #5cb268;
+  --usage-steady: #4799e2;
+  --usage-warning: #f98f2b;
+  --usage-critical: #e75347;
+  --usage-ample-text: #6ac076;
+  --usage-steady-text: #57a9f3;
+  --usage-warning-text: #ff9c47;
+  --usage-critical-text: #fe7062;
+  --usage-track: #36322d;
+  --usage-gauge-track: #383530;
   --usage-muted: #c1c1c1;
   --usage-tint: #ffffff0e;
 }
