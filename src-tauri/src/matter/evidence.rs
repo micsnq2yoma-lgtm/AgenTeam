@@ -100,7 +100,15 @@ pub(super) fn bind_input(
     Ok(())
 }
 
+fn unescape_wrapper_entities(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 pub(super) fn safe_excerpt(text: &str) -> Option<String> {
+    let decoded = unescape_wrapper_entities(text);
+    let text = decoded.as_str();
     // Strip whole injected blocks before redaction. An unfinished block consumes the tail.
     let lower = text.to_ascii_lowercase();
     let mut visible = String::new();
@@ -124,6 +132,7 @@ pub(super) fn safe_excerpt(text: &str) -> Option<String> {
                 | "channel_context"
                 | "agenteam-session-event"
                 | "quoted_message"
+                | "network_resume"
                 | "task-notification"
                 | "heartbeat"
                 | "user-request"
@@ -162,7 +171,7 @@ pub(super) fn safe_excerpt(text: &str) -> Option<String> {
                 .next()
                 .unwrap_or_default()
         })
-        .filter(|s| !s.starts_with('<') && !s.starts_with('`'))
+        .filter(|s| !s.starts_with('<') && !s.starts_with('`') && !has_wrapper_noise(s))
         .flat_map(|s| {
             s.split_whitespace()
                 .scan(0, move |offset, word| {
@@ -188,6 +197,18 @@ pub(super) fn safe_excerpt(text: &str) -> Option<String> {
                 .collect::<String>()
         })
         .find(|s| !s.is_empty() && text.contains(s))
+}
+
+pub(super) fn has_wrapper_noise(text: &str) -> bool {
+    let decoded = unescape_wrapper_entities(text);
+    let lower = decoded.to_ascii_lowercase();
+    lower.contains("<channel_context")
+        || lower.contains("<system-reminder")
+        || lower.contains("<network_resume")
+        || lower.contains("<agenteam-session-event")
+        || decoded.contains("当前处于自动回复模式")
+        || decoded.contains("你输出的文本会自动推送到用户")
+        || decoded.trim_start().starts_with("[系统提醒]")
 }
 
 pub(super) fn content(row: &Value) -> String {

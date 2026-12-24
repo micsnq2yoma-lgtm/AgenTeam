@@ -1280,6 +1280,8 @@
     "collaborating": "In progress",
     "confirmCandidate": "Confirm",
     "ignoreCandidate": "Ignore",
+    "pendingCandidates": "Pending candidates",
+    "ignoreAllCandidates": "Ignore all",
     "undo": "Undo",
     "undone": "Last change undone",
     "undoBannerText": "Updated \"{{title}}\"",

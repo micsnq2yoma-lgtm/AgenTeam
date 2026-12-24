@@ -3150,6 +3150,21 @@ async fn dispatch_pending_activation(
             RunDisposition::Stop
         });
     }
+    if current_task.lease_policy.is_some()
+        && current_task.effective_trigger().is_command()
+        && crate::matter::waits::try_resolve_disk_wait_from_watcher(&current_task, app_handle)
+            .await
+            .unwrap_or(false)
+    {
+        store
+            .settle_pending_activation(&task.id, &current_pending.event.id)
+            .await?;
+        return Ok(if current_task.status == TaskStatus::Running {
+            RunDisposition::Continue
+        } else {
+            RunDisposition::Stop
+        });
+    }
     let queue_id = match claim_pending_activation(
         executions,
         shutting_down,

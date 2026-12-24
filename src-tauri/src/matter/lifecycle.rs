@@ -1,7 +1,7 @@
 use super::decision::{Outcome, Reason, Trace};
 use super::*;
 
-const WEEK: i64 = 7 * 86_400_000;
+pub(super) const CANDIDATE_TTL_MS: i64 = 2 * 3_600_000;
 
 /// The receipt behind a receipt turn. The host read it from its own record of
 /// that turn, so it proves which earlier requests are being answered.
@@ -161,15 +161,17 @@ impl MatterStore {
                 .extend(trace.finished.keys().cloned());
         }
         trace.completion_order.push(key.into());
-        while trace.completion_order.len() > 256 {
+        while trace.completion_order.len() > 2048 {
             trace.finished.remove(&trace.completion_order.remove(0));
         }
         trace.finished.insert(key.into(), target.into());
         trace.blocked |= blocked;
-        if !key.starts_with("reply:") && trace.pending.is_empty() && trace.ended.is_none() {
-            trace.ended = Some(at);
+        if trace.pending.is_empty() {
+            if !key.starts_with("reply:") && trace.ended.is_none() {
+                trace.ended = Some(at);
+            }
             if row.confidence_tier == Confidence::Candidate {
-                row.expires_at_ms = Some(at.saturating_add(WEEK));
+                row.expires_at_ms = Some(at.saturating_add(CANDIDATE_TTL_MS));
             }
         }
         row.bump();
@@ -242,7 +244,7 @@ impl MatterStore {
         for mut row in rows {
             row.host_trace.as_mut().ok_or("Missing host proof")?.ended = Some(at);
             if row.confidence_tier == Confidence::Candidate {
-                row.expires_at_ms = Some(at.saturating_add(WEEK));
+                row.expires_at_ms = Some(at.saturating_add(CANDIDATE_TTL_MS));
             }
             row.bump();
             state.save(&row)?;
@@ -350,10 +352,14 @@ pub(crate) fn prepare(
     let quote = input["sourceAnchor"]["quote"]
         .as_str()
         .ok_or("No safe quote")?;
+    let short_quote = quote.chars().filter(|c| !c.is_whitespace()).count() < 6;
     let fallback = task
-        .filter(|_| quote.chars().filter(|c| !c.is_whitespace()).count() < 6)
+        .filter(|_| short_quote)
         .and_then(evidence::safe_excerpt)
         .filter(|s| s.chars().count() >= 6);
+    if short_quote && fallback.is_none() {
+        return Err("Short confirmation without anchor".into());
+    }
     input["title"] = json!(fallback.as_deref().unwrap_or(quote));
     Ok(())
 }

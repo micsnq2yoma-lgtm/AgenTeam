@@ -256,7 +256,7 @@ fn candidates_never_raise_badges_and_claimed_evidence_survives_restart() {
     let item = store.execute("create", create(), Some(&caller)).unwrap();
     assert_eq!(
         item["expiresAtMs"].as_i64().unwrap() - item["createdAtMs"].as_i64().unwrap(),
-        7 * 86_400_000
+        2 * 3_600_000
     );
     let id = &item["id"];
     let pending = store
@@ -859,7 +859,7 @@ fn wave1_host_lifecycle() {
         .host_finish("goal:goal-1", "s", false, end + 100)
         .unwrap();
     let saved = store.execute("get", json!({"id":row["id"]}), None).unwrap();
-    assert_eq!(saved["expiresAtMs"], end + 7 * 86_400_000i64);
+    assert_eq!(saved["expiresAtMs"], end + 2 * 3_600_000i64);
     assert_eq!(saved["hostBlocked"], true);
     assert_eq!(saved["hostGoalActive"], false);
     store
@@ -1031,7 +1031,7 @@ fn a_chain_of_receipts_stays_on_one_card() {
     assert!(!store
         .host_settle(&receipt("merger", &["merge"]), end)
         .unwrap());
-    assert_eq!(read(&store, &id)["expiresAtMs"], end + 7 * 86_400_000);
+    assert_eq!(read(&store, &id)["expiresAtMs"], end + 2 * 3_600_000);
     assert_eq!(store.lock().unwrap().snapshot.records.len(), 1);
 }
 
@@ -1167,7 +1167,7 @@ fn a_store_written_before_this_version_still_opens() {
 fn a_long_lived_matter_stays_small() {
     let (_dir, store) = fixture();
     let id = store.host_start(create(), "reply:0", "dev").unwrap().0["id"].clone();
-    for n in 0..300 {
+    for n in 0..2100 {
         store
             .host_finish(&format!("reply:{n}"), "dev", false, now())
             .unwrap();
@@ -1178,10 +1178,10 @@ fn a_long_lived_matter_stays_small() {
     }
     let row = store.lock().unwrap().get(id.as_str().unwrap()).unwrap();
     let trace = row.host_trace.unwrap();
-    assert_eq!(trace.finished.len(), 256);
+    assert_eq!(trace.finished.len(), 2048);
     // The oldest go first, not the smallest.
     assert!(!trace.finished.contains_key("reply:0"));
-    assert!(trace.finished.contains_key("reply:299"));
+    assert!(trace.finished.contains_key("reply:2099"));
 }
 
 #[test]
@@ -1415,15 +1415,15 @@ fn generic_references_never_link_shared_workers() {
 #[test]
 fn bounded_evidence() {
     let mut t = HostTrace::default();
-    for n in 0..400 {
+    for n in 0..1200 {
         t.register(
             &[format!("pr:#{n}"), format!("pr:#{n}")],
             &format!("turn{n}"),
         );
     }
-    assert_eq!(t.merge_keys.len(), 96);
-    assert_eq!(t.source_turn_ids.len(), 128);
-    assert_eq!(t.merge_keys.last().unwrap(), "pr:#399");
+    assert_eq!(t.merge_keys.len(), 512);
+    assert_eq!(t.source_turn_ids.len(), 1024);
+    assert_eq!(t.merge_keys.last().unwrap(), "pr:#1199");
 }
 
 #[test]
@@ -1456,4 +1456,393 @@ fn evidence_scope_and_archive() {
         dispatch_sample(dir.path(), &store, 2, "PR #61")["id"],
         x["id"]
     );
+}
+
+#[test]
+fn stale_candidate_ttl_2h_strip_wrapper_and_legacy_self_heal_never_touches_confirmed() {
+    let (dir, store) = fixture();
+    // 1. System-injected wrapper / auto-reply boilerplate (literal & escaped entities) must be stripped/rejected.
+    assert!(evidence::safe_excerpt("<NETWORK_RESUME>reconnecting</NETWORK_RESUME>").is_none());
+    assert!(evidence::safe_excerpt(
+        "<CHANNEL_CONTEXT>当前处于自动回复模式，你输出的文本会自动推送到用户所</CHANNEL_CONTEXT>"
+    )
+    .is_none());
+    assert!(evidence::safe_excerpt("当前处于自动回复模式，你输出的文本会自动推送到用户所").is_none());
+    assert!(evidence::safe_excerpt(
+        "&lt;CHANNEL_CONTEXT version=\"1\"&gt;\nnoise\n&lt;/CHANNEL_CONTEXT&gt;"
+    )
+    .is_none());
+    assert_eq!(
+        evidence::safe_excerpt(
+            "&lt;CHANNEL_CONTEXT version=\"1\"&gt;\nnoise\n&lt;/CHANNEL_CONTEXT&gt;\n整理发布说明"
+        )
+        .as_deref(),
+        Some("整理发布说明")
+    );
+    assert!(evidence::has_wrapper_noise(
+        "&lt;CHANNEL_CONTEXT version=\"1\"&gt;dirty&lt;/CHANNEL_CONTEXT&gt;"
+    ));
+    assert!(evidence::has_wrapper_noise(
+        "&lt;system-reminder&gt;injected&lt;/system-reminder&gt;"
+    ));
+
+    // 2. reply: finish clearing last pending sets 2h TTL (never None).
+    let (cand, _, _) = store.host_start(create(), "reply:r1", "child-1").unwrap();
+    let cand_id = cand["id"].as_str().unwrap().to_owned();
+    assert_eq!(cand["candidateActive"], json!(true));
+    let t0 = now();
+    assert!(store.host_finish("reply:r1", "child-1", false, t0).unwrap());
+    let after = store
+        .execute("get", json!({"id": cand_id}), None)
+        .unwrap();
+    assert_eq!(after["candidateActive"], json!(false));
+    let exp = after["expiresAtMs"].as_i64().expect("must have 2h TTL");
+    assert_eq!(exp, t0 + 2 * 3_600_000);
+
+    // 3. Upgrade self-heal hides stale legacy candidates (>2h idle or wrapper title) while never touching Confirmed.
+    let confirmed = store
+        .execute(
+            "create",
+            json!({
+                "expectedRevision": 0,
+                "title": "confirmed report",
+                "teamId": "team",
+                "workspaceId": "ws",
+                "ownerEmployeeId": "owner",
+                "sourceAnchor": {
+                    "sourceKind": "manual",
+                    "sessionId": "s",
+                    "channelKind": "desktop"
+                }
+            }),
+            None,
+        )
+        .unwrap();
+    let confirmed_id = confirmed["id"].as_str().unwrap().to_owned();
+    {
+        let mut st = store.lock().unwrap();
+        let mut stale = st.get(&cand_id).unwrap();
+        stale.expires_at_ms = None;
+        stale.updated_at_ms = now() - 3 * 3_600_000;
+        st.save(&stale).unwrap();
+        let mut ok_confirmed = st.get(&confirmed_id).unwrap();
+        ok_confirmed.updated_at_ms = now() - 10 * 3_600_000;
+        st.save(&ok_confirmed).unwrap();
+    }
+    let list = store.execute("list", json!({}), None).unwrap();
+    let ids: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert!(!ids.contains(&cand_id.as_str()));
+    assert!(ids.contains(&confirmed_id.as_str()));
+    drop(dir);
+}
+
+#[test]
+fn short_confirmation_never_creates_short_title_and_binds_unique_decision() {
+    let (dir, store) = fixture();
+    // Write a short-option user turn "B2" in sessions/s.jsonl
+    fs::write(
+        dir.path().join("sessions/s.jsonl"),
+        concat!(
+            r#"{"id":"u","role":"user","turnId":"t","content":"write a report"}"#,
+            "\n",
+            r#"{"id":"u2","role":"user","turnId":"t2","content":"B2"}"#
+        ),
+    )
+    .unwrap();
+    let short_caller = Caller {
+        turn_id: "t2".into(),
+        actor_turn_id: "t2".into(),
+        ..agent()
+    };
+    let mut input = json!({
+        "expectedRevision": 0,
+        "teamId": "team",
+        "workspaceId": "ws",
+        "ownerEmployeeId": "owner"
+    });
+    // Without a >=6-char task fallback, short confirmation must be rejected (no "B2" candidate card).
+    assert!(lifecycle::prepare(dir.path(), &short_caller, &mut input, None, None).is_err());
+
+    // Unique active decision in same scope allows strong-evidence resolution without guessing.
+    let m1 = store.execute("create", create(), None).unwrap();
+    store
+        .execute(
+            "ask-decision",
+            json!({
+                "id": m1["id"],
+                "expectedRevision": 1,
+                "decision": {
+                    "decisionId": "d1",
+                    "kind": "business_choice",
+                    "prompt": "Pick A or B2",
+                    "options": ["A", "B2"],
+                    "sourceSessionId": "s",
+                    "sourceGeneration": 1,
+                    "sourceTurnId": "t",
+                    "requestId": "req-1",
+                    "expiresAtMs": null
+                }
+            }),
+            None,
+        )
+        .unwrap();
+    let mut proof = ownership::Evidence::default();
+    let short_create: Create = serde_json::from_value(json!({
+        "expectedRevision": 0,
+        "title": "fallback long title",
+        "teamId": "team",
+        "workspaceId": "ws",
+        "ownerEmployeeId": "owner",
+        "sourceAnchor": {
+            "sessionId": "s",
+            "messageId": "u2",
+            "turnId": "t2",
+            "channelKind": "desktop",
+            "quote": "B2"
+        }
+    }))
+    .unwrap();
+    let resolved = proof.resolve(&store.lock().unwrap(), &short_create);
+    assert_eq!(resolved.as_ref().map(|r| r.id.as_str()), m1["id"].as_str());
+}
+
+#[test]
+fn host_disk_wait_clears_confirmed_only_with_goal_exclusion_and_zero_red_dot() {
+    let (_dir, store) = fixture();
+    // Candidate must NEVER be auto-cleared/continued.
+    let cand = store.execute("create", create(), Some(&agent())).unwrap();
+    let cand_id = cand["id"].as_str().unwrap().to_owned();
+    store
+        .execute(
+            "wait-set",
+            json!({
+                "id": cand_id,
+                "expectedRevision": 1,
+                "waitKey": "disk-ready",
+                "kind": "external",
+                "ref": "disk:watch-1",
+                "reason": "wait build artifact",
+                "notBeforeMs": null
+            }),
+            None,
+        )
+        .unwrap();
+    {
+        let mut st = store.lock().unwrap();
+        let mut row = st.get(&cand_id).unwrap();
+        row.watcher_generations.insert("watch-1".into(), 1);
+        st.save(&row).unwrap();
+    }
+    let res_cand = store
+        .resolve_watcher_disk_waits("watch-1", 1, std::slice::from_ref(&cand_id), |_| false)
+        .unwrap();
+    assert_eq!(res_cand.cleared, 0);
+
+    // Confirmed matter with matching lease generation clears wait at 0 tokens; active goal blocks continuation.
+    let conf = store
+        .execute(
+            "create",
+            json!({
+                "expectedRevision": 0,
+                "title": "confirmed watch target",
+                "teamId": "team",
+                "workspaceId": "ws",
+                "ownerEmployeeId": "owner",
+                "sourceAnchor": {
+                    "sourceKind": "manual",
+                    "sessionId": "s",
+                    "channelKind": "desktop"
+                }
+            }),
+            None,
+        )
+        .unwrap();
+    let conf_id = conf["id"].as_str().unwrap().to_owned();
+    store
+        .execute(
+            "wait-set",
+            json!({
+                "id": conf_id,
+                "expectedRevision": 1,
+                "waitKey": "disk-ready",
+                "kind": "external",
+                "ref": "disk:watch-2",
+                "reason": "wait build artifact",
+                "notBeforeMs": null
+            }),
+            None,
+        )
+        .unwrap();
+    {
+        let mut st = store.lock().unwrap();
+        let mut row = st.get(&conf_id).unwrap();
+        row.watcher_generations.insert("watch-2".into(), 3);
+        st.save(&row).unwrap();
+    }
+    // Wrong generation is rejected.
+    let wrong_gen = store
+        .resolve_watcher_disk_waits("watch-2", 2, std::slice::from_ref(&conf_id), |_| false)
+        .unwrap();
+    assert_eq!(wrong_gen.cleared, 0);
+
+    // Active goal blocks zero-token clear/continue (strict mutual exclusion).
+    let blocked_by_goal = store
+        .resolve_watcher_disk_waits("watch-2", 3, std::slice::from_ref(&conf_id), |_| true)
+        .unwrap();
+    assert_eq!(blocked_by_goal.cleared, 0);
+
+    // Matching generation & no active goal clears once and signals zero-red-dot continuation.
+    let cleared = store
+        .resolve_watcher_disk_waits("watch-2", 3, std::slice::from_ref(&conf_id), |_| false)
+        .unwrap();
+    assert_eq!(cleared.cleared, 1);
+    assert_eq!(cleared.continuations.len(), 1);
+    assert_eq!(cleared.continuations[0].session_id, "s");
+    assert_eq!(cleared.continuations[0].matter_id, conf_id);
+    let updated = store.execute("get", json!({"id": conf_id}), None).unwrap();
+    assert_eq!(updated["externalWaits"], json!([]));
+    assert_eq!(updated["status"], "in_progress");
+    // Second call is idempotent (consumed once).
+    let replay = store
+        .resolve_watcher_disk_waits("watch-2", 3, std::slice::from_ref(&conf_id), |_| false)
+        .unwrap();
+    assert_eq!(replay.cleared, 0);
+    assert!(replay.continuations.is_empty());
+}
+
+#[tokio::test]
+async fn watcher_disk_wait_delivers_non_red_dot_continuation_once_and_respects_goal_exclusion() {
+    let (_dir, store) = fixture();
+    let conf = store
+        .execute(
+            "create",
+            json!({
+                "expectedRevision": 0,
+                "title": "confirmed async delivery",
+                "teamId": "team",
+                "workspaceId": "ws",
+                "ownerEmployeeId": "owner",
+                "sourceAnchor": {
+                    "sourceKind": "manual",
+                    "sessionId": "s",
+                    "channelKind": "desktop"
+                }
+            }),
+            None,
+        )
+        .unwrap();
+    let conf_id = conf["id"].as_str().unwrap().to_owned();
+    store
+        .execute(
+            "wait-set",
+            json!({
+                "id": conf_id,
+                "expectedRevision": 1,
+                "waitKey": "disk-artifact",
+                "kind": "external",
+                "ref": "disk:watch-deliv",
+                "reason": "wait disk output",
+                "notBeforeMs": null
+            }),
+            None,
+        )
+        .unwrap();
+    {
+        let mut st = store.lock().unwrap();
+        let mut row = st.get(&conf_id).unwrap();
+        row.watcher_generations.insert("watch-deliv".into(), 7);
+        st.save(&row).unwrap();
+    }
+
+    let delivered = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut active_goals = std::collections::HashSet::new();
+    active_goals.insert("s".to_string());
+
+    // 1. Active goal suppresses both clear and delivery.
+    let d1 = Arc::clone(&delivered);
+    let blocked = waits::resolve_and_deliver_watcher_disk_waits(
+        &store,
+        "watch-deliv",
+        7,
+        std::slice::from_ref(&conf_id),
+        &active_goals,
+        move |msg| {
+            let d = Arc::clone(&d1);
+            async move {
+                d.lock().unwrap().push(msg);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(blocked.cleared, 0);
+    assert!(delivered.lock().unwrap().is_empty());
+
+    // 2. Without active goal, wait clears once and delivers exactly one non-red-dot Event continuation.
+    active_goals.clear();
+    let d2 = Arc::clone(&delivered);
+    let ok = waits::resolve_and_deliver_watcher_disk_waits(
+        &store,
+        "watch-deliv",
+        7,
+        std::slice::from_ref(&conf_id),
+        &active_goals,
+        move |msg| {
+            let d = Arc::clone(&d2);
+            async move {
+                d.lock().unwrap().push(msg);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok.cleared, 1);
+    {
+        let msgs = delivered.lock().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].to_session_id, "s");
+        assert_eq!(msgs[0].kind, crate::inbox::types::InboxMessageKind::Event);
+        assert!(!msgs[0].reply_back);
+        assert!(msgs[0].message_id.starts_with("matter-wait-continue:"));
+    }
+    let after = store.execute("get", json!({"id": conf_id}), None).unwrap();
+    assert_eq!(after["status"], "in_progress");
+
+    // 3. Replaying the same watcher trigger is strictly idempotent (zero duplicate deliveries).
+    let d3 = Arc::clone(&delivered);
+    let replay = waits::resolve_and_deliver_watcher_disk_waits(
+        &store,
+        "watch-deliv",
+        7,
+        std::slice::from_ref(&conf_id),
+        &active_goals,
+        move |msg| {
+            let d = Arc::clone(&d3);
+            async move {
+                d.lock().unwrap().push(msg);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay.cleared, 0);
+    assert_eq!(delivered.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn matter_attribution_projects_parallel_readonly_metrics_without_composite_score() {
+    let (_dir, store) = fixture();
+    let conf = store.execute("create", create(), None).unwrap();
+    let attr = &conf["attribution"];
+    assert_eq!(attr["matterId"], conf["id"]);
+    assert!(attr.get("humanInterventions").is_some());
+    assert!(attr.get("firstPassAccepted").is_some());
+    assert!(attr.get("reportedTurns").is_some());
+    assert!(attr.get("compositeScore").is_none());
+    assert!(attr.get("rank").is_none());
 }

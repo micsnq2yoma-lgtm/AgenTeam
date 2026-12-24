@@ -1280,6 +1280,8 @@
     "collaborating": "协作中",
     "confirmCandidate": "确认纳入",
     "ignoreCandidate": "忽略",
+    "pendingCandidates": "待确认候选",
+    "ignoreAllCandidates": "全部忽略",
     "undo": "撤销",
     "undone": "已撤销上一步变更",
     "undoBannerText": "已更新「{{title}}」",

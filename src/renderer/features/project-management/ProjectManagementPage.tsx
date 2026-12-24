@@ -624,16 +624,51 @@ export default function ProjectManagementPage({
     [loadAll, selectedMatterId, toast],
   );
 
+  const handleIgnoreAllCandidates = useCallback(
+    async (targets: MatterRecord[]) => {
+      if (targets.length === 0) return;
+      setBusy(true);
+      const errors: string[] = [];
+      try {
+        for (const matter of targets) {
+          try {
+            await matterArchive({ id: matter.id, expectedRevision: matter.revision });
+            if (selectedMatterId === matter.id) setSelectedMatterId(null);
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err));
+          }
+        }
+        await loadAll();
+        if (errors.length > 0) {
+          toast.error(errors[0]!);
+        }
+      } finally {
+        setBusy(false);
+      }
+    },
+    [loadAll, selectedMatterId, toast],
+  );
+
   const migrated = new Set(matters.map((m) => m.sourceAnchor.legacyId));
   const legacyManualItems = legacyItems.filter((item) => !migrated.has(item.id));
   const [expandedOwners, setExpandedOwners] = useState<Set<string>>(new Set());
-  const groups = new Map<string, MatterRecord[]>();
-  for (const matter of candidateMatters) {
-    const key = JSON.stringify([matter.teamId, matter.ownerEmployeeId || matter.sourceAnchor.sessionId]);
-    const group = groups.get(key) ?? [];
-    group.push(matter);
-    groups.set(key, group);
-  }
+  const [pendingCandidatesOpen, setPendingCandidatesOpen] = useState(false);
+  const isCandidateActive = (m: MatterRecord) =>
+    m.candidateActive === true || (m.pendingDelegations ?? 0) > 0 || m.hostGoalActive === true;
+  const activeCandidateMatters = candidateMatters.filter(isCandidateActive);
+  const pendingReviewCandidates = candidateMatters.filter((m) => !isCandidateActive(m));
+  const groupByOwner = (items: MatterRecord[]) => {
+    const map = new Map<string, MatterRecord[]>();
+    for (const matter of items) {
+      const key = JSON.stringify([matter.teamId, matter.ownerEmployeeId || matter.sourceAnchor.sessionId]);
+      const group = map.get(key) ?? [];
+      group.push(matter);
+      map.set(key, group);
+    }
+    return map;
+  };
+  const activeCandidateGroups = groupByOwner(activeCandidateMatters);
+  const pendingCandidateGroups = groupByOwner(pendingReviewCandidates);
   const assigned = new Set(matters.map((m) => m.sourceAnchor.sessionId));
   const planRows = plans.flatMap((p, i) => {
     const session = sessions.find((s) => s.id === p.sessionId);
@@ -751,11 +786,12 @@ export default function ProjectManagementPage({
 
     </div>
   );
-  const running = inProgressMatters.length + candidateMatters.length + planRows.length;
+  const running = inProgressMatters.length + activeCandidateMatters.length + planRows.length;
   const isEmptyAll =
     !loading &&
     !legacyManualItems.length &&
     !running &&
+    !pendingReviewCandidates.length &&
     !matters.some((m) => m.status !== 'archived' || m.confidenceTier === 'confirmed') &&
     !inbox.active.length &&
     !inbox.later.length;
@@ -1152,9 +1188,9 @@ export default function ProjectManagementPage({
                 <h2 className="text-xs font-semibold text-[var(--ink-secondary)]">
                   {t('matter.status.in_progress')} ({running})
                 </h2>
-                {Array.from(groups, ([key, rows]) => {
+                {Array.from(activeCandidateGroups, ([key, rows]) => {
                   const first = rows[0]!;
-                  const expanded = expandedOwners.has(key);
+                  const expanded = expandedOwners.has(`active:${key}`);
                   return (
                     <div key={key} className="space-y-2">
                       <h3 className="text-xs font-medium text-[var(--ink-secondary)]">
@@ -1209,8 +1245,9 @@ export default function ProjectManagementPage({
                         <button type="button" aria-expanded={expanded} className="text-xs text-[var(--ink-secondary)]"
                           onClick={() => setExpandedOwners(prev => {
                             const next = new Set(prev);
-                            if (next.has(key)) next.delete(key);
-                            else next.add(key);
+                            const gKey = `active:${key}`;
+                            if (next.has(gKey)) next.delete(gKey);
+                            else next.add(gKey);
                             return next;
                           })}>
                           {expanded ? t('matter.collapseGroup') : t('matter.expandGroup', { count: rows.length - 5 })}
@@ -1304,6 +1341,107 @@ export default function ProjectManagementPage({
                       </div>
                     ))}
                   </div>
+                </section>
+              )}
+
+              {/* 2.5 Pending Confirmation Candidates (collapsed by default, with one-click ignore all) */}
+              {pendingReviewCandidates.length > 0 && (
+                <section
+                  data-matter-section="pending_candidates"
+                  className="rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)]"
+                >
+                  <div className="flex items-center justify-between gap-2 px-4 py-2.5">
+                    <button
+                      type="button"
+                      aria-expanded={pendingCandidatesOpen}
+                      onClick={() => setPendingCandidatesOpen((v) => !v)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-medium text-[var(--ink-secondary)]"
+                    >
+                      <span>
+                        {t('matter.pendingCandidates')} ({pendingReviewCandidates.length})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleIgnoreAllCandidates(pendingReviewCandidates)}
+                      className="shrink-0 rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] disabled:opacity-50"
+                    >
+                      {t('matter.ignoreAllCandidates')}
+                    </button>
+                  </div>
+                  {pendingCandidatesOpen && (
+                    <div className="space-y-3 border-t border-[var(--line)] px-4 py-3">
+                      {Array.from(pendingCandidateGroups, ([key, rows]) => {
+                        const first = rows[0]!;
+                        const expanded = expandedOwners.has(`pending:${key}`);
+                        return (
+                          <div key={key} className="space-y-2">
+                            <h3 className="text-xs font-medium text-[var(--ink-secondary)]">
+                              {teamNameById.get(first.teamId)} · {employeeNameById.get(first.ownerEmployeeId) ?? first.ownerEmployeeId}
+                            </h3>
+                            {(expanded ? rows : rows.slice(0, 5)).map((matter) => (
+                              <div
+                                key={matter.id}
+                                data-matter-candidate={matter.id}
+                                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-2"
+                              >
+                                <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink)]">
+                                  {t('matter.automatic')}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedMatterId(matter.id)}
+                                  className="min-w-0 flex-1 text-left"
+                                >
+                                  <div className="truncate text-sm font-medium text-[var(--ink)]">
+                                    {matter.title}
+                                  </div>
+                                  <div className="truncate text-xs text-[var(--ink-muted)]">
+                                    {matter.hostBlocked ? t('matter.blockedChat') : cleanTitle(matter.sourceAnchor.quote)}
+                                  </div>
+                                </button>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <button type="button" className="text-xs text-[var(--ink-secondary)]"
+                                    onClick={() => handleJumpToSource(matter.sourceAnchor.sessionId)}>
+                                    {t('matter.backChat')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void addCandidate(matter)}
+                                    className="rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] disabled:opacity-50"
+                                  >
+                                    {t('matter.confirmCandidate')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleArchive(matter)}
+                                    className="rounded-lg border border-[var(--line)] px-2.5 py-1 text-xs text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] disabled:opacity-50"
+                                  >
+                                    {t('matter.ignoreCandidate')}
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                            {rows.length > 5 && (
+                              <button type="button" aria-expanded={expanded} className="text-xs text-[var(--ink-secondary)]"
+                                onClick={() => setExpandedOwners(prev => {
+                                  const next = new Set(prev);
+                                  const gKey = `pending:${key}`;
+                                  if (next.has(gKey)) next.delete(gKey);
+                                  else next.add(gKey);
+                                  return next;
+                                })}>
+                                {expanded ? t('matter.collapseGroup') : t('matter.expandGroup', { count: rows.length - 5 })}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </section>
               )}
 

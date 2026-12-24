@@ -1,5 +1,5 @@
 /** Version shared with Rust's SYSTEM_SKILLS_VERSION contract. */
-export const SYSTEM_SKILLS_VERSION = '103';
+export const SYSTEM_SKILLS_VERSION = '104';
 
 /**
  * Canonical Skill names that are part of AgenTeam's always-available runtime
