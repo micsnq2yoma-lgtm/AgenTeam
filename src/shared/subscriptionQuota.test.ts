@@ -11,6 +11,7 @@ import {
   readingsFromCodexRateLimits,
   subscriptionQuotaProviderFor,
   tightestQuotaReading,
+  usageLevel,
   type SubscriptionQuotaReading,
 } from './subscriptionQuota';
 
@@ -92,10 +93,19 @@ describe('quota presentation policy', () => {
     for (const id of ['', undefined, 'unknown']) expect(antigravityQuotaFamilyForModel(id)).toBeNull();
   });
 
-  it('classifies severity across 30/60/80 boundaries, and an already reset window is stale rather than full', () => {
+  it('classifies severity across 60/80 boundaries (blue/orange/red only), and an already reset window is stale rather than full', () => {
+    for (const percent of [0, 18, 30, 30.1, 50, 60]) {
+      expect(usageLevel(percent)).toBe('steady');
+    }
+    expect(usageLevel(60.1)).toBe('warning');
+    expect(usageLevel(80)).toBe('warning');
+    expect(usageLevel(80.1)).toBe('critical');
+    expect(usageLevel(100)).toBe('critical');
+
     for (const [utilization, expected] of [
-      [0, 'ample'],
-      [30, 'ample'],
+      [0, 'steady'],
+      [18, 'steady'],
+      [30, 'steady'],
       [30.1, 'steady'],
       [50, 'steady'],
       [60, 'steady'],

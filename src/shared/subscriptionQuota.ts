@@ -264,16 +264,15 @@ export function readingsFromAntigravityUsage(
 
 // ===== Presentation policy (renderer) =====
 
-export type QuotaSeverity = 'ample' | 'steady' | 'warning' | 'critical' | 'stale';
+export type QuotaSeverity = 'steady' | 'warning' | 'critical' | 'stale';
 
-export const QUOTA_AMPLE_PERCENT = 30;
 export const QUOTA_WARNING_PERCENT = 60;
 export const QUOTA_CRITICAL_PERCENT = 80;
 
 export function usageLevel(percent: number): QuotaSeverity {
   if (percent > QUOTA_CRITICAL_PERCENT) return 'critical';
   if (percent > QUOTA_WARNING_PERCENT) return 'warning';
-  return percent > QUOTA_AMPLE_PERCENT ? 'steady' : 'ample';
+  return 'steady';
 }
 
 export function antigravityQuotaFamilyForModel(model?: string | null): 'gemini' | '3p' | null {
@@ -292,10 +291,10 @@ export function quotaSeverity(reading: SubscriptionQuotaReading, now: number): Q
   if (isQuotaReadingStale(reading, now)) return 'stale';
   if (reading.status === 'rejected') return 'critical';
   const level = usageLevel(reading.utilization ?? 0);
-  return reading.status === 'warning' && (level === 'ample' || level === 'steady') ? 'warning' : level;
+  return reading.status === 'warning' && level === 'steady' ? 'warning' : level;
 }
 
-const SEVERITY_RANK: Record<QuotaSeverity, number> = { critical: 4, warning: 3, steady: 2, ample: 1, stale: 0 };
+const SEVERITY_RANK: Record<QuotaSeverity, number> = { critical: 3, warning: 2, steady: 1, stale: 0 };
 
 /** Tightest first: severity, then share used, then the window that resets soonest. */
 export function compareQuotaReadings(a: SubscriptionQuotaReading, b: SubscriptionQuotaReading, now: number): number {

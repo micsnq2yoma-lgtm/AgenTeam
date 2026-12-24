@@ -145,9 +145,10 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
   });
 
   it.each([
-    [0, 'ample'],
-    [2, 'ample'],
-    [30, 'ample'],
+    [0, 'steady'],
+    [2, 'steady'],
+    [18, 'steady'],
+    [30, 'steady'],
     [30.1, 'steady'],
     [60, 'steady'],
     [60.1, 'warning'],
@@ -424,15 +425,15 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
   });
 
   it.each([
-    [78, 30, 'warning', 'ample'],
+    [78, 30, 'warning', 'steady'],
     [95, 34, 'critical', 'steady'],
-    [20, 88, 'ample', 'critical'],
+    [20, 88, 'steady', 'critical'],
     [50, 81, 'steady', 'critical'],
     [60.1, 80, 'warning', 'warning'],
     [80.1, 50, 'critical', 'steady'],
     [74, 85, 'warning', 'critical'],
     [75, 90, 'warning', 'critical'],
-    [90, 30, 'critical', 'ample'],
+    [90, 30, 'critical', 'steady'],
   ] as const)('colors the gauge by quota %i and keeps context %i independent in the popover', async (utilization, usedPercent, quotaLevel, contextLevel) => {
     mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
     mocks.invoke.mockResolvedValue({ readings: [quotaReading({ utilization, status: 'allowed' })] });
@@ -465,7 +466,8 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
   });
 
   it.each([
-    [30, 'ample'],
+    [18, 'steady'],
+    [30, 'steady'],
     [30.1, 'steady'],
     [60, 'steady'],
     [60.1, 'warning'],

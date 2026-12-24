@@ -26,7 +26,6 @@ import Popover from './ui/Popover';
 const HOVER_CLOSE_DELAY_MS = 140;
 
 const SEVERITY_TEXT: Record<QuotaSeverity, string> = {
-  ample: 'text-[var(--ink-muted)]',
   steady: 'text-[var(--ink-muted)]',
   stale: 'text-[var(--ink-muted)]',
   warning: 'text-[var(--warning)]',
@@ -34,7 +33,6 @@ const SEVERITY_TEXT: Record<QuotaSeverity, string> = {
 };
 
 const SEVERITY_BAR: Record<QuotaSeverity, string> = {
-  ample: 'bg-[var(--usage-ample)]',
   steady: 'bg-[var(--usage-steady)]',
   stale: 'bg-[var(--line-strong)]',
   warning: 'bg-[var(--warning)]',
