@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -536,6 +536,83 @@ describe('ISS-039 Stage 1 benchmark metrics & regression gate', () => {
       expect(verdict.groups.builtin?.AT?.passed).toBe(false);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // --- P1-2 follow-up: recursive deep file mutation & fail-closed snapshot error ---
+  it('P1-2 (deep mutation): detects in-place mutation of an existing nested file even when top-level dir mtime is unchanged', () => {
+    const sampler = liveSampler as unknown as {
+      snapshotDirState: (dirPath: string) => { ok?: boolean; entries?: string[] };
+      verifyIsolation: (opts: {
+        realDataDirPath: string;
+        beforeSnapshot: unknown;
+        afterSnapshot: unknown;
+        remainingPidsCount: number;
+        sandboxExecuted: boolean;
+      }) => { isolationClean: boolean; realDataDirUnchanged: boolean };
+    };
+
+    const root = mkdtempSync(join(tmpdir(), 'iss039-p1-2-deep-'));
+    try {
+      const nestedDir = join(root, 'sessions', 'team-a', 'sub');
+      mkdirSync(nestedDir, { recursive: true });
+      const deepFile = join(nestedDir, 'state.json');
+      writeFileSync(deepFile, '{"v":1}', 'utf8');
+
+      const before = sampler.snapshotDirState(root);
+      // Modify the existing nested file in place (changes size & deep file mtime, leaves root mtime intact).
+      writeFileSync(deepFile, '{"v":2,"mutated":true}', 'utf8');
+      const after = sampler.snapshotDirState(root);
+
+      const check = sampler.verifyIsolation({
+        realDataDirPath: root,
+        beforeSnapshot: before,
+        afterSnapshot: after,
+        remainingPidsCount: 0,
+        sandboxExecuted: false,
+      });
+      expect(check.realDataDirUnchanged).toBe(false);
+      expect(check.isolationClean).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('P1-2 (fail-closed): returns isolationClean=false when before and after snapshots both fail', () => {
+    const sampler = liveSampler as unknown as {
+      snapshotDirState: (dirPath: string) => { ok?: boolean; error?: string | null };
+      verifyIsolation: (opts: {
+        realDataDirPath: string;
+        beforeSnapshot: unknown;
+        afterSnapshot: unknown;
+        remainingPidsCount: number;
+        sandboxExecuted: boolean;
+      }) => { isolationClean: boolean; realDataDirUnchanged: boolean };
+    };
+
+    // Pass a regular file path instead of a directory so readdirSync throws ENOTDIR in both snapshots.
+    const root = mkdtempSync(join(tmpdir(), 'iss039-p1-2-err-'));
+    try {
+      const notADir = join(root, 'plain-file.txt');
+      writeFileSync(notADir, 'not a dir', 'utf8');
+
+      const beforeErr = sampler.snapshotDirState(notADir);
+      const afterErr = sampler.snapshotDirState(notADir);
+
+      expect(beforeErr.ok).toBe(false);
+      expect(afterErr.ok).toBe(false);
+
+      const check = sampler.verifyIsolation({
+        realDataDirPath: notADir,
+        beforeSnapshot: beforeErr,
+        afterSnapshot: afterErr,
+        remainingPidsCount: 0,
+        sandboxExecuted: false,
+      });
+      expect(check.realDataDirUnchanged).toBe(false);
+      expect(check.isolationClean).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

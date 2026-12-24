@@ -18,7 +18,7 @@
  */
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -99,38 +99,109 @@ export function buildIsolatedCliEnv({ baseEnv = process.env, scratchRoot }) {
 }
 
 /**
- * Capture a lightweight directory snapshot (existence, root mtime, top-level
- * children names/mtimes/sizes) to detect any mutation to real `~/.agenteam`.
+ * Capture a recursive directory snapshot (relative path, entry kind, size, mtimeMs)
+ * without following symlinks, bounded by safe depth and entry limits.
+ * Any read/traversal error or limit overflow fails closed (`ok: false`).
  */
-export function snapshotDirState(dirPath) {
-  if (!dirPath || !existsSync(dirPath)) {
-    return { exists: false, rootMtimeMs: null, entries: [] };
+export function snapshotDirState(dirPath, options = {}) {
+  const maxDepth = options.maxDepth ?? 16;
+  const maxEntries = options.maxEntries ?? 100_000;
+
+  if (!dirPath) {
+    return { ok: false, exists: false, rootMtimeMs: null, entries: [], error: 'invalid_dir_path' };
   }
+  if (!existsSync(dirPath)) {
+    return { ok: true, exists: false, rootMtimeMs: null, entries: [], error: null };
+  }
+
+  let rootStat;
   try {
-    const rootStat = statSync(dirPath);
-    const names = readdirSync(dirPath).sort();
-    const entries = names.map((name) => {
-      const full = join(dirPath, name);
-      try {
-        const st = statSync(full);
-        return `${name}:${st.isDirectory() ? 'd' : 'f'}:${st.size}:${Math.trunc(st.mtimeMs)}`;
-      } catch {
-        return `${name}:unreadable`;
-      }
-    });
+    rootStat = lstatSync(dirPath);
+  } catch (err) {
     return {
+      ok: false,
       exists: true,
-      rootMtimeMs: Math.trunc(rootStat.mtimeMs),
-      entries,
+      rootMtimeMs: null,
+      entries: [],
+      error: `root_stat_error:${err?.code || err?.message || 'unknown'}`,
     };
-  } catch {
-    return { exists: true, rootMtimeMs: null, entries: ['snapshot_error'] };
   }
+
+  if (!rootStat.isDirectory()) {
+    return {
+      ok: false,
+      exists: true,
+      rootMtimeMs: null,
+      entries: [],
+      error: 'not_a_directory',
+    };
+  }
+
+  const entries = [];
+
+  const walk = (currentDir, relPrefix, depth) => {
+    if (depth > maxDepth) {
+      return 'snapshot_depth_limit_exceeded';
+    }
+    let names;
+    try {
+      names = readdirSync(currentDir).sort();
+    } catch (err) {
+      return `readdir_error:${relPrefix || '.'}:${err?.code || err?.message || 'unknown'}`;
+    }
+
+    for (const name of names) {
+      if (entries.length >= maxEntries) {
+        return 'snapshot_entry_limit_exceeded';
+      }
+      const full = join(currentDir, name);
+      const rel = relPrefix ? `${relPrefix}/${name}` : name;
+      let st;
+      try {
+        st = lstatSync(full);
+      } catch (err) {
+        return `lstat_error:${rel}:${err?.code || err?.message || 'unknown'}`;
+      }
+      const kind = st.isSymbolicLink()
+        ? 'l'
+        : st.isDirectory()
+          ? 'd'
+          : st.isFile()
+            ? 'f'
+            : 'o';
+      entries.push(`${rel}:${kind}:${st.size}:${st.mtimeMs}`);
+      if (kind === 'd') {
+        const subErr = walk(full, rel, depth + 1);
+        if (subErr) return subErr;
+      }
+    }
+    return null;
+  };
+
+  const walkError = walk(dirPath, '', 0);
+  if (walkError) {
+    return {
+      ok: false,
+      exists: true,
+      rootMtimeMs: rootStat.mtimeMs,
+      entries: [],
+      error: walkError,
+    };
+  }
+
+  return {
+    ok: true,
+    exists: true,
+    rootMtimeMs: rootStat.mtimeMs,
+    entries,
+    error: null,
+  };
 }
 
 /**
- * Verify isolation using BOTH directory snapshot equality AND child PID cleanup.
- * Never claims `--qa-sandbox` verification unless `sandboxExecuted === true`.
+ * Verify isolation using BOTH fail-closed recursive directory snapshot equality
+ * AND child PID cleanup. Never claims `--qa-sandbox` verification unless
+ * `sandboxExecuted === true`.
  */
 export function verifyIsolation({
   realDataDirPath,
@@ -139,13 +210,18 @@ export function verifyIsolation({
   remainingPidsCount,
   sandboxExecuted = false,
 }) {
+  const snapshotsValid =
+    beforeSnapshot?.ok === true && afterSnapshot?.ok === true;
   const realDataDirUnchanged =
-    JSON.stringify(beforeSnapshot) === JSON.stringify(afterSnapshot);
+    snapshotsValid && JSON.stringify(beforeSnapshot) === JSON.stringify(afterSnapshot);
   const pidsClean = remainingPidsCount === 0;
   const isolationClean = realDataDirUnchanged && pidsClean;
 
   return {
     realDataDirPath,
+    snapshotsValid,
+    beforeSnapshotError: beforeSnapshot?.error ?? null,
+    afterSnapshotError: afterSnapshot?.error ?? null,
     realDataDirUnchanged,
     leakedPidsCount: remainingPidsCount,
     sandboxExecuted: Boolean(sandboxExecuted),
