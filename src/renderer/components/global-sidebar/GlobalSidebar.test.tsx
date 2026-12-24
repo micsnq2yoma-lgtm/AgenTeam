@@ -4119,10 +4119,12 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(mocks.updateSession).toHaveBeenCalledWith('sess-plain', { pinned: false });
   });
 
-  it('sizes expanded navigation labels and metadata in rem with coordinated icons', () => {
+  it('sizes expanded navigation labels with var(--text-sm) (14px default) and coordinated icons', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
     const row = css.match(/\.global-sidebar-nav-row\s*\{([^}]*)\}/)?.[1];
-    expect(row).toContain('font-size: 0.9375rem;');
+    expect(row).toContain('font-size: var(--text-sm);');
+    expect(row).not.toContain('0.9375rem');
+    expect(row).not.toContain('15px');
     expect(row).toContain('height: 34px;');
     const icon = css.match(/\.global-sidebar-nav-row-icon\s*\{([^}]*)\}/)?.[1];
     expect(icon).toContain('width: 17px;');
