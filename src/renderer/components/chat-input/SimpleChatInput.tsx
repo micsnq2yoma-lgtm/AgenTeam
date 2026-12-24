@@ -283,11 +283,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // The actual provider + model shown in the composer own the panel: a stale
   // in-place target group or a residual model from another family must never
   // show Claude/Codex/Antigravity quota for DeepSeek, org, or custom providers.
+  const quotaModel = selectedModel ?? (usesExternalRuntimeControls ? undefined : provider?.primaryModel);
   const quotaProvider = subscriptionQuotaProviderFor({
     runtime,
     providerId: provider?.id,
     activeProviderGroupId,
-    selectedModel: selectedModel ?? (usesExternalRuntimeControls ? undefined : provider?.primaryModel),
+    selectedModel: quotaModel,
   });
   const isAntigravityActive =
     runtime === 'antigravity' || activeProviderGroupId === ANTIGRAVITY_CLI_PROVIDER_ID;
@@ -2302,6 +2303,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   ? (quotaProvider && (
                       <LauncherQuotaRingIndicator
                         quotaProvider={quotaProvider}
+                        quotaModel={quotaModel}
                         onSwitchModel={() => {
                           if (showConfigLockedReason()) return;
                           setShowModelMenu(true);
@@ -2315,6 +2317,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                       <ContextUsageIndicator
                         key={sessionId ?? 'none'}
                         quotaProvider={quotaProvider}
+                        quotaModel={quotaModel}
                         onCompact={onCompactContext}
                         onSwitchModel={() => {
                           if (showConfigLockedReason()) return;

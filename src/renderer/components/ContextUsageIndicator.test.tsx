@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -79,6 +81,41 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     };
   });
 
+  it('keeps quota labels, reset times and percentages on one line', () => {
+    const css = readFileSync(resolve(import.meta.dirname, 'usage-panel.css'), 'utf8');
+    const row = css.split('.usage-row {')[1]?.split('}')[0];
+    expect(row).not.toContain('overflow-wrap: anywhere');
+    expect(row).toContain('white-space: nowrap');
+  });
+
+  it.each([ContextUsageIndicator, LauncherQuotaRingIndicator])('switches Antigravity pools for %s', async Indicator => {
+    mocks.invoke.mockResolvedValue({ readings: [
+      ['gemini-weekly', 91], ['3p-weekly', 69], ['gemini-5h', 2], ['3p-5h', 9],
+    ].map(([windowKey, utilization]) => quotaReading({
+      provider: 'antigravity', source: 'antigravity-cli', status: 'allowed',
+      windowKey: String(windowKey), utilization: Number(utilization),
+    })) });
+    const view = render(<Indicator quotaProvider="antigravity" quotaModel="claude-opus-5-5" />);
+    const trigger = await screen.findByRole('button', { name: /Antigravity/ });
+    expect(trigger).toHaveAccessibleName(/Claude .*69%/);
+    expect(trigger.querySelector('[data-gauge-arc]')).toHaveAttribute('data-level', 'warning');
+    expect(trigger.querySelector('[data-gauge-dot]')).toBeNull();
+    fireEvent.click(trigger);
+    const rows = () => Array.from(document.querySelectorAll('.usage-quota li'), li => li.textContent);
+    expect(rows()).toHaveLength(2);
+    expect(rows().every(label => label?.includes('Claude'))).toBe(true);
+    expect(document.querySelector('.usage-panel')?.parentElement).toHaveClass('w-[384px]');
+    view.rerender(<Indicator quotaProvider="antigravity" quotaModel="neon" />);
+    expect(trigger).toHaveAccessibleName(/Gemini .*91%/);
+    expect(trigger.querySelector('[data-gauge-dot]')).toBeInTheDocument();
+    expect(rows()).toHaveLength(2);
+    expect(rows().every(label => label?.includes('Gemini'))).toBe(true);
+    for (const quotaModel of ['', 'unknown']) {
+      view.rerender(<Indicator quotaProvider="antigravity" quotaModel={quotaModel} />);
+      expect(rows().map(label => label?.split(' ')[0])).toEqual(['Gemini', 'Gemini', 'Claude', 'Claude']);
+    }
+  });
+
   it('delays hover, bridges the gap, pins until Escape and supports focus', () => {
     render(<ContextUsageIndicator />);
     const button = screen.getByRole('button');
@@ -107,13 +144,13 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     expect(button).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it.each([[0, 'normal'], [2, 'normal'], [74, 'normal'], [75, 'warning'], [85, 'warning'], [89, 'warning'], [90, 'critical']] as const)(
-    'aligns both bars at %i', async (usedPercent, level) => {
+  it.each([[0, 'normal'], [2, 'normal'], [50, 'normal'], [50.1, 'warning'], [51, 'warning'], [80, 'warning'], [80.1, 'critical'], [81, 'critical']] as const)(
+    'aligns both bars at %s', async (usedPercent, level) => {
       mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
       mocks.invoke.mockResolvedValue({ readings: [quotaReading({ utilization: usedPercent, status: 'allowed' })] });
       render(<ContextUsageIndicator quotaProvider="claude" />);
       const button = await screen.findByRole('button', { name: /Claude/ });
-      expect(!!button.querySelector('[data-gauge-dot]')).toBe(usedPercent >= 85);
+      expect(!!button.querySelector('[data-gauge-dot]')).toBe(usedPercent > 80);
       fireEvent.click(button);
       expect(screen.getAllByRole('region')[0]).toHaveClass('usage-context');
       const bars = document.querySelectorAll('.usage-bar > i');
@@ -172,7 +209,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     expect(screen.queryByRole('button', { name: '压缩' })).not.toBeInTheDocument();
   });
 
-  it('combines tightest quota on outer ring with context center dot and unified 312px white card', async () => {
+  it('combines tightest quota on outer ring with context center dot and unified 384px white card', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const onSwitchModel = vi.fn();
     const onCompact = vi.fn();
@@ -374,8 +411,10 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
   it.each([
     [78, 30, 'warning', 'normal'],
     [95, 34, 'critical', 'normal'],
-    [43, 85, 'normal', 'warning'],
-    [74, 85, 'normal', 'warning'],
+    [50, 81, 'normal', 'critical'],
+    [50.1, 80, 'warning', 'warning'],
+    [80.1, 50, 'critical', 'normal'],
+    [74, 85, 'warning', 'critical'],
     [75, 90, 'warning', 'critical'],
     [90, 30, 'critical', 'normal'],
   ] as const)('colors the gauge by quota %i and keeps context %i independent in the popover', async (utilization, usedPercent, quotaLevel, contextLevel) => {
@@ -387,7 +426,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(button.querySelector('[data-gauge-' + part + ']')).toHaveAttribute('data-level', quotaLevel);
     }
     const dot = button.querySelector('[data-gauge-dot]');
-    if (utilization >= 85 || usedPercent >= 85) {
+    if (utilization > 80 || usedPercent > 80) {
       expect(dot).toHaveAttribute('fill', 'var(--usage-critical)');
     } else {
       expect(dot).toBeNull();
@@ -402,7 +441,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     }
   });
 
-  it.each([[74, 'normal'], [75, 'warning'], [90, 'critical']] as const)(
+  it.each([[50, 'normal'], [50.1, 'warning'], [51, 'warning'], [80, 'warning'], [80.1, 'critical'], [81, 'critical']] as const)(
     'colors the whole gauge by context %i without a subscription',
     (usedPercent, level) => {
       mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
@@ -436,7 +475,7 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(normalBtn.querySelector('[data-gauge-hub]')?.getAttribute('fill')).toBe('currentColor');
       first.unmount();
 
-      // 2. Warning: quota 82% (warning) + context 80% (warning)
+      // 2. Critical: quota 82% (critical) + context 80% (warning)
       mocks.tabState.contextUsage = {
         contextTokens: 206_400,
         contextWindow: 258_000,

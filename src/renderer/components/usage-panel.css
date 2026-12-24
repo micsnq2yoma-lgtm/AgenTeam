@@ -32,8 +32,8 @@
 }
 .usage-context:last-child { border-radius: 13px; border-bottom: none; }
 .usage-quota { padding: 12px 16px 15px; }
-.usage-row { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
-.usage-context .usage-muted { white-space: nowrap; }
+.usage-row { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.usage-context .usage-muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage-panel button { flex: none; padding-block: 0; }
 .usage-panel .usage-muted { color: var(--usage-muted); font-size: 12px; }
 .usage-row strong { flex: none; min-width: 38px; text-align: right; color: var(--level-text, var(--ink)); transition: color 160ms ease-out; }

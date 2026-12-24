@@ -266,8 +266,20 @@ export function readingsFromAntigravityUsage(
 
 export type QuotaSeverity = 'normal' | 'warning' | 'critical' | 'stale';
 
-export const QUOTA_WARNING_PERCENT = 75;
-export const QUOTA_CRITICAL_PERCENT = 90;
+export const QUOTA_WARNING_PERCENT = 50;
+export const QUOTA_CRITICAL_PERCENT = 80;
+
+export function usageLevel(percent: number): QuotaSeverity {
+  if (percent > QUOTA_CRITICAL_PERCENT) return 'critical';
+  return percent > QUOTA_WARNING_PERCENT ? 'warning' : 'normal';
+}
+
+export function antigravityQuotaFamilyForModel(model?: string | null): 'gemini' | '3p' | null {
+  const id = model?.trim().toLowerCase().split('/').pop() ?? '';
+  if (/^(?:gemini|neon|carbon|helium|hydrogen|orchestrator|argon)/.test(id)) return 'gemini';
+  if (/^(?:claude|gpt|openai|opus|sonnet|haiku|o[134](?:$|[-.\s]))/.test(id)) return '3p';
+  return null;
+}
 
 /** A reading whose window already reset says nothing about the new window. */
 export function isQuotaReadingStale(reading: SubscriptionQuotaReading, now: number): boolean {
@@ -277,10 +289,8 @@ export function isQuotaReadingStale(reading: SubscriptionQuotaReading, now: numb
 export function quotaSeverity(reading: SubscriptionQuotaReading, now: number): QuotaSeverity {
   if (isQuotaReadingStale(reading, now)) return 'stale';
   if (reading.status === 'rejected') return 'critical';
-  const used = reading.utilization;
-  if (used !== null && used >= QUOTA_CRITICAL_PERCENT) return 'critical';
-  if (reading.status === 'warning' || (used !== null && used >= QUOTA_WARNING_PERCENT)) return 'warning';
-  return 'normal';
+  const level = usageLevel(reading.utilization ?? 0);
+  return reading.status === 'warning' && level === 'normal' ? 'warning' : level;
 }
 
 const SEVERITY_RANK: Record<QuotaSeverity, number> = { critical: 3, warning: 2, normal: 1, stale: 0 };
@@ -313,14 +323,26 @@ export function tightestQuotaReading(
 export function quotaProvidersByPressure(
   readings: readonly SubscriptionQuotaReading[],
   now: number,
+  model?: string | null,
 ): { provider: SubscriptionQuotaProvider; windows: SubscriptionQuotaReading[] }[] {
+  const family = antigravityQuotaFamilyForModel(model);
   const groups = new Map<SubscriptionQuotaProvider, SubscriptionQuotaReading[]>();
   for (const reading of readings) {
     if (!isVisibleQuotaWindow(reading)) continue;
+    if (reading.provider === 'antigravity' && family && !reading.windowKey.startsWith(family + '-')) continue;
     groups.set(reading.provider, [...(groups.get(reading.provider) ?? []), reading]);
   }
   return [...groups.entries()]
-    .map(([provider, windows]) => ({ provider, windows: [...windows].sort((a, b) => compareQuotaReadings(a, b, now)) }))
+    .map(([provider, windows]) => {
+      windows.sort((a, b) => compareQuotaReadings(a, b, now));
+      // Keep the tightest window first even when showing both pools.
+      if (provider === 'antigravity' && !family) {
+        const firstGemini = windows[0].windowKey.startsWith('gemini-');
+        const rank = (r: SubscriptionQuotaReading) => Number(r.windowKey.startsWith('gemini-') !== firstGemini);
+        windows.sort((a, b) => rank(a) - rank(b));
+      }
+      return { provider, windows };
+    })
     .sort((a, b) => compareQuotaReadings(a.windows[0], b.windows[0], now));
 }
 
