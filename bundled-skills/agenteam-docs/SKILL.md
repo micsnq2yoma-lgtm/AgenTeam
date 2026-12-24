@@ -1,6 +1,6 @@
 ---
 name: agenteam-docs
-description: 查询 AgenTeam 功能、入口、条件、限制、预期行为，规划团队、智能体、会话、任务、Goal、插件、MCP、AgentNet 等用法。排除源码开发。查改实例用 /agenteam-cli，小助理排错转 /support。
+description: 查询 AgenTeam 功能、入口、条件、限制、预期行为，规划团队、智能体、会话、任务、Goal、插件、MCP、AgentNet 用法。它面向软件使用而非源码开发。查改实例用 /agenteam-cli，小助理排错转 /support。
 metadata:
   author: AgenTeam
 ---

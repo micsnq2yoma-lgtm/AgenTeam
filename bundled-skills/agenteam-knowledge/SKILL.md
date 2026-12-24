@@ -1,6 +1,6 @@
 ---
 name: agenteam-knowledge
-description: 当前会话已绑定知识库且需依据库内资料查找、引用、核对事实、条款、数据、会议或文档，或导入单个本地文件时用 agenteam kb。回答必附 kb:// 引用。排除本地格式转换、长期记忆与批量整理。
+description: 当前会话已绑定知识库，需查找、引用、核对库内事实、条款、数据、会议或文档，或导入单个本地文件时用 `agenteam kb`，回答必附 kb:// 引用。格式转换用 agenteam-anydoc，长期记忆用 memory，排除批量整理。
 metadata:
   author: AgenTeam
 ---

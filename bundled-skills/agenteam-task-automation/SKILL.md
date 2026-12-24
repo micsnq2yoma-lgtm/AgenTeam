@@ -1,6 +1,6 @@
 ---
 name: agenteam-task-automation
-description: 创建、验证、管理 AgenTeam Task：持久追踪、独立会话、稍后或定时执行、周期检查、持续关注、条件触发。含会话路由、结束条件与 command Detector。排除普通即时执行、仅存 Record、明确要求 Goal Mode。
+description: 创建、验证、管理 AgenTeam Task：持久追踪、独立会话、稍后或定时执行、周期检查、持续关注、条件触发。含路由、结束条件与 command Detector。遵守 Task 与立即执行/Record/Goal 的边界。
 metadata:
   author: AgenTeam
 ---
