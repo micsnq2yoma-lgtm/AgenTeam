@@ -134,4 +134,59 @@ describe('Renderer Project-first Agent reconciliation', () => {
     expect(first.projects[0].agentId).toBe(persistedAgentId);
     expect(second.projects[0].agentId).toBe(persistedAgentId);
   });
+
+  it('creates newly reconciled Agents with proactive heartbeat and memory enabled by default', async () => {
+    const result = await reconcilePersistedAgentWorkspaceIdentities();
+
+    expect(result.createdAgents).toHaveLength(1);
+    expect(state.projects[0]).toMatchObject({ isAgent: true });
+    expect(state.config.agents?.[0]).toMatchObject({
+      enabled: true,
+      heartbeat: expect.objectContaining({ enabled: true }),
+      memoryAutoUpdate: expect.objectContaining({ enabled: true }),
+      memoryEvolution: expect.objectContaining({ enabled: true }),
+    });
+    expect(result.createdAgents[0]).toMatchObject({
+      enabled: true,
+      heartbeat: expect.objectContaining({ enabled: true }),
+      memoryAutoUpdate: expect.objectContaining({ enabled: true }),
+      memoryEvolution: expect.objectContaining({ enabled: true }),
+    });
+  });
+
+  it('preserves an existing explicitly disabled Agent across startup reconciliation', async () => {
+    const disabledAgent = {
+      id: 'existing',
+      name: 'Existing',
+      enabled: false,
+      channels: [],
+      heartbeat: { enabled: false, intervalMinutes: 180 },
+      memoryAutoUpdate: {
+        enabled: false,
+        intervalHours: 48 as const,
+        queryThreshold: 5,
+        updateWindowStart: '21:00',
+        updateWindowEnd: '09:00',
+      },
+      memoryEvolution: { enabled: false },
+    };
+    state.projects = [{ ...initialProject(), agentId: 'existing' }];
+    state.config = { ...initialConfig(), agents: [disabledAgent] };
+    const before = structuredClone(state.config);
+
+    const first = await reconcilePersistedAgentWorkspaceIdentities();
+    const second = await reconcilePersistedAgentWorkspaceIdentities();
+
+    expect(first.createdAgents).toEqual([]);
+    expect(second.createdAgents).toEqual([]);
+    expect(state.config).toEqual(before);
+    expect(state.config.agents?.[0]).toMatchObject({
+      id: 'existing',
+      enabled: false,
+      heartbeat: { enabled: false, intervalMinutes: 180 },
+      memoryEvolution: { enabled: false },
+    });
+    expect(state.projects[0].isAgent).toBeUndefined();
+    expect(state.events).toEqual([]);
+  });
 });
