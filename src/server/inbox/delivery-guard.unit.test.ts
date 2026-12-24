@@ -690,3 +690,12 @@ describe('reset gate: same-turn per-message settlement, restart and retention', 
     });
   });
 });
+
+it.each([{ prompt: 'changed' }, { resultMode: 'receipt' as const }])('rejects payload drift %j', change => {
+  const options = { homeDir: makeDir() };
+  const request = { messageId: 'payload', fromSessionId: null, toSessionId: 'target',
+    sourceKind: 'external-cli' as const, replyBack: false, prompt: 'work', resultMode: 'ref' as const };
+  expect(registerInboxRequest(request, options)).toMatchObject({ ok: true });
+  expect(registerInboxRequest(request, options)).toMatchObject({ duplicate: true });
+  expect(registerInboxRequest({ ...request, ...change }, options)).toMatchObject({ ok: false, code: 'MESSAGE_ID_CONFLICT' });
+});

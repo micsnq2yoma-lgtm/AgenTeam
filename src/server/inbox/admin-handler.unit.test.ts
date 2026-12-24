@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readInboxRequestRecord } from './delivery-guard';
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -168,4 +172,29 @@ describe("handleAdminInbox delivery acknowledgement", () => {
     });
     expect(mocks.cancellableFetch).not.toHaveBeenCalled();
   });
+});
+
+it("keeps ambiguous delivery unconfirmed on replay", async () => {
+  const root = mkdtempSync(join(tmpdir(), "admin-guard-"));
+  vi.stubEnv("AGENTEAM_DATA_DIR", root);
+  try {
+    vi.clearAllMocks();
+    process.env.AGENTEAM_MANAGEMENT_PORT = "43123";
+    mocks.getSessionMetadata.mockReturnValue({ agentDir: "/target/workspace" });
+    mocks.isSessionDeleted.mockReturnValue(false);
+    mocks.cancellableFetch.mockResolvedValueOnce(Response.json({ ok: true,
+      outcome: { status: "delivery_failed", ambiguous: true, reason: "timeout" } }));
+    const send = () => handleAdminInbox("source", {
+      messageId: "amb", toSessionId: "target", prompt: "work", replyBack: true,
+    }, "internal-session");
+    const first = await send();
+    expect(readInboxRequestRecord("amb")).toMatchObject({ admission: "admission_unconfirmed" });
+    for (const result of [first, await send()]) {
+      expect(result.response).toMatchObject({ delivered: false, unconfirmed: true, error: { code: "admission_unconfirmed" } });
+    }
+    expect(mocks.cancellableFetch).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

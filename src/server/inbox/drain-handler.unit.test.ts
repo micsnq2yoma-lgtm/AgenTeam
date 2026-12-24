@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { handleInboxDrain, queuedWorkAttachmentsToImages, type InboxInjector } from './drain-handler';
@@ -360,4 +363,27 @@ describe('handleInboxDrain passive event coalescing', () => {
     expect(injector).toHaveBeenCalledTimes(1);
     expect(injector.mock.calls[0][2]?.taskNotification?.taskId).toBe('task-1');
   });
+});
+
+it('deduplicates across drain instances and refuses payload drift', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'drain-guard-'));
+  vi.stubEnv('AGENTEAM_DATA_DIR', root);
+  try {
+    const msg: PendingInboxMessage = { messageId: 'stable', fromSessionId: 'source', fromLabel: 'source',
+      toSessionId: 'target', text: 'work', replyBack: true, kind: 'request' };
+    const inject = vi.fn<InboxInjector>(async () => ({ queued: false }));
+    const first = handleInboxDrain([msg], inject, { coalescer: null });
+    const concurrent = handleInboxDrain([msg], inject, { coalescer: null });
+    expect(await concurrent).toMatchObject({ accepted: false, reason: expect.stringContaining('admission_unconfirmed') });
+    expect(await first).toMatchObject({ accepted: true });
+    vi.resetModules();
+    const { handleInboxDrain: restart } = await import('./drain-handler');
+    expect(await restart([msg], inject)).toMatchObject({ accepted: true });
+    expect(inject).toHaveBeenCalledTimes(1);
+    expect(await restart([{ ...msg, text: 'other' }], inject)).toMatchObject({ accepted: false, reason: expect.stringContaining('MESSAGE_ID_CONFLICT') });
+    expect(inject).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -242,7 +242,7 @@ if (mode === 'hold-until-killed') {
   const admin = await import(pathToFileURL(process.env.D4_ADMIN_PATH).href);
   const result = await admin.handleAdminInbox('', {
     toSessionId: process.env.D4_TO_SESSION,
-    prompt: 'work',
+    prompt: process.env.D4_PROMPT || 'work',
     replyBack: false,
     messageId: process.env.D4_MESSAGE_ID,
   }, 'external-cli');
@@ -705,6 +705,7 @@ function adminSendEnv(
 }
 
 function adminReplayEnv(
+  prompt: string,
   dir: string,
   port: number,
   toSessionId: string,
@@ -715,6 +716,7 @@ function adminReplayEnv(
     ...baseChildEnv(dir),
     AGENTEAM_DATA_DIR: dir,
     D4_CHILD_MODE: 'admin-replay',
+    D4_PROMPT: prompt,
     D4_CHILD_TAG: `${messageId}|${signalName}`,
     D4_ADMIN_PATH: resolve(process.cwd(), 'src', 'server', 'inbox', 'admin-handler.ts'),
     D4_MGMT_PORT: String(port),
@@ -891,6 +893,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
     const messageId = 'm-cold-admin-replay';
     const reg = registerInboxRequest({
       ...externalRequest(messageId, 'sB'),
+      prompt: 'work',
       replyBack: false,
     }, { homeDir: dir });
     expect(reg).toMatchObject({ ok: true });
@@ -1018,7 +1021,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
 
       // Cold replay in fresh processes returns the winner receipt once and
       // rejects the losing target without overwriting the record or delivering.
-      const winnerReplayEnv = adminReplayEnv(dir, delivery.port, winnerTarget, messageId, 'winner-replay.json');
+      const winnerReplayEnv = adminReplayEnv(aWon ? 'work-to-a' : 'work-to-b', dir, delivery.port, winnerTarget, messageId, 'winner-replay.json');
       const winnerReplay = spawnChild(winnerReplayEnv);
       const winnerReplaySignal = await waitForSignal(
         winnerReplayEnv.D4_CHILD_SIGNAL,
@@ -1031,7 +1034,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       });
       expect(await winnerReplay.exit).toBe(0);
 
-      const loserReplayEnv = adminReplayEnv(dir, delivery.port, aWon ? 'sB' : 'sA', messageId, 'loser-replay.json');
+      const loserReplayEnv = adminReplayEnv(aWon ? 'work-to-a' : 'work-to-b', dir, delivery.port, aWon ? 'sB' : 'sA', messageId, 'loser-replay.json');
       const loserReplay = spawnChild(loserReplayEnv);
       const loserReplaySignal = await waitForSignal(
         loserReplayEnv.D4_CHILD_SIGNAL,
@@ -1130,7 +1133,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
         replyBack: false,
       });
 
-      const replayEnv = adminReplayEnv(dir, delivery.port, 'sC', messageId, 'replay.json');
+      const replayEnv = adminReplayEnv('same-standalone-request', dir, delivery.port, 'sC', messageId, 'replay.json');
       const replay = spawnChild(replayEnv);
       const replaySignal = await waitForSignal(replayEnv.D4_CHILD_SIGNAL, replay.child, replay.stderr);
       expect(replaySignal).toMatchObject({
@@ -1992,7 +1995,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
     }
   }, 40000);
 
-  it('keeps the existing same-messageId changed-prompt duplicate convention without storing request bodies', async () => {
+  it('rejects same-messageId changed-prompt replay without storing request bodies', async () => {
     const dir = makeDir();
     seedEmployee(dir, 'emp-a', 'sA');
     const delivery = await startDeliveryServer();
@@ -2036,8 +2039,8 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       const second = spawnChild(secondEnv);
       const secondSignal = await waitForSignal(secondEnv.D4_CHILD_SIGNAL, second.child, second.stderr);
       expect(secondSignal).toMatchObject({
-        status: 200,
-        response: { delivered: true, messageId, replyBack: false },
+        status: 409,
+        response: { delivered: false, messageId, error: { code: 'MESSAGE_ID_CONFLICT' } },
       });
       expect(await second.exit).toBe(0);
       expect(delivery.deliveries).toHaveLength(1);
@@ -2122,7 +2125,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       expect(delivery.deliveries.filter((item) => item.messageId === messageId)).toHaveLength(0);
 
       const replayEnv: Record<string, string> = {
-        ...adminReplayEnv(dir, delivery.port, 'sA', messageId, `${messageId}-replay.json`),
+        ...adminReplayEnv('committed-link-work', dir, delivery.port, 'sA', messageId, `${messageId}-replay.json`),
         D4_VERIFY_SYNTHETIC_ROOT: '1',
       };
       const replay = spawnChild(replayEnv);
@@ -2181,7 +2184,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       });
 
       const controlReplayEnv: Record<string, string> = {
-        ...adminReplayEnv(dir, delivery.port, 'sA', controlId, `${controlId}-replay.json`),
+        ...adminReplayEnv('control-work', dir, delivery.port, 'sA', controlId, `${controlId}-replay.json`),
         D4_VERIFY_SYNTHETIC_ROOT: '1',
       };
       const controlReplay = spawnChild(controlReplayEnv);
@@ -2279,7 +2282,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       expect(readdirSync(join(dir, 'inbox-requests')).filter((name) => name.endsWith('.tmp'))).toEqual([]);
 
       const replayEnv: Record<string, string> = {
-        ...adminReplayEnv(dir, delivery.port, 'sA', messageId, `${messageId}-replay.json`),
+        ...adminReplayEnv('settlement-work', dir, delivery.port, 'sA', messageId, `${messageId}-replay.json`),
         D4_VERIFY_SYNTHETIC_ROOT: '1',
       };
       const replay = spawnChild(replayEnv);
@@ -2338,7 +2341,7 @@ describe('ISS-027-03 real cross-process lease and durable registry', () => {
       });
 
       const controlReplayEnv: Record<string, string> = {
-        ...adminReplayEnv(dir, delivery.port, 'sA', controlId, `${controlId}-replay.json`),
+        ...adminReplayEnv('control-settlement-work', dir, delivery.port, 'sA', controlId, `${controlId}-replay.json`),
         D4_VERIFY_SYNTHETIC_ROOT: '1',
       };
       const controlReplay = spawnChild(controlReplayEnv);

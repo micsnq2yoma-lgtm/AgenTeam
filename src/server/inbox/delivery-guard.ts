@@ -11,6 +11,7 @@
 // - A tombstoned session stays rejected (SESSION_DELETED) even when a roster
 //   rescue keeps it visible; this module never clears tombstones or history.
 
+import { isInboxResultMode, type InboxResultMode } from '../../shared/inboxResultMode';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -132,7 +133,14 @@ export type InboxRequestState =
   | 'rejected'
   | 'expired';
 
-export interface InboxRequestRecord {
+interface RequestPayload {
+  promptHash?: string;
+  resultMode?: InboxResultMode;
+}
+
+export interface InboxRequestRecord extends RequestPayload {
+  /** Independent of the reply/reset lifecycle (awaiting_reply can be uncertain). */
+  admission?: 'accepted' | 'failed' | 'admission_unconfirmed';
   version: 1;
   messageId: string;
   fromSessionId: string | null;
@@ -349,7 +357,7 @@ function currentSeatSnapshot(
 function evaluateExistingInboxRequest(
   root: string,
   existing: InboxRequestRecord,
-  input: {
+  input: RequestPayload & {
     fromSessionId: string | null;
     toSessionId: string;
     sourceKind: 'internal-session' | 'external-cli';
@@ -362,6 +370,9 @@ function evaluateExistingInboxRequest(
     code: 'MESSAGE_ID_CONFLICT',
     error: `messageId '${existing.messageId}' was already used by a different request (${detail}).`,
   });
+  if (existing.promptHash !== input.promptHash || existing.resultMode !== input.resultMode) {
+    return conflict('prompt or resultMode changed');
+  }
   if (existing.fromSessionId !== input.fromSessionId
     || existing.toSessionId !== input.toSessionId
     || existing.sourceKind !== input.sourceKind
@@ -672,6 +683,10 @@ function normalizeRecord(raw: unknown): InboxRequestRecord | null {
     toSessionId: asString(r.toSessionId),
     sourceKind: r.sourceKind === 'external-cli' ? 'external-cli' : 'internal-session',
     replyBack: r.replyBack === true,
+    ...(typeof r.promptHash === 'string' ? { promptHash: r.promptHash } : {}),
+    ...(isInboxResultMode(r.resultMode) ? { resultMode: r.resultMode } : {}),
+    ...(r.admission === 'accepted' || r.admission === 'failed' || r.admission === 'admission_unconfirmed'
+      ? { admission: r.admission } : {}),
     state,
     createdAtMs: typeof r.createdAtMs === 'number' ? r.createdAtMs : 0,
     updatedAtMs: typeof r.updatedAtMs === 'number' ? r.updatedAtMs : 0,
@@ -1061,6 +1076,8 @@ function disabledRecord(input: {
 }
 
 export function registerInboxRequest(input: {
+  prompt?: string;
+  resultMode?: InboxResultMode;
   messageId: string;
   fromSessionId: string | null;
   toSessionId: string;
@@ -1077,12 +1094,17 @@ export function registerInboxRequest(input: {
     kind: input.sourceKind,
     ...(input.sourceKind === 'internal-session' && fromSessionId ? { sessionId: fromSessionId } : {}),
   };
+  const payload: RequestPayload = {
+    promptHash: input.prompt === undefined ? undefined : createHash('sha256').update(input.prompt).digest('hex'),
+    resultMode: input.resultMode,
+  };
   const earlyExisting = readInboxRequestRecord(messageId, options);
   if (earlyExisting) {
     return evaluateExistingInboxRequest(root, earlyExisting, {
       fromSessionId,
       toSessionId,
       sourceKind: input.sourceKind,
+      ...payload,
       replyBack: input.replyBack,
       caller,
     });
@@ -1146,6 +1168,7 @@ export function registerInboxRequest(input: {
         fromSessionId,
         toSessionId,
         sourceKind: input.sourceKind,
+        ...payload,
         replyBack: input.replyBack,
         caller,
       });
@@ -1208,6 +1231,7 @@ export function registerInboxRequest(input: {
       fromSessionId,
       toSessionId,
       sourceKind: input.sourceKind,
+      ...payload,
       replyBack: input.replyBack,
       state: 'pending_dispatch',
       createdAtMs: now,
@@ -1229,6 +1253,7 @@ export function registerInboxRequest(input: {
         fromSessionId,
         toSessionId,
         sourceKind: input.sourceKind,
+        ...payload,
         replyBack: input.replyBack,
         caller,
       });
@@ -1250,6 +1275,8 @@ export function markInboxRequestDispatched(
   if (!record) return null;
   if (TERMINAL_STATES.has(record.state)) return record;
   const now = nowMs(options);
+  record.admission = outcome === 'accepted' ? 'accepted'
+    : outcome === 'unconfirmed' ? 'admission_unconfirmed' : 'failed';
   record.dispatchedAtMs = now;
   record.updatedAtMs = now;
   const setTerminal = (state: InboxRequestState, reason?: string) => {
@@ -1308,6 +1335,11 @@ export function markInboxRequestSettled(
     record.updatedAtMs = now;
     writeRecord(root, record);
     return record;
+  }
+  if (terminal === 'replied' || terminal === 'late_dropped' || terminal === 'accepted_no_reply') {
+    record.admission = 'accepted';
+  } else if (!record.dispatchedAtMs && terminal !== 'expired') {
+    record.admission = 'failed';
   }
   record.state = terminal;
   record.settledAtMs = now;

@@ -20,6 +20,7 @@ import { buildInReplyToSnippet } from './types';
 import type { PendingInboxMessage, DrainResponse, InboxTurnMeta } from './types';
 import type { SessionEvent } from './session-event';
 import type { DispatchGuard, QueuedWorkAttachment } from '../session-core/turn-queue';
+import { admitRequest } from './request-admission';
 import type { InboxAdmissionResult } from '../session-engine/types';
 import type { AttachmentRefImagePayload } from '../runtimes/types';
 import { buildNetworkResumeReminder, buildTaskCommentReminder } from '../../shared/systemReminder';
@@ -292,7 +293,11 @@ export async function handleInboxDrain(
   for (const msg of messages) {
     try {
       const prepared = prepareDrainMessage(msg);
-      const inject = (text: string) => injector(text, prepared.meta, prepared.injectOptions);
+      const inject = (text: string) => {
+        const run = () => injector(text, prepared.meta, prepared.injectOptions);
+        return (msg.kind ?? 'request') === 'request' || msg.sessionEvent?.type === 'send.request'
+          ? admitRequest(msg, run) : run();
+      };
       // Channel handoffs render a visible user bubble after a CHANNEL_CONTEXT
       // reminder (nested reminders stop being stripped), so never append the
       // advisory there — it would leak raw markup into that bubble.
