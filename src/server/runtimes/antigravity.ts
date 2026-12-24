@@ -546,8 +546,6 @@ class AntigravitySession implements RuntimeProcess {
   private readonly childTraces = new Map<string, AntigravityChildTrace>();
   private childPoll?: NodeJS.Timeout;
   private lastReplyText = '';
-  private turnReplyText = '';
-  private turnReplyTextOverflowed = false;
   private safetyPrefixBuffering = true;
   private pendingSafetyPrefixBuffer = '';
   // A prompt may span several text blocks interleaved with thinking/tools.
@@ -995,7 +993,14 @@ class AntigravitySession implements RuntimeProcess {
     this.acknowledgedChildReports.clear();
     this.settledParentReplies.length = 0;
   }
-  private flushSafetyPrefixBuffer() {
+  private hasBufferedSafetyFilterReply(): boolean {
+    return (
+      this.safetyPrefixBuffering &&
+      this.pendingSafetyPrefixBuffer.length > 0 &&
+      isAntigravitySafetyFilterReply(this.pendingSafetyPrefixBuffer)
+    );
+  }
+  private flushSafetyPrefixForTextStream() {
     this.safetyPrefixBuffering = false;
     if (!this.pendingSafetyPrefixBuffer) return;
     const buffered = this.pendingSafetyPrefixBuffer;
@@ -1005,13 +1010,24 @@ class AntigravitySession implements RuntimeProcess {
     this.stream = "text";
     this.emit({ kind: "text_delta", text: buffered });
   }
+  private flushSafetyPrefixAndClose() {
+    this.safetyPrefixBuffering = false;
+    if (!this.pendingSafetyPrefixBuffer) return;
+    const buffered = this.pendingSafetyPrefixBuffer;
+    this.pendingSafetyPrefixBuffer = '';
+    if (buffered.trim()) this.hasReplyText = true;
+    if (this.childLaunches.size) this.lastReplyText += buffered;
+    this.emit({ kind: "text_delta", text: buffered });
+    this.emit({ kind: "text_stop" });
+    this.stream = null;
+  }
   private discardSafetyPrefixBuffer() {
     this.pendingSafetyPrefixBuffer = '';
     this.safetyPrefixBuffering = false;
   }
   private closeBlock() {
-    if (this.pendingSafetyPrefixBuffer && !isAntigravitySafetyFilterReply(this.pendingSafetyPrefixBuffer)) {
-      this.flushSafetyPrefixBuffer();
+    if (this.pendingSafetyPrefixBuffer) {
+      this.flushSafetyPrefixAndClose();
     }
     if (this.stream === "text") this.emit({ kind: "text_stop" });
     if (this.stream === "thinking")
@@ -1027,11 +1043,11 @@ class AntigravitySession implements RuntimeProcess {
       if (this.turnKind === "continuation" && ![...this.tools.values()].some(({ snapshot }) =>
         snapshot.status !== "completed" && snapshot.status !== "failed"
       )) {
-        if (!this.turnReplyTextOverflowed && isAntigravitySafetyFilterReply(this.turnReplyText)) {
+        if (this.hasBufferedSafetyFilterReply()) {
           this.discardSafetyPrefixBuffer();
           this.finishTurn("failed", ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
         } else {
-          this.flushSafetyPrefixBuffer();
+          this.flushSafetyPrefixAndClose();
           this.finishTurn("completed");
         }
       }
@@ -1069,22 +1085,16 @@ class AntigravitySession implements RuntimeProcess {
     this.turnKind = kind;
     this.turnId = randomUUID();
     this.lastReplyText = '';
-    this.turnReplyText = '';
-    this.turnReplyTextOverflowed = false;
     this.safetyPrefixBuffering = true;
     this.pendingSafetyPrefixBuffer = '';
     this.tools.clear();
     this.deniedTools.clear();
   }
   private finishTurn(status: string, error?: string) {
-    if (this.pendingSafetyPrefixBuffer) {
-      if (isAntigravitySafetyFilterReply(this.pendingSafetyPrefixBuffer)) {
-        this.discardSafetyPrefixBuffer();
-      } else {
-        this.flushSafetyPrefixBuffer();
-      }
+    if (this.hasBufferedSafetyFilterReply()) {
+      this.discardSafetyPrefixBuffer();
     } else {
-      this.safetyPrefixBuffering = false;
+      this.flushSafetyPrefixAndClose();
     }
     this.publishReadResults(true);
     this.closeBlock();
@@ -1189,51 +1199,45 @@ class AntigravitySession implements RuntimeProcess {
         if (update.content.type !== "text") return;
         const stream =
           update.sessionUpdate === "agent_message_chunk" ? "text" : "thinking";
-        if (this.stream !== stream) {
-          this.publishReadResults();
-          if (this.stream !== null) {
+        if (stream === "thinking") {
+          if (this.stream !== "thinking") {
+            this.publishReadResults();
             this.closeBlock();
-          }
-          this.stream = stream;
-          if (stream === "text" && !this.safetyPrefixBuffering) this.lastReplyText = '';
-          if (stream === "thinking") {
-            if (this.pendingSafetyPrefixBuffer && !isAntigravitySafetyFilterReply(this.pendingSafetyPrefixBuffer)) {
-              this.flushSafetyPrefixBuffer();
-              this.emit({ kind: "text_stop" });
-            }
+            this.stream = "thinking";
             this.emit({ kind: "thinking_start", index: ++this.thinkingIndex });
           }
-        }
-        if (stream === "text") {
-          if (!this.turnReplyTextOverflowed) {
-            if (this.turnReplyText.length + update.content.text.length <= 512) {
-              this.turnReplyText += update.content.text;
-            } else {
-              this.turnReplyTextOverflowed = true;
-            }
-          }
-          if (this.safetyPrefixBuffering) {
-            const candidate = this.pendingSafetyPrefixBuffer + update.content.text;
-            if (couldBeAntigravitySafetyFilterPrefix(candidate)) {
-              this.pendingSafetyPrefixBuffer = candidate;
-              // Keep stream unset until actual non-warning text is emitted so a
-              // discarded safety warning produces zero text_delta / text_stop events.
-              this.stream = null;
-              return;
-            }
-            this.pendingSafetyPrefixBuffer = candidate;
-            this.flushSafetyPrefixBuffer();
-            return;
-          }
-          if (update.content.text.trim()) this.hasReplyText = true;
-          if (this.childLaunches.size) this.lastReplyText += update.content.text;
-          this.emit({ kind: "text_delta", text: update.content.text });
-        } else
           this.emit({
             kind: "thinking_delta",
             text: update.content.text,
             index: this.thinkingIndex,
           });
+          break;
+        }
+
+        // stream === "text"
+        if (this.stream !== "text") {
+          this.publishReadResults();
+          if (this.stream !== null) {
+            this.closeBlock();
+          }
+          if (!this.safetyPrefixBuffering) {
+            this.lastReplyText = '';
+          }
+        }
+        if (this.safetyPrefixBuffering) {
+          const candidate = this.pendingSafetyPrefixBuffer + update.content.text;
+          if (couldBeAntigravitySafetyFilterPrefix(candidate)) {
+            this.pendingSafetyPrefixBuffer = candidate;
+            return;
+          }
+          this.pendingSafetyPrefixBuffer = candidate;
+          this.flushSafetyPrefixForTextStream();
+          return;
+        }
+        this.stream = "text";
+        if (update.content.text.trim()) this.hasReplyText = true;
+        if (this.childLaunches.size) this.lastReplyText += update.content.text;
+        this.emit({ kind: "text_delta", text: update.content.text });
         break;
       }
       case "tool_call":
@@ -1323,11 +1327,11 @@ class AntigravitySession implements RuntimeProcess {
           switch (result.stopReason) {
             case "end_turn":
               // end_turn only ends the ACP prompt. Thinking/tool events are not a reply.
-              if (!this.turnReplyTextOverflowed && isAntigravitySafetyFilterReply(this.turnReplyText)) {
+              if (this.hasBufferedSafetyFilterReply()) {
                 this.discardSafetyPrefixBuffer();
                 this.finishTurn("failed", ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
               } else {
-                this.flushSafetyPrefixBuffer();
+                this.flushSafetyPrefixAndClose();
                 if (!this.hasReplyText && (this.planPrompt || this.planDenied)) {
                   this.finishTurn("failed", this.planDenied
                     ? "[ANTIGRAVITY_PLAN_DENIED] 只读模式已拦截工具调用，Antigravity 未返回正文。请改用原生文件读取或搜索工具重试。"
@@ -1341,11 +1345,11 @@ class AntigravitySession implements RuntimeProcess {
             case "max_tokens": this.finishTurn("failed", "Antigravity 已达到此轮输出长度上限"); break;
             case "max_turn_requests": this.finishTurn("failed", "Antigravity 已达到此轮请求次数上限"); break;
             case "refusal":
-              if (!this.turnReplyTextOverflowed && isAntigravitySafetyFilterReply(this.turnReplyText)) {
+              if (this.hasBufferedSafetyFilterReply()) {
                 this.discardSafetyPrefixBuffer();
                 this.finishTurn("failed", ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
               } else {
-                this.flushSafetyPrefixBuffer();
+                this.flushSafetyPrefixAndClose();
                 this.finishTurn("failed", "Antigravity 模型拒绝继续此轮请求");
               }
               break;
