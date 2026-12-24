@@ -19,7 +19,7 @@ use crate::companion_overlay::{
     OverlayActionOutcome, DEFAULT_AVOIDANCE_MARGIN_PX,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Runtime};
 
@@ -112,6 +112,7 @@ pub struct DesktopControlStatus {
 
 struct CoordinatorInner {
     controller: Option<CompanionOverlayController>,
+    initializing: bool,
     phase: DesktopControlPhase,
     emergency_stopped: bool,
     generation: u64,
@@ -126,6 +127,7 @@ impl Default for CoordinatorInner {
     fn default() -> Self {
         Self {
             controller: None,
+            initializing: false,
             phase: DesktopControlPhase::Hidden,
             emergency_stopped: false,
             generation: 1,
@@ -142,6 +144,7 @@ impl Default for CoordinatorInner {
 #[derive(Clone)]
 pub struct DesktopControlCoordinator {
     inner: Arc<Mutex<CoordinatorInner>>,
+    init_cv: Arc<Condvar>,
     idle_hide_delay: Duration,
 }
 
@@ -174,55 +177,131 @@ impl DesktopControlCoordinator {
     pub fn new(idle_hide_delay: Duration) -> Self {
         Self {
             inner: Arc::new(Mutex::new(CoordinatorInner::default())),
+            init_cv: Arc::new(Condvar::new()),
             idle_hide_delay,
         }
     }
 
-    /// Ensure the native overlay controller (and Tauri window when `app` is present)
-    /// is lazily initialized. Never called until desktop control becomes active.
-    fn ensure_controller_locked<R: Runtime>(
-        inner: &mut CoordinatorInner,
-        app: Option<&AppHandle<R>>,
-    ) -> Result<(), String> {
-        if inner.controller.is_some() {
-            return Ok(());
-        }
-        let (dock, _monitors, _bounds) = companion_overlay::primary_monitor_dock_layout();
-        let config = CompanionOverlayConfig { enabled: true };
+    /// Single source of truth for whether the companion overlay is currently
+    /// active/visible (DEF-022: always `false` when emergency-stopped or hidden).
+    fn is_overlay_active(inner: &CoordinatorInner) -> bool {
+        inner.controller.is_some()
+            && !inner.emergency_stopped
+            && inner.phase != DesktopControlPhase::Hidden
+    }
 
-        #[cfg(target_os = "windows")]
-        if let Some(app_handle) = app {
-            if let Some(window) =
-                companion_overlay::build_companion_overlay_window(app_handle, config)?
-            {
-                let hwnd = window
-                    .hwnd()
-                    .map_err(|e| format!("failed to read companion overlay HWND: {e}"))?;
-                let sink = companion_overlay::Win32OverlaySink::new(hwnd.0 as isize)?;
-                let ctrl = CompanionOverlayController::spawn(config, dock, sink)?;
-                inner.generation = ctrl.current_generation();
-                inner.controller = Some(ctrl);
-                crate::ulog_info!(
-                    "[desktop_control_runtime] companion overlay initialized (dock={}x{} @ {},{})",
-                    dock.width,
-                    dock.height,
-                    dock.x,
-                    dock.y
-                );
+    /// Lazily initialize the native overlay controller (and Tauri window when
+    /// `app` is present) WITHOUT holding `self.inner.lock()` across any main-thread
+    /// roundtrip (`build_and_prime_companion_overlay_on_main_thread`).
+    ///
+    /// Uses single-flight `initializing` coordination + post-init `emergency_stopped`
+    /// re-check so concurrent tray/hotkey emergency stops can never deadlock or
+    /// be overwritten by an in-flight initialization (P0-1).
+    fn ensure_controller_unlocked<R: Runtime>(
+        &self,
+        app: Option<&AppHandle<R>>,
+        initial_snapshot: CompanionVisualSnapshot,
+    ) -> Result<(), String> {
+        // 1. Acquire single-flight initialization slot under short lock.
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .map_err(|_| "desktop control coordinator lock poisoned".to_string())?;
+            while inner.initializing {
+                let (guard, timeout_res) = self
+                    .init_cv
+                    .wait_timeout(inner, Duration::from_secs(3))
+                    .map_err(|_| "desktop control coordinator condvar poisoned".to_string())?;
+                inner = guard;
+                if timeout_res.timed_out() {
+                    return Err(
+                        "timed out waiting for concurrent companion overlay initialization"
+                            .to_string(),
+                    );
+                }
+            }
+            if inner.emergency_stopped || inner.controller.is_some() {
                 return Ok(());
+            }
+            inner.initializing = true;
+        }
+
+        // 2. Perform all main-thread window creation, WebView2 visibility priming,
+        //    and native controller spawn strictly OUTSIDE `self.inner.lock()`.
+        let build_result = (|| -> Result<(CompanionOverlayController, companion_overlay::PhysicalRect), String> {
+            let (dock, _monitors, _bounds) = companion_overlay::primary_monitor_dock_layout();
+            let config = CompanionOverlayConfig { enabled: true };
+
+            if let Some(app_handle) = app {
+                let maybe_hwnd = companion_overlay::build_and_prime_companion_overlay_on_main_thread(
+                    app_handle,
+                    config,
+                    Some(initial_snapshot),
+                )?;
+
+                #[cfg(target_os = "windows")]
+                if let Some(hwnd_raw) = maybe_hwnd {
+                    let sink = companion_overlay::Win32OverlaySink::new(hwnd_raw)?;
+                    let ctrl = CompanionOverlayController::spawn(config, dock, sink)?;
+                    return Ok((ctrl, dock));
+                }
+
+                #[cfg(not(target_os = "windows"))]
+                let _ = maybe_hwnd;
+            }
+
+            let ctrl =
+                CompanionOverlayController::spawn(config, dock, HeadlessOverlaySink::default())?;
+            Ok((ctrl, dock))
+        })();
+
+        // 3. Re-lock, clear single-flight flag, notify waiters, and install ONLY
+        //    if emergency_stopped did not land during initialization.
+        let mut destroy_window_due_to_stop = false;
+        let install_result = {
+            let mut inner = self
+                .inner
+                .lock()
+                .map_err(|_| "desktop control coordinator lock poisoned".to_string())?;
+            inner.initializing = false;
+            self.init_cv.notify_all();
+
+            match build_result {
+                Ok((ctrl, dock)) => {
+                    if inner.emergency_stopped {
+                        // Drop `ctrl` immediately (native thread shuts down without showing)
+                        // and destroy the hidden window outside the lock.
+                        drop(ctrl);
+                        destroy_window_due_to_stop = true;
+                        Ok(())
+                    } else if inner.controller.is_none() {
+                        inner.generation = ctrl.current_generation();
+                        inner.controller = Some(ctrl);
+                        crate::ulog_info!(
+                            "[desktop_control_runtime] companion overlay initialized (dock={}x{} @ {},{})",
+                            dock.width,
+                            dock.height,
+                            dock.x,
+                            dock.y
+                        );
+                        Ok(())
+                    } else {
+                        drop(ctrl);
+                        Ok(())
+                    }
+                }
+                Err(err) => Err(err),
+            }
+        };
+
+        if destroy_window_due_to_stop {
+            if let Some(app_handle) = app {
+                companion_overlay::destroy_companion_overlay_window(app_handle);
             }
         }
 
-        #[cfg(not(target_os = "windows"))]
-        if let Some(app_handle) = app {
-            let _ = companion_overlay::build_companion_overlay_window(app_handle, config)?;
-        }
-
-        let ctrl =
-            CompanionOverlayController::spawn(config, dock, HeadlessOverlaySink::default())?;
-        inner.generation = ctrl.current_generation();
-        inner.controller = Some(ctrl);
-        Ok(())
+        install_result
     }
 
     fn build_snapshot(
@@ -279,6 +358,57 @@ impl DesktopControlCoordinator {
         app: Option<&AppHandle<R>>,
         req: DesktopControlActivityRequest,
     ) -> DesktopControlActivityResponse {
+        // P0-1: For active phases that may lazily construct the overlay window,
+        // check initialization need under a short lock and run main-thread window
+        // creation strictly OUTSIDE `self.inner.lock()` to eliminate AB-BA deadlocks.
+        if matches!(
+            req.phase,
+            DesktopControlActivityPhase::Observing
+                | DesktopControlActivityPhase::Acting
+                | DesktopControlActivityPhase::Handover
+        ) {
+            let initial_phase = match req.phase {
+                DesktopControlActivityPhase::Observing => DesktopControlPhase::Observing,
+                DesktopControlActivityPhase::Acting => DesktopControlPhase::Acting,
+                DesktopControlActivityPhase::Handover => DesktopControlPhase::Handover,
+                _ => DesktopControlPhase::Observing,
+            };
+            let pre_check = {
+                let Ok(inner) = self.inner.lock() else {
+                    return DesktopControlActivityResponse {
+                        ok: false,
+                        allowed: false,
+                        emergency_stopped: true,
+                        generation: 0,
+                        mode: CompanionOverlayMode::Paused,
+                        phase: DesktopControlPhase::EmergencyStopped,
+                        overlay_active: false,
+                    };
+                };
+                if inner.emergency_stopped {
+                    return DesktopControlActivityResponse {
+                        ok: true,
+                        allowed: false,
+                        emergency_stopped: true,
+                        generation: inner.generation,
+                        mode: CompanionOverlayMode::Paused,
+                        phase: DesktopControlPhase::EmergencyStopped,
+                        overlay_active: Self::is_overlay_active(&inner),
+                    };
+                }
+                (inner.controller.is_none(), inner.generation)
+            };
+
+            if pre_check.0 {
+                let initial_snap = Self::build_snapshot(initial_phase, pre_check.1, 1);
+                if let Err(err) = self.ensure_controller_unlocked(app, initial_snap) {
+                    crate::ulog_warn!(
+                        "[desktop_control_runtime] companion overlay init degraded: {err}"
+                    );
+                }
+            }
+        }
+
         let mut schedule_idle_seq: Option<u64> = None;
         let mut register_hotkey = false;
         let mut snapshot_to_emit: Option<CompanionVisualSnapshot> = None;
@@ -304,7 +434,7 @@ impl DesktopControlCoordinator {
                     generation: inner.generation,
                     mode: CompanionOverlayMode::Paused,
                     phase: DesktopControlPhase::EmergencyStopped,
-                    overlay_active: inner.controller.is_some(),
+                    overlay_active: Self::is_overlay_active(&inner),
                 };
             }
 
@@ -319,12 +449,6 @@ impl DesktopControlCoordinator {
                         DesktopControlActivityPhase::Handover => DesktopControlPhase::Handover,
                         _ => DesktopControlPhase::Observing,
                     };
-
-                    if let Err(err) = Self::ensure_controller_locked(&mut inner, app) {
-                        crate::ulog_warn!(
-                            "[desktop_control_runtime] companion overlay init degraded: {err}"
-                        );
-                    }
 
                     Self::send_avoid_or_hide(&mut inner, false);
 
@@ -372,8 +496,7 @@ impl DesktopControlCoordinator {
                 generation: inner.generation,
                 mode: inner.phase.to_overlay_mode(),
                 phase: inner.phase,
-                overlay_active: inner.controller.is_some()
-                    && inner.phase != DesktopControlPhase::Hidden,
+                overlay_active: Self::is_overlay_active(&inner),
             }
         };
 
@@ -487,7 +610,7 @@ impl DesktopControlCoordinator {
                 generation: inner.generation,
                 mode: inner.phase.to_overlay_mode(),
                 phase: inner.phase,
-                overlay_active: inner.controller.is_some(),
+                overlay_active: Self::is_overlay_active(&inner),
                 last_stop_source: inner.last_stop_source,
             };
             (status, snap)
@@ -570,8 +693,7 @@ impl DesktopControlCoordinator {
             generation: inner.generation,
             mode: inner.phase.to_overlay_mode(),
             phase: inner.phase,
-            overlay_active: inner.controller.is_some()
-                && inner.phase != DesktopControlPhase::Hidden,
+            overlay_active: Self::is_overlay_active(&inner),
             last_stop_source: inner.last_stop_source,
         }
     }
@@ -710,24 +832,59 @@ mod tests {
 
         let stopped = coord.emergency_stop::<tauri::Wry>(None, CompanionStopSource::HostTray);
         assert!(stopped.emergency_stopped);
+        assert!(!stopped.overlay_active, "DEF-022: overlay_active must be false when emergency-stopped");
+        assert!(!coord.status().overlay_active, "DEF-022: status().overlay_active must be false when emergency-stopped");
         assert_eq!(stopped.phase, DesktopControlPhase::EmergencyStopped);
         assert_eq!(stopped.mode, CompanionOverlayMode::Paused);
         assert_eq!(stopped.last_stop_source, Some(CompanionStopSource::HostTray));
 
-        // Subsequent activity MUST be rejected fail-closed (`allowed = false`).
+        // Subsequent activity MUST be rejected fail-closed (`allowed = false`, `overlay_active = false`).
         let blocked = coord.report_activity::<tauri::Wry>(None, req(DesktopControlActivityPhase::Acting));
         assert!(blocked.ok);
         assert!(!blocked.allowed);
         assert!(blocked.emergency_stopped);
+        assert!(!blocked.overlay_active, "DEF-022: blocked activity must report overlay_active=false");
         assert_eq!(blocked.phase, DesktopControlPhase::EmergencyStopped);
 
-        // Explicit resume re-allows activity.
+        // Explicit resume re-allows activity; overlay remains inactive until next activity.
         let resumed = coord.resume_after_stop::<tauri::Wry>(None);
         assert!(!resumed.emergency_stopped);
+        assert!(!resumed.overlay_active);
         let allowed_again =
             coord.report_activity::<tauri::Wry>(None, req(DesktopControlActivityPhase::Observing));
         assert!(allowed_again.allowed);
+        assert!(allowed_again.overlay_active);
         assert_eq!(allowed_again.phase, DesktopControlPhase::Observing);
+    }
+
+    #[test]
+    fn emergency_stop_during_in_flight_init_does_not_deadlock_and_wins_race() {
+        let coord = DesktopControlCoordinator::new(Duration::from_millis(50));
+        // Simulate another worker currently running main-thread window initialization
+        // with `self.inner.lock()` released.
+        {
+            let mut inner = coord.inner.lock().unwrap();
+            inner.initializing = true;
+        }
+
+        // Concurrent emergency_stop on main thread MUST acquire lock immediately
+        // without blocking on `initializing`.
+        let stopped = coord.emergency_stop::<tauri::Wry>(None, CompanionStopSource::GlobalEmergencyHotkey);
+        assert!(stopped.emergency_stopped);
+        assert!(!stopped.overlay_active);
+
+        // Release initializing flag and notify any waiters.
+        {
+            let mut inner = coord.inner.lock().unwrap();
+            inner.initializing = false;
+            coord.init_cv.notify_all();
+        }
+
+        // Subsequent activity stays fail-closed.
+        let res = coord.report_activity::<tauri::Wry>(None, req(DesktopControlActivityPhase::Observing));
+        assert!(!res.allowed);
+        assert!(res.emergency_stopped);
+        assert!(!res.overlay_active);
     }
 
     #[test]
@@ -784,12 +941,9 @@ mod tests {
             .collect();
         assert_eq!(
             perms,
-            vec![
-                "core:event:allow-listen",
-                "core:event:allow-unlisten",
-                "core:event:allow-emit",
-            ]
+            vec!["core:event:allow-listen", "core:event:allow-unlisten"]
         );
+        assert!(!raw.contains("allow-emit"));
         assert!(!raw.contains("desktop_control"));
     }
 }

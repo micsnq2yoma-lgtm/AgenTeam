@@ -22,7 +22,7 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
-    webview::PageLoadEvent, AppHandle, Emitter, Listener, Manager, Runtime, WebviewUrl,
+    webview::PageLoadEvent, AppHandle, Emitter, EventTarget, Manager, Runtime, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder,
 };
 
@@ -31,10 +31,6 @@ pub const COMPANION_OVERLAY_WINDOW_LABEL: &str = "companion-overlay";
 
 /// Read-only event emitted by the Rust host to update the V1 companion view.
 pub const EVENT_COMPANION_STATE: &str = "companion-overlay:state";
-
-/// Read-only handshake event emitted once by `CompanionOverlayApp` after its
-/// state listener is registered so cold-start snapshots are never dropped.
-pub const EVENT_COMPANION_READY: &str = "companion-overlay:ready";
 
 /// Query route rendered by the lightweight `CompanionOverlayApp` entry.
 pub const COMPANION_OVERLAY_URL_QUERY: &str = "index.html?companionOverlay=1";
@@ -96,6 +92,50 @@ pub enum CompanionOverlayMode {
     Working,
     Dodging,
     Paused,
+}
+
+impl CompanionOverlayMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hidden => "hidden",
+            Self::Idle => "idle",
+            Self::Working => "working",
+            Self::Dodging => "dodging",
+            Self::Paused => "paused",
+        }
+    }
+}
+
+fn whitelisted_phase_query_value(phase: &str) -> Option<&'static str> {
+    match phase {
+        "hidden" => Some("hidden"),
+        "idle" => Some("idle"),
+        "observing" => Some("observing"),
+        "acting" => Some("acting"),
+        "handover" => Some("handover"),
+        "emergency_stopped" => Some("emergency_stopped"),
+        _ => None,
+    }
+}
+
+/// Build the least-privilege companion overlay URL with optional whitelisted
+/// enum query parameters so frame 0 renders immediately without requiring
+/// `core:event:allow-emit` or any free-text/PII query values.
+pub fn companion_overlay_url_for_snapshot(
+    initial_snapshot: Option<&CompanionVisualSnapshot>,
+) -> String {
+    let Some(snapshot) = initial_snapshot else {
+        return COMPANION_OVERLAY_URL_QUERY.to_string();
+    };
+    let mode = snapshot.mode.as_str();
+    match snapshot
+        .phase
+        .as_deref()
+        .and_then(whitelisted_phase_query_value)
+    {
+        Some(phase) => format!("{COMPANION_OVERLAY_URL_QUERY}&mode={mode}&phase={phase}"),
+        None => format!("{COMPANION_OVERLAY_URL_QUERY}&mode={mode}"),
+    }
 }
 
 /// Minimal read-only visual snapshot pushed from Rust to the companion WebView.
@@ -1337,9 +1377,13 @@ impl Drop for CompanionOverlayController {
 ///
 /// Strictly follows `webview_policy.rs` (`scroll_bar_style` + QA sandbox UDF
 /// isolation) and remains hidden by default (`visible(false)`, `focused(false)`).
+/// MUST be invoked on the Tauri main thread when priming WebView2 visibility on
+/// Windows so `with_webview` executes synchronously before the native worker
+/// calls `SetWindowPos(SWP_SHOWWINDOW)`.
 pub fn build_companion_overlay_window<R: Runtime>(
     app: &AppHandle<R>,
     config: CompanionOverlayConfig,
+    initial_snapshot: Option<&CompanionVisualSnapshot>,
 ) -> Result<Option<WebviewWindow<R>>, String> {
     if !config.enabled {
         return Ok(None);
@@ -1348,7 +1392,8 @@ pub fn build_companion_overlay_window<R: Runtime>(
         return Ok(Some(existing));
     }
 
-    let url = WebviewUrl::App(COMPANION_OVERLAY_URL_QUERY.into());
+    let url = WebviewUrl::App(companion_overlay_url_for_snapshot(initial_snapshot).into());
+    let app_for_load = app.clone();
     let builder = WebviewWindowBuilder::new(app, COMPANION_OVERLAY_WINDOW_LABEL, url)
         .title("AgenTeam Companion")
         .inner_size(
@@ -1364,14 +1409,18 @@ pub fn build_companion_overlay_window<R: Runtime>(
         .focused(false)
         .visible(false)
         .scroll_bar_style(crate::webview_policy::scroll_bar_style())
-        .on_page_load(|window, payload| {
+        .on_page_load(move |_window, payload| {
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 if let Some(snapshot) =
                     crate::desktop_control_runtime::global_coordinator().last_snapshot()
                 {
-                    if let Err(err) = window.emit(EVENT_COMPANION_STATE, &snapshot) {
+                    if let Err(err) = app_for_load.emit_to(
+                        EventTarget::webview_window(COMPANION_OVERLAY_WINDOW_LABEL),
+                        EVENT_COMPANION_STATE,
+                        &snapshot,
+                    ) {
                         crate::ulog_warn!(
-                            "[companion_overlay] on_page_load snapshot replay failed: {err}"
+                            "[companion_overlay] on_page_load targeted snapshot replay failed: {err}"
                         );
                     }
                 }
@@ -1388,22 +1437,6 @@ pub fn build_companion_overlay_window<R: Runtime>(
         crate::ulog_warn!("[companion_overlay] set_ignore_cursor_events failed: {err}");
     }
 
-    // P0-2: Dual-guard read-only handshake. When CompanionOverlayApp finishes
-    // registering `companion-overlay:state`, it emits `companion-overlay:ready`
-    // and we replay the latest coordinator snapshot one-way.
-    let ready_window = window.clone();
-    let _ready_listener_id = window.listen(EVENT_COMPANION_READY, move |_event| {
-        if let Some(snapshot) =
-            crate::desktop_control_runtime::global_coordinator().last_snapshot()
-        {
-            if let Err(err) = ready_window.emit(EVENT_COMPANION_STATE, &snapshot) {
-                crate::ulog_warn!(
-                    "[companion_overlay] ready-handshake snapshot replay failed: {err}"
-                );
-            }
-        }
-    });
-
     #[cfg(target_os = "windows")]
     {
         let hwnd = window
@@ -1417,9 +1450,9 @@ pub fn build_companion_overlay_window<R: Runtime>(
             );
         }
         // P0-1: wry builds `.visible(false)` WebView2 with `IsVisible = FALSE` and
-        // non-visible child HWNDs. Reveal the inner WebView2 controller & child
-        // container windows WITHOUT activating focus while keeping the outer
-        // top-level HWND hidden until `Win32OverlaySink::move_no_activate` shows it.
+        // non-visible child HWNDs. Because we run on the Tauri main thread via
+        // `build_and_prime_companion_overlay_on_main_thread`, `with_webview` runs
+        // synchronously inline BEFORE the native thread ever calls `SetWindowPos`.
         if let Err(err) = window.with_webview(move |wv| {
             // SAFETY: Standard WebView2 controller visibility setter on UI thread.
             if let Err(vis_err) = unsafe { wv.controller().SetIsVisible(true) } {
@@ -1434,6 +1467,51 @@ pub fn build_companion_overlay_window<R: Runtime>(
     }
 
     Ok(Some(window))
+}
+
+/// Dispatch companion overlay window construction, Win32 click-through style
+/// enforcement, and synchronous WebView2 visibility priming onto the Tauri main
+/// thread without holding any coordinator lock, waiting up to 3 seconds for
+/// completion. Returns the overlay HWND on Windows (or `Ok(None)` on non-Windows).
+pub fn build_and_prime_companion_overlay_on_main_thread<R: Runtime>(
+    app: &AppHandle<R>,
+    config: CompanionOverlayConfig,
+    initial_snapshot: Option<CompanionVisualSnapshot>,
+) -> Result<Option<isize>, String> {
+    if !config.enabled {
+        return Ok(None);
+    }
+    let (tx, rx) = mpsc::sync_channel::<Result<Option<isize>, String>>(1);
+    let app_for_main = app.clone();
+    app.run_on_main_thread(move || {
+        let outcome = (|| -> Result<Option<isize>, String> {
+            let maybe_window = build_companion_overlay_window(
+                &app_for_main,
+                config,
+                initial_snapshot.as_ref(),
+            )?;
+            #[cfg(target_os = "windows")]
+            {
+                if let Some(window) = maybe_window {
+                    let hwnd = window
+                        .hwnd()
+                        .map_err(|e| format!("failed to read companion overlay HWND: {e}"))?;
+                    return Ok(Some(hwnd.0 as isize));
+                }
+                Ok(None)
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = maybe_window;
+                Ok(None)
+            }
+        })();
+        let _ = tx.send(outcome);
+    })
+    .map_err(|e| format!("failed to schedule companion overlay init on main thread: {e}"))?;
+
+    rx.recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "timed out waiting for main-thread companion overlay initialization".to_string())?
 }
 
 #[cfg(target_os = "windows")]
@@ -1465,15 +1543,19 @@ fn reveal_child_hwnds_no_activate(top_hwnd_raw: isize) {
     }
 }
 
-/// Emit a read-only visual state update to the companion overlay window if open.
+/// Emit a targeted read-only visual state update strictly to the companion
+/// overlay window (never broadcast globally to the main window).
 pub fn emit_visual_snapshot<R: Runtime>(
     app: &AppHandle<R>,
     snapshot: &CompanionVisualSnapshot,
 ) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(COMPANION_OVERLAY_WINDOW_LABEL) {
-        window
-            .emit(EVENT_COMPANION_STATE, snapshot)
-            .map_err(|e| format!("failed to emit companion overlay state: {e}"))?;
+    if app.get_webview_window(COMPANION_OVERLAY_WINDOW_LABEL).is_some() {
+        app.emit_to(
+            EventTarget::webview_window(COMPANION_OVERLAY_WINDOW_LABEL),
+            EVENT_COMPANION_STATE,
+            snapshot,
+        )
+        .map_err(|e| format!("failed to emit companion overlay state: {e}"))?;
     }
     Ok(())
 }
@@ -1485,17 +1567,59 @@ pub fn destroy_companion_overlay_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+fn sanitize_dpi_scale(dpi_scale: f32) -> f32 {
+    if dpi_scale.is_finite() && dpi_scale > 0.0 {
+        dpi_scale.clamp(0.5, 4.0)
+    } else {
+        1.0
+    }
+}
+
 /// Convert logical companion overlay size & corner inset into physical pixels
-/// for a given monitor work area and DPI scale factor (P1-4).
+/// for a single monitor work area and DPI scale factor (P1-4).
 pub fn compute_dock_layout_for_work_area(
     work_rect: PhysicalRect,
     dpi_scale: f32,
 ) -> (PhysicalRect, Vec<MonitorWorkArea>, VirtualDesktopBounds) {
-    let scale = if dpi_scale.is_finite() && dpi_scale > 0.0 {
-        dpi_scale.clamp(0.5, 4.0)
-    } else {
-        1.0
+    let monitor = MonitorWorkArea {
+        work_rect,
+        dpi_scale: sanitize_dpi_scale(dpi_scale),
     };
+    compute_multi_monitor_dock_layout(vec![monitor], 0)
+}
+
+/// Pure multi-monitor PMv2 dock & virtual desktop union planner (P1-4).
+///
+/// Computes the signed `i32` bounding union across all valid monitors (preserving
+/// negative left/top secondary-monitor coordinates) and scales the compact V1
+/// overlay size (`220x188`) and corner inset (`16px`) by the primary monitor's
+/// DPI scale factor.
+pub fn compute_multi_monitor_dock_layout(
+    monitors: Vec<MonitorWorkArea>,
+    primary_index: usize,
+) -> (PhysicalRect, Vec<MonitorWorkArea>, VirtualDesktopBounds) {
+    let mut valid_monitors: Vec<MonitorWorkArea> = monitors
+        .into_iter()
+        .filter(|m| m.work_rect.is_valid())
+        .map(|m| MonitorWorkArea {
+            work_rect: m.work_rect,
+            dpi_scale: sanitize_dpi_scale(m.dpi_scale),
+        })
+        .collect();
+
+    if valid_monitors.is_empty() {
+        valid_monitors.push(MonitorWorkArea {
+            work_rect: PhysicalRect::new(0, 0, 1920, 1040),
+            dpi_scale: 1.0,
+        });
+    }
+
+    let primary = valid_monitors
+        .get(primary_index)
+        .copied()
+        .unwrap_or(valid_monitors[0]);
+
+    let scale = primary.dpi_scale;
     let width = ((COMPANION_OVERLAY_WIDTH as f32) * scale)
         .round()
         .max(1.0) as i32;
@@ -1506,84 +1630,174 @@ pub fn compute_dock_layout_for_work_area(
         .round()
         .max(0.0) as i32;
 
-    let dock_x = (work_rect.x + work_rect.width - width - inset).max(work_rect.x);
-    let dock_y = (work_rect.y + work_rect.height - height - inset).max(work_rect.y);
+    let work = primary.work_rect;
+    let dock_x = (work.x + work.width - width - inset).max(work.x);
+    let dock_y = (work.y + work.height - height - inset).max(work.y);
     let dock = PhysicalRect::new(dock_x, dock_y, width, height);
-    let monitor = MonitorWorkArea {
-        work_rect,
-        dpi_scale: scale,
+
+    let mut min_x = work.x;
+    let mut min_y = work.y;
+    let mut max_r = work.right().unwrap_or(work.x.saturating_add(work.width));
+    let mut max_b = work.bottom().unwrap_or(work.y.saturating_add(work.height));
+
+    for m in &valid_monitors {
+        min_x = min_x.min(m.work_rect.x);
+        min_y = min_y.min(m.work_rect.y);
+        if let Some(r) = m.work_rect.right() {
+            max_r = max_r.max(r);
+        }
+        if let Some(b) = m.work_rect.bottom() {
+            max_b = max_b.max(b);
+        }
+    }
+
+    let union_rect = PhysicalRect::new(
+        min_x,
+        min_y,
+        max_r.saturating_sub(min_x).max(1),
+        max_b.saturating_sub(min_y).max(1),
+    );
+    let bounds = VirtualDesktopBounds {
+        rect: if union_rect.is_valid() {
+            union_rect
+        } else {
+            work
+        },
     };
-    let bounds = VirtualDesktopBounds { rect: work_rect };
-    (dock, vec![monitor], bounds)
+    (dock, valid_monitors, bounds)
 }
 
 #[cfg(target_os = "windows")]
-fn primary_monitor_dpi_scale() -> f32 {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
-    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
-
-    // SAFETY: Standard Win32 DPI queries with valid out-pointers; falls back cleanly to 96 DPI.
-    unsafe {
-        let hmonitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        if !hmonitor.is_null() {
-            let mut dpi_x: u32 = 0;
-            let mut dpi_y: u32 = 0;
-            if GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0
-                && dpi_x >= 48
-            {
-                return (dpi_x as f32) / 96.0;
-            }
-        }
-        let sys_dpi = GetDpiForSystem();
-        if sys_dpi >= 48 {
-            return (sys_dpi as f32) / 96.0;
-        }
-    }
-    1.0
+struct ScopedPmV2DpiGuard {
+    prev: windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT,
 }
 
-/// Compute a safe bottom-right dock rectangle on the primary monitor work area.
+#[cfg(target_os = "windows")]
+impl ScopedPmV2DpiGuard {
+    fn enter() -> Self {
+        use windows_sys::Win32::UI::HiDpi::{
+            SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        };
+        // SAFETY: Temporarily switches the calling thread to PMv2 so monitor
+        // work areas and per-monitor DPI queries return unvirtualized physical
+        // coordinates; restored unconditionally in `Drop`.
+        let prev =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        Self { prev }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for ScopedPmV2DpiGuard {
+    fn drop(&mut self) {
+        if !self.prev.is_null() {
+            use windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext;
+            // SAFETY: Restores the thread's original DPI awareness context.
+            unsafe {
+                let _ = SetThreadDpiAwarenessContext(self.prev);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn enumerate_windows_monitors_pmv2() -> (Vec<MonitorWorkArea>, usize) {
+    use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    };
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
+    use windows_sys::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+
+    struct EnumState {
+        monitors: Vec<MonitorWorkArea>,
+        primary_index: Option<usize>,
+    }
+
+    unsafe extern "system" fn enum_monitor_proc(
+        hmonitor: HMONITOR,
+        _hdc: HDC,
+        _clip: *mut RECT,
+        lparam: LPARAM,
+    ) -> BOOL {
+        if hmonitor.is_null() || lparam == 0 {
+            return 1;
+        }
+        // SAFETY: `lparam` points to `EnumState` alive for the synchronous duration
+        // of `EnumDisplayMonitors`.
+        let state = unsafe { &mut *(lparam as *mut EnumState) };
+        let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if unsafe { GetMonitorInfoW(hmonitor, &mut info) } == 0 {
+            return 1;
+        }
+        let work = info.rcWork;
+        let width = work.right.saturating_sub(work.left);
+        let height = work.bottom.saturating_sub(work.top);
+        let work_rect = PhysicalRect::new(work.left, work.top, width, height);
+        if !work_rect.is_valid() {
+            return 1;
+        }
+
+        let mut dpi_x: u32 = 0;
+        let mut dpi_y: u32 = 0;
+        let dpi_scale =
+            if unsafe { GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) } == 0
+                && dpi_x >= 48
+            {
+                (dpi_x as f32) / 96.0
+            } else {
+                let sys_dpi = unsafe { GetDpiForSystem() };
+                if sys_dpi >= 48 {
+                    (sys_dpi as f32) / 96.0
+                } else {
+                    1.0
+                }
+            };
+
+        let idx = state.monitors.len();
+        state.monitors.push(MonitorWorkArea {
+            work_rect,
+            dpi_scale: sanitize_dpi_scale(dpi_scale),
+        });
+        if (info.dwFlags & MONITORINFOF_PRIMARY) != 0 {
+            state.primary_index = Some(idx);
+        }
+        1
+    }
+
+    let _dpi_guard = ScopedPmV2DpiGuard::enter();
+    let mut state = EnumState {
+        monitors: Vec::new(),
+        primary_index: None,
+    };
+    // SAFETY: Synchronous Win32 monitor enumeration passing a valid pointer to `state`.
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(enum_monitor_proc),
+            std::ptr::addr_of_mut!(state) as LPARAM,
+        );
+    }
+    let primary_idx = state.primary_index.unwrap_or(0);
+    (state.monitors, primary_idx)
+}
+
+/// Compute a safe bottom-right dock rectangle on the primary monitor work area,
+/// along with all physical monitors and the signed virtual-desktop bounding union.
 /// Never returns an invalid or zero-size rectangle.
 pub fn primary_monitor_dock_layout() -> (PhysicalRect, Vec<MonitorWorkArea>, VirtualDesktopBounds) {
     #[cfg(target_os = "windows")]
-    let (work_rect, dpi_scale) = {
-        use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SystemParametersInfoW, SPI_GETWORKAREA,
-        };
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1040,
-        };
-        // SAFETY: `rect` is a valid out-pointer for `SPI_GETWORKAREA`.
-        let ok = unsafe {
-            SystemParametersInfoW(
-                SPI_GETWORKAREA,
-                0,
-                std::ptr::addr_of_mut!(rect).cast(),
-                0,
-            )
-        };
-        let work = if ok != 0 && rect.right > rect.left && rect.bottom > rect.top {
-            PhysicalRect::new(
-                rect.left,
-                rect.top,
-                rect.right - rect.left,
-                rect.bottom - rect.top,
-            )
-        } else {
-            PhysicalRect::new(0, 0, 1920, 1040)
-        };
-        (work, primary_monitor_dpi_scale())
-    };
+    {
+        let (monitors, primary_idx) = enumerate_windows_monitors_pmv2();
+        compute_multi_monitor_dock_layout(monitors, primary_idx)
+    }
 
     #[cfg(not(target_os = "windows"))]
-    let (work_rect, dpi_scale) = (PhysicalRect::new(0, 0, 1920, 1040), 1.0_f32);
-
-    compute_dock_layout_for_work_area(work_rect, dpi_scale)
+    {
+        compute_dock_layout_for_work_area(PhysicalRect::new(0, 0, 1920, 1040), 1.0)
+    }
 }
 
 #[cfg(test)]
@@ -1821,22 +2035,91 @@ mod tests {
             .collect();
         assert_eq!(
             perms,
-            vec![
-                "core:event:allow-listen",
-                "core:event:allow-unlisten",
-                "core:event:allow-emit",
-            ]
+            vec!["core:event:allow-listen", "core:event:allow-unlisten"]
         );
         assert!(
-            !raw.contains("fs:")
+            !raw.contains("allow-emit")
+                && !raw.contains("fs:")
                 && !raw.contains("shell:")
                 && !raw.contains("dialog:")
                 && !raw.contains("process:")
                 && !raw.contains("desktop_control")
                 && !raw.contains("allow-set-focus")
                 && !raw.contains("allow-start-dragging"),
-            "companion overlay capability must never grant write/command/focus permissions"
+            "companion overlay capability must never grant emit/write/command/focus permissions"
         );
+    }
+
+    #[test]
+    fn companion_overlay_url_encodes_only_whitelisted_enum_params() {
+        assert_eq!(
+            companion_overlay_url_for_snapshot(None),
+            COMPANION_OVERLAY_URL_QUERY
+        );
+
+        let valid = CompanionVisualSnapshot {
+            mode: CompanionOverlayMode::Working,
+            phase: Some("observing".to_string()),
+            generation: 1,
+            layout_version: 1,
+            updated_at_ms: 0,
+        };
+        assert_eq!(
+            companion_overlay_url_for_snapshot(Some(&valid)),
+            "index.html?companionOverlay=1&mode=working&phase=observing"
+        );
+
+        let untrusted_phase = CompanionVisualSnapshot {
+            mode: CompanionOverlayMode::Paused,
+            phase: Some("secret-window-title&injected=1".to_string()),
+            generation: 2,
+            layout_version: 1,
+            updated_at_ms: 0,
+        };
+        assert_eq!(
+            companion_overlay_url_for_snapshot(Some(&untrusted_phase)),
+            "index.html?companionOverlay=1&mode=paused"
+        );
+    }
+
+    #[test]
+    fn multi_monitor_dock_layout_computes_negative_virtual_union_and_mixed_dpi() {
+        let left_secondary = MonitorWorkArea {
+            work_rect: PhysicalRect::new(-1920, -200, 1920, 1040),
+            dpi_scale: 1.25,
+        };
+        let primary = MonitorWorkArea {
+            work_rect: PhysicalRect::new(0, 0, 2560, 1368),
+            dpi_scale: 1.5,
+        };
+        let (dock, monitors, bounds) =
+            compute_multi_monitor_dock_layout(vec![left_secondary, primary], 1);
+
+        assert_eq!(monitors.len(), 2);
+        // Primary monitor is 1.5x DPI -> 330x282 with 24px inset.
+        assert_eq!(dock.width, 330);
+        assert_eq!(dock.height, 282);
+        assert_eq!(dock.x, 2560 - 330 - 24);
+        assert_eq!(dock.y, 1368 - 282 - 24);
+        // Union spans from (-1920, -200) to (2560, 1368) -> width=4480, height=1568.
+        assert_eq!(bounds.rect, PhysicalRect::new(-1920, -200, 4480, 1568));
+
+        // Avoidance on the negative-coordinate secondary monitor succeeds inside union bounds.
+        let plan = compute_avoidance_plan(
+            PhysicalRect::new(-350, 500, dock.width, dock.height),
+            Some(PhysicalRect::new(-400, 480, 200, 160)),
+            DEFAULT_AVOIDANCE_MARGIN_PX,
+            &monitors,
+            bounds,
+            false,
+        );
+        match plan {
+            AvoidancePlan::Moved { rect } => {
+                assert!(rect.x < 0, "secondary monitor avoidance keeps negative x");
+                assert!(bounds.rect.contains_rect(&rect));
+            }
+            other => panic!("expected Moved on negative secondary monitor, got {other:?}"),
+        }
     }
 
     #[test]

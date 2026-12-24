@@ -4,15 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   isTauri: false,
   listener: null as ((event: { payload: unknown }) => void) | null,
-  emit: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('@/utils/browserMock', () => ({
   isTauriEnvironment: () => mocks.isTauri,
-}));
-
-vi.mock('@tauri-apps/api/event', () => ({
-  emit: mocks.emit,
 }));
 
 vi.mock('@/utils/tauriListen', () => ({
@@ -27,6 +22,7 @@ import {
   DEFAULT_COMPANION_SNAPSHOT,
   EVENT_COMPANION_STATE,
   isCompanionOverlayRoute,
+  parseInitialCompanionSnapshot,
   type CompanionVisualSnapshot,
 } from './types';
 import { listenWithCleanup } from '@/utils/tauriListen';
@@ -34,6 +30,7 @@ import { listenWithCleanup } from '@/utils/tauriListen';
 afterEach(() => {
   mocks.isTauri = false;
   mocks.listener = null;
+  window.history.replaceState({}, '', '/');
   vi.clearAllMocks();
 });
 
@@ -200,20 +197,33 @@ describe('CompanionOverlayApp (ISS-038 V1 permanently click-through overlay)', (
     expect(container.querySelector('[data-companion-overlay]')).toBeNull();
   });
 
-  it('emits read-only companion-overlay:ready after registering state listener so cold-start snapshots are never dropped (P0-2)', async () => {
+  it('renders frame-0 synchronously from whitelisted URL query params without requiring emit permission (P0-2)', () => {
+    expect(
+      parseInitialCompanionSnapshot('?companionOverlay=1&mode=working&phase=observing'),
+    ).toMatchObject({ mode: 'working', phase: 'observing' });
+
+    expect(
+      parseInitialCompanionSnapshot('?companionOverlay=1&mode=paused&phase=emergency_stopped'),
+    ).toMatchObject({ mode: 'paused', phase: 'emergency_stopped' });
+
+    // Unknown/injected params must safely fall back to hidden with zero free-text leakage.
+    expect(
+      parseInitialCompanionSnapshot('?companionOverlay=1&mode=<script>&phase=secret-title'),
+    ).toEqual(DEFAULT_COMPANION_SNAPSHOT);
+
+    window.history.replaceState({}, '', '/index.html?companionOverlay=1&mode=working&phase=observing');
     mocks.isTauri = true;
-    render(<CompanionOverlayApp />);
+    const { container } = render(<CompanionOverlayApp />);
 
-    await act(async () => {
-      await Promise.resolve();
-    });
-
+    expect(container.querySelector('[data-companion-overlay]')).toHaveAttribute(
+      'data-companion-phase',
+      'observing',
+    );
+    expect(screen.getByText('观察中')).toBeInTheDocument();
     expect(listenWithCleanup).toHaveBeenCalledWith(
       EVENT_COMPANION_STATE,
       expect.any(Function),
       expect.any(AbortSignal),
     );
-    expect(mocks.emit).toHaveBeenCalledTimes(1);
-    expect(mocks.emit).toHaveBeenCalledWith('companion-overlay:ready');
   });
 });

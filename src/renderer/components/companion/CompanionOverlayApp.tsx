@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { emit } from '@tauri-apps/api/event';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import {
   companionStatusLabel,
-  DEFAULT_COMPANION_SNAPSHOT,
-  EVENT_COMPANION_READY,
   EVENT_COMPANION_STATE,
+  parseInitialCompanionSnapshot,
   type CompanionVisualSnapshot,
 } from './types';
 import { V1CompanionMascot } from './V1CompanionMascot';
@@ -25,23 +23,29 @@ function detectSystemDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
+function resolveInitialSnapshot(initialSnapshot?: CompanionVisualSnapshot): CompanionVisualSnapshot {
+  if (initialSnapshot !== undefined) {
+    return initialSnapshot;
+  }
+  if (typeof window === 'undefined') {
+    return parseInitialCompanionSnapshot('');
+  }
+  return parseInitialCompanionSnapshot(window.location.search);
+}
+
 /**
  * Lightweight, permanently click-through (`pointer-events-none`) V1 desktop
  * companion view. Subscribes strictly read-only to `companion-overlay:state`
- * and intentionally exposes zero interactive controls or hover buttons; all
- * stop/takeover actions route exclusively through Host Tray, Main UI, or
- * session-scoped Global Emergency Hotkey.
+ * and intentionally exposes zero interactive controls, zero emit calls, and
+ * zero hover buttons; all stop/takeover actions route exclusively through Host
+ * Tray, Main UI, or session-scoped Global Emergency Hotkey.
  */
 export const CompanionOverlayApp: React.FC<CompanionOverlayAppProps> = ({
-  initialSnapshot = DEFAULT_COMPANION_SNAPSHOT,
+  initialSnapshot,
   darkOverride,
 }) => {
-  const [snapshot, setSnapshot] = useState<CompanionVisualSnapshot>(initialSnapshot);
+  const [liveSnapshot, setLiveSnapshot] = useState<CompanionVisualSnapshot | null>(null);
   const [systemDark, setSystemDark] = useState<boolean>(detectSystemDark);
-
-  useEffect(() => {
-    setSnapshot(initialSnapshot);
-  }, [initialSnapshot]);
 
   useEffect(() => {
     if (darkOverride !== undefined || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -60,17 +64,15 @@ export const CompanionOverlayApp: React.FC<CompanionOverlayAppProps> = ({
       EVENT_COMPANION_STATE,
       (event) => {
         if (event.payload && typeof event.payload.mode === 'string') {
-          setSnapshot(event.payload);
+          setLiveSnapshot(event.payload);
         }
       },
       controller.signal,
-    ).then((handle) => {
-      if (!controller.signal.aborted && handle.isRegistered()) {
-        void emit(EVENT_COMPANION_READY).catch(() => {});
-      }
-    });
+    );
     return () => controller.abort();
   }, []);
+
+  const snapshot = liveSnapshot ?? resolveInitialSnapshot(initialSnapshot);
 
   if (snapshot.mode === 'hidden') {
     return null;

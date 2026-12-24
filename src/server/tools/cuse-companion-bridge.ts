@@ -161,13 +161,28 @@ interface ShellToken {
   quoted: boolean;
 }
 
+const PS_VAR_NAME_RE = /^\$(?:\{[A-Za-z_][A-Za-z0-9_:]*\}|[A-Za-z_][A-Za-z0-9_:]*)$/;
+
+function normalizePsVarName(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('${') && trimmed.endsWith('}')) {
+    return `$${trimmed.slice(2, -1).toLowerCase()}`;
+  }
+  return trimmed.toLowerCase();
+}
+
 /**
  * Split a shell command line into command segments at unquoted command
  * separators (`;`, `&&`, `||`, `|`, `&`, `(`, `)`, newlines), respecting single
  * and double quotes so mentions inside string arguments (e.g. `echo "excuse status"`,
  * `git commit -m "excuse reasons"`) never masquerade as a command invocation.
+ *
+ * Also normalizes PowerShell backtick line continuations and splits unquoted
+ * PowerShell variable assignments (`$cuse="cuse.exe"`, `$env:CUSE="..."`,
+ * `${cuse}="..."`) into `[lhs, "=", rhs]` tokens.
  */
-function splitShellCommandSegments(command: string): ShellToken[][] {
+function splitShellCommandSegments(rawCommand: string): ShellToken[][] {
+  const command = rawCommand.replace(/`[ \t]*\r?\n/g, ' ');
   const segments: ShellToken[][] = [];
   let currentSegment: ShellToken[] = [];
   let currentToken = '';
@@ -212,6 +227,12 @@ function splitShellCommandSegments(command: string): ShellToken[][] {
       quote = ch;
       currentQuoted = true;
       hasToken = true;
+      continue;
+    }
+
+    if (ch === '=' && !currentQuoted && hasToken && PS_VAR_NAME_RE.test(currentToken)) {
+      pushToken();
+      currentSegment.push({ value: '=', quoted: false });
       continue;
     }
 
@@ -280,7 +301,40 @@ function isPowerShellBinaryToken(token: string): boolean {
   return base === 'powershell' || base === 'powershell.exe' || base === 'pwsh' || base === 'pwsh.exe';
 }
 
-const PS_VAR_NAME_RE = /^\$[A-Za-z_][A-Za-z0-9_]*$/;
+function isCmdBinaryToken(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  const base = trimmed.replace(/^.*[\\/]/, '').toLowerCase();
+  return base === 'cmd' || base === 'cmd.exe';
+}
+
+function isPosixShellBinaryToken(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  const base = trimmed.replace(/^.*[\\/]/, '').toLowerCase();
+  return (
+    base === 'bash'
+    || base === 'bash.exe'
+    || base === 'sh'
+    || base === 'sh.exe'
+    || base === 'zsh'
+    || base === 'zsh.exe'
+  );
+}
+
+function isStartProcessCmdlet(token: string): boolean {
+  const lower = token.trim().toLowerCase();
+  return lower === 'start-process' || lower === 'saps';
+}
+
+function isPowerShellCommandFlag(flag: string): boolean {
+  const lower = flag.toLowerCase();
+  return lower.length >= 2 && lower.startsWith('-c') && '-command'.startsWith(lower);
+}
+
+function isTrackedCuseVar(token: ShellToken, cuseVars: Set<string>): boolean {
+  return !token.quoted && PS_VAR_NAME_RE.test(token.value) && cuseVars.has(normalizePsVarName(token.value));
+}
 
 function recordPowerShellCuseVarAssignment(
   tokens: ShellToken[],
@@ -292,8 +346,8 @@ function recordPowerShellCuseVarAssignment(
   const rhs = tokens[2];
   if (lhs.quoted || eq.quoted || eq.value !== '=') return;
   if (!PS_VAR_NAME_RE.test(lhs.value)) return;
-  const varName = lhs.value.toLowerCase();
-  if (isCuseBinaryToken(rhs.value)) {
+  const varName = normalizePsVarName(lhs.value);
+  if (isCuseBinaryToken(rhs.value) || isTrackedCuseVar(rhs, cuseVars)) {
     cuseVars.add(varName);
   } else {
     cuseVars.delete(varName);
@@ -328,6 +382,56 @@ function extractSubcommandAfterIndex(tokens: ShellToken[], startIdx: number): st
   return null;
 }
 
+function extractSubcommandFromStartProcess(
+  tokens: ShellToken[],
+  startIdx: number,
+  cuseVars: Set<string>,
+): string | null {
+  let targetFile: ShellToken | null = null;
+  const argTokens: ShellToken[] = [];
+
+  for (let p = startIdx; p < tokens.length; p += 1) {
+    const tok = tokens[p];
+    const lower = tok.value.toLowerCase();
+    if (!tok.quoted && (lower === '-filepath' || lower === '-file')) {
+      if (p + 1 < tokens.length) {
+        targetFile = tokens[p + 1];
+        p += 1;
+      }
+      continue;
+    }
+    if (!tok.quoted && (lower === '-argumentlist' || lower === '-args')) {
+      if (p + 1 < tokens.length) {
+        const argVal = tokens[p + 1].value;
+        const parsed = splitShellCommandSegments(argVal);
+        for (const seg of parsed) {
+          argTokens.push(...seg);
+        }
+        p += 1;
+      }
+      continue;
+    }
+    if (!tok.quoted && lower.startsWith('-')) {
+      // Skip other Start-Process flags (and value if next token is not a flag).
+      if (p + 1 < tokens.length && !tokens[p + 1].value.startsWith('-')) {
+        p += 1;
+      }
+      continue;
+    }
+    if (!targetFile) {
+      targetFile = tok;
+    } else {
+      argTokens.push(tok);
+    }
+  }
+
+  if (!targetFile) return null;
+  if (!isCuseBinaryToken(targetFile.value) && !isTrackedCuseVar(targetFile, cuseVars)) {
+    return null;
+  }
+  return extractSubcommandAfterIndex(argTokens, 0);
+}
+
 function extractSubcommandFromSegment(
   tokens: ShellToken[],
   cuseVars: Set<string>,
@@ -352,11 +456,13 @@ function extractSubcommandFromSegment(
   const head = tokens[idx];
 
   // Direct `cuse` / `cuse.exe` binary or tracked PowerShell variable (`& $cuse ...`).
-  if (
-    isCuseBinaryToken(head.value)
-    || (!head.quoted && PS_VAR_NAME_RE.test(head.value) && cuseVars.has(head.value.toLowerCase()))
-  ) {
+  if (isCuseBinaryToken(head.value) || isTrackedCuseVar(head, cuseVars)) {
     return extractSubcommandAfterIndex(tokens, idx + 1);
+  }
+
+  // `Start-Process cuse.exe -ArgumentList "..."` wrapper.
+  if (!head.quoted && isStartProcessCmdlet(head.value)) {
+    return extractSubcommandFromStartProcess(tokens, idx + 1, cuseVars);
   }
 
   // `python ".../cuse_client.py" <subcommand>` wrapper.
@@ -373,16 +479,48 @@ function extractSubcommandFromSegment(
     return null;
   }
 
-  // Nested `powershell -Command "..."` / `pwsh -c "..."` (bounded recursion depth = 1).
-  if (depth < 1 && isPowerShellBinaryToken(head.value)) {
-    for (let p = idx + 1; p < tokens.length - 1; p += 1) {
-      const flag = tokens[p].value.toLowerCase();
-      if (flag === '-command' || flag === '-c') {
-        const nested = tokens[p + 1].value;
-        if (nested.trim()) {
-          return extractSubcommandFromCommand(nested, depth + 1);
+  if (depth < 2) {
+    // Nested `powershell -Command "..."` / `pwsh -c "..."` / `-comm "..."`.
+    if (isPowerShellBinaryToken(head.value)) {
+      for (let p = idx + 1; p < tokens.length - 1; p += 1) {
+        if (!tokens[p].quoted && isPowerShellCommandFlag(tokens[p].value)) {
+          const nested = tokens[p + 1].value;
+          if (nested.trim()) {
+            return extractSubcommandFromCommand(nested, depth + 1, new Set(cuseVars));
+          }
+          return null;
         }
-        return null;
+      }
+    }
+
+    // Nested `cmd /c ...` / `cmd.exe /c "..."`.
+    if (isCmdBinaryToken(head.value)) {
+      for (let p = idx + 1; p < tokens.length - 1; p += 1) {
+        const flag = tokens[p].value.toLowerCase();
+        if (!tokens[p].quoted && (flag === '/c' || flag === '/k')) {
+          const rest = tokens.slice(p + 1);
+          if (rest.length === 1 && rest[0].value.trim()) {
+            return extractSubcommandFromCommand(rest[0].value, depth + 1, new Set(cuseVars));
+          }
+          if (rest.length > 0) {
+            return extractSubcommandFromSegment(rest, new Set(cuseVars), depth + 1);
+          }
+          return null;
+        }
+      }
+    }
+
+    // Nested `bash -c "..."` / `sh -c "..."` / `bash -lc "..."`.
+    if (isPosixShellBinaryToken(head.value)) {
+      for (let p = idx + 1; p < tokens.length - 1; p += 1) {
+        const flag = tokens[p].value;
+        if (!tokens[p].quoted && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)) {
+          const nested = tokens[p + 1].value;
+          if (nested.trim()) {
+            return extractSubcommandFromCommand(nested, depth + 1, new Set(cuseVars));
+          }
+          return null;
+        }
       }
     }
   }
@@ -390,9 +528,13 @@ function extractSubcommandFromSegment(
   return null;
 }
 
-function extractSubcommandFromCommand(command: string, depth: number): string | null {
+function extractSubcommandFromCommand(
+  command: string,
+  depth: number,
+  inheritedCuseVars?: Set<string>,
+): string | null {
   const segments = splitShellCommandSegments(command);
-  const cuseVars = new Set<string>();
+  const cuseVars = inheritedCuseVars ? new Set(inheritedCuseVars) : new Set<string>();
   for (const segment of segments) {
     recordPowerShellCuseVarAssignment(segment, cuseVars);
     const subcommand = extractSubcommandFromSegment(segment, cuseVars, depth);
@@ -432,6 +574,18 @@ export function detectCuseInvocation(
   return null;
 }
 
+let lastKnownEmergencyStopped = false;
+
+/** Reset cached emergency-stop latch (for unit test isolation only). */
+export function resetCuseBridgeEmergencyStopCacheForTests(): void {
+  lastKnownEmergencyStopped = false;
+}
+
+type HostActivityPostResult =
+  | { kind: 'headless' }
+  | { kind: 'unreachable' }
+  | { kind: 'reply'; allowed: boolean; emergencyStopped: boolean };
+
 async function postDesktopControlActivity(
   payload: {
     phase: CuseCompanionPhase;
@@ -439,12 +593,12 @@ async function postDesktopControlActivity(
     subcommand: string;
   },
   deps?: CuseBridgeDeps,
-): Promise<{ allowed: boolean; emergencyStopped: boolean } | null> {
+): Promise<HostActivityPostResult> {
   const port = deps?.managementPort ?? process.env.AGENTEAM_MANAGEMENT_PORT;
-  if (!port) return null;
+  if (!port) return { kind: 'headless' };
 
   const fetchImpl = deps?.fetchFn ?? globalThis.fetch;
-  if (typeof fetchImpl !== 'function') return null;
+  if (typeof fetchImpl !== 'function') return { kind: 'headless' };
 
   const controller = new AbortController();
   const timeoutMs = deps?.timeoutMs ?? 2500;
@@ -465,16 +619,20 @@ async function postDesktopControlActivity(
       console.warn(
         `[cuse-companion-bridge] activity report rejected: phase=${payload.phase} status=${res.status}`,
       );
-      return null;
+      return { kind: 'unreachable' };
     }
     const data = (await res.json().catch(() => null)) as {
       allowed?: boolean;
       emergencyStopped?: boolean;
     } | null;
-    if (!data) return null;
+    if (!data) return { kind: 'unreachable' };
+    const allowed = data.allowed !== false;
+    const emergencyStopped = data.emergencyStopped === true;
+    lastKnownEmergencyStopped = emergencyStopped || !allowed;
     return {
-      allowed: data.allowed !== false,
-      emergencyStopped: data.emergencyStopped === true,
+      kind: 'reply',
+      allowed,
+      emergencyStopped,
     };
   } catch (err) {
     // Zero-PII diagnostic warning (never logs raw command text, window titles, or secrets).
@@ -482,7 +640,7 @@ async function postDesktopControlActivity(
     console.warn(
       `[cuse-companion-bridge] activity report failed: phase=${payload.phase} err=${errName}`,
     );
-    return null;
+    return { kind: 'unreachable' };
   } finally {
     clearTimeout(timer);
   }
@@ -492,7 +650,8 @@ async function postDesktopControlActivity(
  * Called before executing a tool. If it is a `cuse` invocation, reports
  * `observing` / `acting` / `capture_start` to the Rust host so the V1 companion
  * overlay activates (or hides for screenshot). Returns `blocked: true` when the
- * user has triggered Emergency Stop (fail-closed).
+ * user has triggered Emergency Stop (fail-closed, including sticky fail-closed
+ * across transient host timeouts/5xx while emergency-stopped).
  */
 export async function reportCusePreToolUse(
   toolName: string,
@@ -506,7 +665,7 @@ export async function reportCusePreToolUse(
 
   // For screenshot/capture commands, first ensure companion is active/observing
   // or immediately hide for capture avoidance.
-  const hostReply = await postDesktopControlActivity(
+  const hostResult = await postDesktopControlActivity(
     {
       phase: detected.prePhase,
       toolName,
@@ -515,7 +674,10 @@ export async function reportCusePreToolUse(
     deps,
   );
 
-  if (hostReply && (hostReply.emergencyStopped || !hostReply.allowed)) {
+  if (
+    (hostResult.kind === 'reply' && (hostResult.emergencyStopped || !hostResult.allowed))
+    || (hostResult.kind === 'unreachable' && lastKnownEmergencyStopped)
+  ) {
     return {
       detected: true,
       blocked: true,
