@@ -1,6 +1,9 @@
 import { assertCoordinatorRuntimePermission } from '../employees/coordinator-guardrails';
 import { loadHostSystemSkill, withHostSkill } from '../host-system-skill';
 import { joinAssistantTextBlocks } from '../../shared/silentReply';
+import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { trackInboxDelivery } from '../inbox/delivery-tracker';
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
@@ -119,6 +122,7 @@ import {
 import {
   resolveAntigravityWorkspaceInstructions,
   resolveCodexWorkspaceInstructions,
+  readWorkspaceInstructionSnapshot,
   resolveNativeClaudeLayeredSoulInstructions,
 } from './workspace-instructions';
 import { resolveTeamWorkspacePathsForSession } from '../utils/team-workspace-paths';
@@ -691,7 +695,84 @@ let pendingExternalOfficialToolsRestart = false;
 let pendingExternalCapabilityRestart = false;
 let pendingExternalKnowledgePromptRestart = false;
 const externalKnowledgePromptByProcess = new WeakMap<RuntimeProcess, string>();
-const externalPluginsFingerprintByProcess = new WeakMap<RuntimeProcess, string>();
+// A Claude stream owns exactly one launch projection. Store only a digest:
+// prompts and resolved MCP definitions can contain private material.
+const claudeLaunchByProcess = new WeakMap<RuntimeProcess, string>();
+
+function claudeLaunchKey(input: {
+  sessionId: string;
+  workspacePath: string;
+  scenario: InteractionScenario;
+  model?: string;
+  permissionMode?: string;
+  reasoningEffort?: string;
+  envPolicy?: RuntimeEnvPolicy;
+  executionCwd: string;
+  soulHomeDir: string;
+  additionalDirectories: string[];
+  pluginDirs: string[];
+  systemPromptAppend: string;
+  skillRevision: string;
+}) {
+  const metadata = getExternalSessionMetadata(input.sessionId);
+  const config = resolveWorkspaceConfig(input.workspacePath, metadata, { includeMcp: true });
+  const claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+  // Files loaded by the CLI itself are outside the host prompt. Track
+  // replacement/removal without reading or persisting credentials.
+  const nativeFiles = [
+    join(claudeHome, '.credentials.json'), join(claudeHome, 'settings.json'),
+    join(claudeHome, 'CLAUDE.md'), join(input.executionCwd, '.mcp.json'),
+    join(input.executionCwd, '.claude', 'settings.json'),
+    join(input.executionCwd, '.claude', 'settings.local.json'),
+    join(input.executionCwd, 'CLAUDE.local.md'),
+  ].map(path => {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    return stat && [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
+  });
+  return createHash('sha256').update(JSON.stringify({
+    nativeFiles,
+    ...input,
+    reasoningEffort: input.reasoningEffort || undefined,
+    runtimeSource: getCurrentRuntimeSource(),
+    disallowed: getRuntimeAwareChannelInteractionDisallowedTools('claude-code', getCurrentRuntimeSource(), input.scenario),
+    mcp: fingerprintSessionMcp(config.mcpServers),
+    provider: [config.providerEnv, config.providerRoute],
+    rules: readWorkspaceInstructionSnapshot(input.executionCwd),
+    auth: [process.env.CLAUDE_CONFIG_DIR, process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN,
+      process.env.CLAUDE_CODE_OAUTH_TOKEN, process.env.ANTHROPIC_BASE_URL],
+  })).digest('hex');
+}
+
+async function currentClaudeLaunchKey(
+  sessionId: string, workspacePath: string, scenario: InteractionScenario,
+  model: string | undefined, permissionMode: string | undefined, reasoningEffort: string | undefined,
+  skills: ExternalSkillAdmission,
+) {
+  const metadata = getExternalSessionMetadata(sessionId);
+  const paths = resolveTeamWorkspacePathsForSession(workspacePath, { sessionId, employeeId: metadata?.employeeId });
+  const soulHomeDir = paths.soulHomeDir || workspacePath;
+  const executionCwd = paths.executionCwd || workspacePath;
+  const channel = await readChannelPromptOptions();
+  let systemPromptAppend = buildSystemPromptAppend(scenario, {
+    runtime: 'claude-code', cliToolsEnabled: true, ...channel,
+    userCliToolsEnabled: isCliToolRegistryEnabled(), capabilityCatalogEnabled: true,
+    enabledOfficialToolIds: getEffectiveOfficialToolIdsForSession(workspacePath, metadata),
+    workspacePath: soulHomeDir, executionCwd, additionalReadWriteDirs: paths.additionalReadWriteDirs,
+    sessionId, employeeId: metadata?.employeeId,
+    knowledgeLibraries: await readSessionKnowledgeLibraries(metadata?.knowledgeBaseIds),
+  });
+  const instructions = resolveNativeClaudeLayeredSoulInstructions(soulHomeDir, { executionCwd });
+  if (instructions) systemPromptAppend += '\n\n' + instructions;
+  const pluginDirs = getEnabledPluginSdkConfigs(getEffectivePluginIdsForSession(
+    soulHomeDir, metadata?.enabledPluginIds, null, metadata?.pluginOverrides,
+  )).map(plugin => plugin.path).sort();
+  return claudeLaunchKey({
+    sessionId, workspacePath, scenario, model, permissionMode, reasoningEffort,
+    envPolicy: await resolveAgentEnvPolicy(workspacePath), executionCwd, soulHomeDir,
+    additionalDirectories: buildClaudeAdditionalDirectories(paths.additionalReadWriteDirs, skills.claudeProjectDir),
+    pluginDirs, systemPromptAppend, skillRevision: skills.revision,
+  });
+}
 // Store only selection intent. Resolve definitions and credentials from the
 // current Product catalog when creating or replacing the native session.
 let antigravityMcpIds: string[] | null = null;
@@ -5160,6 +5241,13 @@ async function _doStartExternalSession(options: {
           externalSkillAdmission.claudeProjectDir,
         )
       : additionalReadWriteDirs;
+    const launchKey = claudePluginDirs && claudeLaunchKey({
+      sessionId: options.sessionId, workspacePath: options.workspacePath, scenario: options.scenario,
+      model: startModel, permissionMode: startPermissionMode, reasoningEffort: startReasoningEffort,
+      envPolicy: resolvedEnvPolicy, executionCwd, soulHomeDir,
+      additionalDirectories: runtimeAdditionalDirectories, pluginDirs: claudePluginDirs,
+      systemPromptAppend, skillRevision: externalSkillAdmission.revision,
+    });
     const process = await runtime.startSession(
       {
         sessionId: options.sessionId,
@@ -5192,9 +5280,7 @@ async function _doStartExternalSession(options: {
       receive,
     );
     externalKnowledgePromptByProcess.set(process, JSON.stringify(nativePromptOptions.knowledgeLibraries));
-    if (claudePluginDirs) {
-      externalPluginsFingerprintByProcess.set(process, JSON.stringify(claudePluginDirs));
-    }
+    if (launchKey) claudeLaunchByProcess.set(process, launchKey);
     return process;
   };
 
@@ -6104,16 +6190,20 @@ async function dispatchExternalMessageOperation(
         pendingExternalOfficialToolsRestart = true;
       }
       if (getCurrentRuntimeType() === 'claude-code') {
-        const desiredClaudePlugins = getEnabledPluginSdkConfigs(
-          getEffectivePluginIdsForSession(
-            workspacePath,
-            metadata?.enabledPluginIds,
-            null,
-            metadata?.pluginOverrides,
-          ),
-        ).map((plugin) => plugin.path).sort();
-        const capturedPlugins = externalPluginsFingerprintByProcess.get(promptProcess) ?? '[]';
-        if (JSON.stringify(desiredClaudePlugins) !== capturedPlugins) {
+        if (operation.context.sessionId !== activeSession || workspacePath !== getExternalLifecycleWorkspacePath()) {
+          if (dispatchPromotion) finishExternalTurnPromotion(dispatchPromotion);
+          return { queued: false, error: 'Claude Code session or workspace owner changed' };
+        }
+        const desired = await awaitDuringExternalTurnPromotion(
+          currentClaudeLaunchKey(operation.context.sessionId, workspacePath,
+            context?.scenario ?? getExternalLifecycleScenario(),
+            _model ?? context?.model ?? getExternalRuntimeDesiredModel(),
+            _permissionMode ?? context?.permissionMode ?? getExternalRuntimeDesiredPermissionMode(),
+            resolveTurnReasoningEffort(context), skillAdmission).catch(() => null),
+          dispatchPromotion,
+        );
+        if (desired.canceled) return canceledBeforeDispatch();
+        if (desired.value !== claudeLaunchByProcess.get(promptProcess)) {
           pendingExternalCapabilityRestart = true;
         }
       }
@@ -6324,6 +6414,11 @@ async function dispatchExternalMessageOperation(
       runtimeType === 'claude-code'
         ? lifecycleSessionId
         : getExternalRuntimeSessionId();
+    // Idle EOF has no turn to settle. Release the dead owner before the
+    // start guard checks lifecycle.running, retaining the native resume ID.
+    if (runtimeType === 'claude-code' && activeProcess?.exited) {
+      clearExternalActiveRuntimeProcess();
+    }
     const nextScenario = context?.scenario ?? getExternalLifecycleScenario();
     const nextModel = context?.model ?? getExternalRuntimeDesiredModel();
     console.log(
@@ -6590,6 +6685,9 @@ async function dispatchExternalMessageOperation(
     });
     if (!operation.context.asyncQuestionReply) await persistUserMessage();
     if (activeProcess.exited || getExternalActiveProcess() !== activeProcess) {
+      if (activeRuntime.type === 'claude-code' && activeProcess.exited && getExternalActiveProcess() === activeProcess) {
+        throw new Error('Claude Code exited during dispatch before stdin write');
+      }
       return { queued: !operation.context.asyncQuestionReply };
     }
     assertCoordinatorRuntimePermission({
@@ -11670,7 +11768,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       }
 
       refreshSubscriptionQuotaAfterTurn();
-      // Mark turn complete — session_complete will follow for CC -p mode
+      // A successful stream-json result ends the turn while stdin stays open.
       if (!hasExternalSendInFlight()) clearWatchdog();
       // Defensive fallback: Codex should emit item/started userMessage for
       // accepted turn/steer input. If an older app-server does not, promote an
@@ -11796,6 +11894,13 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         break;
       }
 
+      // Slash commands can return only a result. V2 streamed text lives in
+      // the product transcript and must not be appended a second time.
+      if (currentRuntimeType === 'claude-code' && event.result && !currentExternalTurnTextSnapshot().trim()) {
+        appendExternalAssistantText(event.result);
+        appendExternalPendingText(event.result);
+        broadcast('chat:message-chunk', event.result);
+      }
       emitExternalTurnTrace('final', {
         status: 'ok',
         detail: {

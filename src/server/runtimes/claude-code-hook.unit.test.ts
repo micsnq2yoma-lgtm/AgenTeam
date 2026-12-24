@@ -8,8 +8,9 @@ import { spawn } from '../utils/subprocess';
 
 describe('owned Claude Code SessionStart forwarder', () => {
   it('binds the forwarder to the Sidecar executable instead of PATH node', () => {
+    const executable = process.platform === 'win32' ? process.execPath.replaceAll('\\', '/') : process.execPath;
     expect(buildSessionStartHookCommand('/tmp/forwarder.cjs', 1234))
-      .toBe(`'${process.execPath.replace(/'/g, "'\\''")}' '/tmp/forwarder.cjs' 1234`);
+      .toBe(`'${executable.replace(/'/g, "'\\''")}' '/tmp/forwarder.cjs' 1234`);
   });
 
   it('quotes paths as literal shell arguments, including apostrophes and expansions', () => {
