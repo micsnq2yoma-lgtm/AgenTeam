@@ -257,7 +257,17 @@
   "blockGroup": {
     "expandAll": "Expand all",
     "renderError": "This process card failed to render. Other content is unaffected.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "turnWorking": "Working",
+    "turnWorkingWithDuration": "Working {{duration}}",
+    "turnWorkedWithDuration": "Worked for {{duration}}",
+    "turnCompletedSteps": "Completed {{count}} steps",
+    "turnStopped": "Stopped",
+    "turnStoppedWithDuration": "Stopped · Worked for {{duration}}",
+    "turnWaitingConfirm": "Waiting for your confirmation",
+    "turnActionThinking": "Thinking",
+    "turnActionActive": "{{action}}",
+    "turnStepFailed": "{{label}} failed"
   },
   "agentStatus": {
     "runningCount": "{{count}} running",

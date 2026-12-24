@@ -2596,12 +2596,101 @@ code {
   animation: agenteam-blink-right 4.4s ease-in-out infinite;
 }
 
+.agenteam-brand-static .agenteam-brand-eye-lead,
+.agenteam-brand-static .agenteam-brand-eye-left,
+.agenteam-brand-static .agenteam-brand-eye-right {
+  animation: none;
+}
+
+@keyframes agenteam-logo-breathe {
+  50% {
+    transform: translateY(-1px);
+  }
+}
+
+.agenteam-process-logo-active svg {
+  animation: agenteam-logo-breathe 2.2s ease-in-out infinite;
+}
+
+/* Plan A3 coaxial turn process flow (--cx: 10px aligns 24px logo center, 1px line, and 16px step icons) */
+.turn-process-section {
+  --turn-process-cx: 10px;
+}
+
+.turn-process-flow {
+  position: relative;
+}
+
+.turn-process-step-item {
+  position: relative;
+  display: flow-root;
+}
+
+.turn-process-step-item::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--turn-process-cx) - 0.5px);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line-strong);
+}
+
+.turn-process-step-item:last-child::before {
+  bottom: auto;
+  height: 8px;
+}
+
+.turn-process-step {
+  position: relative;
+  padding-left: 2px;
+}
+
+.turn-process-step-icon {
+  margin-right: 14px;
+  background: var(--paper);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+.turn-process-enter {
+  animation: turn-process-enter var(--duration-fast) var(--ease-spatial);
+}
+
+@keyframes turn-process-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.turn-process-live {
+  color: transparent;
+  background: linear-gradient(90deg, var(--ink-muted) 40%, var(--ink) 50%, var(--ink-muted) 60%) 100% 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: turn-process-sweep 2.4s linear infinite;
+}
+
+@keyframes turn-process-sweep {
+  to {
+    background-position: 0 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .agenteam-welcome-logo-glow,
   .agenteam-brand-eye-lead,
   .agenteam-brand-eye-left,
-  .agenteam-brand-eye-right {
+  .agenteam-brand-eye-right,
+  .agenteam-process-logo-active svg,
+  .turn-process-enter,
+  .turn-process-live {
     animation: none;
+  }
+
+  .turn-process-live {
+    color: var(--ink-secondary);
+    background: none;
   }
 
   .agenteam-welcome-logo-glow:hover {
