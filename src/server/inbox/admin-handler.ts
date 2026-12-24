@@ -159,7 +159,8 @@ function replayInboxResponse(
     messageId: record.messageId,
     ...(sourceKind === 'external-cli' ? { fromLabel: 'External CLI' } : {}),
   };
-  switch (record.state) {
+  switch (record.admission === 'admission_unconfirmed' && record.state === 'awaiting_reply'
+    ? 'pending_dispatch' : record.state) {
     case 'awaiting_reply':
     case 'replied':
     case 'accepted_no_reply':
@@ -330,6 +331,8 @@ export async function handleAdminInbox(
       toSessionId: body.toSessionId,
       sourceKind,
       replyBack: effectiveReplyBack,
+      prompt: body.prompt,
+      resultMode: body.resultMode,
       caller: callerIdentity,
     });
   } catch {
@@ -507,7 +510,7 @@ export async function handleAdminInbox(
 
   switch (outcome.status) {
     case 'delivered':
-      if (typeof outcome.message_id !== 'string' || !outcome.message_id) {
+      if (outcome.message_id !== requestMessageId) {
         markInboxRequestDispatched(requestMessageId, 'unconfirmed', {
           reason: 'missing_admitted_message_id',
         });
@@ -520,7 +523,7 @@ export async function handleAdminInbox(
             messageId: message.messageId,
             error: {
               code: 'admission_unconfirmed',
-              message: 'delivery acknowledgement omitted the admitted message id',
+              message: 'delivery acknowledgement omitted or mismatched the admitted message id',
             },
           },
         };
@@ -562,6 +565,20 @@ export async function handleAdminInbox(
           error: { code: 'rejected', message: outcome.reason },
         },
       };
+    case 'delivery_failed':
+      if (!outcome.ambiguous) {
+        markInboxRequestDispatched(requestMessageId, 'failed', { reason: outcome.reason });
+        return {
+          status: 502,
+          response: {
+            delivered: false,
+            fromLabel: message.fromLabel,
+            messageId: message.messageId,
+            error: { code: 'delivery_failed', message: outcome.reason },
+          },
+        };
+      }
+      // fall through
     case 'unconfirmed':
       markInboxRequestDispatched(requestMessageId, 'unconfirmed', { reason: outcome.reason });
       return {
@@ -572,20 +589,6 @@ export async function handleAdminInbox(
           fromLabel: message.fromLabel,
           messageId: message.messageId,
           error: { code: 'admission_unconfirmed', message: outcome.reason },
-        },
-      };
-    case 'delivery_failed':
-      markInboxRequestDispatched(requestMessageId, 'failed', { reason: outcome.reason });
-      return {
-        status: 502,
-        response: {
-          delivered: false,
-          fromLabel: message.fromLabel,
-          messageId: message.messageId,
-          error: {
-            code: 'delivery_failed',
-            message: outcome.reason,
-          },
         },
       };
     default:
