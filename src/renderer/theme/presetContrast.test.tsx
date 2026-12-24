@@ -263,6 +263,57 @@ describe('production Theme contrast', () => {
     expect(contrast(tokens.get('--accent-text')!, tokens.get('--global-sidebar-bg')!)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it.each(['light', 'dark'] as const)('styles Warm %s composer and bubble quote bars with warm accents and AA text contrast', scheme => {
+    const theme = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-warm')!;
+    const tokens = tokensFor(theme.stylesheetText, theme.id, scheme);
+    const indexCss = readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8');
+
+    // Decouple composer/surface quote bar from dark user-bubble quote tokens
+    expect(indexCss).toContain('--quote-author: var(--composer-quote-author');
+    expect(indexCss).toContain('--quote-excerpt: var(--composer-quote-excerpt');
+    expect(indexCss).toContain('--quote-rule: var(--composer-quote-rule');
+    expect(indexCss).toContain('.user-message-bubble .message-quote');
+
+    const composerAuthor = tokens.get('--composer-quote-author');
+    const composerExcerpt = tokens.get('--composer-quote-excerpt');
+    const composerRule = tokens.get('--composer-quote-rule');
+    const composerRuleHover = tokens.get('--composer-quote-rule-hover');
+    const userRule = tokens.get('--user-quote-rule');
+    const userRuleHover = tokens.get('--user-quote-rule-hover');
+
+    expect(composerAuthor, `${scheme} --composer-quote-author`).toBeDefined();
+    expect(composerExcerpt, `${scheme} --composer-quote-excerpt`).toBeDefined();
+    expect(composerRule, `${scheme} --composer-quote-rule`).toBeDefined();
+    expect(composerRuleHover, `${scheme} --composer-quote-rule-hover`).toBeDefined();
+    expect(userRule, `${scheme} --user-quote-rule`).toBeDefined();
+    expect(userRuleHover, `${scheme} --user-quote-rule-hover`).toBeDefined();
+
+    // Composer quote text must be AA readable on --paper-elevated (fixes light-on-light bug)
+    const composerBg = tokens.get('--paper-elevated')!;
+    expect(contrast(composerAuthor!, composerBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(composerExcerpt!, composerBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(composerRule!, composerBg)).toBeGreaterThanOrEqual(3);
+
+    // User bubble quote rule must remain clear on dark warm user bubble
+    const bubbleBg = tokens.get('--user-bubble-bg')!;
+    expect(contrast(userRule!, bubbleBg)).toBeGreaterThanOrEqual(3);
+
+    // All Warm quote rules must be warm (red channel > blue channel), never cold slate/blue-gray
+    for (const [label, hex] of [
+      ['--composer-quote-rule', composerRule!],
+      ['--composer-quote-rule-hover', composerRuleHover!],
+      ['--user-quote-rule', userRule!],
+      ['--user-quote-rule-hover', userRuleHover!],
+    ]) {
+      expect(hex.toLowerCase(), label).not.toBe('#a3abb8');
+      expect(hex.toLowerCase(), label).not.toBe('#6f7886');
+      const value = Number.parseInt(hex.slice(1), 16);
+      const red = (value >> 16) & 255;
+      const blue = value & 255;
+      expect(red, `${scheme} ${label} (${hex}) must be warm (R > B)`).toBeGreaterThan(blue);
+    }
+  });
+
   it('keeps media controls dark with readable foreground and activity in every scheme', () => {
     for (const definition of themeRegistry.getAcceptedDefinitions()) {
       for (const scheme of ['light', 'dark'] as const) {
