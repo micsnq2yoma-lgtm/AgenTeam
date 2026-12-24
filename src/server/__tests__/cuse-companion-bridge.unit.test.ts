@@ -68,6 +68,113 @@ describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
     ).toEqual({ subcommand: 'windows', isCapture: false, prePhase: 'observing' });
   });
 
+  it('detects Windows PowerShell / pwsh tools, variable calls, cuse_client.py, nested powershell -Command, and v2 subcommands (P0-3)', () => {
+    // 1. PowerShell / pwsh tool names
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '"C:\\Users\\alice\\.agenteam\\skills\\cuse\\scripts\\cuse.exe" observe --session s.json',
+      }),
+    ).toEqual({ subcommand: 'observe', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('pwsh', {
+        command: 'cuse.exe act --session s.json --file plan.json',
+      }),
+    ).toEqual({ subcommand: 'act', isCapture: false, prePhase: 'acting' });
+
+    // 2. PowerShell variable assignment followed by `& $var <subcommand>`
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine:
+          '$cuse = "C:\\Users\\alice\\.agenteam\\skills\\cuse\\scripts\\cuse.exe"; & $cuse read-tree --session s.json',
+      }),
+    ).toEqual({ subcommand: 'read-tree', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "$exe = 'cuse.exe'; & $exe session open hwnd:123 --mode foreground",
+      }),
+    ).toEqual({ subcommand: 'session', isCapture: false, prePhase: 'acting' });
+
+    // 3. Python cuse_client.py wrapper
+    expect(
+      detectCuseInvocation('PowerShell', {
+        command: 'python "C:\\Users\\alice\\tools\\cuse_client.py" observe --window hwnd:1',
+      }),
+    ).toEqual({ subcommand: 'observe', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('Bash', {
+        command: 'python3 ./cuse_client.py act --plan plan.json',
+      }),
+    ).toEqual({ subcommand: 'act', isCapture: false, prePhase: 'acting' });
+
+    // 4. Nested powershell -Command / -c invocation
+    expect(
+      detectCuseInvocation('Bash', {
+        command: 'powershell -NoProfile -Command "& \'C:\\tools\\cuse.exe\' action-status --id 1"',
+      }),
+    ).toEqual({ subcommand: 'action-status', isCapture: false, prePhase: 'observing' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        command: 'pwsh -c "cuse.exe capture-status --id 2"',
+      }),
+    ).toEqual({ subcommand: 'capture-status', isCapture: false, prePhase: 'observing' });
+
+    // 5. Additional observe subcommands (doctor, schema, readme)
+    for (const sub of ['observe', 'read-tree', 'action-status', 'capture-status', 'doctor', 'schema', 'readme']) {
+      expect(
+        detectCuseInvocation('PowerShell', { command: `cuse.exe ${sub}` }),
+      ).toEqual({ subcommand: sub, isCapture: false, prePhase: 'observing' });
+    }
+
+    // 6. Zero false positives on non-cuse variables or string literals
+    expect(
+      detectCuseInvocation('PowerShell', { command: '$x = "excuse.exe"; & $x status' }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', { command: '$cuse = "cuse.exe"; echo "$cuse observe"' }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', { command: 'git commit -m "cuse_client.py observe"' }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', { command: 'powershell -Command "echo \'cuse.exe click\'"' }),
+    ).toBeNull();
+  });
+
+  it('logs zero-PII warning on non-200 or fetch error instead of swallowing silently (P0-3)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fetch500 = vi.fn(async () => new Response('err', { status: 503 }));
+      await reportCusePreToolUse(
+        'PowerShell',
+        { command: 'cuse.exe type "top-secret-password"' },
+        { managementPort: '43123', fetchFn: fetch500 as unknown as typeof fetch, headers: {} },
+      );
+      expect(warnSpy).toHaveBeenCalled();
+      const firstLog = warnSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+      expect(firstLog).toContain('503');
+      expect(firstLog).not.toContain('top-secret-password');
+
+      warnSpy.mockClear();
+      const fetchErr = vi.fn(async () => {
+        throw new Error('AbortError: timed out');
+      });
+      await reportCusePreToolUse(
+        'PowerShell',
+        { command: 'cuse.exe click --title "PrivateWindow"' },
+        { managementPort: '43123', fetchFn: fetchErr as unknown as typeof fetch, headers: {} },
+      );
+      expect(warnSpy).toHaveBeenCalled();
+      const errLog = warnSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+      expect(errLog).not.toContain('PrivateWindow');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('reports activity with zero plaintext and fails closed when host is emergency-stopped', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const fetchOk = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {

@@ -25,6 +25,7 @@ import { isBrowserDevMode } from './utils/browserMock';
 import { attachMainRenderer } from './utils/mainRenderer';
 import { parsePopoutWindowParams } from './utils/popoutWindow';
 import { isCompanionOverlayRoute } from './components/companion/types';
+import { CompanionOverlayApp } from './components/companion/CompanionOverlayApp';
 import { describeRendererError as describeBootError, reportRendererBootEvent as reportBootEvent } from './utils/rendererDiagnostics';
 
 import './i18n';
@@ -35,12 +36,10 @@ const root = createRoot(document.getElementById('root')!);
 // Least-privilege read-only companion overlay: short-circuit BEFORE any logger,
 // diagnostics (`cmd_record_renderer_boot_event`), theme bootstrap, or IPC invoke.
 if (isCompanionOverlayRoute(window.location.search)) {
-  const CompanionOverlayApp = React.lazy(() => import('./components/companion/CompanionOverlayApp'));
-  root.render(
-    <React.Suspense fallback={null}>
-      <CompanionOverlayApp />
-    </React.Suspense>
-  );
+  document.documentElement.dataset.companionOverlay = '1';
+  document.documentElement.style.background = 'transparent';
+  document.body.style.background = 'transparent';
+  root.render(<CompanionOverlayApp />);
 } else {
   let tauriWindowLabel: string | undefined;
   try {

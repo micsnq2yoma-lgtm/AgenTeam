@@ -202,6 +202,13 @@ impl DesktopControlCoordinator {
                 let ctrl = CompanionOverlayController::spawn(config, dock, sink)?;
                 inner.generation = ctrl.current_generation();
                 inner.controller = Some(ctrl);
+                crate::ulog_info!(
+                    "[desktop_control_runtime] companion overlay initialized (dock={}x{} @ {},{})",
+                    dock.width,
+                    dock.height,
+                    dock.x,
+                    dock.y
+                );
                 return Ok(());
             }
         }
@@ -244,7 +251,7 @@ impl DesktopControlCoordinator {
             inner.step_seq = inner.step_seq.saturating_add(1);
             let gen = ctrl.current_generation();
             inner.generation = gen;
-            let _ = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            let ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
                 generation: gen,
                 step_seq: inner.step_seq,
                 layout_version: 1,
@@ -255,6 +262,13 @@ impl DesktopControlCoordinator {
                 force_hide_for_fullscreen,
                 timeout: Duration::from_millis(120),
             });
+            if ack.outcome == OverlayActionOutcome::Failed {
+                crate::ulog_warn!(
+                    "[desktop_control_runtime] companion overlay avoid_or_hide failed: hide_reason={:?} force_hide={}",
+                    ack.hide_reason,
+                    force_hide_for_fullscreen
+                );
+            }
         }
     }
 
@@ -770,7 +784,11 @@ mod tests {
             .collect();
         assert_eq!(
             perms,
-            vec!["core:event:allow-listen", "core:event:allow-unlisten"]
+            vec![
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "core:event:allow-emit",
+            ]
         );
         assert!(!raw.contains("desktop_control"));
     }

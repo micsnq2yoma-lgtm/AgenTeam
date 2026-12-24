@@ -4,10 +4,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   isTauri: false,
   listener: null as ((event: { payload: unknown }) => void) | null,
+  emit: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('@/utils/browserMock', () => ({
   isTauriEnvironment: () => mocks.isTauri,
+}));
+
+vi.mock('@tauri-apps/api/event', () => ({
+  emit: mocks.emit,
 }));
 
 vi.mock('@/utils/tauriListen', () => ({
@@ -193,5 +198,22 @@ describe('CompanionOverlayApp (ISS-038 V1 permanently click-through overlay)', (
       });
     });
     expect(container.querySelector('[data-companion-overlay]')).toBeNull();
+  });
+
+  it('emits read-only companion-overlay:ready after registering state listener so cold-start snapshots are never dropped (P0-2)', async () => {
+    mocks.isTauri = true;
+    render(<CompanionOverlayApp />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(listenWithCleanup).toHaveBeenCalledWith(
+      EVENT_COMPANION_STATE,
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+    expect(mocks.emit).toHaveBeenCalledTimes(1);
+    expect(mocks.emit).toHaveBeenCalledWith('companion-overlay:ready');
   });
 });

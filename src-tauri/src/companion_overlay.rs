@@ -22,7 +22,8 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
-    AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    webview::PageLoadEvent, AppHandle, Emitter, Listener, Manager, Runtime, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
 };
 
 /// Dedicated Tauri window label bound to `capabilities/companion-overlay.json`.
@@ -30,6 +31,10 @@ pub const COMPANION_OVERLAY_WINDOW_LABEL: &str = "companion-overlay";
 
 /// Read-only event emitted by the Rust host to update the V1 companion view.
 pub const EVENT_COMPANION_STATE: &str = "companion-overlay:state";
+
+/// Read-only handshake event emitted once by `CompanionOverlayApp` after its
+/// state listener is registered so cold-start snapshots are never dropped.
+pub const EVENT_COMPANION_READY: &str = "companion-overlay:ready";
 
 /// Query route rendered by the lightweight `CompanionOverlayApp` entry.
 pub const COMPANION_OVERLAY_URL_QUERY: &str = "index.html?companionOverlay=1";
@@ -1358,7 +1363,20 @@ pub fn build_companion_overlay_window<R: Runtime>(
         .shadow(false)
         .focused(false)
         .visible(false)
-        .scroll_bar_style(crate::webview_policy::scroll_bar_style());
+        .scroll_bar_style(crate::webview_policy::scroll_bar_style())
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                if let Some(snapshot) =
+                    crate::desktop_control_runtime::global_coordinator().last_snapshot()
+                {
+                    if let Err(err) = window.emit(EVENT_COMPANION_STATE, &snapshot) {
+                        crate::ulog_warn!(
+                            "[companion_overlay] on_page_load snapshot replay failed: {err}"
+                        );
+                    }
+                }
+            }
+        });
     let builder =
         crate::webview_policy::apply_qa_sandbox_window_builder(builder, Some("AgenTeam Companion"));
 
@@ -1370,20 +1388,81 @@ pub fn build_companion_overlay_window<R: Runtime>(
         crate::ulog_warn!("[companion_overlay] set_ignore_cursor_events failed: {err}");
     }
 
+    // P0-2: Dual-guard read-only handshake. When CompanionOverlayApp finishes
+    // registering `companion-overlay:state`, it emits `companion-overlay:ready`
+    // and we replay the latest coordinator snapshot one-way.
+    let ready_window = window.clone();
+    let _ready_listener_id = window.listen(EVENT_COMPANION_READY, move |_event| {
+        if let Some(snapshot) =
+            crate::desktop_control_runtime::global_coordinator().last_snapshot()
+        {
+            if let Err(err) = ready_window.emit(EVENT_COMPANION_STATE, &snapshot) {
+                crate::ulog_warn!(
+                    "[companion_overlay] ready-handshake snapshot replay failed: {err}"
+                );
+            }
+        }
+    });
+
     #[cfg(target_os = "windows")]
     {
         let hwnd = window
             .hwnd()
             .map_err(|e| format!("failed to read companion overlay HWND: {e}"))?;
-        let sink = Win32OverlaySink::new(hwnd.0 as isize)?;
+        let top_hwnd_raw = hwnd.0 as isize;
+        let sink = Win32OverlaySink::new(top_hwnd_raw)?;
         if !sink.verify_clickthrough_styles() {
             return Err(
                 "companion overlay failed Win32 click-through style self-check".to_string(),
             );
         }
+        // P0-1: wry builds `.visible(false)` WebView2 with `IsVisible = FALSE` and
+        // non-visible child HWNDs. Reveal the inner WebView2 controller & child
+        // container windows WITHOUT activating focus while keeping the outer
+        // top-level HWND hidden until `Win32OverlaySink::move_no_activate` shows it.
+        if let Err(err) = window.with_webview(move |wv| {
+            // SAFETY: Standard WebView2 controller visibility setter on UI thread.
+            if let Err(vis_err) = unsafe { wv.controller().SetIsVisible(true) } {
+                crate::ulog_warn!(
+                    "[companion_overlay] WebView2 SetIsVisible(true) failed: {vis_err}"
+                );
+            }
+            reveal_child_hwnds_no_activate(top_hwnd_raw);
+        }) {
+            crate::ulog_warn!("[companion_overlay] with_webview visibility prime failed: {err}");
+        }
     }
 
     Ok(Some(window))
+}
+
+#[cfg(target_os = "windows")]
+fn reveal_child_hwnds_no_activate(top_hwnd_raw: isize) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindow, SetWindowPos, GW_CHILD, GW_HWNDNEXT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SWP_SHOWWINDOW,
+    };
+    if top_hwnd_raw == 0 {
+        return;
+    }
+    // SAFETY: Enumerates direct child HWNDs (WebView2 container) owned by this
+    // process's overlay window and marks them visible without stealing focus.
+    unsafe {
+        let mut child = GetWindow(top_hwnd_raw as HWND, GW_CHILD);
+        while !child.is_null() {
+            let _ = SetWindowPos(
+                child,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+            );
+            child = GetWindow(child, GW_HWNDNEXT);
+        }
+    }
 }
 
 /// Emit a read-only visual state update to the companion overlay window if open.
@@ -1406,11 +1485,69 @@ pub fn destroy_companion_overlay_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Convert logical companion overlay size & corner inset into physical pixels
+/// for a given monitor work area and DPI scale factor (P1-4).
+pub fn compute_dock_layout_for_work_area(
+    work_rect: PhysicalRect,
+    dpi_scale: f32,
+) -> (PhysicalRect, Vec<MonitorWorkArea>, VirtualDesktopBounds) {
+    let scale = if dpi_scale.is_finite() && dpi_scale > 0.0 {
+        dpi_scale.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+    let width = ((COMPANION_OVERLAY_WIDTH as f32) * scale)
+        .round()
+        .max(1.0) as i32;
+    let height = ((COMPANION_OVERLAY_HEIGHT as f32) * scale)
+        .round()
+        .max(1.0) as i32;
+    let inset = ((DEFAULT_CORNER_INSET_PX as f32) * scale)
+        .round()
+        .max(0.0) as i32;
+
+    let dock_x = (work_rect.x + work_rect.width - width - inset).max(work_rect.x);
+    let dock_y = (work_rect.y + work_rect.height - height - inset).max(work_rect.y);
+    let dock = PhysicalRect::new(dock_x, dock_y, width, height);
+    let monitor = MonitorWorkArea {
+        work_rect,
+        dpi_scale: scale,
+    };
+    let bounds = VirtualDesktopBounds { rect: work_rect };
+    (dock, vec![monitor], bounds)
+}
+
+#[cfg(target_os = "windows")]
+fn primary_monitor_dpi_scale() -> f32 {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
+
+    // SAFETY: Standard Win32 DPI queries with valid out-pointers; falls back cleanly to 96 DPI.
+    unsafe {
+        let hmonitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        if !hmonitor.is_null() {
+            let mut dpi_x: u32 = 0;
+            let mut dpi_y: u32 = 0;
+            if GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0
+                && dpi_x >= 48
+            {
+                return (dpi_x as f32) / 96.0;
+            }
+        }
+        let sys_dpi = GetDpiForSystem();
+        if sys_dpi >= 48 {
+            return (sys_dpi as f32) / 96.0;
+        }
+    }
+    1.0
+}
+
 /// Compute a safe bottom-right dock rectangle on the primary monitor work area.
 /// Never returns an invalid or zero-size rectangle.
 pub fn primary_monitor_dock_layout() -> (PhysicalRect, Vec<MonitorWorkArea>, VirtualDesktopBounds) {
     #[cfg(target_os = "windows")]
-    let work_rect = {
+    let (work_rect, dpi_scale) = {
         use windows_sys::Win32::Foundation::RECT;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             SystemParametersInfoW, SPI_GETWORKAREA,
@@ -1430,7 +1567,7 @@ pub fn primary_monitor_dock_layout() -> (PhysicalRect, Vec<MonitorWorkArea>, Vir
                 0,
             )
         };
-        if ok != 0 && rect.right > rect.left && rect.bottom > rect.top {
+        let work = if ok != 0 && rect.right > rect.left && rect.bottom > rect.top {
             PhysicalRect::new(
                 rect.left,
                 rect.top,
@@ -1439,29 +1576,14 @@ pub fn primary_monitor_dock_layout() -> (PhysicalRect, Vec<MonitorWorkArea>, Vir
             )
         } else {
             PhysicalRect::new(0, 0, 1920, 1040)
-        }
+        };
+        (work, primary_monitor_dpi_scale())
     };
 
     #[cfg(not(target_os = "windows"))]
-    let work_rect = PhysicalRect::new(0, 0, 1920, 1040);
+    let (work_rect, dpi_scale) = (PhysicalRect::new(0, 0, 1920, 1040), 1.0_f32);
 
-    let dock_x = (work_rect.x + work_rect.width - COMPANION_OVERLAY_WIDTH - DEFAULT_CORNER_INSET_PX)
-        .max(work_rect.x);
-    let dock_y =
-        (work_rect.y + work_rect.height - COMPANION_OVERLAY_HEIGHT - DEFAULT_CORNER_INSET_PX)
-            .max(work_rect.y);
-    let dock = PhysicalRect::new(
-        dock_x,
-        dock_y,
-        COMPANION_OVERLAY_WIDTH,
-        COMPANION_OVERLAY_HEIGHT,
-    );
-    let monitor = MonitorWorkArea {
-        work_rect,
-        dpi_scale: 1.0,
-    };
-    let bounds = VirtualDesktopBounds { rect: work_rect };
-    (dock, vec![monitor], bounds)
+    compute_dock_layout_for_work_area(work_rect, dpi_scale)
 }
 
 #[cfg(test)]
@@ -1699,18 +1821,48 @@ mod tests {
             .collect();
         assert_eq!(
             perms,
-            vec!["core:event:allow-listen", "core:event:allow-unlisten"]
+            vec![
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "core:event:allow-emit",
+            ]
         );
         assert!(
             !raw.contains("fs:")
                 && !raw.contains("shell:")
                 && !raw.contains("dialog:")
                 && !raw.contains("process:")
+                && !raw.contains("desktop_control")
                 && !raw.contains("allow-set-focus")
-                && !raw.contains("allow-start-dragging")
-                && !raw.contains("allow-emit"),
-            "companion overlay capability must never grant write/command/focus/emit permissions"
+                && !raw.contains("allow-start-dragging"),
+            "companion overlay capability must never grant write/command/focus permissions"
         );
+    }
+
+    #[test]
+    fn dock_layout_scales_physical_size_and_inset_across_dpi_factors() {
+        let work = PhysicalRect::new(0, 0, 2560, 1368);
+        for (scale, expected_w, expected_h, expected_inset) in [
+            (1.0_f32, 220, 188, 16),
+            (1.25_f32, 275, 235, 20),
+            (1.5_f32, 330, 282, 24),
+            (2.0_f32, 440, 376, 32),
+        ] {
+            let (dock, monitors, _) = compute_dock_layout_for_work_area(work, scale);
+            assert_eq!(dock.width, expected_w, "scale={scale}");
+            assert_eq!(dock.height, expected_h, "scale={scale}");
+            assert_eq!(dock.x, work.width - expected_w - expected_inset);
+            assert_eq!(dock.y, work.height - expected_h - expected_inset);
+            assert_eq!(monitors[0].dpi_scale, scale);
+        }
+
+        // Invalid / NaN / zero DPI falls back safely to 1.0x.
+        for bad_scale in [0.0_f32, -1.5, f32::NAN, f32::INFINITY] {
+            let (dock, monitors, _) = compute_dock_layout_for_work_area(work, bad_scale);
+            assert_eq!(dock.width, COMPANION_OVERLAY_WIDTH);
+            assert_eq!(dock.height, COMPANION_OVERLAY_HEIGHT);
+            assert_eq!(monitors[0].dpi_scale, 1.0);
+        }
     }
 
     struct RecordingOverlaySink {

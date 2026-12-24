@@ -1776,6 +1776,12 @@ body {
   z-index: 1;
 }
 
+html[data-companion-overlay='1'],
+html[data-companion-overlay='1'] body,
+html[data-companion-overlay='1'] #root {
+  background: transparent !important;
+}
+
 .font-display {
   font-family: var(--font-display);
   letter-spacing: -0.02em;

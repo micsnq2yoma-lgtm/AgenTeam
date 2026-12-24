@@ -1,3 +1,4 @@
+import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const bootMocks = vi.hoisted(() => ({
@@ -43,18 +44,29 @@ vi.mock('@/utils/legacyStorageMigration.boot', () => ({}));
 afterEach(() => {
   vi.clearAllMocks();
   window.history.replaceState({}, '', '/');
+  document.documentElement.removeAttribute('data-companion-overlay');
+  document.documentElement.style.background = '';
+  document.body.style.background = '';
   document.body.innerHTML = '';
 });
 
 describe('main.tsx companionOverlay zero-IPC boot isolation (ISS-038 P1-3)', () => {
-  it('short-circuits ?companionOverlay=1 before reportRendererBootEvent / logger / theme IPC', async () => {
+  it('short-circuits ?companionOverlay=1 synchronously with transparent surface and zero boot IPC', async () => {
     document.body.innerHTML = '<div id="root"></div>';
     window.history.replaceState({}, '', '/index.html?companionOverlay=1');
 
     vi.resetModules();
+    const { CompanionOverlayApp: FreshCompanionOverlayApp } = await import('./CompanionOverlayApp');
     await import('@/main');
 
     expect(bootMocks.createRootRender).toHaveBeenCalledTimes(1);
+    const renderedElement = bootMocks.createRootRender.mock.calls[0]?.[0] as React.ReactElement;
+    // P0-2: Must render CompanionOverlayApp directly without React.lazy/Suspense delay.
+    expect(renderedElement.type).toBe(FreshCompanionOverlayApp);
+    // P0-1: Surface must be explicitly transparent to prevent default body theme backdrop.
+    expect(document.documentElement.getAttribute('data-companion-overlay')).toBe('1');
+    expect(document.documentElement.style.background).toBe('transparent');
+    expect(document.body.style.background).toBe('transparent');
     expect(bootMocks.reportRendererBootEvent).not.toHaveBeenCalled();
     expect(bootMocks.initFrontendLogger).not.toHaveBeenCalled();
     expect(bootMocks.setRendererLogLabel).not.toHaveBeenCalled();

@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { emit } from '@tauri-apps/api/event';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import {
   companionStatusLabel,
   DEFAULT_COMPANION_SNAPSHOT,
+  EVENT_COMPANION_READY,
   EVENT_COMPANION_STATE,
   type CompanionVisualSnapshot,
 } from './types';
@@ -62,7 +64,11 @@ export const CompanionOverlayApp: React.FC<CompanionOverlayAppProps> = ({
         }
       },
       controller.signal,
-    );
+    ).then((handle) => {
+      if (!controller.signal.aborted && handle.isRegistered()) {
+        void emit(EVENT_COMPANION_READY).catch(() => {});
+      }
+    });
     return () => controller.abort();
   }, []);
 

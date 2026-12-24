@@ -1,4 +1,5 @@
 export const EVENT_COMPANION_STATE = 'companion-overlay:state';
+export const EVENT_COMPANION_READY = 'companion-overlay:ready';
 
 export type CompanionOverlayMode = 'hidden' | 'idle' | 'working' | 'dodging' | 'paused';
 
