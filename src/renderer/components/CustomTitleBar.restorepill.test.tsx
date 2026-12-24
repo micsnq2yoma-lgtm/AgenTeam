@@ -65,11 +65,11 @@ describe('CustomTitleBar — 恢复标签页 pill (Issue #309)', () => {
         expect(screen.queryByText('恢复上次标签页')).toBeNull();
     });
 
-    it('uses seamless paper-elevated surface without a bottom divider or gray bar', () => {
+    it('uses seamless chat-surface surface without a bottom divider or gray bar', () => {
         const { container } = renderBar();
         const titlebar = container.querySelector('.custom-titlebar');
 
-        expect(titlebar).toHaveClass('bg-[var(--paper-elevated)]', 'pl-2');
+        expect(titlebar).toHaveClass('bg-[var(--chat-surface)]', 'pl-2');
         expect(titlebar).toHaveAttribute('data-titlebar-variant', 'seamless-24');
         expect(titlebar).toHaveAttribute('data-tauri-drag-region');
         expect(titlebar).not.toHaveClass('bg-[var(--global-sidebar-bg)]', 'bg-[var(--paper)]', 'border-b', 'border-[var(--line)]');
@@ -85,7 +85,7 @@ describe('CustomTitleBar — 恢复标签页 pill (Issue #309)', () => {
         const maxBtn = controls.querySelector('[data-window-control="maximize"]')!;
         const closeBtn = controls.querySelector('[data-window-control="close"]')!;
 
-        expect(titlebar).toHaveClass('h-6', 'bg-[var(--paper-elevated)]');
+        expect(titlebar).toHaveClass('h-6', 'bg-[var(--chat-surface)]');
         expect(titlebar).not.toHaveClass('h-11');
         expect(controls).toBeInTheDocument();
         expect(minBtn).toHaveClass('global-titlebar-win-btn', 'w-[34px]', 'h-full');
@@ -101,7 +101,7 @@ describe('CustomTitleBar — 恢复标签页 pill (Issue #309)', () => {
         const { container } = renderBar();
         const titlebar = container.querySelector('.custom-titlebar')!;
 
-        expect(titlebar).toHaveClass('h-11', 'bg-[var(--paper-elevated)]');
+        expect(titlebar).toHaveClass('h-11', 'bg-[var(--chat-surface)]');
         expect(titlebar).not.toHaveClass('h-6');
         expect(container.querySelector('[data-window-controls="windows"]')).toBeNull();
     });

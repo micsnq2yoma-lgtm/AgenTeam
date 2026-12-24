@@ -8024,7 +8024,7 @@ export default function Chat({
               className={`flex flex-col p-2 ${
                 shouldUseWorkspaceOverlay
                   ? 'absolute bottom-0 right-0 top-0 z-50 w-[340px] max-w-[85%] bg-transparent pointer-events-none'
-                  : `bg-[var(--workspace-panel-bg)] w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${
+                  : `bg-[var(--chat-surface)] w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${
                       showWorkspace
                         ? 'relative z-10 shrink-0'
                         : 'pointer-events-none absolute inset-y-0 right-0 z-20'

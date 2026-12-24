@@ -1546,7 +1546,8 @@ it("resizes the workspace card from its gap and releases all space on close", as
   const { container } = render(<Harness />);
   const host = container.querySelector<HTMLElement>("[data-chat-workspace-panel]")!;
   expect(host.classList.contains("p-2")).toBe(true);
-  expect(host.classList.contains("bg-[var(--workspace-panel-bg)]")).toBe(true);
+  expect(host.classList.contains("bg-[var(--chat-surface)]")).toBe(true);
+  expect(host.classList.contains("bg-[var(--workspace-panel-bg)]")).toBe(false);
   expect(host.querySelector("[data-chat-workspace-divider]")).toBeNull();
   const grip = host.querySelector<HTMLElement>(".cursor-col-resize")!;
   expect(grip.classList.contains("w-2")).toBe(true);
@@ -1559,6 +1560,7 @@ it("resizes the workspace card from its gap and releases all space on close", as
   fireEvent(grip, new MouseEvent("lostpointercapture", { bubbles: true }));
   fireEvent.click(screen.getByText("Close workspace"));
   expect(host.classList.contains("absolute")).toBe(true);
+  expect(host.classList.contains("bg-[var(--chat-surface)]")).toBe(true);
   await waitFor(() => expect(container.querySelector("[data-chat-workspace-panel]")).toBeNull());
 });
 
@@ -1572,6 +1574,7 @@ it("workspace overlay leaves its gutter transparent for the backdrop", async () 
   reopenWorkspace();
   const host = container.querySelector("[data-chat-workspace-panel]")!;
   expect(host.classList.contains("bg-transparent")).toBe(true);
+  expect(host.classList.contains("bg-[var(--chat-surface)]")).toBe(false);
   expect(host.classList.contains("pointer-events-none")).toBe(true);
   expect(host.classList.contains("shadow-lg")).toBe(false);
   expect(host.classList.contains("bg-[var(--workspace-panel-bg)]")).toBe(false);

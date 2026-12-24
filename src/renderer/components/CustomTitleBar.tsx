@@ -220,7 +220,7 @@ export default function CustomTitleBar({
 
     return (
         <div
-            className={`custom-titlebar global-titlebar flex ${isWindows ? 'h-6' : 'h-11'} flex-shrink-0 items-center bg-[var(--paper-elevated)] pl-2`}
+            className={`custom-titlebar global-titlebar flex ${isWindows ? 'h-6' : 'h-11'} flex-shrink-0 items-center bg-[var(--chat-surface)] pl-2`}
             data-titlebar-variant="seamless-24"
             data-tauri-drag-region
         >

@@ -191,7 +191,7 @@ html[data-font-size='xl'] {
 
 /* Plan 2: Seamless drag band (12px in the expanded Windows sidebar, 24px in its main titlebar, 44px on macOS).
  * Zero gray overlay and zero bottom divider so left sidebar (--global-sidebar-bg) and
- * center/right workspace (--paper-elevated) extend continuously to the top window edge. */
+ * center/right workspace (--chat-surface) extend continuously to the top window edge. */
 .custom-titlebar.global-titlebar,
 .custom-titlebar[data-global-sidebar-titlebar-spacer] {
   background-image: none;
