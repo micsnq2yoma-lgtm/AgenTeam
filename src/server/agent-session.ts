@@ -2,7 +2,8 @@ import { loadHostSystemSkill, withHostSkill } from './host-system-skill';
 import { hubErrorMessage } from '../shared/terminalReason';
 import { joinAssistantTextBlocks } from '../shared/silentReply';
 import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
-import { reportCusePostToolUse, reportCusePreToolUse } from './tools/cuse-companion-bridge';
+import { BuiltinCuseHookCoordinator } from './tools/cuse-companion-bridge';
+const builtinCuseHooks = new BuiltinCuseHookCoordinator();
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { trackInboxDelivery } from './inbox/delivery-tracker';
@@ -32,7 +33,7 @@ import type { Provider } from '../shared/config-types';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { createRequire } from 'module';
-import { query, getSessionMessages as sdkGetSessionMessages, forkSession as sdkForkSession, deleteSession as sdkDeleteSession, type Query, type SDKUserMessage, type AgentDefinition, type HookInput, type HookJSONOutput, type PreToolUseHookInput, type PostToolUseHookInput, type PermissionRequestHookInput, type SlashCommand as SdkSlashCommand } from '@anthropic-ai/claude-agent-sdk';
+import { query, getSessionMessages as sdkGetSessionMessages, forkSession as sdkForkSession, deleteSession as sdkDeleteSession, type Query, type SDKUserMessage, type AgentDefinition, type HookInput, type HookJSONOutput, type PreToolUseHookInput, type PostToolUseHookInput, type PostToolUseFailureHookInput, type PermissionRequestHookInput, type SlashCommand as SdkSlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import { isRetiredBundledMcpServer } from '../shared/mcpConfig';
 import { SDK_RESERVED_MCP_NAMES, sdkBuiltinToolsForPlatform } from './sdk-builtin-tools';
 import type { CanUseTool, McpServerProvenance, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -10807,6 +10808,7 @@ async function clearBuiltinPreservedForQueue(
 
 export async function interruptCurrentResponse(reason: CancelReason = 'user'): Promise<boolean> {
   traceBuiltinInputProgress('stop-requested');
+  void builtinCuseHooks.windDownActiveTools();
   if (transientProviderRetryTimer) {
     clearTransientProviderRetryTimer(`interrupt:${reason}`);
     if (reason === 'user') await clearBuiltinPreAdmissionRecoveryForStop();
@@ -12846,7 +12848,11 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               // (see isPlanModeInEffect for the two desync windows this closes).
               const effectiveMode = isPlanModeInEffect(configState.currentPermissionMode, pre.permission_mode) ? 'plan' : configState.currentPermissionMode;
               if (!shouldBlockToolInPlanMode(pre.tool_name, effectiveMode)) {
-                const cuseCheck = await reportCusePreToolUse(pre.tool_name, pre.tool_input);
+                const cuseCheck = await builtinCuseHooks.handlePreToolUse(
+                  pre.tool_use_id,
+                  pre.tool_name,
+                  pre.tool_input,
+                );
                 if (cuseCheck.blocked) {
                   return {
                     hookSpecificOutput: {
@@ -12873,7 +12879,11 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           hooks: [
             async (input: HookInput, _toolUseId: string | undefined, options: { signal: AbortSignal }): Promise<HookJSONOutput> => {
               const postInput = input as PostToolUseHookInput;
-              void reportCusePostToolUse(postInput.tool_name, postInput.tool_input);
+              void builtinCuseHooks.handlePostToolUse(
+                postInput.tool_use_id,
+                postInput.tool_name,
+                postInput.tool_input,
+              );
               // Propagate SDK's turn-level AbortSignal so resize aborts when the turn does.
               // Without this, a Jimp/sharp stall here blocks the SDK main loop's stdio drain.
               const resized = await resizeToolImageContent(postInput.tool_response, options?.signal);
@@ -12886,6 +12896,19 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                   },
                 };
               }
+              return { continue: true };
+            },
+          ],
+        }],
+        PostToolUseFailure: [{
+          hooks: [
+            async (input: HookInput): Promise<HookJSONOutput> => {
+              const failInput = input as PostToolUseFailureHookInput;
+              void builtinCuseHooks.handlePostToolUseFailure(
+                failInput.tool_use_id,
+                failInput.tool_name,
+                failInput.tool_input,
+              );
               return { continue: true };
             },
           ],
