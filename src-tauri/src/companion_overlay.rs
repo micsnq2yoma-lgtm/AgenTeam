@@ -1372,6 +1372,34 @@ impl Drop for CompanionOverlayController {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn prime_companion_overlay_window_windows<R: Runtime>(
+    window: &WebviewWindow<R>,
+) -> Result<(), String> {
+    let hwnd = window
+        .hwnd()
+        .map_err(|e| format!("failed to read companion overlay HWND: {e}"))?;
+    let top_hwnd_raw = hwnd.0 as isize;
+    let sink = Win32OverlaySink::new(top_hwnd_raw)?;
+    if !sink.verify_clickthrough_styles() {
+        return Err("companion overlay failed Win32 click-through style self-check".to_string());
+    }
+    // P0-1: wry builds `.visible(false)` WebView2 with `IsVisible = FALSE` and
+    // non-visible child HWNDs. Because we run on the Tauri main thread via
+    // `build_and_prime_companion_overlay_on_main_thread`, `with_webview` runs
+    // synchronously inline BEFORE the native thread ever calls `SetWindowPos`.
+    if let Err(err) = window.with_webview(move |wv| {
+        // SAFETY: Standard WebView2 controller visibility setter on UI thread.
+        if let Err(vis_err) = unsafe { wv.controller().SetIsVisible(true) } {
+            crate::ulog_warn!("[companion_overlay] WebView2 SetIsVisible(true) failed: {vis_err}");
+        }
+        reveal_child_hwnds_no_activate(top_hwnd_raw);
+    }) {
+        crate::ulog_warn!("[companion_overlay] with_webview visibility prime failed: {err}");
+    }
+    Ok(())
+}
+
 /// Build the least-privilege, permanently click-through, non-activating
 /// companion overlay WebviewWindow.
 ///
@@ -1389,6 +1417,8 @@ pub fn build_companion_overlay_window<R: Runtime>(
         return Ok(None);
     }
     if let Some(existing) = app.get_webview_window(COMPANION_OVERLAY_WINDOW_LABEL) {
+        #[cfg(target_os = "windows")]
+        prime_companion_overlay_window_windows(&existing)?;
         return Ok(Some(existing));
     }
 
@@ -1438,32 +1468,9 @@ pub fn build_companion_overlay_window<R: Runtime>(
     }
 
     #[cfg(target_os = "windows")]
-    {
-        let hwnd = window
-            .hwnd()
-            .map_err(|e| format!("failed to read companion overlay HWND: {e}"))?;
-        let top_hwnd_raw = hwnd.0 as isize;
-        let sink = Win32OverlaySink::new(top_hwnd_raw)?;
-        if !sink.verify_clickthrough_styles() {
-            return Err(
-                "companion overlay failed Win32 click-through style self-check".to_string(),
-            );
-        }
-        // P0-1: wry builds `.visible(false)` WebView2 with `IsVisible = FALSE` and
-        // non-visible child HWNDs. Because we run on the Tauri main thread via
-        // `build_and_prime_companion_overlay_on_main_thread`, `with_webview` runs
-        // synchronously inline BEFORE the native thread ever calls `SetWindowPos`.
-        if let Err(err) = window.with_webview(move |wv| {
-            // SAFETY: Standard WebView2 controller visibility setter on UI thread.
-            if let Err(vis_err) = unsafe { wv.controller().SetIsVisible(true) } {
-                crate::ulog_warn!(
-                    "[companion_overlay] WebView2 SetIsVisible(true) failed: {vis_err}"
-                );
-            }
-            reveal_child_hwnds_no_activate(top_hwnd_raw);
-        }) {
-            crate::ulog_warn!("[companion_overlay] with_webview visibility prime failed: {err}");
-        }
+    if let Err(err) = prime_companion_overlay_window_windows(&window) {
+        let _ = window.destroy();
+        return Err(err);
     }
 
     Ok(Some(window))
@@ -1482,14 +1489,26 @@ pub fn build_and_prime_companion_overlay_on_main_thread<R: Runtime>(
         return Ok(None);
     }
     let (tx, rx) = mpsc::sync_channel::<Result<Option<isize>, String>>(1);
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let abandoned_for_main = Arc::clone(&abandoned);
     let app_for_main = app.clone();
     app.run_on_main_thread(move || {
+        if abandoned_for_main.load(Ordering::Acquire) {
+            destroy_companion_overlay_window(&app_for_main);
+            return;
+        }
         let outcome = (|| -> Result<Option<isize>, String> {
             let maybe_window = build_companion_overlay_window(
                 &app_for_main,
                 config,
                 initial_snapshot.as_ref(),
             )?;
+            if abandoned_for_main.load(Ordering::Acquire) {
+                if let Some(window) = maybe_window {
+                    let _ = window.destroy();
+                }
+                return Err("companion overlay initialization abandoned after timeout".to_string());
+            }
             #[cfg(target_os = "windows")]
             {
                 if let Some(window) = maybe_window {
@@ -1510,8 +1529,13 @@ pub fn build_and_prime_companion_overlay_on_main_thread<R: Runtime>(
     })
     .map_err(|e| format!("failed to schedule companion overlay init on main thread: {e}"))?;
 
-    rx.recv_timeout(Duration::from_secs(3))
-        .map_err(|_| "timed out waiting for main-thread companion overlay initialization".to_string())?
+    match rx.recv_timeout(Duration::from_secs(3)) {
+        Ok(res) => res,
+        Err(_) => {
+            abandoned.store(true, Ordering::Release);
+            Err("timed out waiting for main-thread companion overlay initialization".to_string())
+        }
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -1598,14 +1622,21 @@ pub fn compute_multi_monitor_dock_layout(
     monitors: Vec<MonitorWorkArea>,
     primary_index: usize,
 ) -> (PhysicalRect, Vec<MonitorWorkArea>, VirtualDesktopBounds) {
-    let mut valid_monitors: Vec<MonitorWorkArea> = monitors
-        .into_iter()
-        .filter(|m| m.work_rect.is_valid())
-        .map(|m| MonitorWorkArea {
+    let mut valid_monitors: Vec<MonitorWorkArea> = Vec::with_capacity(monitors.len());
+    let mut mapped_primary_index: Option<usize> = None;
+
+    for (orig_idx, m) in monitors.into_iter().enumerate() {
+        if !m.work_rect.is_valid() {
+            continue;
+        }
+        if orig_idx == primary_index {
+            mapped_primary_index = Some(valid_monitors.len());
+        }
+        valid_monitors.push(MonitorWorkArea {
             work_rect: m.work_rect,
             dpi_scale: sanitize_dpi_scale(m.dpi_scale),
-        })
-        .collect();
+        });
+    }
 
     if valid_monitors.is_empty() {
         valid_monitors.push(MonitorWorkArea {
@@ -1614,8 +1645,8 @@ pub fn compute_multi_monitor_dock_layout(
         });
     }
 
-    let primary = valid_monitors
-        .get(primary_index)
+    let primary = mapped_primary_index
+        .and_then(|idx| valid_monitors.get(idx))
         .copied()
         .unwrap_or(valid_monitors[0]);
 
@@ -2120,6 +2151,28 @@ mod tests {
             }
             other => panic!("expected Moved on negative secondary monitor, got {other:?}"),
         }
+
+        // Remap primary_index accurately when an invalid monitor precedes the primary.
+        let invalid_leading = MonitorWorkArea {
+            work_rect: PhysicalRect::new(0, 0, 0, 0),
+            dpi_scale: 1.0,
+        };
+        let secondary_1x = MonitorWorkArea {
+            work_rect: PhysicalRect::new(-1920, 0, 1920, 1040),
+            dpi_scale: 1.0,
+        };
+        let primary_2x = MonitorWorkArea {
+            work_rect: PhysicalRect::new(0, 0, 3840, 2080),
+            dpi_scale: 2.0,
+        };
+        let (remapped_dock, remapped_monitors, _) =
+            compute_multi_monitor_dock_layout(vec![invalid_leading, secondary_1x, primary_2x], 2);
+        assert_eq!(remapped_monitors.len(), 2);
+        // Must pick `primary_2x` (index 2 -> remapped index 1), NOT fallback to `secondary_1x`!
+        assert_eq!(remapped_dock.width, 440);
+        assert_eq!(remapped_dock.height, 376);
+        assert_eq!(remapped_dock.x, 3840 - 440 - 32);
+        assert_eq!(remapped_dock.y, 2080 - 376 - 32);
     }
 
     #[test]

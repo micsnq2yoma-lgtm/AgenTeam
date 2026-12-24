@@ -113,6 +113,7 @@ pub struct DesktopControlStatus {
 struct CoordinatorInner {
     controller: Option<CompanionOverlayController>,
     initializing: bool,
+    shutting_down: bool,
     phase: DesktopControlPhase,
     emergency_stopped: bool,
     generation: u64,
@@ -128,6 +129,7 @@ impl Default for CoordinatorInner {
         Self {
             controller: None,
             initializing: false,
+            shutting_down: false,
             phase: DesktopControlPhase::Hidden,
             emergency_stopped: false,
             generation: 1,
@@ -221,7 +223,7 @@ impl DesktopControlCoordinator {
                     );
                 }
             }
-            if inner.emergency_stopped || inner.controller.is_some() {
+            if inner.emergency_stopped || inner.shutting_down || inner.controller.is_some() {
                 return Ok(());
             }
             inner.initializing = true;
@@ -269,7 +271,7 @@ impl DesktopControlCoordinator {
 
             match build_result {
                 Ok((ctrl, dock)) => {
-                    if inner.emergency_stopped {
+                    if inner.emergency_stopped || inner.shutting_down {
                         // Drop `ctrl` immediately (native thread shuts down without showing)
                         // and destroy the hidden window outside the lock.
                         drop(ctrl);
@@ -711,6 +713,7 @@ impl DesktopControlCoordinator {
             let Ok(mut inner) = self.inner.lock() else {
                 return;
             };
+            inner.shutting_down = true;
             inner.idle_hide_seq = inner.idle_hide_seq.saturating_add(1);
             inner.phase = DesktopControlPhase::Hidden;
             let had_hotkey = inner.hotkey_active;
@@ -718,6 +721,7 @@ impl DesktopControlCoordinator {
             // Dropping CompanionOverlayController sends NativeCommand::Shutdown
             // so the dedicated native thread exits cleanly.
             inner.controller = None;
+            self.init_cv.notify_all();
             had_hotkey
         };
 

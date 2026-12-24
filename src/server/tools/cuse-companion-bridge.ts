@@ -159,6 +159,7 @@ const LEADING_COMMAND_WRAPPERS = new Set(['env', 'command', 'nohup', 'time']);
 interface ShellToken {
   value: string;
   quoted: boolean;
+  quoteChar: '"' | "'" | null;
 }
 
 const PS_VAR_NAME_RE = /^\$(?:\{[A-Za-z_][A-Za-z0-9_:]*\}|[A-Za-z_][A-Za-z0-9_:]*)$/;
@@ -177,7 +178,8 @@ function normalizePsVarName(raw: string): string {
  * and double quotes so mentions inside string arguments (e.g. `echo "excuse status"`,
  * `git commit -m "excuse reasons"`) never masquerade as a command invocation.
  *
- * Also normalizes PowerShell backtick line continuations and splits unquoted
+ * Also normalizes PowerShell backtick line continuations, keeps PowerShell
+ * `@(...)` array literals inside the current segment, and splits unquoted
  * PowerShell variable assignments (`$cuse="cuse.exe"`, `$env:CUSE="..."`,
  * `${cuse}="..."`) into `[lhs, "=", rhs]` tokens.
  */
@@ -187,14 +189,21 @@ function splitShellCommandSegments(rawCommand: string): ShellToken[][] {
   let currentSegment: ShellToken[] = [];
   let currentToken = '';
   let currentQuoted = false;
+  let currentQuoteChar: '"' | "'" | null = null;
   let hasToken = false;
   let quote: '"' | "'" | null = null;
+  let psArrayDepth = 0;
 
   const pushToken = () => {
     if (hasToken) {
-      currentSegment.push({ value: currentToken, quoted: currentQuoted });
+      currentSegment.push({
+        value: currentToken,
+        quoted: currentQuoted,
+        quoteChar: currentQuoteChar,
+      });
       currentToken = '';
       currentQuoted = false;
+      currentQuoteChar = null;
       hasToken = false;
     }
   };
@@ -226,13 +235,34 @@ function splitShellCommandSegments(rawCommand: string): ShellToken[][] {
     if (ch === '"' || ch === "'") {
       quote = ch;
       currentQuoted = true;
+      currentQuoteChar = currentQuoteChar === null ? ch : currentQuoteChar;
       hasToken = true;
       continue;
     }
 
     if (ch === '=' && !currentQuoted && hasToken && PS_VAR_NAME_RE.test(currentToken)) {
       pushToken();
-      currentSegment.push({ value: '=', quoted: false });
+      currentSegment.push({ value: '=', quoted: false, quoteChar: null });
+      continue;
+    }
+
+    // Preserve PowerShell array subexpressions `@(...)` inside the current segment.
+    if (ch === '@' && command[i + 1] === '(') {
+      psArrayDepth += 1;
+      currentToken += '@(';
+      hasToken = true;
+      i += 1;
+      continue;
+    }
+
+    if (psArrayDepth > 0 && (ch === '(' || ch === ')')) {
+      if (ch === '(') {
+        psArrayDepth += 1;
+      } else {
+        psArrayDepth -= 1;
+      }
+      currentToken += ch;
+      hasToken = true;
       continue;
     }
 
@@ -332,8 +362,23 @@ function isPowerShellCommandFlag(flag: string): boolean {
   return lower.length >= 2 && lower.startsWith('-c') && '-command'.startsWith(lower);
 }
 
-function isTrackedCuseVar(token: ShellToken, cuseVars: Set<string>): boolean {
-  return !token.quoted && PS_VAR_NAME_RE.test(token.value) && cuseVars.has(normalizePsVarName(token.value));
+const START_PROCESS_VALUELESS_SWITCHES = new Set([
+  '-wait',
+  '-passthru',
+  '-nonewwindow',
+  '-loaduserprofile',
+  '-usenewenvironment',
+  '-whatif',
+  '-confirm',
+]);
+
+function isTrackedCuseVar(
+  token: ShellToken,
+  cuseVars: Set<string>,
+  allowDoubleQuoted = false,
+): boolean {
+  const quoteAllowed = !token.quoted || (allowDoubleQuoted && token.quoteChar === '"');
+  return quoteAllowed && PS_VAR_NAME_RE.test(token.value) && cuseVars.has(normalizePsVarName(token.value));
 }
 
 function recordPowerShellCuseVarAssignment(
@@ -347,11 +392,27 @@ function recordPowerShellCuseVarAssignment(
   if (lhs.quoted || eq.quoted || eq.value !== '=') return;
   if (!PS_VAR_NAME_RE.test(lhs.value)) return;
   const varName = normalizePsVarName(lhs.value);
-  if (isCuseBinaryToken(rhs.value) || isTrackedCuseVar(rhs, cuseVars)) {
+  if (isCuseBinaryToken(rhs.value) || isTrackedCuseVar(rhs, cuseVars, true)) {
     cuseVars.add(varName);
   } else {
     cuseVars.delete(varName);
   }
+}
+
+function normalizeStartProcessArgToken(rawValue: string): ShellToken[] {
+  const trimmed = rawValue.trim();
+  if (!trimmed) return [];
+  // Normalize PowerShell array wrappers `@(...)` and comma-separated argument lists
+  // such as `'click','10','20'` or `@('--json', 'screenshot')`.
+  const unwrapped = trimmed.replace(/^@\(/, '').replace(/\)+$/, '').trim();
+  if (!unwrapped) return [];
+  const normalized = unwrapped.replace(/,/g, ' ');
+  const parsed = splitShellCommandSegments(normalized);
+  const out: ShellToken[] = [];
+  for (const seg of parsed) {
+    out.push(...seg);
+  }
+  return out;
 }
 
 function extractSubcommandAfterIndex(tokens: ShellToken[], startIdx: number): string | null {
@@ -401,18 +462,49 @@ function extractSubcommandFromStartProcess(
       continue;
     }
     if (!tok.quoted && (lower === '-argumentlist' || lower === '-args')) {
-      if (p + 1 < tokens.length) {
-        const argVal = tokens[p + 1].value;
-        const parsed = splitShellCommandSegments(argVal);
-        for (const seg of parsed) {
-          argTokens.push(...seg);
+      // Consume one or more PowerShell array/comma-separated tokens belonging to
+      // `-ArgumentList` (e.g. `@('--json', 'screenshot')`, `'click','10','20'`, `"click 10"`).
+      let q = p + 1;
+      let inArray = false;
+      while (q < tokens.length) {
+        const nextTok = tokens[q];
+        const nextVal = nextTok.value;
+        const nextLower = nextVal.toLowerCase();
+        if (
+          q > p + 1
+          && !inArray
+          && !nextTok.quoted
+          && nextVal.startsWith('-')
+          && !nextVal.startsWith('--')
+        ) {
+          break;
         }
-        p += 1;
+        if (nextVal.includes('@(')) {
+          inArray = true;
+        }
+        argTokens.push(...normalizeStartProcessArgToken(nextVal));
+        if (inArray && nextVal.includes(')')) {
+          inArray = false;
+          q += 1;
+          break;
+        }
+        const trailingComma = nextVal.trimEnd().endsWith(',');
+        q += 1;
+        if (!inArray && !trailingComma && nextLower !== ',') {
+          // Check if the following token starts with a comma (PowerShell `a , b`).
+          if (q >= tokens.length || !tokens[q].value.trimStart().startsWith(',')) {
+            break;
+          }
+        }
       }
+      p = q - 1;
       continue;
     }
     if (!tok.quoted && lower.startsWith('-')) {
-      // Skip other Start-Process flags (and value if next token is not a flag).
+      if (START_PROCESS_VALUELESS_SWITCHES.has(lower)) {
+        continue;
+      }
+      // Skip other value-taking Start-Process flags (and value if next token is not a flag).
       if (p + 1 < tokens.length && !tokens[p + 1].value.startsWith('-')) {
         p += 1;
       }
@@ -421,12 +513,12 @@ function extractSubcommandFromStartProcess(
     if (!targetFile) {
       targetFile = tok;
     } else {
-      argTokens.push(tok);
+      argTokens.push(...normalizeStartProcessArgToken(tok.value));
     }
   }
 
   if (!targetFile) return null;
-  if (!isCuseBinaryToken(targetFile.value) && !isTrackedCuseVar(targetFile, cuseVars)) {
+  if (!isCuseBinaryToken(targetFile.value) && !isTrackedCuseVar(targetFile, cuseVars, true)) {
     return null;
   }
   return extractSubcommandAfterIndex(argTokens, 0);
@@ -455,8 +547,8 @@ function extractSubcommandFromSegment(
   if (idx >= tokens.length) return null;
   const head = tokens[idx];
 
-  // Direct `cuse` / `cuse.exe` binary or tracked PowerShell variable (`& $cuse ...`).
-  if (isCuseBinaryToken(head.value) || isTrackedCuseVar(head, cuseVars)) {
+  // Direct `cuse` / `cuse.exe` binary or tracked PowerShell variable (`& $cuse ...` / `& "$cuse" ...`).
+  if (isCuseBinaryToken(head.value) || isTrackedCuseVar(head, cuseVars, true)) {
     return extractSubcommandAfterIndex(tokens, idx + 1);
   }
 
@@ -480,13 +572,22 @@ function extractSubcommandFromSegment(
   }
 
   if (depth < 2) {
-    // Nested `powershell -Command "..."` / `pwsh -c "..."` / `-comm "..."`.
+    // Nested `powershell -Command "..."` / `pwsh -c "..."` / `-comm "..."`
+    // and unquoted multi-token `powershell -Command cuse.exe click 1 2`.
     if (isPowerShellBinaryToken(head.value)) {
       for (let p = idx + 1; p < tokens.length - 1; p += 1) {
         if (!tokens[p].quoted && isPowerShellCommandFlag(tokens[p].value)) {
-          const nested = tokens[p + 1].value;
-          if (nested.trim()) {
-            return extractSubcommandFromCommand(nested, depth + 1, new Set(cuseVars));
+          const rest = tokens.slice(p + 1);
+          if (rest.length === 1 && rest[0].value.trim()) {
+            return extractSubcommandFromCommand(rest[0].value, depth + 1, new Set(cuseVars));
+          }
+          if (rest.length > 1) {
+            const direct = extractSubcommandFromSegment(rest, new Set(cuseVars), depth + 1);
+            if (direct) return direct;
+            const joined = rest
+              .map((t) => (/\s/.test(t.value) ? `"${t.value}"` : t.value))
+              .join(' ');
+            return extractSubcommandFromCommand(joined, depth + 1, new Set(cuseVars));
           }
           return null;
         }

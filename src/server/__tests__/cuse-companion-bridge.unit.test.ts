@@ -553,6 +553,77 @@ describe('cuse-companion-bridge (ISS-038 Wave 1B-2)', () => {
     ).toBeNull();
   });
 
+  it('detects quoted tracked PowerShell vars, Start-Process array/comma/switch args, and unquoted multi-token powershell -Command (R2 P1-1/2/3)', () => {
+    // P1-1: Double-quoted tracked PowerShell variables in command/FilePath/RHS positions
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$cuse="C:\\tools\\cuse.exe"; & "$cuse" click 10 20',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$cuse="cuse.exe"; Start-Process -FilePath "$cuse" -ArgumentList "click 10 20"',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$env:CUSE="cuse.exe"; $cuse="$env:CUSE"; & $cuse click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    // P1-1 false-positive guard: single-quoted literal or ordinary argument must NOT trigger
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: '$cuse="cuse.exe"; echo "$cuse observe"',
+      }),
+    ).toBeNull();
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "$cuse='cuse.exe'; & '$cuse' click",
+      }),
+    ).toBeNull();
+
+    // P1-2: Start-Process array/comma ArgumentList & valueless switches
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "Start-Process -FilePath cuse.exe -ArgumentList 'click','10','20'",
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "Start-Process -FilePath cuse.exe -ArgumentList @('click','--json')",
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'Start-Process -Wait cuse.exe -ArgumentList click',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: "Start-Process -NoNewWindow -Wait cuse.exe -ArgumentList @('--json', 'screenshot')",
+      }),
+    ).toEqual({ subcommand: 'screenshot', isCapture: true, prePhase: 'capture_start' });
+
+    // P1-3: Unquoted multi-token powershell/pwsh -Command
+    expect(
+      detectCuseInvocation('Bash', {
+        command: 'powershell -Command cuse.exe click 1 2',
+      }),
+    ).toEqual({ subcommand: 'click', isCapture: false, prePhase: 'acting' });
+
+    expect(
+      detectCuseInvocation('PowerShell', {
+        CommandLine: 'pwsh -Command cuse.exe screenshot',
+      }),
+    ).toEqual({ subcommand: 'screenshot', isCapture: true, prePhase: 'capture_start' });
+  });
+
   it('keeps emergency stop fail-closed across subsequent 5xx/timeouts until host explicitly reports resumed (P1-3)', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
