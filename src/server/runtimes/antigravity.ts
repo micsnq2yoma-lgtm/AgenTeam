@@ -74,7 +74,7 @@ import {
   splitAntigravityModelSlug,
   type AntigravityModelProbeFailure,
 } from "../../shared/antigravityModels";
-import { getDefaultRuntimeModelCatalogCachePath } from "./runtime-model-catalog-cache";
+import { getDefaultRuntimeModelCatalogCachePath, createRuntimeModelCatalogCache, runtimeModelCatalogCacheKey, RUNTIME_MODEL_CATALOG_FRESH_MS } from "./runtime-model-catalog-cache";
 import type { AskUserQuestionAnswers } from "../../shared/types/askUserQuestion";
 import { ensureShellPath } from "../utils/shell";
 import { isMalformedMediaError, MALFORMED_MEDIA_MESSAGE } from "../session-core/malformed-media";
@@ -528,6 +528,7 @@ class AntigravitySession implements RuntimeProcess {
   private requestedPermissionMode = "";
   private permissionSelection = 0;
   private permissionUpdate: Promise<void> = Promise.resolve();
+  readonly catalogEvents = new EventTarget();
   exited = false;
   closing = false;
   initialized = false;
@@ -615,6 +616,7 @@ class AntigravitySession implements RuntimeProcess {
         this.emit({ kind: "runtime_title", title: params.update.title });
       } else if (params.update.sessionUpdate === "config_option_update") {
         this.config = params.update.configOptions;
+        if (this.modelFamilies().length) this.catalogEvents.dispatchEvent(new Event("ready"));
         if (!this.skipPermissions && this.permissionMode === ANTIGRAVITY_FULL_ACCESS
           && this.selectedOption("mode") !== "accept-edits") this.permissionMode = this.selectedOption("mode") ?? "";
       } else this.receiveUpdate(params.update);
@@ -848,6 +850,7 @@ class AntigravitySession implements RuntimeProcess {
     });
     void child.exited.then(() => {
       this.exited = true;
+      this.catalogEvents.dispatchEvent(new Event("ready"));
       void this.closeLoopbackGateway();
       this.finishBackgroundWork("failed");
       this.connection.close();
@@ -1367,7 +1370,7 @@ class AntigravitySession implements RuntimeProcess {
   }
 }
 
-const DEFAULT_SET_MODEL_RETRY_DELAYS_MS: readonly number[] = [400, 800, 1600, 2400, 3200];
+const DEFAULT_SET_MODEL_RETRY_DELAYS_MS: readonly number[] = [400, 800, 1600];
 let setModelRetryDelaysMs: readonly number[] = DEFAULT_SET_MODEL_RETRY_DELAYS_MS;
 
 export function setAntigravitySetModelRetryDelaysForTest(delays?: readonly number[]): void {
@@ -1467,24 +1470,17 @@ export function isLikelyValidAntigravityModel(
 }
 
 function readCachedAntigravityModelIds(): string[] {
-  try {
-    const parsed = JSON.parse(
-      readFileSync(getDefaultRuntimeModelCatalogCachePath(), "utf8"),
-    ) as { entries?: Record<string, { models?: unknown[] }> };
-    if (!parsed?.entries || typeof parsed.entries !== "object") return [];
-    const ids: string[] = [];
-    for (const [key, entry] of Object.entries(parsed.entries)) {
-      if (!key.startsWith("antigravity\u0000") || !Array.isArray(entry?.models)) continue;
-      for (const item of entry.models) {
-        if (item && typeof item === "object" && typeof (item as { value?: unknown }).value === "string") {
-          ids.push((item as { value: string }).value);
-        }
-      }
-    }
-    return ids;
-  } catch {
-    return [];
+  const key = runtimeModelCatalogCacheKey("antigravity", "system-cli", {
+    accountIdentity: process.env.HOME || process.env.USERPROFILE,
+  });
+  const entry = createRuntimeModelCatalogCache().read(key, RUNTIME_MODEL_CATALOG_FRESH_MS);
+  const ids = (entry?.models ?? []).flatMap(item =>
+    item && typeof item === "object" && "value" in item && typeof item.value === "string" ? [item.value] : []);
+  const cache = cachedColdFamilyCatalog;
+  if (cache && Date.now() >= cache.fetchedAt && Date.now() - cache.fetchedAt < COLD_FAMILY_CACHE_TTL_MS) {
+    ids.push(...cache.byFamily.keys());
   }
+  return ids;
 }
 
 interface AntigravityFamilyEffortFallback {
@@ -1724,22 +1720,22 @@ async function resolveColdFamilyEffortFallbacks(
   return merged;
 }
 
-function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
+export function catalogRetryDelay(attempt: number, hasCatalog: boolean): number | undefined {
+  return hasCatalog ? undefined : setModelRetryDelaysMs[attempt];
+}
+
+export function waitForCatalogChange(ms: number, signal: AbortSignal, catalog: EventTarget): Promise<void> {
+  if (signal.aborted || ms <= 0) return Promise.resolve();
+  return new Promise(resolve => {
+    const finish = () => {
       clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      catalog.removeEventListener("ready", finish);
       resolve();
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener("abort", finish, { once: true });
+    catalog.addEventListener("ready", finish, { once: true });
   });
 }
 
@@ -1933,7 +1929,7 @@ export class AntigravityRuntime implements AgentRuntime {
     rememberColdFamilyCatalog(models);
     return models;
   }
-  async startSession(options: SessionStartOptions, emit: UnifiedEventCallback) {
+  async startSession(options: SessionStartOptions & { prewarmSignal?: AbortSignal }, emit: UnifiedEventCallback) {
     const effectiveCwd = options.executionCwd || options.workspacePath;
     const { path, env } = await executable(options.envPolicy);
     // Never await this: warmup is an optimization for agy's MCP discovery, not a
@@ -1948,6 +1944,7 @@ export class AntigravityRuntime implements AgentRuntime {
     ];
     const args = buildAntigravitySpawnArgs(path, trustedAdditionalDirs);
     const spawnStart = benchmarkNow();
+    options.prewarmSignal?.throwIfAborted();
     const child = spawn(args, {
       env: { ...env, AGENTEAM_SESSION_ID: options.sessionId },
       cwd: effectiveCwd,
@@ -1959,6 +1956,17 @@ export class AntigravityRuntime implements AgentRuntime {
     traceRuntimePhase("antigravity", "process_spawn", spawnStart);
     if (child.pid) {
       const pid = child.pid;
+      // An exit listener cannot await session/close. killWithEscalation issues
+      // the process-group signal / detached taskkill before its first await.
+      if (process.env.AGENTEAM_ANTIGRAVITY_PREWARM === "1") {
+        function shutdownAgyTree() {
+          void killWithEscalation({ pid, kill: () => child.kill(), waitForExit: () => child.exited }, {
+            killTree: true, gracefulSignal: "SIGKILL", gracefulMs: 0, hardMs: 0,
+          });
+        }
+        process.once("exit", shutdownAgyTree);
+        void child.exited.finally(() => process.off("exit", shutdownAgyTree));
+      }
       const registered = await registerExternalCliProcessOrTerminate(pid, () => {
         try {
           child.kill();
@@ -1984,7 +1992,14 @@ export class AntigravityRuntime implements AgentRuntime {
     );
     const agent = s.connection.agent;
     let phase = "initialize";
+    const cancelWarm = () => {
+      s.closing = true;
+      s.catalogEvents.dispatchEvent(new Event("ready"));
+      s.connection.close();
+    };
+    options.prewarmSignal?.addEventListener("abort", cancelWarm, { once: true });
     try {
+      options.prewarmSignal?.throwIfAborted();
       const handshakeStart = benchmarkNow();
       const hello = await agent.request(
         "initialize",
@@ -2275,6 +2290,7 @@ export class AntigravityRuntime implements AgentRuntime {
       return s;
     } catch (error) {
       await this.stopSession(s);
+      options.prewarmSignal?.throwIfAborted();
       throw error instanceof RequestError
         ? nativeError(
             error,
@@ -2284,6 +2300,8 @@ export class AntigravityRuntime implements AgentRuntime {
               : s.sessionId,
           )
         : error;
+    } finally {
+      options.prewarmSignal?.removeEventListener("abort", cancelWarm);
     }
   }
   async setModel(process: RuntimeProcess, model?: string) {
@@ -2379,29 +2397,33 @@ export class AntigravityRuntime implements AgentRuntime {
         if (await this.tryApplyModelViaConfigOrCurrent(s, id, opts.explicitEffort)) return;
         const availableModels = (s.models?.availableModels ?? []).map((m) => m.modelId);
         const configFamilies = s.modelFamilies().map((o) => o.value);
+        const cachedModels = readCachedAntigravityModelIds();
         const likelyValid = isLikelyValidAntigravityModel(id, {
           availableModels,
           configFamilies,
-          cachedModels: readCachedAntigravityModelIds(),
+          cachedModels,
         });
         if (!likelyValid) {
           throw nativeError(error, "session/set_model");
         }
-        // Only wait beyond the original retry window for an unpopulated catalog.
-        const limit = availableModels.length || configFamilies.length
-          ? Math.min(2, setModelRetryDelaysMs.length) : setModelRetryDelaysMs.length;
-        if (attempt < limit) {
-          const delayMs = setModelRetryDelaysMs[attempt]!;
+        // A cache hit can rule out waiting, never authorize a model.
+        const family = splitAntigravityModelSlug(id).familyId;
+        const known = cachedModels.some(value => splitAntigravityModelSlug(value).familyId === family);
+        const limit = opts.isResume ? Math.min(2, setModelRetryDelaysMs.length) : setModelRetryDelaysMs.length;
+        if (s.closing || s.exited || s.connection.signal.aborted) throw nativeError(error, "session/set_model");
+        const delayMs = catalogRetryDelay(attempt, Boolean(availableModels.length || configFamilies.length || known));
+        if (attempt < limit && delayMs !== undefined) {
           console.warn(
             `[antigravity] session/set_model transient -32602 for ${id} (attempt ${attempt + 1}/${limit + 1}), retrying in ${delayMs}ms`,
           );
-          await sleepMs(delayMs, s.connection.signal);
+          await waitForCatalogChange(delayMs, s.connection.signal, s.catalogEvents);
           if (s.closing || s.exited || s.connection.signal.aborted) {
             throw nativeError(error, "session/set_model");
           }
           if (await this.tryApplyModelViaConfigOrCurrent(s, id, opts.explicitEffort)) {
             return;
           }
+          if (s.modelFamilies().length) throw nativeError(error, "session/set_model");
           continue;
         }
         if (opts.isResume && availableModels.length === 0 && configFamilies.length === 0) {
@@ -2481,6 +2503,7 @@ export class AntigravityRuntime implements AgentRuntime {
   async stopSession(process: RuntimeProcess, reason: "stop" | "failure" = "stop") {
     const s = session(process);
     s.closing = true;
+    s.catalogEvents.dispatchEvent(new Event("ready"));
     // Classify children before cancel/close can race the process-exit callback.
     s.finishBackgroundWork(reason === "failure" ? "failed" : "interrupted");
     try {

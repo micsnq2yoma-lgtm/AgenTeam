@@ -10580,3 +10580,65 @@ describe('external watchdog terminal ownership', () => {
     expect(stopSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('Antigravity toggle4', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it('prewarms only deferred desktop restores and retires ownership before switching', async () => {
+    const h = await createHarness([], { runtimeType: 'antigravity' });
+    const workspace = join(h.home, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    await h.sessionStore.saveSessionMetadata({
+      id: 'agy-restored', agentDir: workspace, title: 'trial', createdAt: 't', lastActiveAt: 't',
+      runtime: 'antigravity', runtimeSource: 'system-cli', permissionMode: 'plan', model: 'gemini-4-carbon',
+    });
+    vi.stubEnv('AGENTEAM_ANTIGRAVITY_PREWARM', '1');
+    const stop = vi.spyOn(h.runtime, 'stopSession');
+    const start = vi.spyOn(h.runtime, 'startSession');
+    const desktop = { type: 'desktop' as const };
+    await h.externalSession.restoreExternalSessionState('agy-restored', workspace, desktop);
+    expect(start).not.toHaveBeenCalled();
+    await h.externalSession.restoreExternalSessionState('agy-restored', workspace, desktop, { deferTranscriptLoad: true });
+    await waitFor(() => h.externalSession.hasExternalRuntimeProcess(), 'idle ACP', 8000);
+    expect(start.mock.calls[0][0]).toMatchObject({ permissionMode: 'plan', model: 'gemini-4-carbon' });
+    await h.externalSession.restoreExternalSessionState('other', join(h.home, 'other'), desktop);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(h.externalSession.hasExternalRuntimeProcess()).toBe(false);
+  });
+
+  it.each(['same', 'auth', 'rules', 'model', 'permission', 'timeout'])('isolates prewarm on %s', async change => {
+    const h = await createHarness([{ kind: 'success', text: 'answer' }], { runtimeType: 'antigravity' });
+    const sessionId = 'agy-prewarm';
+    const workspacePath = join(h.home, 'workspace');
+    mkdirSync(workspacePath, { recursive: true });
+    const opts = { sessionId, workspacePath, scenario: { type: 'desktop' as const }, model: 'gemini-4-carbon' };
+    const start = vi.spyOn(h.runtime, 'startSession');
+    const stop = vi.spyOn(h.runtime, 'stopSession');
+    vi.stubEnv('AGENTEAM_ANTIGRAVITY_PREWARM', '0');
+    expect((await h.externalSession.prewarmExternalSession(opts)).prewarmed).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+    vi.stubEnv('AGENTEAM_ANTIGRAVITY_PREWARM', '1');
+    if (change === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      expect((await h.externalSession.prewarmExternalSession(opts)).prewarmed).toBe(true);
+      if (change === 'timeout') {
+        await vi.advanceTimersByTimeAsync(60_001);
+        expect(stop).toHaveBeenCalledTimes(1);
+        return;
+      }
+    } finally { vi.useRealTimers(); }
+    if (change === 'auth') vi.stubEnv('GEMINI_API_KEY', 'changed');
+    if (change === 'rules') writeFileSync(join(workspacePath, 'CLAUDE.md'), 'new rule');
+    const permission = start.mock.calls[0][0].permissionMode;
+    const receipt = await h.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, 'hello'),
+      permissionMode: change === 'permission' ? (permission === 'plan' ? 'default' : 'plan') : permission,
+      model: change === 'model' ? 'gemini-4-neon' : opts.model, reasoningEffort: undefined,
+    });
+    await expect(receipt.dispatchAcceptance).resolves.toMatchObject({ accepted: true });
+    expect(await h.engine.waitIdle(3000, 10)).toBe(true);
+    expect(start).toHaveBeenCalledTimes(change === 'same' ? 1 : 2);
+    if (change !== 'same') expect(stop.mock.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[1]);
+    await h.externalSession.stopExternalSession();
+    expect(stop).toHaveBeenCalledTimes(start.mock.calls.length);
+  });
+});

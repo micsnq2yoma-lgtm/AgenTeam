@@ -695,6 +695,39 @@ let pendingExternalOfficialToolsRestart = false;
 let pendingExternalCapabilityRestart = false;
 let pendingExternalKnowledgePromptRestart = false;
 const externalKnowledgePromptByProcess = new WeakMap<RuntimeProcess, string>();
+// ISS-039 D-02: opt in independently of Claude reuse and Codex prewarm.
+const agyPrewarmEnabled = () => process.env.AGENTEAM_ANTIGRAVITY_PREWARM === '1'
+  && !process.argv.includes('--no-pre-warm');
+let openingAgyWarm: AbortController | undefined;
+const agyWarm = new WeakMap<RuntimeProcess, { key: string; timer: ReturnType<typeof setTimeout> }>();
+
+function releaseAgyWarm(owner: RuntimeProcess) {
+  const warm = agyWarm.get(owner);
+  if (warm) {
+    clearTimeout(warm.timer);
+    agyWarm.delete(owner);
+  }
+}
+
+function agyWarmKey(
+  sessionId: string, workspacePath: string, scenario: InteractionScenario,
+  model: string | undefined, permission: string | undefined, effort: string | undefined,
+  revision: string, envPolicy: RuntimeEnvPolicy | undefined,
+) {
+  const metadata = getExternalSessionMetadata(sessionId);
+  const paths = resolveTeamWorkspacePathsForSession(workspacePath, { sessionId, employeeId: metadata?.employeeId });
+  const config = resolveWorkspaceConfig(workspacePath, metadata, { includeMcp: true });
+  // Never retain plaintext credentials. Compare the environment inherited by the CLI too.
+  const parts = {
+    sessionId, workspacePath, scenario, model, permission: permission || undefined, effort: effort || undefined, revision,
+    runtimeSource: getCurrentRuntimeSource(), paths, envPolicy, env: process.env,
+    mcp: config.mcpServers, configuredPermission: config.permissionMode, provider: [config.providerEnv, config.providerRoute],
+    rules: [...new Set([workspacePath, paths.executionCwd, paths.soulHomeDir])]
+      .flatMap(path => path ? readWorkspaceInstructionSnapshot(path) : []),
+  };
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
 // A Claude stream owns exactly one launch projection. Store only a digest:
 // prompts and resolved MCP definitions can contain private material.
 const claudeLaunchByProcess = new WeakMap<RuntimeProcess, string>();
@@ -3197,6 +3230,17 @@ export async function restoreExternalSessionState(
       return { success: false, error: resolvedMutation.error };
     }
   }
+  if (openingAgyWarm && (sessionId !== getExternalLifecycleSessionId()
+    || workspacePath !== getExternalLifecycleWorkspacePath())) {
+    openingAgyWarm.abort();
+    await awaitExternalLifecycleStarting();
+  }
+  const previous = getExternalActiveProcess();
+  if (previous && agyWarm.has(previous) && (sessionId !== getExternalLifecycleSessionId()
+    || workspacePath !== getExternalLifecycleWorkspacePath())) {
+    await stopExternalSession({ clearPreAdmissionRecovery: false });
+    if (!previous.exited) return { success: false, error: 'Antigravity prewarm still active' };
+  }
   // If switching to a different session, reset all accumulated state to prevent contamination
   if (sessionId !== getExternalLifecycleSessionId()) {
     resetModuleState();
@@ -3302,6 +3346,12 @@ export async function restoreExternalSessionState(
   console.log(
     `[external-session] Restored state for session ${sessionId}, runtimeSessionId=${JSON.stringify(summarizeSensitiveValueForLog(getExternalRuntimeSessionId()))} (${getExternalSessionMessageCount()} messages), permissionMode=${getExternalRuntimeDesiredPermissionMode() || '(default)'}, model=${getExternalRuntimeDesiredModel() || '(default)'}, effort=${getExternalRuntimeDesiredReasoningEffort() || '(default)'}`,
   );
+  // Only the initial desktop restore opts in. Send-time restores must never spawn speculatively.
+  if (options?.deferTranscriptLoad && currentRuntimeType === 'antigravity' && agyPrewarmEnabled()
+      && scenario.type === 'desktop' && !isCrossRuntime && meta?.model) {
+    void prewarmExternalSession({ sessionId, workspacePath, scenario }).catch(() =>
+      console.warn('[external-session] Antigravity prewarm failed; next send will start cold'));
+  }
   return { success: true };
 }
 
@@ -4627,6 +4677,7 @@ export async function startExternalSession(options: {
   allowFreshAfterStaleSession?: boolean;
   /** Internal: fresh native restart during inline-media-budget auto-recovery (preserves messages & active turn). */
   mediaBudgetRecovery?: boolean;
+  prewarmSignal?: AbortSignal;
 }): Promise<void> {
   // Concurrency guard — wait for any in-flight start to finish
   await awaitExternalLifecycleStarting();
@@ -4637,6 +4688,7 @@ export async function startExternalSession(options: {
     return;
   }
 
+  options.prewarmSignal?.throwIfAborted();
   // Wrap the body so concurrent callers serialize via startingPromise.
   // startingSessionId is set BEFORE _doStartExternalSession runs so ownership
   // and configuration callers can observe the target while spawn is mid-flight
@@ -4678,6 +4730,7 @@ async function _doStartExternalSession(options: {
   requiredSystemSkill?: SystemSkillAdmissionRequirement;
   allowFreshAfterStaleSession?: boolean;
   mediaBudgetRecovery?: boolean;
+  prewarmSignal?: AbortSignal;
 }): Promise<void> {
   const runtimeType = getCurrentRuntimeType();
   const runtimeSource = getCurrentRuntimeSource();
@@ -5248,6 +5301,10 @@ async function _doStartExternalSession(options: {
       additionalDirectories: runtimeAdditionalDirectories, pluginDirs: claudePluginDirs,
       systemPromptAppend, skillRevision: externalSkillAdmission.revision,
     });
+    const warmKey = options.prewarmSignal
+      ? agyWarmKey(options.sessionId, options.workspacePath, options.scenario,
+          startModel, startPermissionMode, startReasoningEffort, externalSkillAdmission.revision, resolvedEnvPolicy)
+      : undefined;
     const process = await runtime.startSession(
       {
         sessionId: options.sessionId,
@@ -5263,6 +5320,7 @@ async function _doStartExternalSession(options: {
         // Stop invalidate the promotion while initialize/resume is still
         // awaiting and before any runtime can consume the prompt.
         initialTurn: runtimeInitialTurn,
+        ...(options.prewarmSignal ? { prewarmSignal: options.prewarmSignal } : {}),
         systemPromptAppend,
         model: startModel,
         ...(startModelIsFallback ? { modelIsFallback: true } : {}),
@@ -5280,6 +5338,27 @@ async function _doStartExternalSession(options: {
       receive,
     );
     externalKnowledgePromptByProcess.set(process, JSON.stringify(nativePromptOptions.knowledgeLibraries));
+    if (options.prewarmSignal?.aborted) {
+      await runtime.stopSession(process);
+      options.prewarmSignal.throwIfAborted();
+    }
+    if (warmKey) {
+      const expire = () => {
+        if (!agyWarm.has(process) || process !== getExternalActiveProcess()) return;
+        if (isExternalTurnPromotionInFlight() || isExternalLifecycleStarting()) {
+          const timer = setTimeout(expire, 1000);
+          timer.unref();
+          agyWarm.set(process, { key: warmKey, timer });
+          return;
+        }
+        releaseAgyWarm(process);
+        void stopExternalSession({ clearPreAdmissionRecovery: false }).catch(() =>
+          console.warn('[external-session] Antigravity prewarm cleanup failed'));
+      };
+      const timer = setTimeout(expire, 60_000);
+      timer.unref();
+      agyWarm.set(process, { key: warmKey, timer });
+    }
     if (launchKey) claudeLaunchByProcess.set(process, launchKey);
     return process;
   };
@@ -6211,6 +6290,17 @@ async function dispatchExternalMessageOperation(
   }
 
   const acpProcess = getCurrentRuntimeType() === 'antigravity' && getExternalActiveProcess();
+  const warm = acpProcess && agyWarm.get(acpProcess);
+  if (acpProcess && warm && !acpProcess.exited) {
+    const workspace = operation.context.workspacePath ?? getExternalLifecycleWorkspacePath();
+    const policy = await awaitDuringExternalTurnPromotion(resolveAgentEnvPolicy(workspace), dispatchPromotion);
+    if (policy.canceled) return canceledBeforeDispatch();
+    const key = agyWarmKey(operation.context.sessionId, workspace, context?.scenario ?? getExternalLifecycleScenario(),
+      _model ?? context?.model ?? getExternalRuntimeDesiredModel(),
+      _permissionMode ?? context?.permissionMode ?? getExternalRuntimeDesiredPermissionMode(),
+      resolveTurnReasoningEffort(context), skillAdmission.revision, policy.value);
+    if (!agyPrewarmEnabled() || key !== warm.key) pendingExternalCapabilityRestart = true;
+  }
   if (acpProcess && !acpProcess.exited && acpProcess.sessionMcpFingerprint) {
     const workspacePath = operation.context.workspacePath ?? getExternalLifecycleWorkspacePath();
     const config = resolveWorkspaceConfig(workspacePath, getExternalSessionMetadata(operation.context.sessionId), { includeMcp: true, mcpServerIds: antigravityMcpIds ?? undefined });
@@ -6659,6 +6749,7 @@ async function dispatchExternalMessageOperation(
     // First real user turn clears the pre-warm marker. Also strip it from the
     // cached system_init payload so SSE reconnect replay reflects the current
     // "actually processing a turn" state, not the stale "alive but idle" hint.
+    if (activeRuntime.type === 'antigravity') releaseAgyWarm(activeProcess);
     clearExternalPrewarmingSession();
 
     // Register session metadata on first real message of a pre-warmed session.
@@ -8318,6 +8409,7 @@ export async function clearExternalPreAdmissionRecoveryForUserStop(): Promise<bo
 }
 
 export function stopExternalSession(options?: ExternalStopOptions): Promise<boolean> {
+  openingAgyWarm?.abort();
   if (!getExternalActivePair()) return performExternalSessionStop(options);
   if (externalStopPromise) return externalStopPromise;
   const stopping = performExternalSessionStop(options);
@@ -8341,6 +8433,7 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
     ? null
     : cancelExternalTurnPromotion({ preserveQueue });
   const active = getExternalActivePair();
+  if (active && agyWarm.has(active.process)) releaseAgyWarm(active.process);
   const reason = options?.reason ?? 'user';
   if (
     options?.clearPreAdmissionRecovery === true
@@ -9355,8 +9448,7 @@ export async function retryLastExternalUserMessage(
  *
  * Called from the `/api/runtime/prewarm` HTTP endpoint when the frontend opens
  * a Chat tab backed by a persistent protocol runtime (Integrated DSH or Codex).
- * Claude Code's `-p` mode exits after every turn, so pre-warming it is wasted
- * work — the endpoint gates that out before reaching this path.
+ * Antigravity can opt in on deferred desktop restore. Claude Code remains send-only.
  *
  * Flow:
  *   1. Bail out if a session is already active (pre-warm is idempotent).
@@ -9393,8 +9485,10 @@ export async function prewarmExternalSession(options: {
     sessionId: options.sessionId,
   });
   // Persistent protocol runtimes can initialize before their first turn.
-  // CC's `-p` mode exits after every turn, so pre-warming it is wasted.
-  if (!runtimeSupportsPrewarm(runtimeType)) {
+  // The Antigravity experiment is independent of the shared runtime defaults.
+  const agyTrial = runtimeType === 'antigravity' && agyPrewarmEnabled() && options.scenario.type === 'desktop';
+  if (agyTrial && openingAgyWarm) return { prewarmed: false, reason: 'Already prewarming' };
+  if (!runtimeSupportsPrewarm(runtimeType) && !agyTrial) {
     emitPerfTrace({
       trace: 'runtime',
       phase: 'prewarm_skipped',
@@ -9525,12 +9619,15 @@ export async function prewarmExternalSession(options: {
     `[external-session] Pre-warming ${runtimeType} for session ${options.sessionId}${resumeSessionId ? ` (resume=${resumeSessionId})` : ' (fresh)'} permissionMode=${effectivePermissionMode}`,
   );
 
+  const controller = agyTrial ? new AbortController() : undefined;
+  if (controller) openingAgyWarm = controller;
   try {
     await startExternalSession({
       sessionId: options.sessionId,
       workspacePath: options.workspacePath,
       // initialMessage intentionally omitted — this is the pre-warm signal
       model: effectiveModel,
+      ...(controller ? { reasoningEffort: meta?.reasoningEffort, prewarmSignal: controller.signal } : {}),
       permissionMode: effectivePermissionMode,
       scenario: options.scenario,
       resumeSessionId,
@@ -9545,6 +9642,8 @@ export async function prewarmExternalSession(options: {
       status: 'error',
     });
     throw error;
+  } finally {
+    if (controller && openingAgyWarm === controller) openingAgyWarm = undefined;
   }
 
   emitPerfTrace({
