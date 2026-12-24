@@ -110,4 +110,28 @@ describe('BlockGroup compact folding', () => {
     expect(grid.style.gridTemplateRows).toBe('0fr');
     expect(screen.getByText(/REASON_0/)).toBeTruthy();
   });
+
+  it('never hides a middle error block inside the +N fold when 4+ blocks collapse', () => {
+    const failedTask: ContentBlock = {
+      type: 'tool_use',
+      tool: {
+        id: 'task-err',
+        name: 'Bash',
+        input: { command: 'npm test' },
+        inputJson: '{"command":"npm test"}',
+        result: 'AssertionError: failed',
+        isError: true,
+        streamIndex: 2,
+      },
+    };
+    const blocks = [task(0), task(1), failedTask, task(3), task(4)];
+    const { container } = render(<BlockGroup blocks={blocks} isStreaming={false} />);
+
+    // Head, tail, AND the middle error block must remain mounted & visible.
+    expect(container.querySelector('[data-tool-id="task-0"]')).toBeTruthy();
+    expect(container.querySelector('[data-tool-id="task-4"]')).toBeTruthy();
+    expect(container.querySelector('[data-process-status-dot="error"]')).toBeTruthy();
+    // Only the 2 non-error middle blocks (task-1, task-3) are folded.
+    expect(screen.getByText('+2')).toBeTruthy();
+  });
 });

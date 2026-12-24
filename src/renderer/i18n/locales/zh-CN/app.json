@@ -254,7 +254,17 @@
   "blockGroup": {
     "expandAll": "展开全部",
     "renderError": "该过程卡片渲染异常，其余内容不受影响。",
-    "retry": "重试"
+    "retry": "重试",
+    "turnWorking": "工作中",
+    "turnWorkingWithDuration": "工作中 {{duration}}",
+    "turnWorkedWithDuration": "工作了 {{duration}}",
+    "turnCompletedSteps": "完成了 {{count}} 步",
+    "turnStopped": "已停止",
+    "turnStoppedWithDuration": "已停止 · 工作了 {{duration}}",
+    "turnWaitingConfirm": "等待你确认",
+    "turnActionThinking": "正在思考",
+    "turnActionActive": "正在 {{action}}",
+    "turnStepFailed": "{{label}} 失败"
   },
   "agentStatus": {
     "runningCount": "{{count}} 个运行中",

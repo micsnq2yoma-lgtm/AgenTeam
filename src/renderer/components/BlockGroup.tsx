@@ -4,6 +4,7 @@ import { memo, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ContentBlock } from '@/types/chat';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
+import { isProcessBlockError } from '@/utils/turnProcessSummary';
 import ProcessBlockErrorBoundary from './ProcessBlockErrorBoundary';
 import ProcessRow from './ProcessRow';
 
@@ -41,7 +42,15 @@ const BlockGroup = memo(function BlockGroup({
 
   const isStreamingActive = isStreaming && isLatestActiveSection;
   const shouldFold = !isUnfolded && blocks.length >= FOLD_THRESHOLD;
-  const foldedCount = shouldFold ? blocks.length - VISIBLE_HEAD - VISIBLE_TAIL : 0;
+  const middleEntries = blocks.slice(VISIBLE_HEAD, -VISIBLE_TAIL).map((block, i) => ({
+    block,
+    index: VISIBLE_HEAD + i,
+  }));
+  const middleErrorEntries = shouldFold
+    ? middleEntries.filter(({ block }) => isProcessBlockError(block))
+    : [];
+  const foldedCount = shouldFold ? middleEntries.length - middleErrorEntries.length : 0;
+  const showFoldBar = shouldFold && foldedCount > 0;
 
   // Collapsible layout: activates 1 step before FOLD_THRESHOLD so the DOM structure
   // is already stable when folding triggers, enabling smooth CSS Grid transition.
@@ -63,37 +72,44 @@ const BlockGroup = memo(function BlockGroup({
           ))}
 
           {/* Middle: collapsible zone — Pattern 3 §3.2.3 (Collapse = unmount).
-              Folded rows are not rendered at all; previously they mounted
-              behind `gridTemplateRows: 0fr` and burned re-render cost on
-              every streaming delta. The fold-bar below replaces them when
-              `shouldFold` is true; tail rows always stay mounted. */}
-          {!shouldFold && (
+              Folded non-error rows are not rendered at all; middle error blocks
+              always stay mounted so failures are never hidden inside +N. */}
+          {!shouldFold ? (
             <div className="grid grid-rows-[1fr] transition-[grid-template-rows] duration-200 ease-out">
               <div className="overflow-hidden">
-                {blocks.slice(VISIBLE_HEAD, -VISIBLE_TAIL).map((block, i) => {
-                  const index = VISIBLE_HEAD + i;
-                  return (
-                    <ProcessBlockErrorBoundary key={index} messageId={messageId} block={block}>
-                      <ProcessRow
-                        block={block}
-                        index={index}
-                        totalBlocks={blocks.length}
-                        isStreaming={isStreamingActive}
-                        onUserExpand={handleChildExpand}
-                      />
-                    </ProcessBlockErrorBoundary>
-                  );
-                })}
+                {middleEntries.map(({ block, index }) => (
+                  <ProcessBlockErrorBoundary key={index} messageId={messageId} block={block}>
+                    <ProcessRow
+                      block={block}
+                      index={index}
+                      totalBlocks={blocks.length}
+                      isStreaming={isStreamingActive}
+                      onUserExpand={handleChildExpand}
+                    />
+                  </ProcessBlockErrorBoundary>
+                ))}
               </div>
             </div>
+          ) : (
+            middleErrorEntries.map(({ block, index }) => (
+              <ProcessBlockErrorBoundary key={index} messageId={messageId} block={block}>
+                <ProcessRow
+                  block={block}
+                  index={index}
+                  totalBlocks={blocks.length}
+                  isStreaming={isStreamingActive}
+                  onUserExpand={handleChildExpand}
+                />
+              </ProcessBlockErrorBoundary>
+            ))
           )}
 
           {/* Fold bar: inversely animated — appears as middle collapses */}
           <div
             className="grid transition-[grid-template-rows] duration-200 ease-out"
-            style={{ gridTemplateRows: shouldFold ? '1fr' : '0fr' }}
-            aria-hidden={!shouldFold}
-            inert={!shouldFold}
+            style={{ gridTemplateRows: showFoldBar ? '1fr' : '0fr' }}
+            aria-hidden={!showFoldBar}
+            inert={!showFoldBar}
           >
             <div className="overflow-hidden">
               <button

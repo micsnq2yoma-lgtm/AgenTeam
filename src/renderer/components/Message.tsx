@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { track } from '@/analytics';
 import AttachmentPreviewList from '@/components/AttachmentPreviewList';
 import BlockGroup from '@/components/BlockGroup';
+import { TurnProcessHeader, TurnProcessSegment } from '@/components/TurnProcessSection';
 import { projectCitationMarkdown, type CitationSources } from '@/utils/runtimeCitations';
 import Markdown from '@/components/Markdown';
 import { useToastOptional } from '@/components/Toast';
@@ -438,6 +439,7 @@ const Message = memo(function Message({
   const notifyRowLayoutChanged = useNotifyRowLayoutChanged();
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [turnProcessExpanded, setTurnProcessExpanded] = useState(false);
   // User message collapse: default collapsed, expand on click (no re-collapse)
   const [userExpanded, setUserExpanded] = useState(false);
   const userContentRef = useRef<HTMLDivElement>(null);
@@ -789,9 +791,12 @@ const Message = memo(function Message({
     : visibleAssistantBlocks(blocks, isLoading);
   const groupedBlocks = groupContentBlocksForDisplay(visibleBlocks);
 
-  // Determine which BlockGroup is the latest active section
-  // Find the last BlockGroup index
+  // Determine which BlockGroup is the first and latest active section
+  const firstBlockGroupIndex = groupedBlocks.findIndex((item) => Array.isArray(item));
   const lastBlockGroupIndex = groupedBlocks.findLastIndex((item) => Array.isArray(item));
+  const allProcessBlocks = firstBlockGroupIndex === -1
+    ? []
+    : groupedBlocks.flatMap((item) => (Array.isArray(item) ? item : []));
 
   // Check if there are any incomplete blocks (still streaming)
   const hasIncompleteBlocks = blocks.some((block) => {
@@ -891,19 +896,52 @@ const Message = memo(function Message({
                   : []
               );
               const toolCount = silent ? item.filter(isToolContentBlock).length : 0;
-              const processGroup = (
-                <BlockGroup
-                  blocks={item}
-                  messageId={message.id}
-                  isLatestActiveSection={isLatestActiveSection}
-                  isStreaming={isAssistantStreaming}
-                />
-              );
+              const showTurnHeader = !silent && index === firstBlockGroupIndex && allProcessBlocks.length > 0;
               return (
                 <Fragment key={`group-${index}`}>
-                  {toolCount > 0 ? (
-                    <SilentProcess count={toolCount}>{processGroup}</SilentProcess>
-                  ) : processGroup}
+                  {silent ? (
+                    toolCount > 0 ? (
+                      <SilentProcess count={toolCount}>
+                        <BlockGroup
+                          blocks={item}
+                          messageId={message.id}
+                          isLatestActiveSection={isLatestActiveSection}
+                          isStreaming={isAssistantStreaming}
+                        />
+                      </SilentProcess>
+                    ) : (
+                      <BlockGroup
+                        blocks={item}
+                        messageId={message.id}
+                        isLatestActiveSection={isLatestActiveSection}
+                        isStreaming={isAssistantStreaming}
+                      />
+                    )
+                  ) : (
+                    <div className="turn-process-section">
+                      {showTurnHeader && (
+                        <TurnProcessHeader
+                          allProcessBlocks={allProcessBlocks}
+                          messageDurationMs={message.durationMs}
+                          transcriptState={message.transcriptState}
+                          isStreaming={isAssistantStreaming}
+                          expanded={turnProcessExpanded}
+                          onToggle={() => {
+                            const nextExpanded = !turnProcessExpanded;
+                            notifyRowLayoutChanged(nextExpanded ? 'process-row-expand' : 'process-row-collapse');
+                            setTurnProcessExpanded(nextExpanded);
+                          }}
+                        />
+                      )}
+                      <TurnProcessSegment
+                        blocks={item}
+                        messageId={message.id}
+                        expanded={turnProcessExpanded}
+                        isLatestActiveSection={isLatestActiveSection}
+                        isStreaming={isAssistantStreaming}
+                      />
+                    </div>
+                  )}
                   {groupAttachments.length > 0 && (
                     <ToolAttachmentGallery attachments={groupAttachments} />
                   )}
