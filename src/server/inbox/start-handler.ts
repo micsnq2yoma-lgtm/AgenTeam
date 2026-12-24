@@ -1,6 +1,8 @@
+import { basename, isAbsolute } from 'node:path';
 import type { AgentConfig } from '../../shared/types/agent';
 import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import { deriveSessionTitle } from '../../shared/sessionTitle';
+import { workspacePathsEqual } from '../../shared/workspacePath';
 import {
   claimPreparedSessionForTurnAdmission,
   deleteSession,
@@ -20,8 +22,17 @@ import {
 } from './session-overrides';
 import type { PendingInboxMessage } from './types';
 
+export interface TemporaryDispatchIsolationContext {
+  mode: 'isolated-write';
+  worktreePath: string;
+  primaryWorkspacePath: string;
+  leaseOwnerId: string;
+  trustedInternalHost: boolean;
+}
+
 export interface FreshSessionStartContext {
   temporaryDispatch?: boolean;
+  temporaryDispatchIsolation?: TemporaryDispatchIsolationContext;
   sessionId: string;
   workspacePath: string;
   agent: AgentConfig;
@@ -60,6 +71,66 @@ export interface FreshSessionStartResponse {
   reasoningEffort?: string;
   permissionMode?: string;
   employeeId?: string;
+}
+
+const MANAGED_DISPATCH_WORKTREE_LEAF_RE = /^agenteam-[0-9a-f]{32}$/i;
+
+export function isManagedDispatchWorktreeLeaf(worktreePath: string): boolean {
+  const normalized = worktreePath.replace(/[\\/]+$/, '');
+  if (!normalized || !isAbsolute(normalized)) return false;
+  const leaf = basename(normalized.replace(/\\/g, '/'));
+  return MANAGED_DISPATCH_WORKTREE_LEAF_RE.test(leaf);
+}
+
+export function isApprovedTemporaryReadOnlyMode(
+  runtime: RuntimeType,
+  permissionMode: string | undefined,
+): boolean {
+  if (!permissionMode) return false;
+  if (runtime === 'codex') {
+    return permissionMode === 'suggest' || permissionMode === 'read-only-unattended';
+  }
+  return permissionMode === 'plan';
+}
+
+function validateManagedIsolatedWriteContext(
+  isolation: TemporaryDispatchIsolationContext | undefined,
+  input: {
+    messageId: string;
+    contextWorkspacePath: string;
+    metadataAgentDir: string;
+  },
+): string | undefined {
+  if (!isolation || isolation.mode !== 'isolated-write') {
+    return 'Temporary dispatch requires an approved read-only target or managed isolated-write worktree';
+  }
+  if (isolation.trustedInternalHost !== true) {
+    return 'Temporary isolated-write dispatch requires a trusted internal host caller';
+  }
+  if (!isolation.leaseOwnerId || isolation.leaseOwnerId !== input.messageId) {
+    return 'Temporary isolated-write dispatch lease owner does not match this dispatch message';
+  }
+  if (
+    !isolation.worktreePath
+    || !isolation.primaryWorkspacePath
+    || !isAbsolute(isolation.worktreePath)
+    || !isAbsolute(isolation.primaryWorkspacePath)
+  ) {
+    return 'Temporary isolated-write dispatch requires absolute worktree and primary workspace paths';
+  }
+  if (workspacePathsEqual(isolation.worktreePath, isolation.primaryWorkspacePath)) {
+    return 'Temporary isolated-write dispatch cannot target the primary workspace';
+  }
+  if (
+    !workspacePathsEqual(isolation.worktreePath, input.contextWorkspacePath)
+    || !workspacePathsEqual(isolation.worktreePath, input.metadataAgentDir)
+  ) {
+    return 'Temporary isolated-write dispatch target directory must match the managed worktree lease';
+  }
+  if (!isManagedDispatchWorktreeLeaf(isolation.worktreePath)) {
+    return 'Temporary isolated-write dispatch target is not a managed dispatch worktree';
+  }
+  return undefined;
 }
 
 async function rollbackPreparedSession(sessionId: string, messageId: string): Promise<string | undefined> {
@@ -240,12 +311,30 @@ export async function handleFreshSessionStart(
   }
 
   if (context.temporaryDispatch) {
-    const readOnly = (metadata.runtime ?? context.runtime) === 'codex' ? 'suggest' : 'plan';
-    if (employeeId || metadata.employeeId || metadata.permissionMode !== readOnly
-      || !modelOverride || metadata.model !== modelOverride
-      || !providerIdOverride || metadata.providerId !== providerIdOverride
-      || metadata.reasoningEffort !== reasoningEffortOverride) {
-      return { accepted: false, reason: 'Temporary dispatch requires the exact approved read-only target' };
+    const effectiveRuntime = metadata.runtime ?? context.runtime;
+    if (
+      employeeId
+      || metadata.employeeId
+      || !modelOverride
+      || metadata.model !== modelOverride
+      || !providerIdOverride
+      || metadata.providerId !== providerIdOverride
+      || metadata.reasoningEffort !== reasoningEffortOverride
+      || !permissionModeOverride
+      || metadata.permissionMode !== permissionModeOverride
+    ) {
+      return { accepted: false, reason: 'Temporary dispatch requires the exact approved target configuration' };
+    }
+    const isReadOnly = isApprovedTemporaryReadOnlyMode(effectiveRuntime, metadata.permissionMode);
+    if (!isReadOnly) {
+      const isolationError = validateManagedIsolatedWriteContext(context.temporaryDispatchIsolation, {
+        messageId: message.messageId,
+        contextWorkspacePath: context.workspacePath,
+        metadataAgentDir: metadata.agentDir,
+      });
+      if (isolationError) {
+        return { accepted: false, reason: isolationError };
+      }
     }
     metadata.hidden = true;
     metadata.ephemeral = true;

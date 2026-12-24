@@ -160,7 +160,7 @@ export function projectManagedCodexPermissionToRuntime(
   const mode = nonEmpty(permissionMode);
   if (!mode) return undefined;
   return managedCodexProviderPermissionToRuntimePermission(mode)
-    ?? (mode === 'suggest' || mode === 'auto-edit' || mode === 'no-restrictions'
+    ?? (mode === 'suggest' || mode === 'read-only-unattended' || mode === 'auto-edit' || mode === 'no-restrictions'
       ? mode
       : undefined);
 }
@@ -169,7 +169,7 @@ export function isManagedCodexRuntimePermissionMode(
   permissionMode: string | null | undefined,
 ): boolean {
   const mode = nonEmpty(permissionMode);
-  return mode === 'suggest' || mode === 'auto-edit' || mode === 'no-restrictions';
+  return mode === 'suggest' || mode === 'read-only-unattended' || mode === 'auto-edit' || mode === 'no-restrictions';
 }
 
 /** Exact new-input validator for the complete execution identity. */

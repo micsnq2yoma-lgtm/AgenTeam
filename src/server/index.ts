@@ -11717,6 +11717,11 @@ description: >
             reasoningEffort?: unknown;
             permissionMode?: unknown;
             temporaryDispatch?: boolean;
+            temporaryDispatchIsolation?: {
+              mode?: unknown;
+              worktreePath?: unknown;
+              leaseOwnerId?: unknown;
+            };
             employeeId?: unknown;
           } | null;
           const agentId = typeof body?.agentId === 'string' ? body.agentId : '';
@@ -11776,10 +11781,32 @@ description: >
           const currentSessionContext = engine.getCurrentSessionContext();
           const currentWorkspacePath =
             currentSessionContext.workspacePath ?? currentAgentDir;
+          const rawIsolation = body?.temporaryDispatch === true
+            && body?.temporaryDispatchIsolation
+            && typeof body.temporaryDispatchIsolation === 'object'
+            ? body.temporaryDispatchIsolation
+            : undefined;
+          const isolatedWriteRequested =
+            rawIsolation?.mode === 'isolated-write'
+            && typeof rawIsolation.worktreePath === 'string'
+            && typeof rawIsolation.leaseOwnerId === 'string';
+          const effectiveWorkspacePath = isolatedWriteRequested
+            ? currentWorkspacePath
+            : identity.workspacePath;
+          const workspaceMatches = isolatedWriteRequested
+            ? Boolean(
+                currentWorkspacePath
+                && workspacePathsEqual(currentWorkspacePath, rawIsolation.worktreePath as string)
+                && !workspacePathsEqual(currentWorkspacePath, identity.workspacePath),
+              )
+            : Boolean(
+                currentWorkspacePath
+                && workspacePathsEqual(currentWorkspacePath, identity.workspacePath),
+              );
           if (
             currentSessionContext.sessionId !== message.toSessionId ||
             !currentWorkspacePath ||
-            !workspacePathsEqual(currentWorkspacePath, identity.workspacePath)
+            !workspaceMatches
           ) {
             return jsonResponse(
               { accepted: false, reason: 'target Sidecar identity mismatch' },
@@ -11794,8 +11821,20 @@ description: >
             message,
             {
               temporaryDispatch: body?.temporaryDispatch === true,
+              ...(isolatedWriteRequested
+                ? {
+                    temporaryDispatchIsolation: {
+                      mode: 'isolated-write' as const,
+                      worktreePath: rawIsolation.worktreePath as string,
+                      primaryWorkspacePath: identity.workspacePath,
+                      leaseOwnerId: rawIsolation.leaseOwnerId as string,
+                      // `/api/inbox/start` already enforced `hasValidInternalCliCredential(request)` above.
+                      trustedInternalHost: true,
+                    },
+                  }
+                : {}),
               sessionId: message.toSessionId,
-              workspacePath: identity.workspacePath,
+              workspacePath: effectiveWorkspacePath,
               agent: identity.agent as unknown as AgentConfig,
               runtime: runtimeIdentity.runtime,
               runtimeSource: runtimeIdentity.runtimeSource,
@@ -11803,7 +11842,7 @@ description: >
                 registry.config,
               ),
               permissionPolicy: resolveSessionBirthPermissionPolicy(
-                identity.workspacePath,
+                effectiveWorkspacePath,
                 registry.config,
                 identity.project,
               ),
@@ -11828,7 +11867,7 @@ description: >
               engine.enqueueInboxMessage({
                 text,
                 sessionId: message.toSessionId,
-                workspacePath: identity.workspacePath,
+                workspacePath: effectiveWorkspacePath,
                 scenario: { type: 'desktop' },
                 independentTurn: message.kind === 'request',
                 inboxMeta: options.inboxMeta,

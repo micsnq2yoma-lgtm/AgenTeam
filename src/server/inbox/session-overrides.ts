@@ -98,6 +98,7 @@ const KNOWN_PERMISSION_MODES = new Set<string>([
   'smartAuto',
   'full_access',
   'suggest',
+  'read-only-unattended',
   'default',
   'custom',
   'fullAgency',

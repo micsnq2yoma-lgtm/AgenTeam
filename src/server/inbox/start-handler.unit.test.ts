@@ -87,6 +87,220 @@ describe('handleFreshSessionStart', () => {
     expect(mocks.saveSessionMetadata).not.toHaveBeenCalled();
   });
 
+  it('admits a read-only Codex temporary dispatch with read-only-unattended permission mode', async () => {
+    mocks.createMaterializedSessionMetadata.mockReturnValue({
+      id: 'fresh-session',
+      agentDir: context.workspacePath,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'medium',
+      permissionMode: 'read-only-unattended',
+    });
+    const result = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      managedCodexProviderReady: true,
+      temporaryDispatch: true,
+      providerIdOverride: 'codex-sub',
+      modelOverride: 'gpt-6.3-astra',
+      reasoningEffortOverride: 'medium',
+      permissionModeOverride: 'read-only-unattended',
+    }, async (_text, options) => ({
+      queueId: options.queueId,
+      queued: true,
+      dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+    }));
+
+    expect(result.accepted).toBe(true);
+    expect(mocks.saveSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      hidden: true,
+      ephemeral: true,
+      sessionKind: 'ephemeral',
+      runtime: 'codex',
+      permissionMode: 'read-only-unattended',
+      model: 'gpt-6.3-astra',
+      providerId: 'codex-sub',
+      reasoningEffort: 'medium',
+    }));
+    expect(mocks.saveSessionMetadata.mock.calls[0][0].employeeId).toBeUndefined();
+  });
+
+  it('admits a managed isolated-write temporary dispatch when all host isolation invariants hold', async () => {
+    const worktreePath = '/target/agenteam-0123456789abcdef0123456789abcdef';
+    mocks.createMaterializedSessionMetadata.mockReturnValue({
+      id: 'fresh-session',
+      agentDir: worktreePath,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'medium',
+      permissionMode: 'auto-edit',
+    });
+    const result = await handleFreshSessionStart(message, {
+      ...context,
+      workspacePath: worktreePath,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      managedCodexProviderReady: true,
+      temporaryDispatch: true,
+      temporaryDispatchIsolation: {
+        mode: 'isolated-write',
+        worktreePath,
+        primaryWorkspacePath: '/target/workspace',
+        leaseOwnerId: message.messageId,
+        trustedInternalHost: true,
+      },
+      providerIdOverride: 'codex-sub',
+      modelOverride: 'gpt-6.3-astra',
+      reasoningEffortOverride: 'medium',
+      permissionModeOverride: 'auto-edit',
+    }, async (_text, options) => ({
+      queueId: options.queueId,
+      queued: true,
+      dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+    }));
+
+    expect(result.accepted).toBe(true);
+    expect(mocks.saveSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      hidden: true,
+      ephemeral: true,
+      sessionKind: 'ephemeral',
+      agentDir: worktreePath,
+      permissionMode: 'auto-edit',
+      model: 'gpt-6.3-astra',
+      providerId: 'codex-sub',
+      reasoningEffort: 'medium',
+    }));
+    expect(mocks.saveSessionMetadata.mock.calls[0][0].employeeId).toBeUndefined();
+  });
+
+  it.each([
+    {
+      name: 'untrusted external caller',
+      isolation: {
+        mode: 'isolated-write' as const,
+        worktreePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+        primaryWorkspacePath: '/target/workspace',
+        leaseOwnerId: message.messageId,
+        trustedInternalHost: false,
+      },
+      workspacePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+      employeeId: undefined,
+    },
+    {
+      name: 'primary workspace target (not isolated)',
+      isolation: {
+        mode: 'isolated-write' as const,
+        worktreePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+        primaryWorkspacePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+        leaseOwnerId: message.messageId,
+        trustedInternalHost: true,
+      },
+      workspacePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+      employeeId: undefined,
+    },
+    {
+      name: 'non-managed shared directory path',
+      isolation: {
+        mode: 'isolated-write' as const,
+        worktreePath: '/target/shared-workspace',
+        primaryWorkspacePath: '/target/workspace',
+        leaseOwnerId: message.messageId,
+        trustedInternalHost: true,
+      },
+      workspacePath: '/target/shared-workspace',
+      employeeId: undefined,
+    },
+    {
+      name: 'mismatched leaseOwnerId',
+      isolation: {
+        mode: 'isolated-write' as const,
+        worktreePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+        primaryWorkspacePath: '/target/workspace',
+        leaseOwnerId: 'other-dispatch-message',
+        trustedInternalHost: true,
+      },
+      workspacePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+      employeeId: undefined,
+    },
+    {
+      name: 'non-empty employeeId on isolated write',
+      isolation: {
+        mode: 'isolated-write' as const,
+        worktreePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+        primaryWorkspacePath: '/target/workspace',
+        leaseOwnerId: message.messageId,
+        trustedInternalHost: true,
+      },
+      workspacePath: '/target/agenteam-0123456789abcdef0123456789abcdef',
+      employeeId: 'emp-1',
+    },
+  ])('fails closed for writable temporary dispatch with $name', async ({ isolation, workspacePath, employeeId }) => {
+    mocks.createMaterializedSessionMetadata.mockReturnValue({
+      id: 'fresh-session',
+      agentDir: workspacePath,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'medium',
+      permissionMode: 'auto-edit',
+    });
+    const result = await handleFreshSessionStart(message, {
+      ...context,
+      workspacePath,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      managedCodexProviderReady: true,
+      temporaryDispatch: true,
+      temporaryDispatchIsolation: isolation,
+      providerIdOverride: 'codex-sub',
+      modelOverride: 'gpt-6.3-astra',
+      reasoningEffortOverride: 'medium',
+      permissionModeOverride: 'auto-edit',
+      ...(employeeId ? { employeeId } : {}),
+    }, vi.fn());
+
+    expect(result.accepted).toBe(false);
+    expect(mocks.saveSessionMetadata).not.toHaveBeenCalled();
+  });
+
+  it('rejects isolated-write temporary dispatch when permissionModeOverride is missing or permission drifts', async () => {
+    const worktreePath = '/target/agenteam-0123456789abcdef0123456789abcdef';
+    mocks.createMaterializedSessionMetadata.mockReturnValue({
+      id: 'fresh-session',
+      agentDir: worktreePath,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      providerId: 'codex-sub',
+      model: 'gpt-6.3-astra',
+      permissionMode: 'auto-edit',
+    });
+    const missingPerm = await handleFreshSessionStart(message, {
+      ...context,
+      workspacePath: worktreePath,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      managedCodexProviderReady: true,
+      temporaryDispatch: true,
+      temporaryDispatchIsolation: {
+        mode: 'isolated-write',
+        worktreePath,
+        primaryWorkspacePath: '/target/workspace',
+        leaseOwnerId: message.messageId,
+        trustedInternalHost: true,
+      },
+      providerIdOverride: 'codex-sub',
+      modelOverride: 'gpt-6.3-astra',
+    }, vi.fn());
+    expect(missingPerm.accepted).toBe(false);
+    expect(mocks.saveSessionMetadata).not.toHaveBeenCalled();
+  });
+
   it('commits prepared metadata at dispatch acceptance and returns without terminal output', async () => {
     const inject = vi.fn<FreshSessionInjector>(async (_text, options) => {
       const acceptance = await options.beforeDispatch();
