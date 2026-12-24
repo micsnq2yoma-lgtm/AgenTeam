@@ -9,7 +9,7 @@ import { MANAGED_CODEX_PROVIDER, type Project } from '@/config/types';
 import { i18n } from '@/i18n';
 import { ThemeRegistry, ThemeRuntimeProvider } from '@/theme';
 import { syntheticTheme } from '@/theme/__tests__/syntheticTheme';
-import { agenTeamDefaultTheme } from '@/theme/themes/agenteam-default';
+import { agenTeamWarmTheme } from '@/theme/themes/agenteam-warm';
 
 import BrandSection from './BrandSection';
 
@@ -176,9 +176,9 @@ function renderBrandSection(
   );
   const view = render(
     <ThemeRuntimeProvider
-      registry={new ThemeRegistry([agenTeamDefaultTheme, syntheticTheme])}
+      registry={new ThemeRegistry([agenTeamWarmTheme, syntheticTheme])}
       selection={{
-        themeId: themeId ?? 'agenteam-default',
+        themeId: themeId ?? 'agenteam-warm',
         appearanceMode: 'light',
       }}
     >

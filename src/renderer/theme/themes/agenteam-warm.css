@@ -1,3 +1,4 @@
+:root,
 html[data-theme-id='agenteam-warm'] {
   --font-body: Inter, 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
   --font-display: Inter, 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
@@ -28,6 +29,7 @@ html[data-theme-id='agenteam-warm'] {
   --duration-slow: 300ms;
 }
 
+html[data-color-scheme='light'],
 html[data-theme-id='agenteam-warm'][data-color-scheme='light'] {
   --user-bubble-bg: #2a2521;
   --user-bubble-border: 1px solid #2a2521;
@@ -175,6 +177,7 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='light'] {
   --user-bubble-shadow: 0 1px 2px rgb(25 25 25 / 0.14), 0 4px 12px rgb(25 25 25 / 0.08);
 }
 
+html[data-color-scheme='dark'],
 html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] {
   --user-bubble-bg: #120f0d;
   --user-bubble-border: 1px solid #4a433d;
@@ -322,6 +325,7 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] {
   --user-bubble-shadow: inset 0 1px 0 rgb(255 245 235 / 0.05);
 }
 
+.theme-product-wordmark,
 html[data-theme-id='agenteam-warm'] .theme-product-wordmark {
   font-family: var(--font-display);
   letter-spacing: 0.015em;
@@ -332,12 +336,14 @@ html[data-theme-id='agenteam-warm'] .theme-product-wordmark {
   background-clip: text;
 }
 
+.theme-launcher-hero-title,
 html[data-theme-id='agenteam-warm'] .theme-launcher-hero-title {
   margin-bottom: 0.5rem;
   font-size: 2.5rem;
   font-weight: 300;
 }
 
+.theme-launcher-hero-slogan,
 html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan {
   font-family: var(--font-body);
   font-size: 15px;
@@ -348,6 +354,8 @@ html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan {
 }
 
 @media (min-width: 768px) {
+  .theme-launcher-hero-title,
   html[data-theme-id='agenteam-warm'] .theme-launcher-hero-title { font-size: 3.5rem; }
+  .theme-launcher-hero-slogan,
   html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan { font-size: 17px; }
 }

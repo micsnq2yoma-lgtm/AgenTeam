@@ -12,11 +12,13 @@
 | 外观偏好 | `AppearanceMode` | durable `AppConfig.appearanceMode` | `system / light / dark` |
 | 已解析明暗 | `ResolvedColorScheme` | 每个 Webview 的 Theme runtime | 当前实际使用的 `light / dark` |
 
-Production registry 的展示顺序与 canonical 注册顺序解耦，当前五套完整 Theme 的产品顺序为：
-`agenteam-light`（用户可见名 `AgenTeam Light`）、`agenteam-default`（`AgenTeam Classic`）、
-`default-black`（`AgenTeam Classic2`）、`sage`（`Sage`）、`court`（`法庭`）。
+生产主题按以下顺序展示。
+1. AgenTeam Warm（`agenteam-warm`）
+2. AgenTeam Light（`agenteam-light`）
+3. 法庭（`court`）
+
 canonical package 仍先注册并独立承担 fail-fast fallback；已下线的旧第三方预设 ID
-（`absolutely`、`linear`、`proof`、`codex`、`raycast`）在读取边界平滑映射回 `DEFAULT_THEME_ID`（`agenteam-light`）。
+（`absolutely`、`linear`、`proof`、`codex`、`raycast`）在读取边界平滑映射回 `DEFAULT_THEME_ID`（`agenteam-warm`）。
 不得把 light/dark 拆成两个 Theme，也不得重新用 `theme` 字段表达 appearance。
 
 目录：
@@ -30,7 +32,7 @@ src/renderer/theme/stylesheet-contract.ts   CSS block / selector / declaration �
 src/renderer/theme/registry.ts              校验、注册、整套 resolve/fallback
 src/renderer/theme/bootstrap.ts             非敏感、带版本的首帧快照
 src/renderer/theme/ThemeRuntime.tsx          root/context/system/跨窗口 owner
-src/renderer/theme/themes/agenteam-default.* canonical manifest + CSS
+src/renderer/theme/themes/agenteam-warm.* canonical manifest + CSS
 src/renderer/theme/themes/<preset>.*          optional manifest + complete CSS
 src/renderer/theme/themes/preset-theme.ts     derives complete adapters from each preset CSS
 ```
@@ -52,11 +54,11 @@ interface AppConfig {
 `src/shared/theme.ts::normalizeThemeConfigRecord()` 是 TypeScript 读取边界的共同语义：
 
 1. 有效 `appearanceMode` 优先；否则读取 legacy `theme`；无效值归一为 `system`。
-2. `themeSelectionExplicit:false` 表示用户从未明确选择，`themeId` 每次读取都投影为产品默认 `DEFAULT_THEME_ID`（当前 `agenteam-light`）；以后只改该常量及跨进程 bootstrap 镜像即可迁移所有仍跟随默认的用户。
-3. `themeSelectionExplicit:true` 永久尊重有效的非空 `themeId`。兼容旧配置时，非 canonical ID 推断为显式选择；历史自动物化的 `agenteam-default` 推断为未选择。用户在新选择器中明确选择 `agenteam-default` 后会连同显式标记一起保存，不再被迁移。
+2. `themeSelectionExplicit:false` 表示用户从未明确选择，`themeId` 每次读取都投影为产品默认 `DEFAULT_THEME_ID`（当前 `agenteam-warm`）；以后只改该常量及跨进程 bootstrap 镜像即可迁移所有仍跟随默认的用户。
+3. 保留已有的显式选择标记。旧配置缺少标记时，原始 ID 为 `agenteam-default` 或其上游旧名的用户跟随产品默认，其余非空 ID 视为显式选择。
 4. 未知但非空的显式 ID 保留给 renderer registry 做整套 canonical fallback；内存结果删除 legacy `theme`。
 5. load 不主动写盘；下一次真实写入由 renderer/Node/Rust 各自的 config lock 路径发布归一结果。
-6. 上游产品名下保存的 ID 在读取时映射为当前 ID：`myagents-default` → `agenteam-default`，`myagents-light` → `agenteam-light`（`LEGACY_THEME_IDS` / `migrateLegacyThemeId`），映射发生在显式性判断之前，因此旧的自动物化 canonical ID 仍按“跟随产品默认”处理。Rust `config_io.rs`、native bootstrap 脚本与 `index.html` 内联脚本各自保持同一张映射表。
+6. `myagents-light` 映射到 `agenteam-light`。`myagents-default`、`agenteam-default`、`default`、`default-black` 和 `sage` 读取时回退到 Warm。共享配置、Rust、原生和 HTML 启动脚本保持一致。
 
 Renderer `loadAppConfig()`、Node `admin-config.ts` 和 Rust `config_io.rs` 必须保持上述规则一致。Settings 分别通过 `ConfigProvider.updateConfig({ appearanceMode })` 与 `ConfigProvider.updateConfig({ themeId, themeSelectionExplicit:true })` 写入两个正交偏好；禁止直接写 localStorage 或用 React stale config 覆盖磁盘。
 
@@ -89,31 +91,24 @@ surface 共享同一套视觉事实，构造或校验失败都只拒绝当前可
 构造与校验必须共同消费 `stylesheet-contract.ts` 的语义解析结果，不能依赖 `?inline` CSS 在开发态
 保留的引号、空格、换行或末尾分号；Vite production minifier 可以合法改写这些序列化细节。
 
-两个受控比较 Theme 都交付完整、独立、精确 scope 的 light/dark CSS，而不是运行时继承：
+Warm 是产品默认主题和首屏兜底主题。三套主题各自提供完整的浅色、深色 CSS，并从中派生嵌入式组件配色。架构测试核对 Warm 的主动作色板和适配器，注册表独立验证 Light 与法庭。
 
-- `agenteam-light` 是当前产品默认，提供中性纸面与暖品牌主动作配色，并经 `preset-theme.ts` 从 CSS 语义色板派生五类 embedded adapter；
-- `default-black` 的 host Token 除同一组 light 主按钮差异外逐项等于 canonical `agenteam-default`；
-  因为差异不涉及 embedded surface，其 Factory 直接复用 canonical 的 immutable Hero/adapters。
-
-架构测试分别锁定两组完整 Token 差异白名单，Registry 仍在同一个 optional failure boundary 内验证并
-原子注册整套 Definition，避免代码块、终端、编辑器或图表在“只比较按钮”时产生伪差异。
-
-`ThemeRegistry` 直接校验同一份实际打包的 stylesheet source：可选 Theme 的 required Token 只能来自顶层、精确的 `html[data-theme-id='<id>']` root 与两个顶层精确 scheme root；canonical default 则必须全部来自 `:root, <exact-theme-root>`、`<generic-scheme>, <exact-scheme-root>` 成对 fallback block，禁止再追加 standalone exact block，从结构上保证未知 ID 首帧与注册后的 canonical package 完整同源。这些 root 与 Hero block 只能包含平坦 declaration，CSS Nesting、descendant、不可达 at-rule 与空/CSS-wide 值不能冒充或扩张 root 声明；轻量扫描器遵循 CSS input preprocessing 与 bad-string 换行恢复，不能用跨行坏字符串藏住结构括号。只有 canonical default 可在与精确 Theme selector 成对的 selector list 中使用 `:root`、通用 scheme 和无 scope Hero fallback；可选 Theme 即使把这些 selector 包在条件规则中也会被拒绝，避免未激活包泄漏全局值或污染 Space。Theme stylesheet 禁止 `@theme`、`@property`、`@font-face` 等全局副作用 at-rule；唯一允许的 at-rule 是只包含合法 scoped Hero selector 的顶层 `@media`，用于响应式 Launcher 排版，并且不能替代顶层 Hero 完整性声明。Token 在解析同 Theme `var(...)` 依赖后还必须满足实际消费属性的 CSS 语法。注册时还拒绝重复/非法 ID、缺 Hero selector、缺 scheme/Hero/adapter、空或属性值无效的 Prism、残缺/非 iframe literal/属性语法无效的 Widget variable、无效字体/数值，以及 stylesheet/Hero 中的远程资源；不得用另一份 token 名称元数据代替 CSS 事实。无效的可选包被拒绝但不阻断 canonical registry；未知配置 ID 只记录一次不含秘密的 warning，并把 Definition、CSS root ID、Hero 和全部 adapters **整套**切到 `agenteam-default`。pre-React 阶段由 canonical `:root` package globals + 通用 scheme selector 提供完整视觉兜底，禁止出现无 Token root 或逐字段继承形成混合 Theme。
+`ThemeRegistry` 直接校验同一份实际打包的 stylesheet source：可选 Theme 的 required Token 只能来自顶层、精确的 `html[data-theme-id='<id>']` root 与两个顶层精确 scheme root；canonical default 则必须全部来自 `:root, <exact-theme-root>`、`<generic-scheme>, <exact-scheme-root>` 成对 fallback block，禁止再追加 standalone exact block，从结构上保证未知 ID 首帧与注册后的 canonical package 完整同源。这些 root 与 Hero block 只能包含平坦 declaration，CSS Nesting、descendant、不可达 at-rule 与空/CSS-wide 值不能冒充或扩张 root 声明；轻量扫描器遵循 CSS input preprocessing 与 bad-string 换行恢复，不能用跨行坏字符串藏住结构括号。只有 canonical default 可在与精确 Theme selector 成对的 selector list 中使用 `:root`、通用 scheme 和无 scope Hero fallback；可选 Theme 即使把这些 selector 包在条件规则中也会被拒绝，避免未激活包泄漏全局值或污染 Space。Theme stylesheet 禁止 `@theme`、`@property`、`@font-face` 等全局副作用 at-rule；唯一允许的 at-rule 是只包含合法 scoped Hero selector 的顶层 `@media`，用于响应式 Launcher 排版，并且不能替代顶层 Hero 完整性声明。Token 在解析同 Theme `var(...)` 依赖后还必须满足实际消费属性的 CSS 语法。注册时还拒绝重复/非法 ID、缺 Hero selector、缺 scheme/Hero/adapter、空或属性值无效的 Prism、残缺/非 iframe literal/属性语法无效的 Widget variable、无效字体/数值，以及 stylesheet/Hero 中的远程资源；不得用另一份 token 名称元数据代替 CSS 事实。无效的可选包被拒绝但不阻断 canonical registry；未知配置 ID 只记录一次不含秘密的 warning，并把 Definition、CSS root ID、Hero 和全部 adapters **整套**切到 `agenteam-warm`。pre-React 阶段由 canonical `:root` package globals + 通用 scheme selector 提供完整视觉兜底，禁止出现无 Token root 或逐字段继承形成混合 Theme。
 
 背景 asset 只能是构建打包的 `self` 资源。不得加载远程字体/背景、用户 CSS/JS 或扩大 CSP/asset protocol scope。
 
 ## 4. CSS Token owner
 
-`agenteam-default.css` 拥有当前视觉运行时数值：包 globals 同时声明在低特异性
+`agenteam-warm.css` 拥有当前视觉运行时数值：包 globals 同时声明在低特异性
 `:root` fallback 与精确 Theme root，明暗值在通用首帧 scheme fallback 与精确 scheme root：
 
 ```css
 :root,
-html[data-theme-id='agenteam-default'] { ... }
+html[data-theme-id='agenteam-warm'] { ... }
 html[data-color-scheme='light'],
-html[data-theme-id='agenteam-default'][data-color-scheme='light'] { ... }
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] { ... }
 html[data-color-scheme='dark'],
-html[data-theme-id='agenteam-default'][data-color-scheme='dark'] { ... }
+html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] { ... }
 ```
 
 Token 组：
@@ -267,8 +262,8 @@ Space 是全局 Theme 的标准 CSS host surface：组件直接消费 root seman
 - floating DOM：snapshot → durable config → Tauri live event；
 - architecture unit + dependency-cruiser：禁止 consumer 直引 internals、禁止本地 palette/MutationObserver 回流；
 - preset contract：accepted IDs/名称/顺序精确等于五套，设置下拉直接映射 Registry 的显式产品顺序；三套 preset-built
-  Theme（`agenteam-light` / `sage` / `court`）的正文和实色主动作对比度不低于 4.5:1，`agenteam-light` / `default-black` 分别验证黑色主按钮对比度并
-  逐 Token 锁定 `default-black` 其余值等于 canonical；`verify:theme-presets` 先按 Vite production 使用的
+  Theme（`agenteam-warm` / `agenteam-light` / `court`）的正文和实色主动作对比度不低于 4.5:1。
+  `verify:theme-presets` 先按 Vite production 使用的
   esbuild CSS minifier 序列化四套实际 optional stylesheet，再经 optional factory 完成精确五套 Registry
   注册并逐套 resolve light/dark；
 - structural surface contract：五套生产 Theme 的 light/dark 都必须让 `--global-sidebar-bg` 的亮度严格位于 `--paper` 与 `--paper-inset` 之间（或深色默认高于 `--paper` 且低于 `--paper-elevated`），并与 `--paper-elevated` 保持不同值；`GlobalSidebar`、`CustomTitleBar` 与 `TabBar` 是直接宿主消费点；用户消息的语义 token `--message-user-bg` / `--message-user-bg-a0` 在生产主题中分别引用侧栏及其透明端点，实现无边框同色气泡。其余页面与卡片不直接借用该 Token；

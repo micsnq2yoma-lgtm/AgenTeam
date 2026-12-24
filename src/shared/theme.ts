@@ -10,10 +10,12 @@
  * Renderer-owned structural fallback. This package is always registered and
  * statically protects the pre-React frame when a requested package is invalid.
  */
-export const CANONICAL_THEME_ID = 'agenteam-default';
+export const CANONICAL_THEME_ID = 'agenteam-warm';
 
 /** Product default for users who have never explicitly selected a Theme. */
 export const DEFAULT_THEME_ID = 'agenteam-warm';
+
+const ORIGINAL_DEFAULT_ID = 'myagents-default';
 
 /**
  * Legacy and retired Theme IDs mapped on read across every reader (this module,
@@ -22,7 +24,11 @@ export const DEFAULT_THEME_ID = 'agenteam-warm';
  * DEFAULT_THEME_ID until the next config write heals disk.
  */
 export const LEGACY_THEME_IDS: Readonly<Record<string, ThemeId>> = {
-  'myagents-default': CANONICAL_THEME_ID,
+  [ORIGINAL_DEFAULT_ID]: DEFAULT_THEME_ID,
+  'agenteam-default': DEFAULT_THEME_ID,
+  default: DEFAULT_THEME_ID,
+  'default-black': DEFAULT_THEME_ID,
+  sage: DEFAULT_THEME_ID,
   'myagents-light': 'agenteam-light',
   absolutely: DEFAULT_THEME_ID,
   linear: DEFAULT_THEME_ID,
@@ -30,6 +36,11 @@ export const LEGACY_THEME_IDS: Readonly<Record<string, ThemeId>> = {
   codex: DEFAULT_THEME_ID,
   raycast: DEFAULT_THEME_ID,
 };
+
+// Version 1 materialized Classic even without a user choice.
+export function isHistoricalDefault(value: unknown): boolean {
+  return typeof value === 'string' && [ORIGINAL_DEFAULT_ID, 'agenteam-default'].includes(value.trim());
+}
 
 /** Current ID for a stored Theme ID; unknown IDs pass through unchanged. */
 export function migrateLegacyThemeId(themeId: ThemeId): ThemeId {
@@ -101,7 +112,7 @@ export function normalizeThemeConfigRecord<T extends object>(value: T): T & Them
     record.themeSelectionExplicit === true
     || (
       typeof record.themeSelectionExplicit !== 'boolean'
-      && storedThemeId !== CANONICAL_THEME_ID
+      && !isHistoricalDefault(record.themeId)
     )
   );
 

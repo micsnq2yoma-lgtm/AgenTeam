@@ -227,7 +227,7 @@ describe('Launcher runtime display', () => {
 
   function launcherPage(props: { initialMode?: 'chat' | 'knowledge'; knowledgeModeNonce?: number; chatModeNonce?: number }) {
     return (
-      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-warm', appearanceMode: 'light' }}>
         <ToastProvider><ImagePreviewProvider>
           <Launcher onLaunchProject={vi.fn()} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} {...props} />
         </ImagePreviewProvider></ToastProvider>
@@ -299,7 +299,7 @@ describe('Launcher runtime display', () => {
       { defaultPermissionMode: 'fullAgency' },
     );
     rerender(
-      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-warm', appearanceMode: 'light' }}>
         <ToastProvider><ImagePreviewProvider>
           <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
         </ImagePreviewProvider></ToastProvider>
@@ -493,14 +493,14 @@ describe('Launcher runtime display', () => {
 
     // 1. Toggle isActive: true -> false -> true (switching to another Chat tab and back).
     firstView.rerender(
-      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-warm', appearanceMode: 'light' }}>
         <ToastProvider><ImagePreviewProvider>
           <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive={false} onOpenNewAgentPanel={vi.fn()} />
         </ImagePreviewProvider></ToastProvider>
       </ThemeRuntimeProvider>,
     );
     firstView.rerender(
-      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-warm', appearanceMode: 'light' }}>
         <ToastProvider><ImagePreviewProvider>
           <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
         </ImagePreviewProvider></ToastProvider>
@@ -599,7 +599,7 @@ describe('Launcher runtime display', () => {
 
     // Switching to another workspace initializes with Beta's default model (DeepSeek).
     secondView.rerender(
-      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-warm', appearanceMode: 'light' }}>
         <ToastProvider><ImagePreviewProvider>
           <Launcher
             selectedWorkspacePath={betaWorkspace}

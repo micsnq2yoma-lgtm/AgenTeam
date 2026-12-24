@@ -25,12 +25,9 @@ import {
 } from './stylesheet-contract';
 import type { ResolvedTheme, ThemeDefinition, ThemePreviewSwatches } from './types';
 import { courtThemeManifest } from './themes/court';
-import { defaultBlackThemeManifest } from './themes/default-black';
-import { agenTeamWarmThemeManifest } from './themes/agenteam-warm';
+import { agenTeamWarmTheme } from './themes/agenteam-warm';
 import { agenTeamLightThemeManifest } from './themes/agenteam-light';
-import { agenTeamDefaultTheme } from './themes/agenteam-default';
 import { createPresetTheme, type PresetThemeManifest } from './themes/preset-theme';
-import { sageThemeManifest } from './themes/sage';
 
 export { REQUIRED_THEME_CSS_TOKENS, REQUIRED_WIDGET_CSS_VARIABLES } from './registry-contract';
 
@@ -722,33 +719,9 @@ function presetFactory(manifest: PresetThemeManifest): OptionalThemeFactory {
   };
 }
 
-const defaultBlackFactory: OptionalThemeFactory = {
-  id: defaultBlackThemeManifest.id,
-  create: () => ({
-    ...defaultBlackThemeManifest,
-    hero: agenTeamDefaultTheme.hero,
-    schemes: agenTeamDefaultTheme.schemes,
-  }),
-};
-
 /** Production catalog order is also the product order shown by Settings. */
 export const themeRegistry = new ThemeRegistry(
-  [agenTeamDefaultTheme],
-  [
-    defaultBlackFactory,
-    ...[
-      agenTeamWarmThemeManifest,
-      agenTeamLightThemeManifest,
-      sageThemeManifest,
-      courtThemeManifest,
-    ].map(presetFactory),
-  ],
-  [
-    agenTeamWarmThemeManifest.id,
-    agenTeamLightThemeManifest.id,
-    agenTeamDefaultTheme.id,
-    defaultBlackThemeManifest.id,
-    sageThemeManifest.id,
-    courtThemeManifest.id,
-  ],
+  [agenTeamWarmTheme],
+  [agenTeamLightThemeManifest, courtThemeManifest].map(presetFactory),
+  [agenTeamWarmTheme.id, agenTeamLightThemeManifest.id, courtThemeManifest.id],
 );

@@ -30,8 +30,8 @@ impl Default for ThemeBootstrapSelection {
     }
 }
 
-/// Mirrors CANONICAL_THEME_ID / DEFAULT_THEME_ID in src/shared/theme.ts.
-const CANONICAL_THEME_ID: &str = "agenteam-default";
+/// Mirrors isHistoricalDefault / DEFAULT_THEME_ID in src/shared/theme.ts.
+const HISTORICAL_DEFAULT_IDS: [&str; 2] = ["myagents-default", "agenteam-default"];
 const DEFAULT_THEME_ID: &str = "agenteam-warm";
 fn normalize_theme_fields(config: &mut serde_json::Value) {
     let Some(object) = config.as_object_mut() else {
@@ -50,25 +50,25 @@ fn normalize_theme_fields(config: &mut serde_json::Value) {
 
     // Legacy and retired Theme IDs map to their current IDs;
     // keep in step with LEGACY_THEME_IDS in src/shared/theme.ts.
-    let stored_theme_id = object
+    let raw_theme_id = object
         .get("themeId")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.is_empty());
+    let stored_theme_id = raw_theme_id
         .map(|value| match value {
-            "myagents-default" => CANONICAL_THEME_ID,
+            id if HISTORICAL_DEFAULT_IDS.contains(&id) => DEFAULT_THEME_ID,
+            "default" | "default-black" | "sage" => DEFAULT_THEME_ID,
             "myagents-light" => "agenteam-light",
-            "absolutely" | "linear" | "proof" | "codex" | "raycast" => {
-                DEFAULT_THEME_ID
-            }
+            "absolutely" | "linear" | "proof" | "codex" | "raycast" => DEFAULT_THEME_ID,
             other => other,
         })
         .map(str::to_owned);
-    let theme_selection_explicit = stored_theme_id.as_ref().is_some_and(|theme_id| {
+    let theme_selection_explicit = raw_theme_id.is_some_and(|theme_id| {
         object
             .get("themeSelectionExplicit")
             .and_then(serde_json::Value::as_bool)
-            .unwrap_or(theme_id != CANONICAL_THEME_ID)
+            .unwrap_or(!HISTORICAL_DEFAULT_IDS.contains(&theme_id))
     });
     let theme_id = if theme_selection_explicit {
         stored_theme_id.unwrap_or_else(|| DEFAULT_THEME_ID.to_owned())
@@ -377,8 +377,8 @@ mod theme_tests {
             "themeSelectionExplicit": true
         });
         normalize_theme_fields(&mut explicit_canonical);
-        // A legacy explicit choice keeps the same Theme under its current ID.
-        assert_eq!(explicit_canonical["themeId"], "agenteam-default");
+        // The retired selection falls back to Warm and retains its explicit flag.
+        assert_eq!(explicit_canonical["themeId"], "agenteam-warm");
         assert_eq!(explicit_canonical["themeSelectionExplicit"], true);
     }
 
@@ -397,8 +397,18 @@ mod theme_tests {
     }
 
     #[test]
-    fn retired_third_party_theme_ids_fall_back_to_default() {
-        for retired_id in ["absolutely", "linear", "proof", "codex", "raycast"] {
+    fn retired_theme_ids_fall_back_to_default() {
+        for retired_id in [
+            "agenteam-default",
+            "default",
+            "default-black",
+            "sage",
+            "absolutely",
+            "linear",
+            "proof",
+            "codex",
+            "raycast",
+        ] {
             let mut config = json!({
                 "themeId": retired_id,
                 "themeSelectionExplicit": true,

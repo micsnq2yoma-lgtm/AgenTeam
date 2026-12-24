@@ -87,7 +87,7 @@ try {
     });
   }, selector);
 
-  for (const themeId of ['agenteam-default', 'agenteam-light', 'sage']) {
+  for (const themeId of ['agenteam-warm', 'agenteam-light', 'court']) {
     for (const language of ['zh-CN', 'en-US']) {
       for (const mode of ['light', 'dark']) {
         await page.evaluate(async ({ themeId, language, mode }) => {

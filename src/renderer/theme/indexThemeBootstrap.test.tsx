@@ -84,12 +84,13 @@ describe('pre-React Theme bootstrap', () => {
   });
 
   it.each([
+    'agenteam-default', 'default', 'default-black', 'sage',
     'absolutely',
     'linear',
     'proof',
     'codex',
     'raycast',
-  ] as const)('falls back retired third-party Theme ID %s to agenteam-warm before the first paint', (retiredId) => {
+  ] as const)('falls back retired Theme ID %s to agenteam-warm before the first paint', (retiredId) => {
     localStorage.setItem('agenteam:theme-bootstrap', JSON.stringify({
       version: 2,
       themeId: retiredId,

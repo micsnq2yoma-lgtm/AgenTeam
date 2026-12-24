@@ -53,7 +53,7 @@ function applyBrightness(hex: string, multiplier: number): string {
 
 function tokensFor(stylesheetText: string, themeId: string, scheme: 'light' | 'dark'): Map<string, string> {
   const selector = `html[data-theme-id='${themeId}'][data-color-scheme='${scheme}']`;
-  const allowedSelectorLists = themeId === 'agenteam-default'
+  const allowedSelectorLists = themeId === 'agenteam-warm'
     ? [[`html[data-color-scheme='${scheme}']`, selector]]
     : [[selector]];
   const stylesheet = parseThemeStylesheet(stylesheetText);
@@ -345,9 +345,7 @@ describe('production Theme contrast', () => {
   it('keeps every optional light Theme toggle thumb on the light control surface', () => {
     const lightSurfaceFloor = luminance('#f0f0f0');
 
-    for (const definition of themeRegistry.getAcceptedDefinitions().filter(
-      candidate => candidate.id !== 'agenteam-default',
-    )) {
+    for (const definition of themeRegistry.getAcceptedDefinitions()) {
       const tokens = tokensFor(definition.stylesheetText, definition.id, 'light');
       expect(
         luminance(tokens.get('--toggle-thumb')!),
@@ -359,9 +357,7 @@ describe('production Theme contrast', () => {
   it('keeps every optional light Theme primary action foreground on the light control surface', () => {
     const lightSurfaceFloor = luminance('#f0f0f0');
 
-    for (const definition of themeRegistry.getAcceptedDefinitions().filter(
-      candidate => candidate.id !== 'agenteam-default',
-    )) {
+    for (const definition of themeRegistry.getAcceptedDefinitions()) {
       const tokens = tokensFor(definition.stylesheetText, definition.id, 'light');
       expect(
         luminance(resolvedColorToken(tokens, '--button-primary-text')),
@@ -373,9 +369,7 @@ describe('production Theme contrast', () => {
   it('keeps every optional light Theme solid Accent foreground on the light control surface', () => {
     const lightSurfaceFloor = luminance('#f0f0f0');
 
-    for (const definition of themeRegistry.getAcceptedDefinitions().filter(
-      candidate => candidate.id !== 'agenteam-default',
-    )) {
+    for (const definition of themeRegistry.getAcceptedDefinitions()) {
       const tokens = tokensFor(definition.stylesheetText, definition.id, 'light');
       expect(
         luminance(tokens.get('--on-accent')!),
@@ -434,9 +428,7 @@ describe('production Theme contrast', () => {
       ['info action', '--on-info', '--info'],
     ] as const;
 
-    for (const definition of themeRegistry.getAcceptedDefinitions().filter(
-      candidate => candidate.id !== 'agenteam-default' && candidate.id !== 'default-black',
-    )) {
+    for (const definition of themeRegistry.getAcceptedDefinitions()) {
       for (const scheme of ['light', 'dark'] as const) {
         const tokens = tokensFor(definition.stylesheetText, definition.id, scheme);
         const ink = tokens.get('--ink')!;
@@ -517,7 +509,7 @@ describe('production Theme contrast', () => {
     }
   });
 
-  it.each(['agenteam-light', 'default-black'])('keeps %s light primary action readable', (themeId) => {
+  it.each(['agenteam-light', 'agenteam-warm'])('keeps %s light primary action readable', (themeId) => {
     const definition = themeRegistry.getAcceptedDefinitions().find(
       candidate => candidate.id === themeId,
     )!;

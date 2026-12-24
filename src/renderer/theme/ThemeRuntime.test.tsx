@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ThemeRegistry, themeRegistry } from './registry';
-import { agenTeamDefaultTheme } from './themes/agenteam-default';
+import { agenTeamWarmTheme } from './themes/agenteam-warm';
 import {
   primeThemeRuntimeFromBootstrap,
   THEME_SELECTION_CHANGED_EVENT,
@@ -64,7 +64,7 @@ function Probe({ onTheme }: { onTheme?: (key: string) => void }) {
 }
 
 describe('ThemeRuntimeProvider', () => {
-  const registry = new ThemeRegistry([agenTeamDefaultTheme, syntheticTheme]);
+  const registry = new ThemeRegistry([agenTeamWarmTheme, syntheticTheme]);
 
   beforeEach(() => {
     localStorage.clear();
@@ -94,22 +94,23 @@ describe('ThemeRuntimeProvider', () => {
   it('primes a validated optional package before the first React paint', () => {
     localStorage.setItem(THEME_BOOTSTRAP_KEY, JSON.stringify({
       version: 1,
-      themeId: 'sage',
+      themeId: 'court',
       appearanceMode: 'dark',
     }));
 
     const resolved = primeThemeRuntimeFromBootstrap(localStorage, themeRegistry);
 
-    expect(resolved.key).toBe('sage:dark');
-    expect(document.documentElement.dataset.themeId).toBe('sage');
+    expect(resolved.key).toBe('court:dark');
+    expect(document.documentElement.dataset.themeId).toBe('court');
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
     expect(document.getElementById('agenteam-active-theme-stylesheet')).toHaveAttribute(
       'data-theme-id',
-      'sage',
+      'court',
     );
   });
 
   it.each([
+    'agenteam-default', 'default', 'default-black', 'sage',
     'absolutely',
     'linear',
     'proof',
@@ -117,6 +118,7 @@ describe('ThemeRuntimeProvider', () => {
     'raycast',
   ] as const)('smoothly falls back persisted retired Theme ID %s to agenteam-warm on bootstrap and runtime', (retiredId) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error');
     try {
       localStorage.setItem(THEME_BOOTSTRAP_KEY, JSON.stringify({
         version: 2,
@@ -147,7 +149,9 @@ describe('ThemeRuntimeProvider', () => {
         appearanceMode: 'light',
       });
       expect(warn).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
     } finally {
+      error.mockRestore();
       warn.mockRestore();
     }
   });
@@ -187,7 +191,7 @@ describe('ThemeRuntimeProvider', () => {
   it('projects the configured 4-tier UI font size on the document root and preserves bootstrap during loading', () => {
     localStorage.setItem(THEME_BOOTSTRAP_KEY, JSON.stringify({
       version: 2,
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'light',
       themeSelectionExplicit: true,
       uiFontSize: 'xl',
@@ -207,7 +211,7 @@ describe('ThemeRuntimeProvider', () => {
     for (const tier of ['sm', 'standard', 'large', 'xl'] as const) {
       view.rerender(
         <ThemeRuntimeProvider
-          selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}
+          selection={{ themeId: 'agenteam-warm', appearanceMode: 'light' }}
           uiFontSize={tier}
         >
           <Probe />
@@ -243,7 +247,7 @@ describe('ThemeRuntimeProvider', () => {
     const view = render(
       <ThemeRuntimeProvider
         registry={themeRegistry}
-        selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}
+        selection={{ themeId: 'agenteam-warm', appearanceMode: 'light' }}
       >
         <Probe />
       </ThemeRuntimeProvider>,
@@ -275,7 +279,7 @@ describe('ThemeRuntimeProvider', () => {
     const view = render(
       <ThemeRuntimeProvider
         registry={themeRegistry}
-        selection={{ themeId: 'sage', appearanceMode: 'light' }}
+        selection={{ themeId: 'court', appearanceMode: 'light' }}
         broadcastSelection
       >
         <Probe />
@@ -284,7 +288,7 @@ describe('ThemeRuntimeProvider', () => {
 
     await waitFor(() => expect(runtimeMocks.emit).toHaveBeenLastCalledWith(
       THEME_SELECTION_CHANGED_EVENT,
-      { themeId: 'sage', appearanceMode: 'light' },
+      { themeId: 'court', appearanceMode: 'light' },
     ));
 
     view.rerender(
@@ -363,15 +367,15 @@ describe('ThemeRuntimeProvider', () => {
       </ThemeRuntimeProvider>,
     );
 
-    expect(document.documentElement.dataset.themeId).toBe('agenteam-default');
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-warm');
     expect(document.documentElement.dataset.colorScheme).toBe('light');
     expect(document.documentElement).not.toHaveClass('dark');
     expect(screen.getByTestId('theme-probe').textContent).not.toContain('synthetic-');
     const activeStylesheet = document.getElementById('agenteam-active-theme-stylesheet');
-    expect(activeStylesheet).toHaveAttribute('data-theme-id', 'agenteam-default');
+    expect(activeStylesheet).toHaveAttribute('data-theme-id', 'agenteam-warm');
     expect(activeStylesheet?.textContent).not.toContain(SYNTHETIC_THEME_ID);
     expect(JSON.parse(localStorage.getItem(THEME_BOOTSTRAP_KEY) ?? '{}')).toMatchObject({
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'light',
     });
   });

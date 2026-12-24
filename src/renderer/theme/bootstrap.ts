@@ -1,6 +1,6 @@
 import { normalizeUiFontSize, type UiFontSize } from '../../shared/config-types';
 import {
-  CANONICAL_THEME_ID,
+  isHistoricalDefault,
   migrateLegacyThemeId,
   DEFAULT_APPEARANCE_MODE,
   DEFAULT_THEME_ID,
@@ -37,7 +37,7 @@ export function parseThemeBootstrapSnapshot(raw: string | null): ThemeBootstrapS
     const themeSelectionExplicit = storedThemeId !== undefined && (
       parsed.version === THEME_BOOTSTRAP_VERSION
         ? parsed.themeSelectionExplicit === true
-        : storedThemeId !== CANONICAL_THEME_ID
+        : !isHistoricalDefault(parsed.themeId)
     );
     const uiFontSize = parsed.uiFontSize !== undefined
       ? normalizeUiFontSize(parsed.uiFontSize)

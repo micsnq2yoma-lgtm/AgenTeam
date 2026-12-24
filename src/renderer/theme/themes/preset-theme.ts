@@ -1,3 +1,4 @@
+import { CANONICAL_THEME_ID } from '../../../shared/theme';
 import type {
   ThemeDefinition,
   ThemeSchemeDefinition,
@@ -25,11 +26,11 @@ type Scheme = 'light' | 'dark';
 
 type TokenMap = ReadonlyMap<string, string>;
 
-function collectTokens(stylesheet: ParsedThemeStylesheet, selector: string): TokenMap {
+function collectTokens(stylesheet: ParsedThemeStylesheet, selector: string, fallback?: string): TokenMap {
   const blocks = collectContractBlocks(
     stylesheet.topLevelBlocks,
     selector,
-    [[selector]],
+    fallback ? [[fallback, selector]] : [[selector]],
     `preset selector ${selector}`,
   );
   if (blocks.length === 0) {
@@ -260,9 +261,11 @@ const noHeroBackground = {
 /** Builds complete adapters from the same co-located CSS that owns host tokens. */
 export function createPresetTheme(manifest: PresetThemeManifest): ThemeDefinition {
   const stylesheet = parseThemeStylesheet(manifest.stylesheetText);
+  const canonical = manifest.id === CANONICAL_THEME_ID;
   const globalTokens = collectTokens(
     stylesheet,
     `html[data-theme-id='${manifest.id}']`,
+    canonical ? ':root' : undefined,
   );
   const schemes = Object.fromEntries((['light', 'dark'] as const).map(scheme => [
     scheme,
@@ -273,6 +276,7 @@ export function createPresetTheme(manifest: PresetThemeManifest): ThemeDefinitio
       collectTokens(
         stylesheet,
         `html[data-theme-id='${manifest.id}'][data-color-scheme='${scheme}']`,
+        canonical ? `html[data-color-scheme='${scheme}']` : undefined,
       ),
     ),
   ])) as Record<Scheme, ThemeSchemeDefinition>;

@@ -48,12 +48,13 @@ describe('Theme bootstrap snapshot', () => {
   });
 
   it.each([
+    'agenteam-default', 'default', 'default-black', 'sage',
     'absolutely',
     'linear',
     'proof',
     'codex',
     'raycast',
-  ] as const)('falls back retired third-party Theme ID %s in bootstrap snapshots to agenteam-warm', (retiredId) => {
+  ] as const)('falls back retired Theme ID %s in bootstrap snapshots to agenteam-warm', (retiredId) => {
     expect(parseThemeBootstrapSnapshot(JSON.stringify({
       version: 2,
       themeId: retiredId,
@@ -76,7 +77,7 @@ describe('Theme bootstrap snapshot', () => {
     expect(readThemeBootstrapSelection(storage)).toEqual({
       themeId: 'agenteam-warm',
       appearanceMode: 'light',
-      themeSelectionExplicit: true,
+      themeSelectionExplicit: retiredId !== 'agenteam-default',
     });
   });
 
@@ -128,7 +129,7 @@ describe('Theme bootstrap snapshot', () => {
 
     expect(JSON.parse(storage.values.get(THEME_BOOTSTRAP_KEY) ?? '{}')).toEqual({
       version: 2,
-      themeId: 'agenteam-default',
+      themeId: 'agenteam-warm',
       appearanceMode: 'system',
       themeSelectionExplicit: true,
     });

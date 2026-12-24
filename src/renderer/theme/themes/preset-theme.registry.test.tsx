@@ -3,15 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ThemeRegistry } from '../registry';
 import { courtThemeManifest } from './court';
-import { defaultBlackThemeManifest } from './default-black';
 import { agenTeamLightThemeManifest } from './agenteam-light';
-import { agenTeamDefaultTheme } from './agenteam-default';
+import { agenTeamWarmThemeManifest } from './agenteam-warm';
 import { createPresetTheme } from './preset-theme';
-import { sageThemeManifest } from './sage';
 
 const manifests = [
   agenTeamLightThemeManifest,
-  sageThemeManifest,
   courtThemeManifest,
 ] as const;
 
@@ -36,41 +33,15 @@ describe('production-minified preset Theme Registry', () => {
           create: () => createPresetTheme({ ...manifest, stylesheetText }),
         };
       }));
-      const { code: defaultBlackStylesheetText } = await transformWithEsbuild(
-        defaultBlackThemeManifest.stylesheetText,
-        'default-black.css',
+      const { code: stylesheetText } = await transformWithEsbuild(
+        agenTeamWarmThemeManifest.stylesheetText,
+        'agenteam-warm.css',
         { loader: 'css', minify: true },
       );
-      const registry = new ThemeRegistry(
-        [agenTeamDefaultTheme],
-        [
-          {
-            id: defaultBlackThemeManifest.id,
-            create: () => ({
-              ...defaultBlackThemeManifest,
-              stylesheetText: defaultBlackStylesheetText,
-              hero: agenTeamDefaultTheme.hero,
-              schemes: agenTeamDefaultTheme.schemes,
-            }),
-          },
-          ...factories,
-        ],
-        [
-          agenTeamLightThemeManifest.id,
-          agenTeamDefaultTheme.id,
-          defaultBlackThemeManifest.id,
-          ...manifests.slice(1).map(manifest => manifest.id),
-        ],
-      );
-
-      expect(registry.getProductionIds()).toEqual([
-        'agenteam-light',
-        'agenteam-default',
-        'default-black',
-        ...manifests.slice(1).map(manifest => manifest.id),
-      ]);
-      expect(registry.resolve('default-black', 'light', false).themeId).toBe('default-black');
-      for (const manifest of manifests) {
+      const warm = createPresetTheme({ ...agenTeamWarmThemeManifest, stylesheetText });
+      const registry = new ThemeRegistry([warm], factories);
+      expect(registry.getProductionIds()).toEqual(['agenteam-warm', 'agenteam-light', 'court']);
+      for (const manifest of [warm, ...manifests]) {
         expect(registry.resolve(manifest.id, 'light', false).themeId).toBe(manifest.id);
         expect(registry.resolve(manifest.id, 'dark', false).themeId).toBe(manifest.id);
       }

@@ -193,7 +193,8 @@ try {
     waitUntil: "domcontentloaded",
     timeout: 120_000,
   });
-  await page.waitForFunction(() => window.audit?.themes.length === 5);
+  await page.waitForFunction(() => window.audit?.themes);
+  assert.deepEqual(await page.evaluate(() => window.audit.themes), ["agenteam-warm", "agenteam-light", "court"]);
   const results = [];
   for (const theme of await page.evaluate(() => window.audit.themes)) {
     for (const scheme of ["light", "dark"]) {
