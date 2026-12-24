@@ -26,6 +26,10 @@ use crate::{ulog_error, ulog_info, ulog_warn};
 /// Canonical default; M = AgenTeam, three-platform-safe.
 pub const DEFAULT_ACCELERATOR: &str = "CmdOrCtrl+Shift+M";
 
+/// Session-scoped desktop control emergency stop accelerator (ISS-038 Wave 1B-2).
+/// Registered only while desktop control is active and unregistered on idle/stop.
+pub const DESKTOP_EMERGENCY_STOP_ACCELERATOR: &str = "CmdOrCtrl+Alt+Shift+Escape";
+
 /// AppConfig.globalSummonShortcut shape — mirror of TS type in shared/config-types.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -330,11 +334,23 @@ pub fn unregister<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 /// the plugin to the Tauri builder (lib.rs). Registering the actual
 /// accelerator happens later in `setup_on_startup` once config is readable.
 pub fn build_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    let emergency_shortcut = parse_accelerator(DESKTOP_EMERGENCY_STOP_ACCELERATOR).ok();
     tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(move |app, _shortcut, event| {
+        .with_handler(move |app, shortcut, event| {
             // Only act on the press edge; release fires too and would
             // double-toggle.
             if event.state() == ShortcutState::Pressed {
+                if emergency_shortcut.is_some_and(|em| &em == shortcut) {
+                    let app_for_stop = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        ulog_info!("[global-shortcut] desktop control emergency stop hotkey pressed");
+                        let _ = crate::desktop_control_runtime::global_coordinator().emergency_stop(
+                            Some(&app_for_stop),
+                            crate::companion_overlay::CompanionStopSource::GlobalEmergencyHotkey,
+                        );
+                    });
+                    return;
+                }
                 let app_for_handler = app.clone();
                 // Tauri docs: window state queries are safest off the GS
                 // worker thread. Bounce through main thread.
@@ -344,6 +360,48 @@ pub fn build_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             }
         })
         .build()
+}
+
+/// Register the session-scoped desktop control emergency stop hotkey.
+/// Failure is logged and never blocks desktop control execution (Host Tray
+/// remains available as the parallel stop authority).
+pub fn register_desktop_emergency_stop_shortcut<R: Runtime>(app: &AppHandle<R>) {
+    let Ok(shortcut) = parse_accelerator(DESKTOP_EMERGENCY_STOP_ACCELERATOR) else {
+        return;
+    };
+    let gs = app.global_shortcut();
+    if gs.is_registered(shortcut) {
+        return;
+    }
+    if let Err(err) = gs.register(shortcut) {
+        ulog_warn!(
+            "[global-shortcut] failed to register desktop emergency stop '{}': {}",
+            DESKTOP_EMERGENCY_STOP_ACCELERATOR,
+            err
+        );
+    } else {
+        ulog_info!(
+            "[global-shortcut] registered desktop emergency stop '{}'",
+            DESKTOP_EMERGENCY_STOP_ACCELERATOR
+        );
+    }
+}
+
+/// Unregister the session-scoped desktop control emergency stop hotkey when idle/stopped.
+pub fn unregister_desktop_emergency_stop_shortcut<R: Runtime>(app: &AppHandle<R>) {
+    let Ok(shortcut) = parse_accelerator(DESKTOP_EMERGENCY_STOP_ACCELERATOR) else {
+        return;
+    };
+    let gs = app.global_shortcut();
+    if gs.is_registered(shortcut) {
+        if let Err(err) = gs.unregister(shortcut) {
+            ulog_warn!(
+                "[global-shortcut] failed to unregister desktop emergency stop '{}': {}",
+                DESKTOP_EMERGENCY_STOP_ACCELERATOR,
+                err
+            );
+        }
+    }
 }
 
 /// Read config and register the configured shortcut on startup.

@@ -71,23 +71,26 @@ export const CompanionOverlayApp: React.FC<CompanionOverlayAppProps> = ({
   }
 
   const isDark = darkOverride ?? systemDark;
-  const label = companionStatusLabel(snapshot.mode);
+  const label = companionStatusLabel(snapshot.mode, snapshot.phase);
   const dotClass =
-    snapshot.mode === 'paused'
-      ? 'bg-amber-500'
-      : snapshot.mode === 'dodging'
-        ? 'bg-sky-500'
-        : snapshot.mode === 'working'
-          ? 'bg-[#E3876A] animate-pulse motion-reduce:animate-none'
-          : 'bg-emerald-500';
+    snapshot.phase === 'emergency_stopped'
+      ? 'bg-rose-500'
+      : snapshot.mode === 'paused'
+        ? 'bg-amber-500'
+        : snapshot.mode === 'dodging'
+          ? 'bg-sky-500'
+          : snapshot.mode === 'working'
+            ? 'bg-[#E3876A] animate-pulse motion-reduce:animate-none'
+            : 'bg-emerald-500';
 
   return (
     <div
       data-companion-overlay
       data-companion-mode={snapshot.mode}
+      data-companion-phase={snapshot.phase ?? snapshot.mode}
       data-click-through="true"
       data-theme={isDark ? 'dark' : 'light'}
-      className="pointer-events-none flex h-screen w-screen select-none flex-col items-center justify-center overflow-hidden bg-transparent p-2"
+      className="pointer-events-none flex h-screen w-screen select-none flex-col items-center justify-center overflow-hidden bg-transparent p-2 transition-opacity duration-200 motion-reduce:transition-none"
     >
       <div
         className={`pointer-events-none relative flex w-full max-w-[208px] flex-col items-center rounded-2xl border-2 px-2 pb-2.5 pt-1 shadow-sm transition-colors motion-reduce:transition-none ${

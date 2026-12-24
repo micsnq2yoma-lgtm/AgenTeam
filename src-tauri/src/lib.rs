@@ -12,6 +12,7 @@ pub mod browser_runtime_authority;
 pub mod brief_sources;
 pub mod cli;
 pub mod companion_overlay;
+pub mod desktop_control_runtime;
 pub mod qa_sandbox;
 pub mod cliproxy;
 mod commands;
@@ -675,6 +676,11 @@ pub fn run() {
         // `TrayMenuHandles` for the matching CheckMenuItem; the boot hydrate
         // runs after both so they start coherent.
         .manage(wake_lock::ForceWakeLockState::default())
+        .manage({
+            let coordinator = desktop_control_runtime::DesktopControlCoordinator::default();
+            desktop_control_runtime::set_global_coordinator(coordinator.clone());
+            coordinator
+        })
         // PRD 0.2.7 Phase D: per-process registry of active workspace
         // filesystem watchers (one debouncer per workspace, ref-counted).
         .manage(std::sync::Arc::new(workspace_files::watcher::WorkspaceWatchers::default()))
@@ -2327,6 +2333,7 @@ pub fn run() {
                 // Only cleanup once (Relaxed is sufficient for simple flag)
                 use std::sync::atomic::Ordering::Relaxed;
                 if !cleanup_done_for_exit.swap(true, Relaxed) {
+                    desktop_control_runtime::global_coordinator().shutdown(Some(_app_handle));
                     _app_handle.state::<agent_network::actor::ManagedAgentNetwork>().stop();
                     let shutdown_reason = if code == Some(tauri::RESTART_EXIT_CODE) {
                         "app-restart"

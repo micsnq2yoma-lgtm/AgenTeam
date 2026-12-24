@@ -18,6 +18,7 @@ const MENU_OPEN: &str = "open";
 const MENU_RECORDING: &str = "recording";
 const MENU_SETTINGS: &str = "settings";
 const MENU_FORCE_WAKE_LOCK: &str = "force_wake_lock";
+const MENU_DESKTOP_CONTROL_STOP: &str = "desktop_control_stop";
 const MENU_EXIT: &str = "exit";
 const MAIN_WINDOW_PRESENTATION_EVENT: &str = "main-window:presentation-changed";
 
@@ -50,6 +51,7 @@ pub struct TrayMenuHandles {
     pub recording: MenuItem<Wry>,
     pub settings: MenuItem<Wry>,
     pub force_wake_lock: CheckMenuItem<Wry>,
+    pub desktop_control_stop: MenuItem<Wry>,
     pub exit: MenuItem<Wry>,
 }
 
@@ -98,6 +100,11 @@ pub fn setup_tray(app: &tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error
     )
     .checked(initial_force_wl)
     .build(app)?;
+    let desktop_control_stop_item = MenuItemBuilder::with_id(
+        MENU_DESKTOP_CONTROL_STOP,
+        crate::i18n::t("tray.desktopControlStop", locale),
+    )
+    .build(app)?;
     let exit_item =
         MenuItemBuilder::with_id(MENU_EXIT, crate::i18n::t("tray.exit", locale)).build(app)?;
 
@@ -106,6 +113,7 @@ pub fn setup_tray(app: &tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error
         .item(&settings_item)
         .separator()
         .item(&force_wake_lock_item)
+        .item(&desktop_control_stop_item)
         .separator()
         .item(&exit_item)
         .build()?;
@@ -209,6 +217,13 @@ pub fn setup_tray(app: &tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error
                         crate::wake_lock::apply_force_wake_lock(&app_for_apply, new_value);
                     });
                 }
+                MENU_DESKTOP_CONTROL_STOP => {
+                    ulog_info!("[Tray] Desktop control emergency stop clicked");
+                    let _ = crate::desktop_control_runtime::global_coordinator().emergency_stop(
+                        Some(app),
+                        crate::companion_overlay::CompanionStopSource::HostTray,
+                    );
+                }
                 MENU_EXIT => {
                     ulog_info!("[Tray] Exit menu clicked; requesting unified confirmation");
                     show_main_window(app);
@@ -245,6 +260,7 @@ pub fn setup_tray(app: &tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error
         recording: recording_item,
         settings: settings_item,
         force_wake_lock: force_wake_lock_item,
+        desktop_control_stop: desktop_control_stop_item,
         exit: exit_item,
     });
     app.manage(TrayProjectionState::default());
@@ -281,6 +297,12 @@ pub fn apply_tray_locale<R: Runtime>(
         .set_text(crate::i18n::t("tray.forceWakeLock", locale))
     {
         ulog_error!("[Tray] Failed to update force wake-lock label: {}", e);
+    }
+    if let Err(e) = handles
+        .desktop_control_stop
+        .set_text(crate::i18n::t("tray.desktopControlStop", locale))
+    {
+        ulog_error!("[Tray] Failed to update desktop control stop label: {}", e);
     }
     if let Err(e) = handles.exit.set_text(crate::i18n::t("tray.exit", locale)) {
         ulog_error!("[Tray] Failed to update exit label: {}", e);

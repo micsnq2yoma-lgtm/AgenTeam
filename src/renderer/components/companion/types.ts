@@ -2,8 +2,17 @@ export const EVENT_COMPANION_STATE = 'companion-overlay:state';
 
 export type CompanionOverlayMode = 'hidden' | 'idle' | 'working' | 'dodging' | 'paused';
 
+export type CompanionOverlayPhase =
+  | 'hidden'
+  | 'idle'
+  | 'observing'
+  | 'acting'
+  | 'handover'
+  | 'emergency_stopped';
+
 export interface CompanionVisualSnapshot {
   mode: CompanionOverlayMode;
+  phase?: CompanionOverlayPhase;
   generation: number;
   layoutVersion: number;
   updatedAtMs: number;
@@ -25,7 +34,14 @@ export function isCompanionOverlayRoute(search: string): boolean {
  * Per ISS-038 decision 5A, sensitive input and general pause share one unified
  * calm label with zero window-title / password / field leakage.
  */
-export function companionStatusLabel(mode: Exclude<CompanionOverlayMode, 'hidden'>): string {
+export function companionStatusLabel(
+  mode: Exclude<CompanionOverlayMode, 'hidden'>,
+  phase?: CompanionOverlayPhase,
+): string {
+  if (phase === 'observing') return '观察中';
+  if (phase === 'acting') return '操作中';
+  if (phase === 'handover') return '等待接管';
+  if (phase === 'emergency_stopped') return '已急停';
   switch (mode) {
     case 'working':
       return '工作中';

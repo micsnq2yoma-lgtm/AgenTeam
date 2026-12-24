@@ -1,4 +1,7 @@
 import { assertCoordinatorRuntimePermission } from '../employees/coordinator-guardrails';
+import { detectCuseInvocation, reportCusePostToolUse, reportCusePreToolUse } from '../tools/cuse-companion-bridge';
+
+const activeExternalCuseTools = new Map<string, { toolName: string; toolInput: unknown }>();
 import { loadHostSystemSkill, withHostSkill } from '../host-system-skill';
 import { joinAssistantTextBlocks } from '../../shared/silentReply';
 import { createHash } from 'node:crypto';
@@ -11058,6 +11061,13 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         event.toolName,
         !!event.subAgent,
       );
+      if (detectCuseInvocation(event.toolName, event.input)) {
+        activeExternalCuseTools.set(event.toolUseId, {
+          toolName: event.toolName,
+          toolInput: event.input,
+        });
+        void reportCusePreToolUse(event.toolName, event.input);
+      }
       // PRD 0.2.27 — sub-agent tool nests under its spawn card. If the parent
       // card is still streaming, the call is cached and attached when the parent
       // tool_use block is finalized; known sub-agent events never render flat.
@@ -11223,6 +11233,11 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     }
 
     case 'tool_result': {
+      const activeCuse = activeExternalCuseTools.get(event.toolUseId);
+      if (activeCuse) {
+        activeExternalCuseTools.delete(event.toolUseId);
+        void reportCusePostToolUse(activeCuse.toolName, activeCuse.toolInput);
+      }
       if (activeWatchdogTools.delete(event.toolUseId)) {
         refreshWatchdogTimeout();
       }
