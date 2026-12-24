@@ -150,7 +150,7 @@ export function stripAssistantProtocolEnvelopes(text: string): string {
         continue;
       }
       changed = removed = true;
-      if (standalone && tag === 'ADDITIONAL_METADATA' && /^(?:<|&lt;)ADDITIONAL_METADATA(?:>|&gt;)\s*$/.test(tail)) {
+      if (standalone && tag === 'ADDITIONAL_METADATA' && plainTag(tail) === tag) {
         return kept.join('\n').trimEnd();
       }
       visible += rest.slice(0, match.index);
@@ -162,4 +162,13 @@ export function stripAssistantProtocolEnvelopes(text: string): string {
     if (!removed || visible.trim()) kept.push(visible);
   }
   return changed ? kept.join('\n').trimEnd() : text;
+}
+
+function plainTag(s: string): string {
+  let trimmed = s.trim();
+  if (trimmed.startsWith('&lt;')) trimmed = trimmed.slice(4);
+  else if (trimmed.startsWith('<')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('&gt;')) trimmed = trimmed.slice(0, -4);
+  else if (trimmed.endsWith('>')) trimmed = trimmed.slice(0, -1);
+  return trimmed;
 }

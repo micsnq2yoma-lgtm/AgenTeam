@@ -77,4 +77,13 @@ describe('BUG-1 protocol leak sanitization (complete & streaming)', () => {
     expect(stripped).toBe('<NO_REPLY>');
     expect(isSilentAssistantReplyText(stripped)).toBe(true);
   });
+
+  it('truncates trailing text after malformed ADDITIONAL_METADATA without closing angle bracket (Rust parity)', () => {
+    const rawSample = 'first\n<ADDITIONAL_METADATA\nleak\n</ADDITIONAL_METADATA>\nafter';
+    const spacedSample = 'first\n<ADDITIONAL_METADATA \nleak\n</ADDITIONAL_METADATA>\nafter';
+    const escapedSample = 'first\n&lt;ADDITIONAL_METADATA\nleak\n&lt;/ADDITIONAL_METADATA&gt;\nafter';
+    expect(sanitizeAssistantChannelText(rawSample)).toBe('first');
+    expect(sanitizeAssistantChannelText(spacedSample)).toBe('first');
+    expect(sanitizeAssistantChannelText(escapedSample)).toBe('first');
+  });
 });
