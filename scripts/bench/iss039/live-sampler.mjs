@@ -110,17 +110,17 @@ export function snapshotDirState(dirPath, options = {}) {
   if (!dirPath) {
     return { ok: false, exists: false, rootMtimeMs: null, entries: [], error: 'invalid_dir_path' };
   }
-  if (!existsSync(dirPath)) {
-    return { ok: true, exists: false, rootMtimeMs: null, entries: [], error: null };
-  }
 
   let rootStat;
   try {
     rootStat = lstatSync(dirPath);
   } catch (err) {
+    if (err?.code === 'ENOENT') {
+      return { ok: true, exists: false, rootMtimeMs: null, entries: [], error: null };
+    }
     return {
       ok: false,
-      exists: true,
+      exists: false,
       rootMtimeMs: null,
       entries: [],
       error: `root_stat_error:${err?.code || err?.message || 'unknown'}`,

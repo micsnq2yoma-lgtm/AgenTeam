@@ -615,4 +615,37 @@ describe('ISS-039 Stage 1 benchmark metrics & regression gate', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('P1-2 (non-ENOENT root stat error): fails closed instead of swallowing root errors via existsSync', () => {
+    const sampler = liveSampler as unknown as {
+      snapshotDirState: (dirPath: string) => { ok: boolean; exists: boolean; error: string | null };
+      verifyIsolation: (opts: {
+        realDataDirPath: string;
+        beforeSnapshot: unknown;
+        afterSnapshot: unknown;
+        remainingPidsCount: number;
+        sandboxExecuted: boolean;
+      }) => { isolationClean: boolean; realDataDirUnchanged: boolean };
+    };
+
+    // Null-byte path causes existsSync() to swallow the error as `false`, whereas lstatSync()
+    // deterministically throws ERR_INVALID_ARG_VALUE (non-ENOENT) across Windows and POSIX.
+    const invalidRootPath = join(tmpdir(), 'iss039-invalid\0root');
+    const before = sampler.snapshotDirState(invalidRootPath);
+    const after = sampler.snapshotDirState(invalidRootPath);
+
+    expect(before.ok).toBe(false);
+    expect(after.ok).toBe(false);
+    expect(before.error).toBeTruthy();
+
+    const check = sampler.verifyIsolation({
+      realDataDirPath: invalidRootPath,
+      beforeSnapshot: before,
+      afterSnapshot: after,
+      remainingPidsCount: 0,
+      sandboxExecuted: false,
+    });
+    expect(check.realDataDirUnchanged).toBe(false);
+    expect(check.isolationClean).toBe(false);
+  });
 });
