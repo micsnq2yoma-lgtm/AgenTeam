@@ -39,6 +39,22 @@ pub(super) struct Item {
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Queue {
+    #[serde(default)]
+    pub legacy: Option<BTreeSet<String>>,
+    #[serde(default)]
+    pub teams: BTreeMap<String, Team>,
+    #[serde(default)]
+    pub pinned: BTreeSet<String>,
+    #[serde(default)]
+    pub retained: BTreeSet<String>,
+    #[serde(default)]
+    pub trees: BTreeMap<String, crate::task_worktree::Lease>,
+    #[serde(default)]
+    pub refunded: BTreeSet<String>,
+    #[serde(default)]
+    pub budgets: BTreeMap<String, Budget>,
+    #[serde(default)]
+    pub borrowed: BTreeMap<String, Borrow>,
     pub paused: bool,
     pub items: Vec<Item>,
     pub policy: Policy,
@@ -95,6 +111,7 @@ impl Queue {
     pub fn runnable(&self, n: usize) -> bool {
         let i = &self.items[n];
         !self.paused
+            && self.enabled(&i.team)
             && i.state == State::Waiting
             && i.job.depends_on.iter().all(|id| {
                 self.items.iter().any(|d| {

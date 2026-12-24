@@ -51,6 +51,7 @@ fn queue_restart() {
     q.save(&path).unwrap();
     let mut q = Queue::load(&path).unwrap();
     assert!(q.paused && !q.runnable(0));
+    q.configure("team", true, None).unwrap();
     q.paused = false;
     assert!(q.runnable(0) && !q.runnable(1));
     q.items[0].state = State::Done;
@@ -100,4 +101,168 @@ fn volume_reservation_and_priority_boundaries() {
     assert!(rank(true, 2, 1, 86, true, false, 2, 5) < rank(false, 1, 0, 0, false, false, 0, 0));
     assert!(rank(false, 1, 0, 79, true, true, 2, 5) < rank(false, 1, 0, 80, false, false, 0, 0));
     assert!(rank(false, 1, 0, 0, false, false, 0, 2) < rank(false, 1, 0, 0, false, false, 0, 3));
+}
+#[test]
+fn desktop_team_contract() {
+    let mut q = Queue::default();
+    q.configure("b", true, None).unwrap();
+    q.configure("a", false, None).unwrap();
+    assert_eq!(q.desktop("b", 100)["enabled"], true);
+    q.add(
+        "b",
+        "root",
+        vec![Job {
+            id: "j".into(),
+            prompt: "secret".into(),
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    let i = &mut q.items[0];
+    i.state = State::Running;
+    i.assignment = Some(Assignment {
+        temporary: true,
+        session: "s".into(),
+        message: "m".into(),
+        ..Default::default()
+    });
+    assert!(q.record("a", "m").is_err());
+    assert!(q.stop_target("a", "m").is_err());
+    assert_eq!(q.stop_target("b", "m").unwrap(), "s");
+    assert!(!q.record("b", "m").unwrap().contains("secret"));
+    q.pin("b", "m", true).unwrap();
+    assert!(q.cancel_temp("a", "m").is_err());
+    q.cancel_temp("b", "m").unwrap();
+    assert!(!q.paused && q.items[0].state == State::Cancelled);
+    q.items[0].settled = Some(1);
+    assert_eq!(q.desktop("b", 1000)["assistants"][0]["pinned"], true);
+    q.pin("b", "m", false).unwrap();
+    assert_eq!(q.desktop("b", 1000)["assistants"], json!([]));
+}
+#[test]
+fn prepaid() {
+    let mut b = Budget::default();
+    assert!(!b.reserve("a", None, 100));
+    assert!(b.reserve("a", Some(60), 100));
+    assert!(!b.reserve("b", Some(60), 100));
+    b.finish("a", None).unwrap();
+    assert!(b.reserve("b", Some(100), 100));
+    b.finish("b", Some(40)).unwrap();
+    assert!(b.reserve("c", Some(60), 100));
+}
+#[test]
+fn backup_boundary() {
+    let mut route = Borrow::new("backup", 10);
+    assert!(!route.restore(610, true));
+    route.proven = true;
+    assert!(!route.restore(609, true));
+    assert!(!route.restore(610, false));
+    assert!(route.restore(610, true));
+}
+
+#[test]
+fn bootstrap_and_paid_limits() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(tmp.path().starts_with(std::env::temp_dir()));
+    std::fs::write(tmp.path().join("projects.json"), r#"[{"agentId":"old"}]"#).unwrap();
+    let mut q = Queue::default();
+    bootstrap(&mut q, tmp.path()).unwrap();
+    assert!(!q.enabled("old") && q.enabled("new"));
+    assert!(serde_json::from_value::<Limits>(
+        json!({"daily":1,"turns":1,"concurrent":1,"amount":10})
+    )
+    .is_err());
+    q.add(
+        "new",
+        "root",
+        vec![Job {
+            id: "one".into(),
+            prompt: "job".into(),
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    let a = Assignment {
+        message: "req".into(),
+        paid: true,
+        ..Default::default()
+    };
+    assert!(q.reserve_count(0, &a).is_err());
+    q.configure(
+        "new",
+        true,
+        Some(Limits {
+            daily: 1,
+            turns: 1,
+            concurrent: 1,
+        }),
+    )
+    .unwrap();
+    q.reserve_count(0, &a).unwrap();
+    let b = Assignment {
+        message: "other".into(),
+        paid: true,
+        ..Default::default()
+    };
+    assert!(q.reserve_count(0, &b).is_err());
+    q.finish_count("req", false).unwrap();
+    q.reserve_count(0, &b).unwrap();
+    q.finish_count("other", true).unwrap();
+    assert!(q.reserve_count(0, &a).is_err());
+}
+
+#[test]
+fn concurrent_budget_persists_one_winner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(root.starts_with(std::env::temp_dir()));
+    let successes = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|n| {
+                scope.spawn(move || {
+                    access_in(root, true, |q, _| {
+                        Ok(q.budgets.entry("day".into()).or_default().reserve(
+                            &n.to_string(),
+                            Some(60),
+                            100,
+                        ))
+                    })
+                    .unwrap()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|v| *v)
+            .count()
+    });
+    assert_eq!(successes, 1);
+    assert_eq!(
+        Queue::load(&root.join("dispatch-v1.json")).unwrap().budgets["day"]
+            .held
+            .len(),
+        1
+    );
+}
+#[test]
+fn fixed_backup_requires_exact_family_and_preserves_primary() {
+    let primary:Seat=serde_json::from_value(json!({
+ "team":"t","root":"root","session":"fixed","employee":"e","workspace":"repo","family":"gpt","model":"original","provider":"p","effort":"medium","role":"dev","quality":1,"cost":"Included","accountScope":"first","pool":"a","permission":"suggest","context":0,"matter":null,"scarce":false,"expires":999,"fingerprint":"f","write":false,"heavy":false,"browser":false,"peakBytes":0
+ })).unwrap();
+    let mut b = Backup {
+        primary: primary.clone(),
+        target: Seat {
+            session: String::new(),
+            employee: None,
+            pool: "b".into(),
+            provider: "alternate".into(),
+            account_scope: "second".into(),
+            ..primary.clone()
+        },
+    };
+    assert!(b.valid());
+    b.target.family = "other".into();
+    assert!(!b.valid());
+    assert!(b.primary == primary);
 }
