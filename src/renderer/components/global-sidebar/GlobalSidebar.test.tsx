@@ -3193,7 +3193,13 @@ describe('GlobalSidebar rail flyout', () => {
       mocks.activity = new Map([['row-8', 'completed']]);
       refresh();
       expect(screen.queryByText('Row 8')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toHaveTextContent(
+        String(i18n.t('app:globalSidebar.earlierCount', { count: 3 })),
+      );
+      fireEvent.click(document.querySelector('[data-global-sidebar-load-more]')!);
       expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeVisible();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toHaveTextContent('1');
     });
   });
 
@@ -3233,6 +3239,138 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.click(loadMore);
     expect(screen.getByText('Recent task 7')).toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
+  });
+
+  describe('folded earlier sessions under expand-more', () => {
+    function setupGroupedPaging(recentCount: number, earlierCount: number) {
+      vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+      mocks.forcedRail = false;
+      mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+      window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+        version: 1,
+        preferredMode: 'expanded',
+        collapsedWorkspaceKeys: [],
+        showAutomationSessions: true,
+        sessionView: 'all',
+      }));
+      const recentBaseMs = Date.parse('2026-12-05T12:00:00.000Z');
+      for (let index = 1; index <= recentCount; index += 1) {
+        const stamp = new Date(recentBaseMs - index * 60000).toISOString();
+        mocks.taskData.sessions.push({
+          id: `recent-${index}`,
+          agentDir: '/work/project-one',
+          title: `Recent task ${index}`,
+          createdAt: stamp,
+          lastActiveAt: stamp,
+        });
+      }
+      const earlierBaseMs = Date.parse('2026-12-01T12:00:00.000Z');
+      for (let index = 1; index <= earlierCount; index += 1) {
+        const stamp = new Date(earlierBaseMs - index * 60000).toISOString();
+        mocks.taskData.sessions.push({
+          id: `earlier-${index}`,
+          agentDir: '/work/project-one',
+          title: `Earlier task ${index}`,
+          createdAt: stamp,
+          lastActiveAt: stamp,
+        });
+      }
+      mocks.taskData.workspaceSessionStates.set('/work/project-one', { isLoading: false, error: null });
+      renderSidebar();
+      expandAllTeamCards();
+    }
+
+    const rows = () => document.querySelectorAll('[data-global-sidebar-session-row]');
+    const countLabel = (count: number) => String(i18n.t('app:globalSidebar.earlierCount', { count }));
+
+    it('renders one merged expand-more row first and reveals earlier collapsed after expanding recent', () => {
+      setupGroupedPaging(8, 5);
+
+      const loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
+      expect(loadMore).toBeInTheDocument();
+      expect(document.querySelectorAll('[data-global-sidebar-load-more]')).toHaveLength(1);
+      expect(loadMore).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
+      expect(loadMore).toHaveTextContent(countLabel(8));
+      expect(loadMore).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
+      expect(loadMore.firstElementChild?.tagName).toBe('SPAN');
+      expect(loadMore.querySelector('svg')).toBeTruthy();
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(rows()).toHaveLength(5);
+      expect(screen.queryByText('Earlier task 1')).not.toBeInTheDocument();
+
+      fireEvent.click(loadMore);
+
+      expect(screen.getByText('Recent task 6')).toBeInTheDocument();
+      expect(screen.getByText('Recent task 8')).toBeInTheDocument();
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
+      expect(rows()).toHaveLength(8);
+      const earlierSection = document.querySelector<HTMLElement>('[data-global-sidebar-earlier-section]')!;
+      expect(earlierSection).toBeInTheDocument();
+      const earlierToggle = earlierSection.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
+      expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
+      expect(earlierToggle).toHaveTextContent(String(i18n.t('app:globalSidebar.earlier')));
+      expect(earlierToggle).toHaveTextContent(countLabel(5));
+      expect(screen.queryByText('Earlier task 1')).not.toBeInTheDocument();
+
+      fireEvent.click(earlierToggle);
+      expect(earlierToggle).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByText('Earlier task 1')).toBeInTheDocument();
+      expect(screen.getByText('Earlier task 5')).toBeInTheDocument();
+      expect(rows()).toHaveLength(13);
+    });
+
+    it('conserves the merged count across multiple recent pages without double counting earlier', () => {
+      setupGroupedPaging(24, 5);
+
+      let loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
+      expect(loadMore).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
+      expect(loadMore).toHaveTextContent(countLabel(24));
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(rows()).toHaveLength(5);
+
+      fireEvent.click(loadMore);
+
+      expect(screen.getByText('Recent task 10')).toBeInTheDocument();
+      expect(screen.queryByText('Recent task 11')).not.toBeInTheDocument();
+      expect(rows()).toHaveLength(10);
+      loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
+      expect(loadMore).toHaveTextContent(countLabel(14));
+      expect(loadMore).not.toHaveTextContent(countLabel(24));
+      const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
+      expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
+      expect(earlierToggle).toHaveTextContent(countLabel(5));
+      expect(screen.queryByText('Earlier task 1')).not.toBeInTheDocument();
+      // 10 visible recent + 14 hidden recent + 5 folded earlier = 29 sessions.
+      expect(10 + 14 + 5).toBe(29);
+
+      fireEvent.click(loadMore);
+      expect(screen.getByText('Recent task 15')).toBeInTheDocument();
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toHaveTextContent(countLabel(9));
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toHaveAttribute('aria-expanded', 'false');
+
+      fireEvent.click(document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!);
+      expect(screen.getByText('Earlier task 1')).toBeInTheDocument();
+      expect(screen.getByText('Earlier task 5')).toBeInTheDocument();
+      expect(rows()).toHaveLength(20);
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toHaveTextContent(countLabel(9));
+    });
+
+    it('shows the single collapsed earlier row directly when there are no hidden recent sessions', () => {
+      setupGroupedPaging(3, 5);
+
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
+      expect(document.querySelectorAll('[data-global-sidebar-earlier-section]')).toHaveLength(1);
+      const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
+      expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
+      expect(earlierToggle).toHaveTextContent(countLabel(5));
+      expect(rows()).toHaveLength(3);
+      expect(screen.queryByText('Earlier task 1')).not.toBeInTheDocument();
+
+      fireEvent.click(earlierToggle);
+      expect(screen.getByText('Earlier task 1')).toBeInTheDocument();
+      expect(screen.getByText('Earlier task 5')).toBeInTheDocument();
+      expect(rows()).toHaveLength(8);
+    });
   });
 });
 
