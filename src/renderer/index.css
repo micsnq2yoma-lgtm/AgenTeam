@@ -4291,6 +4291,12 @@ html[data-color-scheme='dark'] {
    Court ('法庭') Theme — Exact User-Calibrated Chrome & High-Contrast Bubbles
    Scoped strictly to html[data-theme-id='court']; zero impact on other themes.
    ========================================================================== */
+html[data-theme-id='court'] {
+  --chat-surface: var(--paper);
+  --chat-surface-a0: var(--paper-a0);
+  --workspace-panel-bg: var(--paper);
+}
+
 html[data-theme-id='court'][data-color-scheme='light'] .user-message-bubble {
   --user-bubble-bg: #000000;
   --user-bubble-bg-a0: rgb(0 0 0 / 0);

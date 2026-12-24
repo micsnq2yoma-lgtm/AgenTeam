@@ -621,6 +621,19 @@ describe('production Theme contrast', () => {
     expect(dark.get('--accent')).toBe('#6a8dd8');
     expect(dark.get('--line')).toBe('#282828');
   });
+
+  it('maps court chat-surface and workspace-panel-bg to --paper instead of --paper-elevated', () => {
+    const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+    const decls = new Map<string, string>();
+    css.walkRules(rule => {
+      if (rule.selector === "html[data-theme-id='court']") {
+        rule.walkDecls(decl => { decls.set(decl.prop, decl.value.trim()); });
+      }
+    });
+    expect(decls.get('--chat-surface')).toBe('var(--paper)');
+    expect(decls.get('--chat-surface-a0')).toBe('var(--paper-a0)');
+    expect(decls.get('--workspace-panel-bg')).toBe('var(--paper)');
+  });
 });
 
 it('keeps the launcher band distinct and team, chevron, placeholder and toolbar readable', () => {
