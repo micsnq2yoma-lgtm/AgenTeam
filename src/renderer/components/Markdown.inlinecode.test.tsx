@@ -389,4 +389,51 @@ describe('Markdown inline-code file paths', () => {
       expect(screen.queryByRole('link', { name: value })).not.toBeInTheDocument();
     },
   );
+
+  it('renders angle-bracket XML/protocol inline code as plain code without file links while keeping real file paths clickable (DEF-024)', async () => {
+    const angleTokens = [
+      '<USER_REQUEST>',
+      '<CHANNEL_CONTEXT>',
+      '<ADDITIONAL_METADATA>',
+      '<system-reminder>',
+      '</USER_REQUEST>',
+    ];
+    mocks.checkPaths.mockImplementation(async ({ paths }: { paths: string[] }) => ({
+      results: Object.fromEntries(
+        paths.map((p) => {
+          if (p === 'src/App.tsx' || p === 'README.md') {
+            return [p, { exists: true, type: 'file' as const }];
+          }
+          // Simulate Windows OS error 123 if illegal angle-bracket path ever reached backend
+          return [p, { exists: false, type: 'file' as const, error: 'invalid path syntax' }];
+        }),
+      ),
+    }));
+
+    renderMarkdown(
+      '协议标签 `<USER_REQUEST>`、`<CHANNEL_CONTEXT>`、`<ADDITIONAL_METADATA>`、`<system-reminder>`、`</USER_REQUEST>` 与真实文件 `src/App.tsx`、`README.md`。',
+    );
+
+    // Real file paths still promote to clickable links
+    const appLink = await screen.findByRole('link', { name: 'src/App.tsx' });
+    const readmeLink = await screen.findByRole('link', { name: 'README.md' });
+    expect(appLink).toBeInTheDocument();
+    expect(readmeLink).toBeInTheDocument();
+
+    // Angle-bracket inline code MUST stay ordinary monospace <code> with zero link/icon and zero backend path checks
+    for (const token of angleTokens) {
+      const codeEl = screen.getByText(token);
+      expect(codeEl.tagName).toBe('CODE');
+      expect(codeEl).not.toHaveClass('cursor-pointer');
+      expect(codeEl.closest('a')).toBeNull();
+      expect(screen.queryByRole('link', { name: token })).not.toBeInTheDocument();
+    }
+
+    const checkedPaths = mocks.checkPaths.mock.calls.flatMap(
+      ([arg]) => (arg as { paths?: string[] })?.paths ?? [],
+    );
+    for (const token of angleTokens) {
+      expect(checkedPaths).not.toContain(token);
+    }
+  });
 });

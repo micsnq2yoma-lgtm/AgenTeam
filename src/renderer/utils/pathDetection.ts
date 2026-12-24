@@ -28,6 +28,9 @@ function hasControlCharacter(value: string): boolean {
 export function looksLikeFilePath(text: string): boolean {
   const path = text.trim();
   if (!path || path.length > 4096 || hasControlCharacter(path)) return false;
+  // Angle brackets are illegal in Windows paths and denote XML/HTML/protocol
+  // tags (e.g. `<USER_REQUEST>`, `</tag>`, `Array<T>`) rather than file paths.
+  if (path.includes('<') || path.includes('>')) return false;
   if (/^file:\/\//i.test(path)) return true;
   // A trailing source location is not a URI scheme (README.md:12:3).
   const withoutLocation = path.replace(/:(\d+)(?::\d+)?$/, '');
