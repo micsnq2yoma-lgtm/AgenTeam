@@ -317,6 +317,21 @@ describe('GlobalSidebar rail flyout', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([{}, { agentId: 'agent' }])('aligns ordinary chat labels with the workspace title %j', (fields) => {
+    mocks.forcedRail = false;
+    const agentDir = '/work/plain';
+    const now = new Date().toISOString();
+    mocks.projects.push({ id: 'plain', name: 'Plain', path: agentDir, ...fields });
+    mocks.taskData.sessions.push({ id: 'chat', agentDir, title: 'Ordinary', createdAt: now, lastActiveAt: now });
+    renderSidebar({ activeTab: { id: 'chat', view: 'chat', sessionId: 'chat', agentDir } as never });
+    const row = screen.getByText('Ordinary').closest('[data-global-sidebar-session-row]');
+    expect(row).toHaveAttribute('aria-current', 'page');
+    expect(row).toHaveClass('pl-2');
+    // Title (4 + 4 + 4) and ordinary label (6 + 4 including the guide + 2) share column 12.
+    expect(row?.parentElement).toHaveClass('ml-6', 'border-l', 'pl-[calc(1rem-1px)]');
+    expect(document.querySelector('[data-global-sidebar-workspace-title]')?.parentElement).toHaveClass('pl-4', 'gap-4');
+  });
+
   it.each([{}, { agentId: 'agent' }])('opens the reassigned desk with persisted fields %j', async (fields) => {
     mocks.forcedRail = false;
     mocks.isTauri = true;
@@ -2956,7 +2971,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
     expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(earlierToggle).toHaveClass('pl-[30px]', 'pr-3', 'text-sm', 'font-normal');
+    expect(earlierToggle).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
     // Left slot starts directly with the text label (no leading chevron offsetting the left axis).
     expect(earlierToggle.firstElementChild?.tagName).toBe('SPAN');
     expect(earlierToggle.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.earlier')));
@@ -2974,7 +2989,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.queryByText('Old task 6')).not.toBeInTheDocument();
 
     const loadMoreEarlier = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-load-more]')!;
-    expect(loadMoreEarlier).toHaveClass('pl-[30px]', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMoreEarlier).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
     expect(loadMoreEarlier.firstElementChild?.tagName).toBe('SPAN');
     expect(loadMoreEarlier.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
     expect(loadMoreEarlier).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 1 })));
@@ -3209,7 +3224,7 @@ describe('GlobalSidebar rail flyout', () => {
     expandAllTeamCards();
     const loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
     expect(loadMore).toBeInTheDocument();
-    expect(loadMore).toHaveClass('pl-[30px]', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMore).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
     expect(loadMore.firstElementChild?.tagName).toBe('SPAN');
     expect(loadMore.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
     expect(loadMore).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 2 })));
