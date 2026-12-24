@@ -1167,7 +1167,7 @@ fn a_store_written_before_this_version_still_opens() {
 fn a_long_lived_matter_stays_small() {
     let (_dir, store) = fixture();
     let id = store.host_start(create(), "reply:0", "dev").unwrap().0["id"].clone();
-    for n in 0..300 {
+    for n in 0..2100 {
         store
             .host_finish(&format!("reply:{n}"), "dev", false, now())
             .unwrap();
@@ -1178,10 +1178,10 @@ fn a_long_lived_matter_stays_small() {
     }
     let row = store.lock().unwrap().get(id.as_str().unwrap()).unwrap();
     let trace = row.host_trace.unwrap();
-    assert_eq!(trace.finished.len(), 256);
+    assert_eq!(trace.finished.len(), 2048);
     // The oldest go first, not the smallest.
     assert!(!trace.finished.contains_key("reply:0"));
-    assert!(trace.finished.contains_key("reply:299"));
+    assert!(trace.finished.contains_key("reply:2099"));
 }
 
 #[test]
@@ -1483,7 +1483,24 @@ fn stale_candidate_ttl_2h_strip_wrapper_and_legacy_self_heal_never_touches_confi
     assert_eq!(exp, t0 + 2 * 3_600_000);
 
     // 3. Upgrade self-heal hides stale legacy candidates (>2h idle or wrapper title) while never touching Confirmed.
-    let confirmed = store.execute("create", create(), None).unwrap();
+    let confirmed = store
+        .execute(
+            "create",
+            json!({
+                "expectedRevision": 0,
+                "title": "confirmed report",
+                "teamId": "team",
+                "workspaceId": "ws",
+                "ownerEmployeeId": "owner",
+                "sourceAnchor": {
+                    "sourceKind": "manual",
+                    "sessionId": "s",
+                    "channelKind": "desktop"
+                }
+            }),
+            None,
+        )
+        .unwrap();
     let confirmed_id = confirmed["id"].as_str().unwrap().to_owned();
     {
         let mut st = store.lock().unwrap();
@@ -1610,7 +1627,24 @@ fn host_disk_wait_clears_confirmed_only_with_goal_exclusion_and_zero_red_dot() {
     assert_eq!(res_cand.cleared, 0);
 
     // Confirmed matter with matching lease generation clears wait at 0 tokens; active goal blocks continuation.
-    let conf = store.execute("create", create(), None).unwrap();
+    let conf = store
+        .execute(
+            "create",
+            json!({
+                "expectedRevision": 0,
+                "title": "confirmed watch target",
+                "teamId": "team",
+                "workspaceId": "ws",
+                "ownerEmployeeId": "owner",
+                "sourceAnchor": {
+                    "sourceKind": "manual",
+                    "sessionId": "s",
+                    "channelKind": "desktop"
+                }
+            }),
+            None,
+        )
+        .unwrap();
     let conf_id = conf["id"].as_str().unwrap().to_owned();
     store
         .execute(

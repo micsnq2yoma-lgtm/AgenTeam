@@ -529,9 +529,12 @@ fn the_title_is_what_the_person_said() {
         assert_eq!(input["title"], "重构登录模块并补测试", "{short}");
         assert_eq!(input["sourceAnchor"]["quote"], short);
     }
-    // Neither says anything safe: the answer is still better than no card.
-    let input = World::new(root, "继续").open("https://example.org/?token=secret");
-    assert_eq!(input["title"], "继续");
+    // Neither says anything safe: refuse to create a short-confirmation fragment card (ISS-040 4A).
+    let mut secret_msg = request("desk");
+    secret_msg.text = "https://example.org/?token=secret".into();
+    assert!(World::new(root, "继续")
+        .send(&desktop(), &secret_msg, None)
+        .is_err());
 }
 
 #[test]
