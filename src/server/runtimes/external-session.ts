@@ -1,7 +1,7 @@
 import { assertCoordinatorRuntimePermission } from '../employees/coordinator-guardrails';
-import { detectCuseInvocation, reportCusePostToolUse, reportCusePreToolUse } from '../tools/cuse-companion-bridge';
+import { detectCuseInvocation, ExternalCuseBridgeTracker } from '../tools/cuse-companion-bridge';
 
-const activeExternalCuseTools = new Map<string, { toolName: string; toolInput: unknown }>();
+const externalCuseBridge = new ExternalCuseBridgeTracker();
 import { loadHostSystemSkill, withHostSkill } from '../host-system-skill';
 import { joinAssistantTextBlocks } from '../../shared/silentReply';
 import { createHash } from 'node:crypto';
@@ -11062,11 +11062,28 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         !!event.subAgent,
       );
       if (detectCuseInvocation(event.toolName, event.input)) {
-        activeExternalCuseTools.set(event.toolUseId, {
+        void externalCuseBridge.handleToolUseStart({
+          toolUseId: event.toolUseId,
           toolName: event.toolName,
           toolInput: event.input,
+          onBlocked: (reason) => {
+            console.warn(
+              `[external-session] desktop control emergency stop blocked cuse tool_use_start toolUseId=${event.toolUseId}: ${reason}`,
+            );
+            const active = getExternalActivePair();
+            if (active?.runtime.interruptTurn) {
+              void active.runtime.interruptTurn(active.process).catch((err) => {
+                console.error(
+                  `[external-session] interruptTurn failed after desktop emergency stop; falling back to stopExternalSession:`,
+                  err,
+                );
+                void stopExternalSession({ preserveQueue: false }).catch(() => {});
+              });
+            } else {
+              void stopExternalSession({ preserveQueue: false }).catch(() => {});
+            }
+          },
         });
-        void reportCusePreToolUse(event.toolName, event.input);
       }
       // PRD 0.2.27 — sub-agent tool nests under its spawn card. If the parent
       // card is still streaming, the call is cached and attached when the parent
@@ -11233,11 +11250,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     }
 
     case 'tool_result': {
-      const activeCuse = activeExternalCuseTools.get(event.toolUseId);
-      if (activeCuse) {
-        activeExternalCuseTools.delete(event.toolUseId);
-        void reportCusePostToolUse(activeCuse.toolName, activeCuse.toolInput);
-      }
+      void externalCuseBridge.handleToolResult(event.toolUseId);
       if (activeWatchdogTools.delete(event.toolUseId)) {
         refreshWatchdogTimeout();
       }
@@ -11455,124 +11468,161 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     }
 
     case 'permission_request': {
-      if (autoDenyNonInteractiveRequest(event)) break;
-      if (autoAllowCronPermissionRequest(event)) break;
-      if (autoAllowFullAgencyNativeCardRequest(event)) break;
-      const blocksRoot = event.affectsRootActivity ?? (event.review?.actor
-        ? event.review.actor.origin === 'root'
-        : !event.rootToolUseId || event.rootToolUseId === event.toolUseId);
-      if (event.interactionKind === 'plan_approval') {
-        const questions = Array.isArray(event.input.questions)
-          ? event.input.questions
-          : [];
-        const question =
-          questions[0] &&
-          typeof questions[0] === 'object' &&
-          !Array.isArray(questions[0])
-            ? (questions[0] as Record<string, unknown>)
-            : {};
-        const requestPayload = {
-          requestId: event.requestId,
-          sessionId: getCurrentBoundSessionId() || undefined,
-          blocksRoot,
-          ...(typeof question.detail === 'string'
-            ? { plan: question.detail }
-            : {}),
-          allowedPrompts: [] as [],
-        };
-        setExternalInteractiveRequest(event.requestId, {
-          type: 'exit-plan-mode:request',
-          data: requestPayload,
-        });
-        broadcast('exit-plan-mode:request', requestPayload);
-        break;
-      }
-      // AskUserQuestion carries a structured payload (questions/options/previews) and
-      // needs the dedicated wizard UI, not the generic allow/deny card. Route it through
-      // the ask-user-question:request channel so the frontend mounts AskUserQuestionPrompt
-      // and the user's answers flow back as CC `updatedInput.answers`.
-      if (
-        event.toolName === 'AskUserQuestion' &&
-        isAskUserQuestionInput(event.input)
-      ) {
-        setExternalAskUserQuestion(event.requestId, {
-          input: event.input as Record<string, unknown>,
-        });
-        const questions = event.input.questions;
-        const previewFormat: 'html' | 'markdown' = 'html';
-        const requestPayload = {
-          requestId: event.requestId,
-          sessionId: getCurrentBoundSessionId() || undefined,
-          blocksRoot,
-          questions,
-          previewFormat,
-        };
-        setExternalInteractiveRequest(event.requestId, {
-          type: 'ask-user-question:request',
-          data: requestPayload,
-        });
-        broadcast('ask-user-question:request', requestPayload);
-        if (supportsHostAskUserQuestion(getExternalLifecycleScenario())) {
-          fireExternalImCallback(
-            'ask-user-question-request',
-            JSON.stringify(requestPayload),
-          );
+      const dispatchExternalPermissionRequest = () => {
+        if (autoDenyNonInteractiveRequest(event)) return;
+        if (autoAllowCronPermissionRequest(event)) return;
+        if (autoAllowFullAgencyNativeCardRequest(event)) return;
+        const blocksRoot = event.affectsRootActivity ?? (event.review?.actor
+          ? event.review.actor.origin === 'root'
+          : !event.rootToolUseId || event.rootToolUseId === event.toolUseId);
+        if (event.interactionKind === 'plan_approval') {
+          const questions = Array.isArray(event.input.questions)
+            ? event.input.questions
+            : [];
+          const question =
+            questions[0] &&
+            typeof questions[0] === 'object' &&
+            !Array.isArray(questions[0])
+              ? (questions[0] as Record<string, unknown>)
+              : {};
+          const requestPayload = {
+            requestId: event.requestId,
+            sessionId: getCurrentBoundSessionId() || undefined,
+            blocksRoot,
+            ...(typeof question.detail === 'string'
+              ? { plan: question.detail }
+              : {}),
+            allowedPrompts: [] as [],
+          };
+          setExternalInteractiveRequest(event.requestId, {
+            type: 'exit-plan-mode:request',
+            data: requestPayload,
+          });
+          broadcast('exit-plan-mode:request', requestPayload);
+          return;
         }
-        break;
-      }
+        // AskUserQuestion carries a structured payload (questions/options/previews) and
+        // needs the dedicated wizard UI, not the generic allow/deny card. Route it through
+        // the ask-user-question:request channel so the frontend mounts AskUserQuestionPrompt
+        // and the user's answers flow back as CC `updatedInput.answers`.
+        if (
+          event.toolName === 'AskUserQuestion' &&
+          isAskUserQuestionInput(event.input)
+        ) {
+          setExternalAskUserQuestion(event.requestId, {
+            input: event.input as Record<string, unknown>,
+          });
+          const questions = event.input.questions;
+          const previewFormat: 'html' | 'markdown' = 'html';
+          const requestPayload = {
+            requestId: event.requestId,
+            sessionId: getCurrentBoundSessionId() || undefined,
+            blocksRoot,
+            questions,
+            previewFormat,
+          };
+          setExternalInteractiveRequest(event.requestId, {
+            type: 'ask-user-question:request',
+            data: requestPayload,
+          });
+          broadcast('ask-user-question:request', requestPayload);
+          if (supportsHostAskUserQuestion(getExternalLifecycleScenario())) {
+            fireExternalImCallback(
+              'ask-user-question-request',
+              JSON.stringify(requestPayload),
+            );
+          }
+          return;
+        }
 
-      // Store suggestions so respondExternalPermission can echo them back for "always_allow"
-      setExternalPermissionSuggestions(event.requestId, event.suggestions);
-      const requestPayload = {
-        requestId: event.requestId,
-        sessionId: getCurrentBoundSessionId() || undefined,
-        blocksRoot,
-        toolName: event.toolName,
-        toolUseId: event.toolUseId,
-        input:
-          event.review || event.reviewRef || event.inputRef
-            ? ''
-            : event.permissionOptions
-              ? JSON.stringify(event.input)
-              : typeof event.input === 'object'
-                ? JSON.stringify(event.input).slice(0, 500)
-                : String(event.input ?? '').slice(0, 500),
-        ...(event.inputRef === undefined ? {} : { inputRef: event.inputRef }),
-        ...(event.permissionOptions === undefined ? {} : { permissionOptions: event.permissionOptions }),
-        ...(event.review === undefined ? {} : { review: event.review }),
-        ...(event.reviewRef === undefined
-          ? {}
-          : { reviewRef: event.reviewRef }),
-        ...(event.rootToolUseId === undefined
-          ? {}
-          : { rootToolUseId: event.rootToolUseId }),
-        ...(event.display === undefined ? {} : { display: event.display }),
-        ...(event.defaultToNo === undefined ? {} : { defaultToNo: event.defaultToNo }),
-        ...(event.suppressAlwaysAllowRule === undefined ? {} : { suppressAlwaysAllowRule: event.suppressAlwaysAllowRule }),
-      };
-      setExternalInteractiveRequest(event.requestId, {
-        type: 'permission:request',
-        data: requestPayload,
-      });
-      broadcast('permission:request', requestPayload);
-      fireExternalImCallback(
-        'permission-request',
-        JSON.stringify({
+        // Store suggestions so respondExternalPermission can echo them back for "always_allow"
+        setExternalPermissionSuggestions(event.requestId, event.suggestions);
+        const requestPayload = {
           requestId: event.requestId,
+          sessionId: getCurrentBoundSessionId() || undefined,
+          blocksRoot,
           toolName: event.toolName,
-          input: event.input,
-          ...(event.permissionOptions === undefined
-            ? {}
-            : { permissionOptions: event.permissionOptions }),
-          ...(event.suppressAlwaysAllowRule === undefined
-            ? {}
-            : { suppressAlwaysAllowRule: event.suppressAlwaysAllowRule }),
+          toolUseId: event.toolUseId,
+          input:
+            event.review || event.reviewRef || event.inputRef
+              ? ''
+              : event.permissionOptions
+                ? JSON.stringify(event.input)
+                : typeof event.input === 'object'
+                  ? JSON.stringify(event.input).slice(0, 500)
+                  : String(event.input ?? '').slice(0, 500),
+          ...(event.inputRef === undefined ? {} : { inputRef: event.inputRef }),
+          ...(event.permissionOptions === undefined ? {} : { permissionOptions: event.permissionOptions }),
           ...(event.review === undefined ? {} : { review: event.review }),
           ...(event.reviewRef === undefined
             ? {}
             : { reviewRef: event.reviewRef }),
-        }),
-      );
+          ...(event.rootToolUseId === undefined
+            ? {}
+            : { rootToolUseId: event.rootToolUseId }),
+          ...(event.display === undefined ? {} : { display: event.display }),
+          ...(event.defaultToNo === undefined ? {} : { defaultToNo: event.defaultToNo }),
+          ...(event.suppressAlwaysAllowRule === undefined ? {} : { suppressAlwaysAllowRule: event.suppressAlwaysAllowRule }),
+        };
+        setExternalInteractiveRequest(event.requestId, {
+          type: 'permission:request',
+          data: requestPayload,
+        });
+        broadcast('permission:request', requestPayload);
+        fireExternalImCallback(
+          'permission-request',
+          JSON.stringify({
+            requestId: event.requestId,
+            toolName: event.toolName,
+            input: event.input,
+            ...(event.permissionOptions === undefined
+              ? {}
+              : { permissionOptions: event.permissionOptions }),
+            ...(event.suppressAlwaysAllowRule === undefined
+              ? {}
+              : { suppressAlwaysAllowRule: event.suppressAlwaysAllowRule }),
+            ...(event.review === undefined ? {} : { review: event.review }),
+            ...(event.reviewRef === undefined
+              ? {}
+              : { reviewRef: event.reviewRef }),
+          }),
+        );
+      };
+
+      // Fail-closed desktop control emergency-stop gate for External Runtime `cuse` calls:
+      // must run BEFORE auto-allow fast paths and BEFORE broadcasting approval UI.
+      if (detectCuseInvocation(event.toolName, event.input)) {
+        void externalCuseBridge.gatePermissionRequest({
+          toolUseId: event.toolUseId,
+          toolName: event.toolName,
+          toolInput: event.input,
+          onDeny: (reason) => {
+            console.warn(
+              `[external-session] desktop control emergency stop denied cuse permission_request requestId=${event.requestId}: ${reason}`,
+            );
+            const active = getExternalActivePair();
+            if (active) {
+              void active.runtime
+                .respondPermission(
+                  active.process,
+                  event.requestId,
+                  'deny',
+                  reason,
+                )
+                .catch((err) =>
+                  console.error(
+                    `[external-session] desktop emergency-stop deny failed for requestId=${event.requestId}:`,
+                    err,
+                  ),
+                );
+            }
+          },
+          onAllow: dispatchExternalPermissionRequest,
+        });
+        break;
+      }
+
+      dispatchExternalPermissionRequest();
       break;
     }
 

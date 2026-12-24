@@ -120,6 +120,181 @@ function classifyCuseSubcommand(rawSub: string | undefined): DetectedCuseInvocat
   return { subcommand: sub || 'unknown', isCapture: false, prePhase: 'acting' };
 }
 
+const VALUE_TAKING_GLOBAL_FLAGS = new Set([
+  '--format',
+  '-f',
+  '--timeout',
+  '-t',
+  '--out',
+  '-o',
+  '--output',
+  '--config',
+  '-c',
+  '--log-level',
+  '--display',
+  '--monitor',
+  '--target',
+  '--window',
+  '--app',
+  '--profile',
+  '--host',
+  '--port',
+  '--cwd',
+  '--dir',
+]);
+
+const LEADING_COMMAND_WRAPPERS = new Set(['env', 'command', 'nohup', 'time']);
+
+interface ShellToken {
+  value: string;
+  quoted: boolean;
+}
+
+/**
+ * Split a shell command line into command segments at unquoted command
+ * separators (`;`, `&&`, `||`, `|`, `&`, `(`, `)`, newlines), respecting single
+ * and double quotes so mentions inside string arguments (e.g. `echo "excuse status"`,
+ * `git commit -m "excuse reasons"`) never masquerade as a command invocation.
+ */
+function splitShellCommandSegments(command: string): ShellToken[][] {
+  const segments: ShellToken[][] = [];
+  let currentSegment: ShellToken[] = [];
+  let currentToken = '';
+  let currentQuoted = false;
+  let hasToken = false;
+  let quote: '"' | "'" | null = null;
+
+  const pushToken = () => {
+    if (hasToken) {
+      currentSegment.push({ value: currentToken, quoted: currentQuoted });
+      currentToken = '';
+      currentQuoted = false;
+      hasToken = false;
+    }
+  };
+
+  const pushSegment = () => {
+    pushToken();
+    if (currentSegment.length > 0) {
+      segments.push(currentSegment);
+      currentSegment = [];
+    }
+  };
+
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\' && i + 1 < command.length && (command[i + 1] === '"' || command[i + 1] === '\\')) {
+        currentToken += command[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+        continue;
+      }
+      currentToken += ch;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      currentQuoted = true;
+      hasToken = true;
+      continue;
+    }
+
+    if (ch === '\n' || ch === '\r' || ch === ';' || ch === '(' || ch === ')') {
+      pushSegment();
+      continue;
+    }
+
+    if (ch === '|') {
+      if (command[i + 1] === '|') i += 1;
+      pushSegment();
+      continue;
+    }
+
+    if (ch === '&') {
+      // Preserve redirections like `2>&1` / `<&0` as part of the current token.
+      const prev = i > 0 ? command[i - 1] : '';
+      if (prev === '>' || prev === '<') {
+        currentToken += ch;
+        hasToken = true;
+        continue;
+      }
+      if (command[i + 1] === '&') i += 1;
+      pushSegment();
+      continue;
+    }
+
+    if (/\s/.test(ch)) {
+      pushToken();
+      continue;
+    }
+
+    currentToken += ch;
+    hasToken = true;
+  }
+
+  pushSegment();
+  return segments;
+}
+
+function isCuseBinaryToken(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  const base = trimmed.replace(/^.*[\\/]/, '').toLowerCase();
+  return base === 'cuse' || base === 'cuse.exe';
+}
+
+function extractSubcommandFromSegment(tokens: ShellToken[]): string | null {
+  let idx = 0;
+  // Skip leading unquoted env assignments (`FOO=bar`) and command wrappers (`env`, `command`, ...).
+  while (idx < tokens.length) {
+    const tok = tokens[idx];
+    if (!tok.quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.value)) {
+      idx += 1;
+      continue;
+    }
+    if (!tok.quoted && LEADING_COMMAND_WRAPPERS.has(tok.value.toLowerCase())) {
+      idx += 1;
+      continue;
+    }
+    break;
+  }
+
+  if (idx >= tokens.length) return null;
+  if (!isCuseBinaryToken(tokens[idx].value)) return null;
+
+  // Scan post-binary tokens, skipping leading global flags (`--json`, `--format json`, `--timeout=5000`, etc.).
+  for (let j = idx + 1; j < tokens.length; j += 1) {
+    const raw = tokens[j].value.trim();
+    if (!raw) continue;
+    if (raw === '--') break;
+    if (raw.startsWith('-')) {
+      const lower = raw.toLowerCase();
+      if (lower === '--help' || lower === '-h' || lower === '--version' || lower === '-v') {
+        return null;
+      }
+      if (raw.includes('=')) {
+        continue;
+      }
+      if (VALUE_TAKING_GLOBAL_FLAGS.has(lower)) {
+        j += 1; // skip paired flag value
+        continue;
+      }
+      continue;
+    }
+    if (/^[a-z][a-z0-9_-]*$/i.test(raw)) {
+      return raw;
+    }
+    return null;
+  }
+
+  return null;
+}
+
 /**
  * Detect whether a tool call invokes the bundled `cuse` binary (or `mcp__cuse__*`).
  * Extracts ONLY the normalized subcommand name (never arguments/text/titles).
@@ -141,14 +316,15 @@ export function detectCuseInvocation(
   const command = extractCommandText(toolInput);
   if (!command) return null;
 
-  // Match bundled `cuse.exe` / `cuse` binary invocations (quoted or unquoted path,
-  // or direct `cuse <subcommand>`), ignoring mentions inside unrelated paths.
-  const match = command.match(
-    /(?:^|[;&|(\s"'])?(?:[^\s"'&|;]*[\\/])?cuse(?:\.exe)?["']?\s+([a-z][a-z0-9_-]*)/i,
-  );
-  if (!match) return null;
+  const segments = splitShellCommandSegments(command);
+  for (const segment of segments) {
+    const subcommand = extractSubcommandFromSegment(segment);
+    if (subcommand) {
+      return classifyCuseSubcommand(subcommand);
+    }
+  }
 
-  return classifyCuseSubcommand(match[1]);
+  return null;
 }
 
 async function postDesktopControlActivity(
@@ -274,4 +450,115 @@ export async function reportCusePostToolUse(
     },
     deps,
   );
+}
+
+interface ActiveExternalCuseEntry {
+  toolName: string;
+  toolInput: unknown;
+  prePromise: Promise<CusePreToolDecision>;
+}
+
+const DEFAULT_EMERGENCY_STOP_REASON =
+  '桌面控制已由用户触发急停（EmergencyStopped），已立即中止后续桌面操作。请等待用户确认恢复后再继续。';
+
+/**
+ * Per-session coordinator for External Runtime `cuse` calls:
+ * 1. Fail-closed permission gating (`gatePermissionRequest`): denies before UI/auto-allow
+ *    when the Rust host is emergency-stopped.
+ * 2. Fail-closed auto-approved tool start (`handleToolUseStart`): triggers immediate
+ *    turn interruption when `reportCusePreToolUse` returns `blocked: true`.
+ * 3. Strict `pre -> post` serialization per `toolUseId` (`handleToolResult`): ensures
+ *    `capture_end` / `idle` never overtakes an in-flight `pre` report.
+ */
+export class ExternalCuseBridgeTracker {
+  private readonly activeTools = new Map<string, ActiveExternalCuseEntry>();
+
+  async gatePermissionRequest(params: {
+    toolUseId?: string;
+    toolName: string;
+    toolInput: unknown;
+    onDeny: (reason: string) => Promise<void> | void;
+    onAllow: () => void;
+    deps?: CuseBridgeDeps;
+  }): Promise<boolean> {
+    const detected = detectCuseInvocation(params.toolName, params.toolInput);
+    if (!detected) return false;
+
+    const prePromise = reportCusePreToolUse(
+      params.toolName,
+      params.toolInput,
+      params.deps,
+    );
+    if (params.toolUseId) {
+      this.activeTools.set(params.toolUseId, {
+        toolName: params.toolName,
+        toolInput: params.toolInput,
+        prePromise,
+      });
+    }
+
+    const decision = await prePromise;
+    if (decision.blocked) {
+      if (params.toolUseId) {
+        this.activeTools.delete(params.toolUseId);
+      }
+      await params.onDeny(decision.reason ?? DEFAULT_EMERGENCY_STOP_REASON);
+      return true;
+    }
+
+    params.onAllow();
+    return true;
+  }
+
+  handleToolUseStart(params: {
+    toolUseId: string;
+    toolName: string;
+    toolInput: unknown;
+    onBlocked: (reason: string) => Promise<void> | void;
+    deps?: CuseBridgeDeps;
+  }): Promise<CusePreToolDecision | null> {
+    const detected = detectCuseInvocation(params.toolName, params.toolInput);
+    if (!detected) return Promise.resolve(null);
+
+    const existing = this.activeTools.get(params.toolUseId);
+    const prePromise =
+      existing?.prePromise ??
+      reportCusePreToolUse(params.toolName, params.toolInput, params.deps);
+    if (!existing) {
+      this.activeTools.set(params.toolUseId, {
+        toolName: params.toolName,
+        toolInput: params.toolInput,
+        prePromise,
+      });
+    }
+
+    return prePromise.then(async (decision) => {
+      if (decision.blocked) {
+        await params.onBlocked(decision.reason ?? DEFAULT_EMERGENCY_STOP_REASON);
+      }
+      return decision;
+    });
+  }
+
+  async handleToolResult(
+    toolUseId: string,
+    deps?: CuseBridgeDeps,
+  ): Promise<void> {
+    const active = this.activeTools.get(toolUseId);
+    if (!active) return;
+    this.activeTools.delete(toolUseId);
+
+    // Strictly await the pre-tool report before emitting `capture_end` / `idle`
+    // so ultra-short `cuse` commands can never invert phase ordering.
+    const preDecision = await active.prePromise.catch(() => null);
+    if (preDecision?.blocked) {
+      return;
+    }
+
+    await reportCusePostToolUse(active.toolName, active.toolInput, deps);
+  }
+
+  clear(): void {
+    this.activeTools.clear();
+  }
 }

@@ -974,6 +974,10 @@ pub fn run() {
             browser::cmd_browser_show,
             browser::cmd_browser_hide,
             browser::cmd_browser_close,
+            // Desktop control & companion overlay (main window only; companion-overlay has zero command permissions)
+            desktop_control_runtime::cmd_desktop_control_status,
+            desktop_control_runtime::cmd_desktop_control_emergency_stop,
+            desktop_control_runtime::cmd_desktop_control_resume,
             // File utility commands
             commands::cmd_read_workspace_file,
             commands::cmd_write_workspace_file,

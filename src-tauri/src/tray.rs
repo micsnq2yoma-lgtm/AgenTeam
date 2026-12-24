@@ -19,6 +19,7 @@ const MENU_RECORDING: &str = "recording";
 const MENU_SETTINGS: &str = "settings";
 const MENU_FORCE_WAKE_LOCK: &str = "force_wake_lock";
 const MENU_DESKTOP_CONTROL_STOP: &str = "desktop_control_stop";
+const MENU_DESKTOP_CONTROL_RESUME: &str = "desktop_control_resume";
 const MENU_EXIT: &str = "exit";
 const MAIN_WINDOW_PRESENTATION_EVENT: &str = "main-window:presentation-changed";
 
@@ -52,6 +53,7 @@ pub struct TrayMenuHandles {
     pub settings: MenuItem<Wry>,
     pub force_wake_lock: CheckMenuItem<Wry>,
     pub desktop_control_stop: MenuItem<Wry>,
+    pub desktop_control_resume: MenuItem<Wry>,
     pub exit: MenuItem<Wry>,
 }
 
@@ -105,6 +107,14 @@ pub fn setup_tray(app: &tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error
         crate::i18n::t("tray.desktopControlStop", locale),
     )
     .build(app)?;
+    let initial_desktop_stopped =
+        crate::desktop_control_runtime::global_coordinator().status().emergency_stopped;
+    let desktop_control_resume_item = MenuItemBuilder::with_id(
+        MENU_DESKTOP_CONTROL_RESUME,
+        crate::i18n::t("tray.desktopControlResume", locale),
+    )
+    .enabled(initial_desktop_stopped)
+    .build(app)?;
     let exit_item =
         MenuItemBuilder::with_id(MENU_EXIT, crate::i18n::t("tray.exit", locale)).build(app)?;
 
@@ -114,6 +124,7 @@ pub fn setup_tray(app: &tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error
         .separator()
         .item(&force_wake_lock_item)
         .item(&desktop_control_stop_item)
+        .item(&desktop_control_resume_item)
         .separator()
         .item(&exit_item)
         .build()?;
@@ -224,6 +235,10 @@ pub fn setup_tray(app: &tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error
                         crate::companion_overlay::CompanionStopSource::HostTray,
                     );
                 }
+                MENU_DESKTOP_CONTROL_RESUME => {
+                    ulog_info!("[Tray] Desktop control resume clicked");
+                    let _ = handle_desktop_control_resume_action(Some(app));
+                }
                 MENU_EXIT => {
                     ulog_info!("[Tray] Exit menu clicked; requesting unified confirmation");
                     show_main_window(app);
@@ -261,6 +276,7 @@ pub fn setup_tray(app: &tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error
         settings: settings_item,
         force_wake_lock: force_wake_lock_item,
         desktop_control_stop: desktop_control_stop_item,
+        desktop_control_resume: desktop_control_resume_item,
         exit: exit_item,
     });
     app.manage(TrayProjectionState::default());
@@ -304,9 +320,39 @@ pub fn apply_tray_locale<R: Runtime>(
     {
         ulog_error!("[Tray] Failed to update desktop control stop label: {}", e);
     }
+    if let Err(e) = handles
+        .desktop_control_resume
+        .set_text(crate::i18n::t("tray.desktopControlResume", locale))
+    {
+        ulog_error!("[Tray] Failed to update desktop control resume label: {}", e);
+    }
     if let Err(e) = handles.exit.set_text(crate::i18n::t("tray.exit", locale)) {
         ulog_error!("[Tray] Failed to update exit label: {}", e);
     }
+}
+
+/// Synchronize the tray's desktop-control resume item enabled state with the
+/// coordinator's emergency-stop latch. Safe to call from any thread.
+pub fn sync_desktop_control_tray_state<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    emergency_stopped: bool,
+) {
+    let Some(handles) = app.try_state::<TrayMenuHandles>() else {
+        return;
+    };
+    if let Err(e) = handles.desktop_control_resume.set_enabled(emergency_stopped) {
+        ulog_warn!(
+            "[Tray] Failed to update desktop control resume enabled={}: {}",
+            emergency_stopped,
+            e
+        );
+    }
+}
+
+pub(crate) fn handle_desktop_control_resume_action<R: Runtime>(
+    app: Option<&tauri::AppHandle<R>>,
+) -> crate::desktop_control_runtime::DesktopControlStatus {
+    crate::desktop_control_runtime::global_coordinator().resume_after_stop(app)
 }
 
 pub fn set_recording_projection<R: Runtime>(app: &tauri::AppHandle<R>, record_id: Option<String>) {

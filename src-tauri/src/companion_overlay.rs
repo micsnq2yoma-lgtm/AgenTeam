@@ -636,7 +636,11 @@ impl CompanionOverlayController {
                 }
 
                 let mut current_rect = initial_rect;
-                let mut is_hidden = !thread_enabled.load(Ordering::Acquire);
+                // The overlay window is built with `.visible(false)` and
+                // `Win32OverlaySink::new` never passes `SWP_SHOWWINDOW`, so the
+                // native surface always starts hidden until the first `Clear`/`Moved`
+                // action calls `move_no_activate(rect)` to reveal it.
+                let mut is_hidden = true;
 
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
@@ -1833,6 +1837,48 @@ mod tests {
         });
         assert_eq!(valid_ack.outcome, OverlayActionOutcome::Clear);
         assert_eq!(move_calls.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn first_observing_after_fresh_spawn_calls_move_no_activate_to_show_hidden_window() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let initial = PhysicalRect::new(1684, 836, 220, 188);
+        let move_calls = Arc::new(AtomicU64::new(0));
+        let hide_calls = Arc::new(AtomicU64::new(0));
+        let sink = RecordingOverlaySink {
+            move_calls: Arc::clone(&move_calls),
+            hide_calls: Arc::clone(&hide_calls),
+            fail_move: Arc::new(AtomicBool::new(false)),
+            fail_hide: Arc::new(AtomicBool::new(false)),
+        };
+
+        let ctrl = CompanionOverlayController::spawn(
+            CompanionOverlayConfig { enabled: true },
+            initial,
+            sink,
+        )
+        .expect("spawn controller");
+
+        // Freshly created window is `.visible(false)`. First Observing/Acting
+        // request with `target_rect: None` hits `AvoidancePlan::Clear` and MUST
+        // call `move_no_activate` (with SWP_SHOWWINDOW | SWP_NOACTIVATE) to reveal it.
+        let ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: ctrl.current_generation(),
+            step_seq: 1,
+            layout_version: 1,
+            target_rect: None,
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors,
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(ack.outcome, OverlayActionOutcome::Clear);
+        assert!(
+            move_calls.load(Ordering::Acquire) >= 1,
+            "first Clear after fresh spawn must call move_no_activate to show the .visible(false) window"
+        );
+        assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Working);
     }
 
     #[test]

@@ -484,6 +484,9 @@ impl DesktopControlCoordinator {
                 crate::global_shortcut::unregister_desktop_emergency_stop_shortcut(app_handle);
             }
         }
+        if let Some(app_handle) = app {
+            crate::tray::sync_desktop_control_tray_state(app_handle, true);
+        }
         Self::emit_snapshot(app, &snapshot);
         status
     }
@@ -528,6 +531,9 @@ impl DesktopControlCoordinator {
             (status, snap)
         };
 
+        if let Some(app_handle) = app {
+            crate::tray::sync_desktop_control_tray_state(app_handle, false);
+        }
         Self::emit_snapshot(app, &snapshot);
         status
     }
@@ -586,6 +592,26 @@ impl DesktopControlCoordinator {
             companion_overlay::destroy_companion_overlay_window(app_handle);
         }
     }
+}
+
+/// Main-window command: read current desktop control & emergency-stop status.
+/// Only reachable from windows granted the default capability (`main`);
+/// `companion-overlay` has zero command permissions.
+#[tauri::command]
+pub fn cmd_desktop_control_status() -> DesktopControlStatus {
+    global_coordinator().status()
+}
+
+/// Main-window command: trigger single-authority emergency stop from Host Main UI.
+#[tauri::command]
+pub fn cmd_desktop_control_emergency_stop(app: AppHandle) -> DesktopControlStatus {
+    global_coordinator().emergency_stop(Some(&app), CompanionStopSource::HostMainUi)
+}
+
+/// Main-window command: explicitly resume desktop control after an emergency stop.
+#[tauri::command]
+pub fn cmd_desktop_control_resume(app: AppHandle) -> DesktopControlStatus {
+    global_coordinator().resume_after_stop(Some(&app))
 }
 
 #[cfg(test)]
@@ -699,5 +725,53 @@ mod tests {
         let st = coord.status();
         assert_eq!(st.phase, DesktopControlPhase::Hidden);
         assert!(!st.overlay_active);
+    }
+
+    #[test]
+    fn user_resume_entry_clears_emergency_stop_and_companion_capability_stays_read_only() {
+        // Verify tray i18n labels for both zh-CN and en-US exist.
+        assert_eq!(
+            crate::i18n::t("tray.desktopControlResume", crate::i18n::SupportedLocale::ZhCn),
+            "恢复桌面控制"
+        );
+        assert_eq!(
+            crate::i18n::t("tray.desktopControlResume", crate::i18n::SupportedLocale::EnUs),
+            "Resume Desktop Control"
+        );
+
+        // Verify global coordinator stop -> cmd_desktop_control_status -> tray resume flow.
+        let coord = global_coordinator();
+        let stopped = coord.emergency_stop::<tauri::Wry>(None, CompanionStopSource::HostTray);
+        assert!(stopped.emergency_stopped);
+        assert!(cmd_desktop_control_status().emergency_stopped);
+
+        let resumed = crate::tray::handle_desktop_control_resume_action::<tauri::Wry>(None);
+        assert!(!resumed.emergency_stopped);
+        assert!(!cmd_desktop_control_status().emergency_stopped);
+
+        let allowed = coord.report_activity::<tauri::Wry>(
+            None,
+            req(DesktopControlActivityPhase::Observing),
+        );
+        assert!(allowed.allowed);
+        coord.shutdown::<tauri::Wry>(None);
+
+        // Double-check companion-overlay capability remains strictly read-only event-only.
+        let cap_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("capabilities")
+            .join("companion-overlay.json");
+        let raw = std::fs::read_to_string(&cap_path).expect("companion-overlay.json must exist");
+        let doc: serde_json::Value = serde_json::from_str(&raw).expect("valid JSON");
+        let perms: Vec<&str> = doc["permissions"]
+            .as_array()
+            .expect("permissions array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(
+            perms,
+            vec!["core:event:allow-listen", "core:event:allow-unlisten"]
+        );
+        assert!(!raw.contains("desktop_control"));
     }
 }
