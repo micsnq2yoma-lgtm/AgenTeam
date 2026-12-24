@@ -490,6 +490,23 @@ describe('MessageList footer status positioning', () => {
       streamingStore: store,
     })} />);
     expect(document.querySelector('[data-chat-status-row]')).toBeInTheDocument();
+
+    // P2-3: Transition window where fallback streamingMessage is an empty placeholder
+    // for the new id while TabStreamingStore still holds a renderable process snapshot
+    // (retained by createRetainedStreamingSelector): bottom StatusTimer must stay hidden.
+    const emptyPlaceholder: MessageType = {
+      id: 'stream-store-2',
+      role: 'assistant',
+      content: [],
+      timestamp: new Date(),
+    };
+    rerender(<MessageList {...createBaseProps({
+      isLoading: true,
+      streamingMessage: emptyPlaceholder,
+      streamingMessageId: 'stream-store-2',
+      streamingStore: store,
+    })} />);
+    expect(document.querySelector('[data-chat-status-row]')).toBeNull();
     store.dispose();
   });
 });

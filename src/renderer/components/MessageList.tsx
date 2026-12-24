@@ -822,25 +822,35 @@ const MessageList = memo(function MessageList({
 
   const streamingMessageId = streamingMessageIdProp ?? streamingMessage?.id ?? null;
 
+  const propStreamingMsg = useMemo(() => {
+    if (streamingMessage) return streamingMessage;
+    if (!streamingMessageId) return null;
+    return messages.find((m) => m.id === streamingMessageId) ?? null;
+  }, [streamingMessage, streamingMessageId, messages]);
+
   const getHasStoreTurnProcess = useCallback(() => {
     if (!isLoading || !effectiveStreamingStore) return false;
     const live = effectiveStreamingStore.getSnapshot();
     if (!live) return false;
-    if (streamingMessageId && live.id !== streamingMessageId) return false;
+    // Align with createRetainedStreamingSelector: when the fallback streaming
+    // row exists as an empty placeholder for a transitioning id while the store
+    // still holds a renderable snapshot, that retained snapshot renders the
+    // TurnProcessHeader, so keep the bottom StatusTimer hidden to avoid overlap.
+    const liveMatchesOrRetained =
+      !streamingMessageId ||
+      live.id === streamingMessageId ||
+      (propStreamingMsg !== null &&
+        !hasRenderableStreamingContent(propStreamingMsg) &&
+        hasRenderableStreamingContent(live));
+    if (!liveMatchesOrRetained) return false;
     return hasTurnProcessBlocks(live, isLoading);
-  }, [isLoading, effectiveStreamingStore, streamingMessageId]);
+  }, [isLoading, effectiveStreamingStore, streamingMessageId, propStreamingMsg]);
 
   const hasStoreTurnProcess = useSyncExternalStore(
     isLoading && effectiveStreamingStore ? effectiveStreamingStore.subscribe : noopStreamingSubscribe,
     getHasStoreTurnProcess,
     getHasStoreTurnProcess,
   );
-
-  const propStreamingMsg = useMemo(() => {
-    if (streamingMessage) return streamingMessage;
-    if (!streamingMessageId) return null;
-    return messages.find((m) => m.id === streamingMessageId) ?? null;
-  }, [streamingMessage, streamingMessageId, messages]);
 
   const hasStreamingTurnProcess =
     isLoading &&

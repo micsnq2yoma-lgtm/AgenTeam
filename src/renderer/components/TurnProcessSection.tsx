@@ -77,6 +77,7 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
   const { t: tChat } = useTranslation('chat');
   const canPresent = useMessageListCanPresent();
   const [fallbackElapsedSec, setFallbackElapsedSec] = useState(0);
+  const [peakLiveSec, setPeakLiveSec] = useState(0);
   const startTimeRef = useRef<number | null>(null);
 
   const isTurnActive = isTurnLoading ?? isStreaming;
@@ -136,10 +137,26 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
     [messageDurationMs, allProcessBlocks],
   );
 
+  // Track the highest live elapsed seconds observed for this turn instance so:
+  // 1) Switching from working -> trailing text streaming never jumps backward
+  //    from the live turn clock (e.g. 16s) to partial thinking sum (e.g. 4s);
+  // 2) External runtimes that finish without message.durationMs or thinking
+  //    durations still display the final settled duration instead of dropping
+  //    back to "completed N steps";
+  // 3) Historical non-streaming messages (no live clock / never active) keep
+  //    peakLiveSec === 0 and rely purely on completedSec.
+  const observedLiveSec = getQueryElapsedSeconds
+    ? queryElapsedSec
+    : (isWorking || isTurnActive ? fallbackElapsedSec : 0);
+  if (observedLiveSec > peakLiveSec) {
+    setPeakLiveSec(observedLiveSec);
+  }
+  const monotonicLiveSec = Math.max(peakLiveSec, observedLiveSec);
+
   const liveElapsedSec = getQueryElapsedSeconds
-    ? Math.max(queryElapsedSec, completedSec)
-    : fallbackElapsedSec;
-  const settledSec = completedSec > 0 ? completedSec : queryElapsedSec;
+    ? Math.max(monotonicLiveSec, completedSec)
+    : Math.max(fallbackElapsedSec, peakLiveSec);
+  const settledSec = Math.max(completedSec, monotonicLiveSec);
 
   const activeActionText = useMemo(() => {
     if (!isWorking) return '';
