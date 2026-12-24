@@ -64,6 +64,7 @@ vi.mock('@/components/ExitPlanModePrompt', () => ({
 }));
 
 import MessageList from './MessageList';
+import { createTabStreamingStore } from '@/context/tabStreamingStore';
 import { useQueryElapsedClock } from '@/hooks/useQueryElapsedClock';
 
 function msg(
@@ -168,7 +169,10 @@ describe('MessageList footer status positioning', () => {
     rerender(<MessageList {...props} />);
     expect(document.querySelector('[data-chat-status-row]')).toBe(row);
     expect(row).toHaveTextContent('31s');
-    expect(row?.querySelector('svg')).toHaveClass('animate-spin');
+    const brandMark = row?.querySelector('[data-testid="animated-brand-mark"]');
+    expect(brandMark).toHaveAttribute('data-size', 'sm');
+    expect(brandMark).toHaveAttribute('data-animated', 'true');
+    expect(brandMark?.querySelector('svg')).toHaveAttribute('width', '24');
   });
 
   it('keeps query elapsed time and the status row across footer content/layout changes', () => {
@@ -382,5 +386,127 @@ describe('MessageList footer status positioning', () => {
     expect(
       document.querySelector('[data-chat-status-row]'),
     ).toBeInTheDocument();
+  });
+
+  it('hides bottom StatusTimer when streamingMessage prop already has TurnProcessHeader blocks, but keeps waitingForInteraction and systemStatus', () => {
+    const thinkingMsg: MessageType = {
+      id: 'stream-1',
+      role: 'assistant',
+      content: [{ type: 'thinking', thinking: '分析问题中', isComplete: false }],
+      timestamp: new Date(),
+    };
+    const toolMsg: MessageType = {
+      id: 'stream-2',
+      role: 'assistant',
+      content: [{
+        type: 'tool_use',
+        tool: { id: 't1', name: 'Read', input: { file_path: 'a.ts' }, isLoading: true, streamIndex: 0 },
+      }],
+      timestamp: new Date(),
+    };
+
+    const { rerender } = renderList({
+      isLoading: true,
+      streamingMessage: thinkingMsg,
+      getQueryElapsedSeconds: () => 12,
+    });
+    expect(document.querySelector('[data-chat-status-row]')).toBeNull();
+
+    rerender(<MessageList {...createBaseProps({ isLoading: true, streamingMessage: toolMsg })} />);
+    expect(document.querySelector('[data-chat-status-row]')).toBeNull();
+
+    // systemStatus must still force the footer status row to show
+    rerender(<MessageList {...createBaseProps({
+      isLoading: true,
+      streamingMessage: thinkingMsg,
+      systemStatus: 'compacting',
+    })} />);
+    expect(document.querySelector('[data-chat-status-row]')).toBeInTheDocument();
+
+    // waitingForInteraction must still force the footer status row to show
+    rerender(<MessageList {...createBaseProps({
+      isLoading: true,
+      streamingMessage: toolMsg,
+      pendingPermission: { requestId: 'perm-1', toolName: 'Bash', input: '{}' },
+      onPermissionDecision: vi.fn(),
+    })} />);
+    expect(document.querySelector('[data-chat-waiting-for-interaction]')).toBeInTheDocument();
+  });
+
+  it('hides bottom StatusTimer via TabStreamingStore boolean selector when process blocks arrive and keeps pure waiting / starting aligned with 24px AnimatedBrandMark', () => {
+    const store = createTabStreamingStore({ initialActive: true });
+    const base = createBaseProps({
+      isLoading: true,
+      streamingMessage: null,
+      streamingMessageId: 'stream-store-1',
+      streamingStore: store,
+      sessionState: 'starting',
+    });
+
+    const { rerender } = render(<MessageList {...base} />);
+    const startingRow = document.querySelector<HTMLElement>('[data-chat-status-row]');
+    expect(startingRow).toBeInTheDocument();
+    expect(startingRow).toHaveClass('text-sm');
+    expect(startingRow?.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-size', 'sm');
+
+    // Empty / text-only streaming snapshot still keeps bottom StatusTimer
+    act(() => {
+      store.setSnapshot({
+        id: 'stream-store-1',
+        role: 'assistant',
+        content: [{ type: 'text', text: '' }],
+        timestamp: new Date(),
+      });
+    });
+    expect(document.querySelector('[data-chat-status-row]')).toBeInTheDocument();
+
+    // As soon as a thinking block arrives in TabStreamingStore, bottom StatusTimer hides
+    act(() => {
+      store.setSnapshot({
+        id: 'stream-store-1',
+        role: 'assistant',
+        content: [{ type: 'thinking', thinking: '思考中', isComplete: false }],
+        timestamp: new Date(),
+      });
+    });
+    expect(document.querySelector('[data-chat-status-row]')).toBeNull();
+
+    // Subsequent deltas keep it hidden
+    act(() => {
+      store.setSnapshot({
+        id: 'stream-store-1',
+        role: 'assistant',
+        content: [{ type: 'thinking', thinking: '思考中……更多内容', isComplete: false }],
+        timestamp: new Date(),
+      });
+    });
+    expect(document.querySelector('[data-chat-status-row]')).toBeNull();
+
+    // Clearing store snapshot while still loading restores single waiting row
+    rerender(<MessageList {...createBaseProps({
+      isLoading: true,
+      streamingMessage: null,
+      streamingMessageId: 'stream-store-2',
+      streamingStore: store,
+    })} />);
+    expect(document.querySelector('[data-chat-status-row]')).toBeInTheDocument();
+
+    // P2-3: Transition window where fallback streamingMessage is an empty placeholder
+    // for the new id while TabStreamingStore still holds a renderable process snapshot
+    // (retained by createRetainedStreamingSelector): bottom StatusTimer must stay hidden.
+    const emptyPlaceholder: MessageType = {
+      id: 'stream-store-2',
+      role: 'assistant',
+      content: [],
+      timestamp: new Date(),
+    };
+    rerender(<MessageList {...createBaseProps({
+      isLoading: true,
+      streamingMessage: emptyPlaceholder,
+      streamingMessageId: 'stream-store-2',
+      streamingStore: store,
+    })} />);
+    expect(document.querySelector('[data-chat-status-row]')).toBeNull();
+    store.dispose();
   });
 });

@@ -2,12 +2,13 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { i18n } from '@/i18n';
 import { ChatRowLayoutProvider } from '@/context/ChatRowLayoutContext';
 import { applyTranscriptToolDisplayEvent } from '@/context/transcriptToolDisplay';
 import { ThemeRuntimeProvider } from '@/theme/ThemeRuntime';
 import Message from './Message';
+import { MessageListPresentationContext } from '@/context/MessageListPresentationContext';
 import type { ContentBlock, Message as MessageType } from '@/types/chat';
 
 vi.mock('@/context/ImagePreviewContext', () => ({
@@ -326,5 +327,167 @@ describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
     expect(screen.queryByTestId('turn-process-error-row')).toBeNull();
     fireEvent.click(screen.getByTestId('turn-process-trigger'));
     expect(okContainer.querySelector('[data-step-error="true"]')).toBeNull();
+  });
+
+  it('uses unified turn clock, keeps working state during inter-step gap, and converges once trailing text streams', () => {
+    vi.useFakeTimers();
+    try {
+      let elapsedSec = 14;
+      const getQueryElapsedSeconds = () => elapsedSec;
+
+      // 1. Active thinking with unified turn clock starting at 14s (no reset to 0s)
+      const thinkingMsg = makeMessage([
+        { type: 'thinking', thinking: '正在定位原因', isComplete: false },
+      ]);
+      const { container, rerender } = render(
+        <Message
+          message={thinkingMsg}
+          isLoading={true}
+          getQueryElapsedSeconds={getQueryElapsedSeconds}
+        />,
+      );
+      const trigger = screen.getByTestId('turn-process-trigger');
+      expect(trigger.textContent).toContain('工作中');
+      expect(trigger.textContent).toContain('14');
+      expect(trigger.textContent).toContain('正在思考');
+      expect(container.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-animated', 'true');
+
+      elapsedSec = 15;
+      act(() => vi.advanceTimersByTime(1000));
+      expect(trigger.textContent).toContain('15');
+
+      // 2. Inter-step gap: tool finished, turn still loading, no trailing text yet -> stays working ("工作中 16s · 正在思考")
+      elapsedSec = 16;
+      const gapMsg = makeMessage([
+        { type: 'thinking', thinking: '正在定位原因', isComplete: true, thinkingDurationMs: 4000 },
+        makeToolBlock('t-read', 'Read', { file_path: 'src/a.ts' }, { isLoading: false, result: 'ok' }),
+      ]);
+      rerender(
+        <Message
+          message={gapMsg}
+          isLoading={true}
+          getQueryElapsedSeconds={getQueryElapsedSeconds}
+        />,
+      );
+      expect(trigger.textContent).toContain('工作中');
+      expect(trigger.textContent).toContain('16');
+      expect(trigger.textContent).toContain('正在思考');
+      expect(container.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-animated', 'true');
+
+      // 3. Final answer text starts streaming while isLoading=true -> converges to "工作了 16s" without jumping back to 4s
+      const finalTextStreamingMsg = makeMessage([
+        { type: 'thinking', thinking: '正在定位原因', isComplete: true, thinkingDurationMs: 4000 },
+        makeToolBlock('t-read', 'Read', { file_path: 'src/a.ts' }, { isLoading: false, result: 'ok' }),
+        { type: 'text', text: '根因已定位，修复如下：' },
+      ]);
+      rerender(
+        <Message
+          message={finalTextStreamingMsg}
+          isLoading={true}
+          getQueryElapsedSeconds={getQueryElapsedSeconds}
+        />,
+      );
+      expect(trigger.textContent).toContain('工作了');
+      expect(trigger.textContent).toContain('16');
+      expect(trigger.textContent).not.toContain('4s');
+      expect(trigger.textContent).not.toContain('工作中');
+      expect(container.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-animated', 'false');
+
+      // 4. Turn finishes with message.durationMs=18000 -> monotonic 18s (never drops backward)
+      rerender(
+        <Message
+          message={{ ...finalTextStreamingMsg, durationMs: 18_000 }}
+          isLoading={false}
+        />,
+      );
+      expect(trigger.textContent).toContain('工作了');
+      expect(trigger.textContent).toContain('18');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('retains final live elapsed seconds when an external runtime finishes without durationMs or thinking duration (P2-1)', () => {
+    vi.useFakeTimers();
+    try {
+      let elapsedSec = 11;
+      const getQueryElapsedSeconds = () => elapsedSec;
+
+      const toolOnlyRunning = makeMessage([
+        makeToolBlock('t-bash', 'Bash', { command: 'ls' }, { isLoading: true }),
+      ]);
+      const { rerender } = render(
+        <Message
+          message={toolOnlyRunning}
+          isLoading={true}
+          getQueryElapsedSeconds={getQueryElapsedSeconds}
+        />,
+      );
+
+      const trigger = screen.getByTestId('turn-process-trigger');
+      expect(trigger.textContent).toContain('工作中');
+      expect(trigger.textContent).toContain('11');
+
+      elapsedSec = 12;
+      act(() => vi.advanceTimersByTime(1000));
+      expect(trigger.textContent).toContain('12');
+
+      // Turn completes without durationMs and without thinking/subagent durations
+      const toolOnlyDone = makeMessage([
+        makeToolBlock('t-bash', 'Bash', { command: 'ls' }, { isLoading: false, result: 'ok' }),
+        { type: 'text', text: '完成。' },
+      ]);
+      rerender(<Message message={toolOnlyDone} isLoading={false} />);
+
+      expect(trigger.textContent).toContain('工作了');
+      expect(trigger.textContent).toContain('12');
+      expect(trigger.textContent).not.toContain('完成了');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops polling getQueryElapsedSeconds and pauses brand animation when presentation is hidden (P2-2)', () => {
+    vi.useFakeTimers();
+    try {
+      let elapsedSec = 5;
+      const getQueryElapsedSeconds = vi.fn(() => elapsedSec);
+      const streamingMsg = makeMessage([
+        { type: 'thinking', thinking: '后台推理中', isComplete: false },
+      ]);
+
+      const { rerender, container } = render(
+        <MessageListPresentationContext.Provider value={true}>
+          <Message
+            message={streamingMsg}
+            isLoading={true}
+            getQueryElapsedSeconds={getQueryElapsedSeconds}
+          />
+        </MessageListPresentationContext.Provider>,
+      );
+
+      elapsedSec = 6;
+      act(() => vi.advanceTimersByTime(1000));
+      expect(getQueryElapsedSeconds).toHaveBeenCalled();
+      expect(container.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-animated', 'true');
+
+      rerender(
+        <MessageListPresentationContext.Provider value={false}>
+          <Message
+            message={streamingMsg}
+            isLoading={true}
+            getQueryElapsedSeconds={getQueryElapsedSeconds}
+          />
+        </MessageListPresentationContext.Provider>,
+      );
+      expect(container.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-animated', 'false');
+
+      getQueryElapsedSeconds.mockClear();
+      elapsedSec = 11;
+      act(() => vi.advanceTimersByTime(5000));
+      expect(getQueryElapsedSeconds).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

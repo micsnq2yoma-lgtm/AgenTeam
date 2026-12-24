@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertIcon,
@@ -19,6 +19,7 @@ import ToolUse from '@/components/ToolUse';
 import ToolAttachmentGallery from '@/components/tools/ToolAttachmentGallery';
 import ProcessBlockErrorBoundary from '@/components/ProcessBlockErrorBoundary';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
+import { useMessageListCanPresent } from '@/context/MessageListPresentationContext';
 import { track } from '@/analytics';
 import { copyPlainText } from '@/utils/clipboard';
 import { buildThinkingMarkdown, downloadMarkdown, localDateStr } from '@/utils/markdownExport';
@@ -47,11 +48,16 @@ import {
 } from '@/utils/turnProcessSummary';
 import type { ContentBlock, Message as MessageType } from '@/types/chat';
 
+const noTurnElapsedSeconds = () => 0;
+
 interface TurnProcessHeaderProps {
   allProcessBlocks: readonly ContentBlock[];
   messageDurationMs?: number;
   transcriptState?: MessageType['transcriptState'];
   isStreaming: boolean;
+  isTurnLoading?: boolean;
+  hasTrailingVisibleText?: boolean;
+  getQueryElapsedSeconds?: () => number;
   expanded: boolean;
   onToggle: () => void;
 }
@@ -61,14 +67,20 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
   messageDurationMs,
   transcriptState,
   isStreaming,
+  isTurnLoading,
+  hasTrailingVisibleText = false,
+  getQueryElapsedSeconds,
   expanded,
   onToggle,
 }: TurnProcessHeaderProps) {
   const { t } = useTranslation('app');
   const { t: tChat } = useTranslation('chat');
-  const [liveElapsedSec, setLiveElapsedSec] = useState(0);
+  const canPresent = useMessageListCanPresent();
+  const [fallbackElapsedSec, setFallbackElapsedSec] = useState(0);
+  const [peakLiveSec, setPeakLiveSec] = useState(0);
   const startTimeRef = useRef<number | null>(null);
 
+  const isTurnActive = isTurnLoading ?? isStreaming;
   const hasPending = allProcessBlocks.some(isProcessBlockPending);
   const activeBlock = useMemo(() => {
     if (!isStreaming || hasPending) return null;
@@ -80,13 +92,27 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
     return null;
   }, [allProcessBlocks, hasPending, isStreaming]);
 
-  const isWorking = isStreaming && !hasPending && Boolean(activeBlock);
-  const isStopped = !isStreaming && (transcriptState === 'interrupted' || allProcessBlocks.some(isProcessBlockStopped));
+  const isWorking = !hasPending && (Boolean(activeBlock) || (isTurnActive && !hasTrailingVisibleText));
+  const isStopped = !isTurnActive && (transcriptState === 'interrupted' || allProcessBlocks.some(isProcessBlockStopped));
   const earliestStartMs = useMemo(() => getEarliestProcessStartMs(allProcessBlocks), [allProcessBlocks]);
 
+  const subscribeQueryClock = useCallback(
+    (onStoreChange: () => void) => {
+      if (!isWorking || !canPresent || !getQueryElapsedSeconds) return () => {};
+      const id = setInterval(onStoreChange, 1000);
+      return () => clearInterval(id);
+    },
+    [isWorking, canPresent, getQueryElapsedSeconds],
+  );
+  const queryElapsedSec = useSyncExternalStore(
+    subscribeQueryClock,
+    getQueryElapsedSeconds ?? noTurnElapsedSeconds,
+    getQueryElapsedSeconds ?? noTurnElapsedSeconds,
+  );
+
   useEffect(() => {
-    if (!isWorking) {
-      startTimeRef.current = null;
+    if (!isWorking || !canPresent || getQueryElapsedSeconds) {
+      if (!isWorking) startTimeRef.current = null;
       return;
     }
     if (startTimeRef.current === null) {
@@ -96,7 +122,7 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
       const origin = earliestStartMs ?? startTimeRef.current;
       if (origin === null) return;
       const elapsed = Math.max(0, Math.floor((Date.now() - origin) / 1000));
-      setLiveElapsedSec(elapsed);
+      setFallbackElapsedSec(elapsed);
     };
     const rafId = requestAnimationFrame(update);
     const timer = setInterval(update, 1000);
@@ -104,16 +130,37 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
       cancelAnimationFrame(rafId);
       clearInterval(timer);
     };
-  }, [isWorking, earliestStartMs]);
+  }, [isWorking, canPresent, earliestStartMs, getQueryElapsedSeconds]);
 
   const completedSec = useMemo(
     () => computeProcessDurationSec(messageDurationMs, allProcessBlocks),
     [messageDurationMs, allProcessBlocks],
   );
 
+  // Track the highest live elapsed seconds observed for this turn instance so:
+  // 1) Switching from working -> trailing text streaming never jumps backward
+  //    from the live turn clock (e.g. 16s) to partial thinking sum (e.g. 4s);
+  // 2) External runtimes that finish without message.durationMs or thinking
+  //    durations still display the final settled duration instead of dropping
+  //    back to "completed N steps";
+  // 3) Historical non-streaming messages (no live clock / never active) keep
+  //    peakLiveSec === 0 and rely purely on completedSec.
+  const observedLiveSec = getQueryElapsedSeconds
+    ? queryElapsedSec
+    : (isWorking || isTurnActive ? fallbackElapsedSec : 0);
+  if (observedLiveSec > peakLiveSec) {
+    setPeakLiveSec(observedLiveSec);
+  }
+  const monotonicLiveSec = Math.max(peakLiveSec, observedLiveSec);
+
+  const liveElapsedSec = getQueryElapsedSeconds
+    ? Math.max(monotonicLiveSec, completedSec)
+    : Math.max(fallbackElapsedSec, peakLiveSec);
+  const settledSec = Math.max(completedSec, monotonicLiveSec);
+
   const activeActionText = useMemo(() => {
-    if (!activeBlock) return '';
-    if (activeBlock.type === 'thinking') {
+    if (!isWorking) return '';
+    if (!activeBlock || activeBlock.type === 'thinking') {
       return t('blockGroup.turnActionThinking');
     }
     if ((activeBlock.type === 'tool_use' || activeBlock.type === 'server_tool_use') && activeBlock.tool) {
@@ -123,7 +170,7 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
       return t('blockGroup.turnActionActive', { action: combined });
     }
     return '';
-  }, [activeBlock, t, tChat]);
+  }, [activeBlock, isWorking, t, tChat]);
 
   let summaryText: string;
   if (isWorking) {
@@ -131,16 +178,16 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
       ? t('blockGroup.turnWorkingWithDuration', { duration: formatElapsedSeconds(liveElapsedSec) })
       : t('blockGroup.turnWorking');
   } else if (hasPending) {
-    const base = completedSec > 0
-      ? t('blockGroup.turnWorkedWithDuration', { duration: formatElapsedSeconds(completedSec) })
+    const base = settledSec > 0
+      ? t('blockGroup.turnWorkedWithDuration', { duration: formatElapsedSeconds(settledSec) })
       : t('blockGroup.turnCompletedSteps', { count: allProcessBlocks.length });
     summaryText = `${base} · ${t('blockGroup.turnWaitingConfirm')}`;
   } else if (isStopped) {
-    summaryText = completedSec > 0
-      ? t('blockGroup.turnStoppedWithDuration', { duration: formatElapsedSeconds(completedSec) })
+    summaryText = settledSec > 0
+      ? t('blockGroup.turnStoppedWithDuration', { duration: formatElapsedSeconds(settledSec) })
       : t('blockGroup.turnStopped');
-  } else if (completedSec > 0) {
-    summaryText = t('blockGroup.turnWorkedWithDuration', { duration: formatElapsedSeconds(completedSec) });
+  } else if (settledSec > 0) {
+    summaryText = t('blockGroup.turnWorkedWithDuration', { duration: formatElapsedSeconds(settledSec) });
   } else {
     summaryText = t('blockGroup.turnCompletedSteps', { count: allProcessBlocks.length });
   }
@@ -153,7 +200,7 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
       onClick={onToggle}
       className="turn-process-head group/head inline-flex min-h-8 max-w-full items-center gap-2 rounded-lg text-left text-sm text-[var(--ink-muted)] transition-colors duration-[var(--duration-fast)] hover:text-[var(--ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-warm)] cursor-pointer select-none"
     >
-      <AnimatedBrandMark size="sm" animated={isWorking} className="mr-0.5" />
+      <AnimatedBrandMark size="sm" animated={isWorking && canPresent} className="mr-0.5" />
       <span className="shrink-0 tabular-nums">{summaryText}</span>
       {isWorking && activeActionText && (
         <>
