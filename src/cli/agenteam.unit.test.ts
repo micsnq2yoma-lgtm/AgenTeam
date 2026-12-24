@@ -2948,3 +2948,93 @@ describe('internal matter CLI', () => {
     expect(buildRequestBody('matter', 'get', ['m'], {})).toEqual({ id: 'm' });
   });
 });
+
+describe('list --fields projection and validation (DEF-023)', () => {
+  it('projects session list --fields id from sessionId while preserving sessionId and rejecting unknown fields', () => {
+    const sessionRow = {
+      sessionId: 'sess-abc-123',
+      title: 'QA-CLI-F2',
+      lastActiveAt: '2026-12-24T09:00:00.000Z',
+      lastMessagePreview: 'hello',
+      runtime: 'builtin',
+      runtimeSource: 'builtin',
+      model: 'claude-sonnet-4-6',
+      origin: 'desktop',
+    };
+    const response = {
+      success: true,
+      data: [sessionRow],
+      agentId: 'agent-1',
+      limit: 5,
+    };
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const idCompact = parseArgs(['session', 'list', '--fields', 'id,title,runtime', '--compact']);
+      expect(validateInternalCliInvocation(idCompact.positional, idCompact.flags)).toBeUndefined();
+      printResult('session', 'list', response, false, idCompact.flags);
+      const idPayload = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+      expect(idPayload.data).toEqual([{ id: 'sess-abc-123', title: 'QA-CLI-F2', runtime: 'builtin' }]);
+      expect(idPayload.meta.fields).toEqual(['id', 'title', 'runtime']);
+
+      const sessionIdFlags = parseArgs(['session', 'list', '--fields', 'sessionId,title', '--compact']);
+      printResult('session', 'list', response, false, sessionIdFlags.flags);
+      const sessionIdPayload = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+      expect(sessionIdPayload.data).toEqual([{ sessionId: 'sess-abc-123', title: 'QA-CLI-F2' }]);
+
+      const bothFlags = parseArgs(['session', 'list', '--fields', 'id,sessionId,title', '--compact']);
+      printResult('session', 'list', response, false, bothFlags.flags);
+      const bothPayload = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+      expect(bothPayload.data).toEqual([
+        { id: 'sess-abc-123', sessionId: 'sess-abc-123', title: 'QA-CLI-F2' },
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+
+    const bad = parseArgs(['session', 'list', '--fields', 'id,nonexistent']);
+    expect(validateInternalCliInvocation(bad.positional, bad.flags)?.code).toBe('ARGUMENT_INVALID');
+  });
+
+  it('projects matter list aliased timestamps and sourceKind from MatterRecord wire fields', () => {
+    const matterRow = {
+      id: 'matter-1',
+      title: 'Release v0.9.0',
+      status: 'in_progress',
+      progressSummary: 'QA passed',
+      createdAtMs: 1798100000000,
+      updatedAtMs: 1798100123456,
+      sourceAnchor: { sourceKind: 'chat', sessionId: 'sess-1' },
+    };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const parsed = parseArgs([
+        'matter', 'list',
+        '--fields', 'id,title,status,progressSummary,createdAt,updatedAt,sourceKind',
+        '--compact',
+      ]);
+      expect(validateInternalCliInvocation(parsed.positional, parsed.flags)).toBeUndefined();
+      printResult('matter', 'list', { success: true, data: [matterRow] }, false, parsed.flags);
+      const payload = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+      expect(payload.data).toEqual([{
+        id: 'matter-1',
+        title: 'Release v0.9.0',
+        status: 'in_progress',
+        progressSummary: 'QA passed',
+        createdAt: 1798100000000,
+        updatedAt: 1798100123456,
+        sourceKind: 'chat',
+      }]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('rejects phantom whitelist fields removed from employee/list and task/list', () => {
+    const empStatus = parseArgs(['employee', 'list', '--fields', 'id,status']);
+    expect(validateInternalCliInvocation(empStatus.positional, empStatus.flags)?.code).toBe('ARGUMENT_INVALID');
+
+    const taskCreated = parseArgs(['task', 'list', '--fields', 'id,createdAt']);
+    expect(validateInternalCliInvocation(taskCreated.positional, taskCreated.flags)?.code).toBe('ARGUMENT_INVALID');
+  });
+});

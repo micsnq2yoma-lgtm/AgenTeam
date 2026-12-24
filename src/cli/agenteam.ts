@@ -867,10 +867,29 @@ export function commandResultExitCode(result: Record<string, unknown>): 0 | 1 | 
 // Output formatting
 // ---------------------------------------------------------------------------
 
+type ListFieldResolver = (row: Record<string, unknown>) => unknown;
+
+const listFieldResolvers: Record<string, Record<string, ListFieldResolver>> = {
+  'session/list': {
+    id: (row) => (row.id !== undefined ? row.id : row.sessionId),
+  },
+  'matter/list': {
+    createdAt: (row) => (row.createdAt !== undefined ? row.createdAt : row.createdAtMs),
+    updatedAt: (row) => (row.updatedAt !== undefined ? row.updatedAt : row.updatedAtMs),
+    sourceKind: (row) => {
+      if (row.sourceKind !== undefined) return row.sourceKind;
+      const anchor = row.sourceAnchor;
+      return anchor && typeof anchor === 'object' && !Array.isArray(anchor)
+        ? (anchor as Record<string, unknown>).sourceKind
+        : undefined;
+    },
+  },
+};
+
 const listFields: Record<string, string[]> = {
-  'employee/list': ['id', 'name', 'roleTitle', 'teamAgentId', 'activeSessionId', 'defaultTarget', 'status', 'createdAt', 'updatedAt'],
+  'employee/list': ['id', 'name', 'roleTitle', 'teamAgentId', 'activeSessionId', 'defaultTarget', 'createdAt', 'updatedAt'],
   'session/list': ['id', 'sessionId', 'title', 'lastActiveAt', 'lastMessagePreview', 'runtime', 'runtimeSource', 'model', 'origin'],
-  'task/list': ['id', 'name', 'runMode', 'detectorType', 'executionCount', 'lastExecutedAt', 'executionState', 'status', 'executionMode', 'dispatchOrigin', 'workspaceId', 'sessionCount', 'tags', 'createdAt', 'updatedAt', 'nextExecutionAt'],
+  'task/list': ['id', 'name', 'runMode', 'detectorType', 'executionCount', 'lastExecutedAt', 'executionState', 'status', 'executionMode', 'dispatchOrigin', 'workspaceId', 'sessionCount', 'tags', 'updatedAt', 'nextExecutionAt'],
   'matter/list': ['id', 'title', 'status', 'progressSummary', 'createdAt', 'updatedAt', 'sourceKind'],
 };
 const listOptions = ['limit', 'compact', 'fields'];
@@ -908,15 +927,43 @@ function printJson(output: unknown, compact = false) {
   console.log(text);
 }
 
+function resolveListField(
+  source: string,
+  row: Record<string, unknown>,
+  key: string,
+): { present: boolean; value: unknown } {
+  const resolver = listFieldResolvers[source]?.[key];
+  if (resolver) {
+    const value = resolver(row);
+    return { present: value !== undefined, value };
+  }
+  if (Object.hasOwn(row, key)) {
+    return { present: true, value: row[key] };
+  }
+  return { present: false, value: undefined };
+}
+
 function projectList(source: string, result: Record<string, unknown>, flags: Record<string, unknown>) {
   if (!result.success || !Array.isArray(result.data)) return result;
   const fields = typeof flags.fields === 'string' ? flags.fields.split(',').map(key => key.trim()) : undefined;
   const totalCount = result.data.length;
   const limit = flags.limit === undefined ? (source === 'session/list' ? 5 : totalCount) : Number(flags.limit);
   const rows = result.data.slice(0, limit);
-  const data = fields ? rows.map(row => Object.fromEntries(fields
-    .filter(key => listFields[source].includes(key) && Object.hasOwn(row, key))
-    .map(key => [key, row[key]]))) : rows;
+  const data = fields
+    ? rows.map((row) => {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) return {};
+        const record = row as Record<string, unknown>;
+        const projected: Record<string, unknown> = {};
+        for (const key of fields) {
+          if (!listFields[source].includes(key)) continue;
+          const resolved = resolveListField(source, record, key);
+          if (resolved.present) {
+            projected[key] = resolved.value;
+          }
+        }
+        return projected;
+      })
+    : rows;
   // Session API caps reads at 50 and supplies no global count.
   const capped = source === 'session/list' && totalCount === 50;
   return {
