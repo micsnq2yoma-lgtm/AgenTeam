@@ -8,6 +8,19 @@
   animation: usage-draw 240ms cubic-bezier(.22,1,.36,1);
 }
 @keyframes usage-draw { from { stroke-dashoffset: var(--arc-length); } }
+.usage-gauge .usage-needle {
+  transform-origin: 12px 13px;
+  transform: rotate(var(--needle-angle));
+  transition: transform 280ms cubic-bezier(.22, 1, .36, 1), color 160ms ease-out;
+}
+.usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-needle {
+  animation: usage-needle-sweep 340ms cubic-bezier(.22, 1, .36, 1);
+}
+@keyframes usage-needle-sweep {
+  0% { transform: rotate(-125deg); }
+  62% { transform: rotate(min(125deg, calc(var(--needle-angle) + 18deg))); }
+  100% { transform: rotate(var(--needle-angle)); }
+}
 .usage-panel {
   position: relative;
   color: var(--ink);
@@ -32,8 +45,8 @@
 }
 .usage-context:last-child { border-radius: 13px; border-bottom: none; }
 .usage-quota { padding: 12px 16px 15px; }
-.usage-row { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
-.usage-context .usage-muted { white-space: nowrap; }
+.usage-row { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.usage-context .usage-muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage-panel button { flex: none; padding-block: 0; }
 .usage-panel .usage-muted { color: var(--usage-muted); font-size: 12px; }
 .usage-row strong { flex: none; min-width: 38px; text-align: right; color: var(--level-text, var(--ink)); transition: color 160ms ease-out; }
@@ -64,5 +77,6 @@
 @media (prefers-reduced-motion: reduce) {
   .usage-gauge [data-level], .usage-row strong,
   .usage-gauge, .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-arc,
+  .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-needle,
   .usage-panel, .usage-bar i { animation: none; transition: none; }
 }

@@ -84,9 +84,9 @@ describe('subscription quota UI', () => {
     const documentClick = vi.fn();
     document.addEventListener('click', documentClick);
     try {
-      mocks.invoke.mockResolvedValue({ readings: [reading({ utilization: 85, status: 'warning' })] });
+      mocks.invoke.mockResolvedValue({ readings: [reading({ utilization: 80, status: 'warning' })] });
       render(<SubscriptionQuotaNotice provider="claude" onSwitchModel={onSwitchModel} />);
-      expect(await screen.findByRole('status')).toHaveTextContent('Claude 5 小时额度已用 85%，2 小时 14 分后重置。');
+      expect(await screen.findByRole('status')).toHaveTextContent('Claude 5 小时额度已用 80%，2 小时 14 分后重置。');
       await user.click(screen.getByRole('button', { name: '切换模型' }));
       expect(onSwitchModel).toHaveBeenCalledOnce();
       expect(documentClick).not.toHaveBeenCalled();

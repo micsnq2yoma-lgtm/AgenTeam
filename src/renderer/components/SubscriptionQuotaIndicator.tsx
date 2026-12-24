@@ -107,9 +107,9 @@ function WindowRow({ reading, now }: { reading: SubscriptionQuotaReading; now: n
   const width = severity === 'stale' ? 0 : Math.min(100, cleanReading.utilization ?? (cleanReading.status === 'rejected' ? 100 : 0));
   return (
     <li className="flex flex-col gap-1">
-      <div className="flex items-baseline justify-between gap-3 text-xs">
-        <span className="text-[var(--ink-secondary)]">{quotaWindowLabel(reading, t)}</span>
-        <span className={`tabular-nums ${SEVERITY_TEXT[severity]}`}>{detail}</span>
+      <div className="flex items-baseline justify-between gap-2 whitespace-nowrap text-xs">
+        <span className="min-w-0 truncate text-[var(--ink-secondary)]">{quotaWindowLabel(reading, t)}</span>
+        <span className={`shrink-0 tabular-nums ${SEVERITY_TEXT[severity]}`}>{detail}</span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-[var(--paper-inset)]" aria-hidden="true">
         <div className={`h-full rounded-full ${SEVERITY_BAR[severity]}`} style={{ width: `${width}%` }} />
@@ -193,7 +193,7 @@ export default function SubscriptionQuotaIndicator({ provider }: { provider: Sub
         <span>{label}</span>
         <span className="font-semibold">{value}</span>
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchorRef={anchorRef} placement="top" offset={10} unstyled className="w-[280px]">
+      <Popover open={open} onClose={() => setOpen(false)} anchorRef={anchorRef} placement="top" offset={10} unstyled className="w-[384px] max-w-[calc(100vw-16px)]">
         <div onMouseEnter={cancelClose} onMouseLeave={scheduleClose} className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 pb-3 pt-3.5 shadow-xl">
           <SubscriptionQuotaPanel readings={readings} now={now} provider={provider} />
         </div>

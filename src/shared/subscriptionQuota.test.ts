@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  antigravityQuotaFamilyForModel,
   isOfficialClaudeSubscriptionProviderEnv,
   quotaProvidersByPressure,
   quotaSeverity,
@@ -81,8 +82,20 @@ describe('readingsFromCodexRateLimits', () => {
 });
 
 describe('quota presentation policy', () => {
+  it('recognizes Antigravity catalog ids, aliases and display names', () => {
+    for (const id of ['gemini-4-neon-medium', 'Gemini Neon', 'carbon', 'helium', 'hydrogen', 'orchestrator', 'google/gemini-pro-orchestrator']) {
+      expect(antigravityQuotaFamilyForModel(id)).toBe('gemini');
+    }
+    for (const id of ['Claude Opus 5.5', 'claude-sonnet-5-5-high', 'gpt-5', 'openai/o3', 'openai', 'o1', 'o4-mini']) {
+      expect(antigravityQuotaFamilyForModel(id)).toBe('3p');
+    }
+    for (const id of ['', undefined, 'unknown']) expect(antigravityQuotaFamilyForModel(id)).toBeNull();
+  });
+
   it('classifies severity, and an already reset window is stale rather than full', () => {
-    expect(quotaSeverity(reading({ utilization: 50 }), NOW)).toBe('normal');
+    for (const [utilization, expected] of [[50, 'normal'], [50.1, 'warning'], [51, 'warning'], [80, 'warning'], [80.1, 'critical'], [81, 'critical']] as const) {
+      expect(quotaSeverity(reading({ utilization, status: 'allowed' }), NOW)).toBe(expected);
+    }
     expect(quotaSeverity(reading({ utilization: 80 }), NOW)).toBe('warning');
     expect(quotaSeverity(reading({ utilization: 20, status: 'warning' }), NOW)).toBe('warning');
     expect(quotaSeverity(reading({ utilization: 95 }), NOW)).toBe('critical');

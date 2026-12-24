@@ -5,7 +5,7 @@
  * - 外弧：订阅额度（自动抓取当前会话 Provider 最紧窗口；无订阅额度时退化为上下文进度）。
  * - 动态指针 + 中心圆轴：有上下文时按上下文占用率在 -125°..+125° 平滑偏转；
  *   仅有额度时指针指向额度进度。指针与轴心始终与外弧同色。
- * - 悬停/点击：弹出 312px 白底卡片，上区上下文（含压缩），下区订阅额度（含换模型与多订阅摘要）。
+ * - 悬停/点击：弹出 384px 白底卡片，上区上下文（含压缩），下区订阅额度（含换模型与多订阅摘要）。
  *
  * 关键约束：
  * - **自取数**：通过 `useTabState()` 订阅 `contextUsage`、`useSubscriptionQuota()` 订阅额度，
@@ -18,11 +18,9 @@ import { useTranslation } from 'react-i18next';
 import { useTabCoreStateOptional, type TabContextValue } from '@/context/TabContext';
 import { useSubscriptionQuota } from '@/hooks/useSubscriptionQuota';
 import {
-  QUOTA_WARNING_PERCENT,
-  QUOTA_CRITICAL_PERCENT,
+  usageLevel as contextLevel,
   quotaProvidersByPressure,
   quotaSeverity,
-  tightestQuotaReading,
   type QuotaSeverity,
   type SubscriptionQuotaProvider,
   type SubscriptionQuotaReading,
@@ -33,11 +31,6 @@ import { useLiveQuotaRefresh } from '@/hooks/useLiveQuotaRefresh';
 import Popover from './ui/Popover';
 import Tip from './Tip';
 import './usage-panel.css';
-
-function contextLevel(percent: number): QuotaSeverity {
-  if (percent >= QUOTA_CRITICAL_PERCENT) return 'critical';
-  return percent >= QUOTA_WARNING_PERCENT ? 'warning' : 'normal';
-}
 
 function UsageBar({ percent }: { percent: number }) {
   const width = Math.min(100, Math.max(0, percent));
@@ -77,17 +70,16 @@ const GAUGE_ARC_START = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_RADIUS, GAUGE_START
 const GAUGE_ARC_END = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_RADIUS, GAUGE_START_DEG + GAUGE_SWEEP_DEG);
 const GAUGE_ARC_PATH = `M ${GAUGE_ARC_START.x} ${GAUGE_ARC_START.y} A ${GAUGE_RADIUS} ${GAUGE_RADIUS} 0 1 1 ${GAUGE_ARC_END.x} ${GAUGE_ARC_END.y}`;
 
-function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
+function UnifiedSingleRing({ outerPercent, needlePercent, gaugeLevel, high }: {
   outerPercent: number;
   needlePercent: number;
+  gaugeLevel: QuotaSeverity;
   high: boolean;
 }) {
   const clampedOuter = Math.min(100, Math.max(0, outerPercent));
   const clampedNeedle = Math.min(100, Math.max(0, needlePercent));
-  const gaugeLevel = contextLevel(clampedOuter);
   const dashOffset = GAUGE_ARC_LENGTH * (1 - clampedOuter / 100);
   const needleAngleDeg = GAUGE_START_DEG + (clampedNeedle / 100) * GAUGE_SWEEP_DEG;
-  const needleTip = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_NEEDLE_LENGTH, needleAngleDeg);
 
   return (
     <svg
@@ -123,8 +115,11 @@ function UnifiedSingleRing({ outerPercent, needlePercent, high }: {
       <line
         x1={GAUGE_CX}
         y1={GAUGE_CY}
-        x2={needleTip.x}
-        y2={needleTip.y}
+        x2={GAUGE_CX}
+        y2={GAUGE_CY - GAUGE_NEEDLE_LENGTH}
+        className="usage-needle"
+        data-needle-angle={needleAngleDeg}
+        style={{ '--needle-angle': needleAngleDeg + 'deg' } as React.CSSProperties}
         stroke="currentColor"
         strokeWidth={1.7}
         strokeLinecap="round"
@@ -153,10 +148,10 @@ function QuotaWindowBarRow({ reading, now }: { reading: SubscriptionQuotaReading
   const stale = severity === 'stale';
   const value = percent ?? (cleanReading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse'));
   return (
-    <li data-level={stale || cleanReading.utilization === null ? severity : contextLevel(cleanReading.utilization)}>
+    <li data-level={severity}>
       <div className="usage-row">
-        <span className="mr-auto">{quotaWindowLabel(reading, t)}</span>
-        <span className="usage-muted text-right">{stale ? t('subscriptionQuota.staleWindow') : resetAt !== null && formatResetIn(resetAt, now, t)}</span>
+        <span className="mr-auto min-w-0 truncate">{quotaWindowLabel(reading, t)}</span>
+        <span className="usage-muted shrink-0 text-right">{stale ? t('subscriptionQuota.staleWindow') : resetAt !== null && formatResetIn(resetAt, now, t)}</span>
         {!stale && <strong>{value}</strong>}
       </div>
       <UsageBar percent={stale ? 0 : cleanReading.utilization ?? (cleanReading.status === 'rejected' ? 100 : 0)} />
@@ -170,6 +165,7 @@ interface UnifiedUsageRingViewProps {
   contextUsage: ContextUsageValue;
   isLoading: boolean;
   quotaProvider?: SubscriptionQuotaProvider | null;
+  quotaModel?: string;
   onCompact?: () => void;
   onSwitchModel?: () => void;
 }
@@ -178,6 +174,7 @@ function UnifiedUsageRingView({
   contextUsage,
   isLoading,
   quotaProvider,
+  quotaModel,
   onCompact,
   onSwitchModel,
 }: UnifiedUsageRingViewProps) {
@@ -212,8 +209,10 @@ function UnifiedUsageRingView({
   // Read the quota live on session entry/switch and while the card is open (see subscription_quota.md).
   const liveQuota = useLiveQuotaRefresh(open && !!quotaProvider, quotaProvider);
 
-  const cleanReadings = readings.map(sanitizeQuotaReading);
-  const tightestQuota = quotaProvider ? tightestQuotaReading(cleanReadings, quotaProvider, now) : null;
+  const primaryGroup = quotaProvider
+    ? quotaProvidersByPressure(readings.filter(r => r.provider === quotaProvider).map(sanitizeQuotaReading), now, quotaModel)[0]
+    : undefined;
+  const tightestQuota = primaryGroup?.windows[0];
   const hasContext = !!contextUsage;
   const hasQuota = !!tightestQuota;
 
@@ -228,11 +227,6 @@ function UnifiedUsageRingView({
     : (contextUsage?.usedPercent ?? 0);
   const needlePercent = contextUsage?.usedPercent ?? outerPercent;
 
-  // Only the subscription this session draws on; other providers' quotas are
-  // not shown here (they say nothing about whether this session can continue).
-  const primaryGroup = hasQuota && quotaProvider
-    ? quotaProvidersByPressure(cleanReadings.filter(r => r.provider === quotaProvider), now)[0] ?? null
-    : null;
   const latestObserved = primaryGroup
     ? Math.max(...primaryGroup.windows.map(w => w.observedAt))
     : null;
@@ -299,9 +293,8 @@ function UnifiedUsageRingView({
         <UnifiedSingleRing
           outerPercent={outerPercent}
           needlePercent={needlePercent}
-          high={needlePercent >= 85 || primaryGroup?.windows.some(w =>
-            quotaSeverity(w, now) !== 'stale' && (w.utilization ?? (w.status === 'rejected' ? 100 : 0)) >= 85
-          ) === true}
+          gaugeLevel={quotaLevel ?? ctxLevel ?? 'normal'}
+          high={ctxLevel === 'critical' || quotaLevel === 'critical'}
         />
       </button>
 
@@ -312,7 +305,7 @@ function UnifiedUsageRingView({
         placement="top"
         offset={10}
         unstyled
-        className="w-[312px] max-w-[calc(100vw-16px)]"
+        className="w-[384px] max-w-[calc(100vw-16px)]"
       >
         <div
           onMouseEnter={cancelTimer}
@@ -409,6 +402,7 @@ function UnifiedUsageRingView({
 export interface ContextUsageIndicatorProps {
   /** 当前会话使用的订阅 Provider（由 SimpleChatInput 传入；非订阅 Provider 为 null）。 */
   quotaProvider?: SubscriptionQuotaProvider | null;
+  quotaModel?: string;
   /**
    * 触发智能压缩。Chat.tsx 负责选择 builtin SDK 命令或 Runtime 原生控制面；
    * 未提供时不渲染压缩按钮。
@@ -420,6 +414,7 @@ export interface ContextUsageIndicatorProps {
 
 export default function ContextUsageIndicator({
   quotaProvider = null,
+  quotaModel,
   onCompact,
   onSwitchModel,
 }: ContextUsageIndicatorProps) {
@@ -429,6 +424,7 @@ export default function ContextUsageIndicator({
       contextUsage={tabState?.contextUsage ?? null}
       isLoading={tabState?.isLoading ?? false}
       quotaProvider={quotaProvider}
+      quotaModel={quotaModel}
       onCompact={onCompact}
       onSwitchModel={onSwitchModel}
     />
@@ -438,9 +434,11 @@ export default function ContextUsageIndicator({
 /** Launcher 模式（无 TabContext）使用的同款单环指标，只消费订阅额度。 */
 export function LauncherQuotaRingIndicator({
   quotaProvider,
+  quotaModel,
   onSwitchModel,
 }: {
   quotaProvider: SubscriptionQuotaProvider;
+  quotaModel?: string;
   onSwitchModel?: () => void;
 }) {
   return (
@@ -448,6 +446,7 @@ export function LauncherQuotaRingIndicator({
       contextUsage={null}
       isLoading={false}
       quotaProvider={quotaProvider}
+      quotaModel={quotaModel}
       onSwitchModel={onSwitchModel}
     />
   );
