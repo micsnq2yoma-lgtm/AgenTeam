@@ -35,6 +35,12 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='light'] {
   --user-bubble-border: 1px solid #2a2521;
   --user-quote-author: #ede4da;
   --user-quote-excerpt: #d2c6bb;
+  --user-quote-rule: #c9886b;
+  --user-quote-rule-hover: #e0a084;
+  --composer-quote-author: #45403a;
+  --composer-quote-excerpt: #675f57;
+  --composer-quote-rule: #c97856;
+  --composer-quote-rule-hover: #b8593a;
   --channel-badge-bg: #3a332d;
   --channel-badge-text: #ede4da;
   --channel-badge-border: #4c443b;
@@ -190,6 +196,12 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] {
   --user-bubble-border: 1px solid #4a433d;
   --user-quote-author: #ede5db;
   --user-quote-excerpt: #d2c6bb;
+  --user-quote-rule: #c67d5e;
+  --user-quote-rule-hover: #e09575;
+  --composer-quote-author: #ede5db;
+  --composer-quote-excerpt: #b8aea3;
+  --composer-quote-rule: #b87458;
+  --composer-quote-rule-hover: #d98b6c;
   --channel-badge-bg: #292521;
   --channel-badge-text: #ede5db;
   --channel-badge-border: #4c453e;

@@ -2140,17 +2140,31 @@ pre code {
    添加 descendant 间距规则，否则会重新形成跨文件双 owner。 */
 
 .message-quote {
-  --quote-author: var(--user-quote-author, #3d3d3d);
-  --quote-excerpt: var(--user-quote-excerpt, #5c5c5c);
-  --quote-rule: #a3abb8;
-  --quote-rule-hover: #64748b;
+  --quote-author: var(--composer-quote-author, #3d3d3d);
+  --quote-excerpt: var(--composer-quote-excerpt, #5c5c5c);
+  --quote-rule: var(--composer-quote-rule, #a3abb8);
+  --quote-rule-hover: var(--composer-quote-rule-hover, #64748b);
 }
 
 :is(.dark, html[data-color-scheme='dark']) .message-quote {
-  --quote-author: var(--user-quote-author, #d6d6d8);
-  --quote-excerpt: var(--user-quote-excerpt, #a8a8a8);
-  --quote-rule: #6f7886;
-  --quote-rule-hover: #a5acb8;
+  --quote-author: var(--composer-quote-author, #d6d6d8);
+  --quote-excerpt: var(--composer-quote-excerpt, #a8a8a8);
+  --quote-rule: var(--composer-quote-rule, #6f7886);
+  --quote-rule-hover: var(--composer-quote-rule-hover, #a5acb8);
+}
+
+.user-message-bubble .message-quote {
+  --quote-author: var(--user-quote-author, var(--composer-quote-author, #3d3d3d));
+  --quote-excerpt: var(--user-quote-excerpt, var(--composer-quote-excerpt, #5c5c5c));
+  --quote-rule: var(--user-quote-rule, var(--composer-quote-rule, #a3abb8));
+  --quote-rule-hover: var(--user-quote-rule-hover, var(--composer-quote-rule-hover, #64748b));
+}
+
+:is(.dark, html[data-color-scheme='dark']) .user-message-bubble .message-quote {
+  --quote-author: var(--user-quote-author, var(--composer-quote-author, #d6d6d8));
+  --quote-excerpt: var(--user-quote-excerpt, var(--composer-quote-excerpt, #a8a8a8));
+  --quote-rule: var(--user-quote-rule, var(--composer-quote-rule, #6f7886));
+  --quote-rule-hover: var(--user-quote-rule-hover, var(--composer-quote-rule-hover, #a5acb8));
 }
 
 /* Opaque composites keep the collapsed-text fade on the same surface. */
@@ -2256,11 +2270,6 @@ html[data-theme-id='agenteam-warm'] .user-message-bubble {
   --user-bubble-accent-bg: var(--hover-bg);
   --tw-shadow: var(--user-bubble-shadow);
   box-shadow: var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
-}
-
-html[data-theme-id='agenteam-warm'] .user-message-bubble .message-quote {
-  --quote-rule: var(--ink-muted);
-  --quote-rule-hover: var(--ink);
 }
 
 /* Prism writes inline token colors for the page scheme, even on dark bubbles. */
