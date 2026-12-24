@@ -1,4 +1,4 @@
-mod dpi;
+use agenteam_cua_driver::{Status, dpi};
 #[cfg(test)]
 mod tests;
 use serde::{Deserialize, Serialize};
@@ -44,14 +44,6 @@ fn decode(data: &[u8]) -> Option<Request> {
     }
     let q: Request = serde_json::from_slice(data).ok()?;
     (q.action_id != 0 && valid(q.rect)).then_some(q)
-}
-#[derive(Serialize, Copy, Clone, Debug, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    NotExecuted,
-    Dispatched,
-    Verified,
-    ResultUnknown,
 }
 fn receipt(action_id: u64, status: Status) -> String {
     #[derive(Serialize)]
