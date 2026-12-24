@@ -1,4 +1,4 @@
-import { joinAssistantTextBlocks } from '../../../shared/silentReply';
+import { joinAssistantTextBlocks, stripAssistantProtocolEnvelopes } from '../../../shared/silentReply';
 import type { AsyncQuestionSet } from '../../../shared/asyncUserQuestions';
 import { buildFilePatchDisplayDescriptor } from '../../../shared/toolDisplay/filePatch';
 import type { ToolAttachment } from '../../../shared/types/tool-attachment';
@@ -818,7 +818,14 @@ export function buildExternalPendingThinkingBlock(isComplete: boolean): PersistC
 
 export function flushExternalPendingTextBlock(asyncQuestions?: AsyncQuestionSet): boolean {
   if (!pendingTextBuffer && !asyncQuestions) return false;
-  currentContentBlocks.push({ type: 'text', text: pendingTextBuffer, isComplete: true, ...(asyncQuestions ? { asyncQuestions } : {}) });
+  const cleaned = stripAssistantProtocolEnvelopes(pendingTextBuffer);
+  if (cleaned !== pendingTextBuffer) {
+    console.warn('[external-session] sanitized leaked protocol envelope on text flush', {
+      before: pendingTextBuffer.length,
+      after: cleaned.length,
+    });
+  }
+  currentContentBlocks.push({ type: 'text', text: cleaned, isComplete: true, ...(asyncQuestions ? { asyncQuestions } : {}) });
   pendingTextBuffer = '';
   return true;
 }
@@ -885,7 +892,7 @@ export function buildExternalAssistantSnapshotContent(state: ExternalAssistantSn
   });
 
   if (state.pendingTextBuffer) {
-    blocks.push({ type: 'text', text: state.pendingTextBuffer });
+    blocks.push({ type: 'text', text: stripAssistantProtocolEnvelopes(state.pendingTextBuffer) });
   }
 
   if (state.pendingThinkingBlock) {
@@ -925,7 +932,7 @@ export function buildExternalAssistantSnapshotContent(state: ExternalAssistantSn
   }
 
   if (state.currentAssistantText.trim()) {
-    return state.currentAssistantText;
+    return stripAssistantProtocolEnvelopes(state.currentAssistantText);
   }
 
   return null;
@@ -976,7 +983,23 @@ export function getExternalTurnContentSnapshotText(snapshot: ExternalTurnContent
 }
 
 export function getExternalTurnContentSnapshotPersistedContent(snapshot: ExternalTurnContentSnapshot): string | null {
-  if (snapshot.blocks.length > 0) return JSON.stringify(snapshot.blocks);
-  if (snapshot.assistantText.trim()) return snapshot.assistantText;
+  if (snapshot.blocks.length > 0) {
+    const sanitized = snapshot.blocks.map(block => {
+      if (block.type !== 'text' || typeof block.text !== 'string') return block;
+      const cleaned = stripAssistantProtocolEnvelopes(block.text);
+      return cleaned === block.text ? block : { ...block, text: cleaned };
+    });
+    return JSON.stringify(sanitized);
+  }
+  if (snapshot.assistantText.trim()) {
+    const cleaned = stripAssistantProtocolEnvelopes(snapshot.assistantText);
+    if (cleaned !== snapshot.assistantText) {
+      console.warn('[external-session] sanitized leaked protocol envelope on snapshot persist', {
+        before: snapshot.assistantText.length,
+        after: cleaned.length,
+      });
+    }
+    return cleaned;
+  }
   return null;
 }

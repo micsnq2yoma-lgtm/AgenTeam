@@ -31,10 +31,69 @@ export function stripTrailingSilentReply(text: string, streaming = false): strin
 }
 
 export function sanitizeAssistantChannelText(text: string): string {
-  return stripTrailingSilentReply(stripEnvelopes(text));
+  return stripTrailingSilentReply(stripAssistantProtocolEnvelopes(text));
 }
 
-function stripEnvelopes(text: string): string {
+const STREAMING_ENVELOPE_PREFIXES = [
+  '<USER_REQUEST>',
+  '&lt;USER_REQUEST>',
+  '&lt;USER_REQUEST&gt;',
+  '<system-reminder>',
+  '&lt;system-reminder>',
+  '&lt;system-reminder&gt;',
+  '<agenteam-session-event',
+  '&lt;agenteam-session-event',
+  '<CHANNEL_CONTEXT',
+  '&lt;CHANNEL_CONTEXT',
+  '<ADDITIONAL_METADATA>',
+  '&lt;ADDITIONAL_METADATA>',
+  '&lt;ADDITIONAL_METADATA&gt;',
+] as const;
+
+const USER_REQUEST_PREFIXES = [
+  '<USER_REQUEST>',
+  '&lt;USER_REQUEST>',
+  '&lt;USER_REQUEST&gt;',
+] as const;
+
+/**
+ * Streaming-safe protocol envelope stripper.
+ * Runs complete envelope stripping first, then temporarily hides an unfinished
+ * trailing protocol open-tag prefix outside code fences so partial tags like
+ * `\nuser\n<USER_RE` or `<CHANNEL_CON` never flash in desktop bubbles.
+ */
+export function stripAssistantStreamingProtocolEnvelopes(text: string): string {
+  const stripped = stripAssistantProtocolEnvelopes(text);
+  if (!stripped.includes('<') && !stripped.includes('&lt;')) return stripped;
+  const lines = stripped.split('\n');
+  let fence = '';
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    fence = nextFence(fence, lines[i].trim());
+  }
+  if (fence) return stripped;
+  const lastTrimmed = lines[lines.length - 1].trim();
+  if (lastTrimmed.length < 2) return stripped;
+  if (!STREAMING_ENVELOPE_PREFIXES.some(prefix => prefix.startsWith(lastTrimmed))) {
+    return stripped;
+  }
+  const kept = lines.slice(0, -1);
+  if (USER_REQUEST_PREFIXES.some(prefix => prefix.startsWith(lastTrimmed))) {
+    while (kept.length && !kept.at(-1)?.trim()) kept.pop();
+    if (kept.at(-1)?.trim() === 'user') kept.pop();
+  }
+  return kept.join('\n').trimEnd();
+}
+
+export function sanitizeAssistantStreamingText(text: string): string {
+  return stripTrailingSilentReply(stripAssistantStreamingProtocolEnvelopes(text), true);
+}
+
+/**
+ * Strip leaked protocol envelopes (`\nuser\n<USER_REQUEST>`, `<system-reminder>`,
+ * `<agenteam-session-event>`, `<CHANNEL_CONTEXT>`, `<ADDITIONAL_METADATA>`)
+ * outside fenced/inline code while preserving standalone `<NO_REPLY>` sentinels.
+ */
+export function stripAssistantProtocolEnvelopes(text: string): string {
   if (!text.includes('<') && !text.includes('&lt;')) return text;
   const lines = text.split('\n');
   const kept: string[] = [];

@@ -5,6 +5,8 @@ import { hasRunningSubagentCall } from '@/components/tools/subagentActivity';
 import { isToolContentBlock } from './contentBlockDisplay';
 import { parseBackgroundTaskNotificationContent, parseBackgroundTaskNotificationMessage } from '@/utils/backgroundTaskStatus';
 import {
+  stripAssistantProtocolEnvelopes,
+  stripAssistantStreamingProtocolEnvelopes,
   stripTrailingSilentReply,
   isSilentAssistantReplyPrefix,
   isSilentAssistantReplyText,
@@ -45,9 +47,13 @@ export function projectOptimisticUserMessages(
 export function visibleAssistantBlocks(blocks: Exclude<Message['content'], string>, streaming = false) {
   return blocks.flatMap((block, index) => {
     if (block.type !== 'text' || !block.text) return [block];
-    const match = streaming && index === blocks.length - 1 ? isSilentAssistantReplyPrefix : isSilentAssistantReplyText;
-    if (!match(block.text)) {
-      const text = stripTrailingSilentReply(block.text, streaming && index === blocks.length - 1);
+    const isTail = streaming && index === blocks.length - 1;
+    const cleaned = isTail
+      ? stripAssistantStreamingProtocolEnvelopes(block.text)
+      : stripAssistantProtocolEnvelopes(block.text);
+    const match = isTail ? isSilentAssistantReplyPrefix : isSilentAssistantReplyText;
+    if (!match(cleaned)) {
+      const text = stripTrailingSilentReply(cleaned, isTail);
       return [text === block.text ? block : { ...block, text }];
     }
     return block.asyncQuestions ? [{ ...block, text: '' }] : [];
@@ -62,17 +68,23 @@ export function silentReplyDisplay(message: Message, streaming = false): 'hidden
   let text = '';
   let hasSilentBlock = false;
   if (typeof message.content === 'string') {
-    text = message.content;
+    text = streaming
+      ? stripAssistantStreamingProtocolEnvelopes(message.content)
+      : stripAssistantProtocolEnvelopes(message.content);
   } else {
-    for (const block of message.content) {
+    for (let index = 0; index < message.content.length; index += 1) {
+      const block = message.content[index];
       if (block.type === 'text' && block.text) {
-        if (isSilentAssistantReplyText(block.text)) {
+        const cleaned = streaming && index === message.content.length - 1
+          ? stripAssistantStreamingProtocolEnvelopes(block.text)
+          : stripAssistantProtocolEnvelopes(block.text);
+        if (isSilentAssistantReplyText(cleaned)) {
           if (block.asyncQuestions) retain = true;
           hasSilentBlock = true;
           continue;
         }
         // Preserve recognition of a single sentinel split across SDK blocks.
-        text += block.text;
+        text += cleaned;
         // Later blocks cannot turn ordinary prose back into a sentinel.
         if (text.trim() && !isSilentAssistantReplyPrefix(text)) return null;
       }
