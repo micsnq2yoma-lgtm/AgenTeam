@@ -75,7 +75,7 @@ import OverlayBackdrop from '@/components/OverlayBackdrop';
 import SessionStatsModal from '@/components/SessionStatsModal';
 import SessionContextMenu from '@/components/SessionContextMenu';
 import SessionTagBadge from '@/components/SessionTagBadge';
-import { EmployeeCapsule } from './EmployeeCapsule';
+import { EmployeeCapsule, getSidebarTailMinWidthClass } from './EmployeeCapsule';
 import { useEmployeeCapsules, type Capsule } from '@/api/employeeCapsules';
 import { requestMatterFocus } from '@/features/project-management/matterFocus';
 import TabActivityIndicator from '@/components/TabActivityIndicator';
@@ -3991,9 +3991,7 @@ function SessionRow({
             </span>
           ) : (
             <span
-              className={`inline-block whitespace-nowrap text-right ${
-                locale === 'zh-CN' ? 'min-w-[38px]' : 'min-w-[56px]'
-              }`}
+              className={`inline-block whitespace-nowrap text-right ${getSidebarTailMinWidthClass(locale)}`}
               data-global-sidebar-session-date-text
             >
               {formatTime(session.lastActiveAt, new Date(), locale)}

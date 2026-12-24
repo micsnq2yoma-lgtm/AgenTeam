@@ -2403,7 +2403,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSession).toHaveClass('w-full', 'gap-1.5');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-date]')).toHaveClass('ml-auto');
     const dateText = firstSessionRow?.querySelector('[data-global-sidebar-session-date-text]');
-    expect(dateText).toHaveClass('inline-block', 'whitespace-nowrap', 'text-right', 'min-w-[38px]');
+    expect(dateText).toHaveClass('inline-block', 'whitespace-nowrap', 'text-right', 'min-w-[3.25em]');
     const actionOverlay = firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]');
     expect(actionOverlay).not.toHaveClass('absolute');
     expect(actionOverlay).toHaveClass('shrink-0', 'items-center');
@@ -2876,7 +2876,7 @@ describe('GlobalSidebar rail flyout', () => {
       'inline-block',
       'whitespace-nowrap',
       'text-right',
-      'min-w-[38px]',
+      'min-w-[3.25em]',
     );
 
     await act(async () => {
@@ -4728,5 +4728,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(indexCss).toContain(".global-sidebar-capsule[data-capsule-status='waiting_external']");
     expect(indexCss).not.toContain(".global-sidebar-capsule[data-capsule-status='needs_you']");
     expect(indexCss).not.toContain(".global-sidebar-capsule[data-capsule-status='error']");
+    expect(indexCss).toMatch(
+      /\[data-global-sidebar-session-row\]:is\(:hover, :focus-within, \[data-menu-open='true'\]\)\s+\.global-sidebar-capsule\s*\{\s*min-width:\s*0;/,
+    );
   });
 });

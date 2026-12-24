@@ -17,19 +17,28 @@ it('renders a single actionable employee status or nothing', async () => {
   ] as const) {
     view.rerender(<EmployeeCapsule {...props} capsule={{ status, matterId, count: 2 }} />);
     const button = screen.getByRole('button', { name: label });
+    const inner = button.querySelector('span.truncate');
     expect(button).toHaveAttribute('data-capsule-status', status);
     expect(button).toHaveAttribute('title', label);
-    expect(button).toHaveClass('min-w-0');
+    expect(button).toHaveClass('min-w-[3.25em]', 'justify-end');
     expect(button).not.toHaveClass('shrink-0');
     expect(button).not.toHaveClass('mr-8');
-    expect(button.querySelector('span.truncate')).toHaveTextContent(label);
+    expect(inner).toHaveTextContent(label);
     const isPriority = status === 'error' || status === 'needs_you';
     expect(button).toHaveClass(isPriority ? 'max-w-[76px]' : 'max-w-[116px]');
     expect(button.querySelector('[data-session-spinner]')).toBeNull();
-    expect(button.classList.contains('px-1.5')).toBe(isPriority);
+    // Priority capsules keep pill padding/background snug on the inner span so min-w never stretches the colored pill.
+    expect(button).not.toHaveClass('px-1.5');
+    expect(inner?.classList.contains('px-1.5')).toBe(isPriority);
+    expect(inner?.classList.contains('rounded-full')).toBe(isPriority);
     fireEvent.click(screen.getByRole('button', { name: label }));
     if (matterId) expect(onMatter).toHaveBeenCalledWith(matterId);
   }
   expect(onSession).toHaveBeenCalledTimes(3);
   expect(onMatter).toHaveBeenCalledTimes(3);
+
+  await i18n.changeLanguage('en-US');
+  view.rerender(<EmployeeCapsule {...props} capsule={{ status: 'working', matterId: null, count: 0 }} />);
+  expect(screen.getByRole('button', { name: 'Working' })).toHaveClass('min-w-[4.75em]', 'justify-end');
+  await i18n.changeLanguage('zh-CN');
 });

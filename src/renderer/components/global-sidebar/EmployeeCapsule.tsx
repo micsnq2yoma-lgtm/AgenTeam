@@ -1,29 +1,48 @@
 import { useTranslation } from 'react-i18next';
 import type { Capsule } from '@/api/employeeCapsules';
+import { isSupportedLocale } from '../../../shared/i18n';
+
+/**
+ * Shared right-tail minimum width for sidebar session rows (both timestamp
+ * cells and employee status capsules) so leading running spinners and trailing
+ * text edges stay aligned across all --text-xs font-size presets.
+ */
+export function getSidebarTailMinWidthClass(locale: string): string {
+  return locale === 'zh-CN' ? 'min-w-[3.25em]' : 'min-w-[4.75em]';
+}
 
 export function EmployeeCapsule({ capsule, onSession, onMatter }: {
   capsule?: Capsule;
   onSession: () => void;
   onMatter: (id: string) => void;
 }) {
-  const { t } = useTranslation('app');
+  const { t, i18n } = useTranslation('app');
   if (!capsule) return null;
   const { status, matterId, count } = capsule;
   const label = t(`globalSidebar.capsule.${status}`, { count });
+  const locale = isSupportedLocale(i18n.language) ? i18n.language : 'zh-CN';
+  const tailMinWidth = getSidebarTailMinWidthClass(locale);
   const isPriority = status === 'needs_you' || status === 'error';
-  const tone = status === 'needs_you' ? 'px-1.5 bg-[var(--accent-warm-subtle)] text-[var(--ink)]'
-    : status === 'error' ? 'px-1.5 bg-[var(--paper-inset)] text-[var(--error)]'
-    : 'text-[var(--ink-muted)]';
+  const textTone = status === 'needs_you'
+    ? 'text-[var(--ink)]'
+    : status === 'error'
+      ? 'text-[var(--error)]'
+      : 'text-[var(--ink-muted)]';
+  const pillTone = status === 'needs_you'
+    ? 'inline-block max-w-full rounded-full px-1.5 bg-[var(--accent-warm-subtle)]'
+    : status === 'error'
+      ? 'inline-block max-w-full rounded-full px-1.5 bg-[var(--paper-inset)]'
+      : '';
   return (
     <button
       type="button"
       data-capsule-status={status}
       title={label}
-      className={`global-sidebar-capsule inline-flex min-w-0 overflow-hidden items-center gap-1 rounded-full text-xs font-medium hover:text-[var(--accent)] ${isPriority ? 'max-w-[76px]' : 'max-w-[116px]'} ${tone}`}
+      className={`global-sidebar-capsule inline-flex overflow-hidden items-center justify-end gap-1 rounded-full text-xs font-medium hover:text-[var(--accent)] ${tailMinWidth} ${isPriority ? 'max-w-[76px]' : 'max-w-[116px]'} ${textTone}`}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={() => matterId ? onMatter(matterId) : onSession()}
     >
-      <span className="truncate">{label}</span>
+      <span className={`truncate ${pillTone}`.trim()}>{label}</span>
     </button>
   );
 }
