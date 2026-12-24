@@ -90,51 +90,55 @@ function UnifiedSingleRing({ outerPercent, needlePercent, gaugeLevel, high }: {
       aria-hidden="true"
       data-gauge="speedometer"
     >
-      <path
-        d={GAUGE_ARC_PATH}
-        fill="none"
-        stroke="var(--usage-gauge-track)"
-        strokeWidth={2.2}
-        strokeLinecap="round"
-        data-gauge-track
-      />
-      {clampedOuter > 0 && (
+      <g className="usage-dial">
         <path
           d={GAUGE_ARC_PATH}
           fill="none"
-          stroke="currentColor" className="usage-arc"
+          stroke="var(--usage-gauge-track)"
           strokeWidth={2.2}
           strokeLinecap="round"
-          strokeDasharray={GAUGE_ARC_LENGTH}
-          strokeDashoffset={dashOffset}
-          style={{ '--arc-length': GAUGE_ARC_LENGTH } as React.CSSProperties}
-          data-level={gaugeLevel}
-          data-gauge-arc
+          data-gauge-track
         />
-      )}
-      <line
-        x1={GAUGE_CX}
-        y1={GAUGE_CY}
-        x2={GAUGE_CX}
-        y2={GAUGE_CY - GAUGE_NEEDLE_LENGTH}
-        className="usage-needle"
-        data-needle-angle={needleAngleDeg}
-        style={{ '--needle-angle': needleAngleDeg + 'deg' } as React.CSSProperties}
-        stroke="currentColor"
-        strokeWidth={1.7}
-        strokeLinecap="round"
-        data-level={gaugeLevel}
-        data-gauge-needle
-      />
+        {clampedOuter > 0 && (
+          <path
+            d={GAUGE_ARC_PATH}
+            fill="none"
+            stroke="currentColor"
+            className="usage-arc"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeDasharray={GAUGE_ARC_LENGTH}
+            strokeDashoffset={dashOffset}
+            style={{ '--arc-length': GAUGE_ARC_LENGTH } as React.CSSProperties}
+            data-level={gaugeLevel}
+            data-gauge-arc
+          />
+        )}
+        <line
+          x1={GAUGE_CX}
+          y1={GAUGE_CY}
+          x2={GAUGE_CX}
+          y2={GAUGE_CY - GAUGE_NEEDLE_LENGTH}
+          className="usage-needle"
+          data-needle-angle={needleAngleDeg}
+          style={{ '--needle-angle': needleAngleDeg + 'deg' } as React.CSSProperties}
+          stroke="currentColor"
+          strokeWidth={1.7}
+          strokeLinecap="round"
+          data-level={gaugeLevel}
+          data-gauge-needle
+        />
+        {high && <circle data-gauge-dot cx={20} cy={4} r={2.5} fill="var(--usage-critical)" />}
+      </g>
       <circle
         cx={GAUGE_CX}
         cy={GAUGE_CY}
         r={1.8}
+        className="usage-hub"
         fill="currentColor"
         data-level={gaugeLevel}
         data-gauge-hub
       />
-      {high && <circle data-gauge-dot cx={20} cy={4} r={2.5} fill="var(--usage-critical)" />}
     </svg>
   );
 }
@@ -220,6 +224,7 @@ function UnifiedUsageRingView({
 
   const ctxLevel = contextUsage ? contextLevel(contextUsage.usedPercent) : null;
   const quotaLevel = tightestQuota ? quotaSeverity(tightestQuota, now) : null;
+  const high = ctxLevel === 'critical' || quotaLevel === 'critical';
 
   // 外弧：有订阅额度时显示最紧额度；无订阅额度时退化为上下文进度。
   const outerPercent = tightestQuota
@@ -288,13 +293,14 @@ function UnifiedUsageRingView({
         }}
         aria-label={ariaLabel}
         aria-expanded={open}
+        data-high={high ? 'true' : undefined}
         className="flex h-[30px] w-[30px] items-center justify-center border-0 bg-transparent p-0 usage-gauge"
       >
         <UnifiedSingleRing
           outerPercent={outerPercent}
           needlePercent={needlePercent}
-          gaugeLevel={quotaLevel ?? ctxLevel ?? 'normal'}
-          high={ctxLevel === 'critical' || quotaLevel === 'critical'}
+          gaugeLevel={quotaLevel ?? ctxLevel ?? 'ample'}
+          high={high}
         />
       </button>
 

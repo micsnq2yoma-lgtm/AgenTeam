@@ -144,13 +144,28 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     expect(button).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it.each([[0, 'normal'], [2, 'normal'], [50, 'normal'], [50.1, 'warning'], [51, 'warning'], [80, 'warning'], [80.1, 'critical'], [81, 'critical']] as const)(
+  it.each([
+    [0, 'ample'],
+    [2, 'ample'],
+    [30, 'ample'],
+    [30.1, 'steady'],
+    [60, 'steady'],
+    [60.1, 'warning'],
+    [80, 'warning'],
+    [80.1, 'critical'],
+    [81, 'critical'],
+  ] as const)(
     'aligns both bars at %s', async (usedPercent, level) => {
       mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
       mocks.invoke.mockResolvedValue({ readings: [quotaReading({ utilization: usedPercent, status: 'allowed' })] });
       render(<ContextUsageIndicator quotaProvider="claude" />);
       const button = await screen.findByRole('button', { name: /Claude/ });
       expect(!!button.querySelector('[data-gauge-dot]')).toBe(usedPercent > 80);
+      if (usedPercent > 80) {
+        expect(button).toHaveAttribute('data-high', 'true');
+      } else {
+        expect(button).not.toHaveAttribute('data-high');
+      }
       fireEvent.click(button);
       expect(screen.getAllByRole('region')[0]).toHaveClass('usage-context');
       const bars = document.querySelectorAll('.usage-bar > i');
@@ -409,14 +424,15 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
   });
 
   it.each([
-    [78, 30, 'warning', 'normal'],
-    [95, 34, 'critical', 'normal'],
-    [50, 81, 'normal', 'critical'],
-    [50.1, 80, 'warning', 'warning'],
-    [80.1, 50, 'critical', 'normal'],
+    [78, 30, 'warning', 'ample'],
+    [95, 34, 'critical', 'steady'],
+    [20, 88, 'ample', 'critical'],
+    [50, 81, 'steady', 'critical'],
+    [60.1, 80, 'warning', 'warning'],
+    [80.1, 50, 'critical', 'steady'],
     [74, 85, 'warning', 'critical'],
     [75, 90, 'warning', 'critical'],
-    [90, 30, 'critical', 'normal'],
+    [90, 30, 'critical', 'ample'],
   ] as const)('colors the gauge by quota %i and keeps context %i independent in the popover', async (utilization, usedPercent, quotaLevel, contextLevel) => {
     mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
     mocks.invoke.mockResolvedValue({ readings: [quotaReading({ utilization, status: 'allowed' })] });
@@ -425,11 +441,18 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     for (const part of ['arc', 'needle', 'hub']) {
       expect(button.querySelector('[data-gauge-' + part + ']')).toHaveAttribute('data-level', quotaLevel);
     }
+    const dial = button.querySelector('g.usage-dial');
+    const hub = button.querySelector('[data-gauge-hub]');
+    expect(dial).not.toBeNull();
+    expect(hub).toHaveClass('usage-hub');
+    expect(dial?.contains(hub)).toBe(false);
     const dot = button.querySelector('[data-gauge-dot]');
     if (utilization > 80 || usedPercent > 80) {
       expect(dot).toHaveAttribute('fill', 'var(--usage-critical)');
+      expect(button).toHaveAttribute('data-high', 'true');
     } else {
       expect(dot).toBeNull();
+      expect(button).not.toHaveAttribute('data-high');
     }
     expect(button.querySelector('[data-gauge-track]')).toHaveAttribute('stroke', 'var(--usage-gauge-track)');
     fireEvent.click(button);
@@ -441,7 +464,15 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     }
   });
 
-  it.each([[50, 'normal'], [50.1, 'warning'], [51, 'warning'], [80, 'warning'], [80.1, 'critical'], [81, 'critical']] as const)(
+  it.each([
+    [30, 'ample'],
+    [30.1, 'steady'],
+    [60, 'steady'],
+    [60.1, 'warning'],
+    [80, 'warning'],
+    [80.1, 'critical'],
+    [81, 'critical'],
+  ] as const)(
     'colors the whole gauge by context %i without a subscription',
     (usedPercent, level) => {
       mocks.tabState.contextUsage = { ...mocks.tabState.contextUsage!, usedPercent };
@@ -449,6 +480,11 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       const button = screen.getByRole('button');
       for (const part of ['arc', 'needle', 'hub']) {
         expect(button.querySelector('[data-gauge-' + part + ']')).toHaveAttribute('data-level', level);
+      }
+      if (usedPercent > 80) {
+        expect(button).toHaveAttribute('data-high', 'true');
+      } else {
+        expect(button).not.toHaveAttribute('data-high');
       }
     },
   );
@@ -567,6 +603,12 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(normal).toContain('rotate(min(125deg, calc(var(--needle-angle) + 18deg)))');
       expect(reduced).toContain(selector);
       expect(reduced).toContain('animation: none; transition: none');
+      expect(normal).toContain('.usage-gauge:not([data-high])');
+      expect(normal).toContain('--veil: 0.32');
+      expect(normal).toContain('--dur: 200ms');
+      expect(normal).toContain('@media (prefers-contrast: more)');
+      expect(reduced).toContain('.usage-dial');
+      expect(reduced).toContain('.usage-gauge .usage-hub');
     });
 
     it('renders matching arc and needle for quota-only LauncherQuotaRingIndicator', async () => {

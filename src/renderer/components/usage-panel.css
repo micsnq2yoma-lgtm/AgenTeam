@@ -1,6 +1,39 @@
 .usage-gauge {
+  --veil: 1;
+  --hub: 1;
+  --dur: 200ms;
+  --wait: 0ms;
+  --ease: ease-out;
   border-radius: 8px;
   transition: color 160ms ease-out, background-color 160ms ease-out;
+}
+.usage-gauge:not([data-high]) {
+  --veil: 0.32;
+  --hub: 0.32;
+  --dur: 320ms;
+  --wait: 120ms;
+  --ease: ease-in-out;
+}
+@media (hover: none) {
+  .usage-gauge:not([data-high]) {
+    --veil: 0.72;
+    --hub: 0.72;
+  }
+}
+.usage-gauge:not([data-high]):is(:hover, :focus-visible, [aria-expanded=true]) {
+  --veil: 1;
+  --hub: 1;
+  --dur: 200ms;
+  --wait: 0ms;
+  --ease: ease-out;
+}
+.usage-dial {
+  opacity: var(--veil);
+  transition: opacity var(--dur) var(--ease) var(--wait);
+}
+.usage-gauge .usage-hub {
+  opacity: var(--hub);
+  transition: opacity var(--dur) var(--ease) var(--wait), color 160ms ease-out;
 }
 .usage-gauge [data-level] { color: var(--level); transition: color 160ms ease-out; }
 .usage-gauge[aria-expanded=true] { background: var(--hover-bg); }
@@ -50,7 +83,8 @@
 .usage-panel button { flex: none; padding-block: 0; }
 .usage-panel .usage-muted { color: var(--usage-muted); font-size: 12px; }
 .usage-row strong { flex: none; min-width: 38px; text-align: right; color: var(--level-text, var(--ink)); transition: color 160ms ease-out; }
-:is(.usage-panel, .usage-gauge) [data-level=normal] { --level: var(--usage-normal); --level-text: var(--usage-normal-text); }
+:is(.usage-panel, .usage-gauge) [data-level=ample] { --level: var(--usage-ample); --level-text: var(--usage-ample-text); }
+:is(.usage-panel, .usage-gauge) [data-level=steady] { --level: var(--usage-steady); --level-text: var(--usage-steady-text); }
 :is(.usage-panel, .usage-gauge) [data-level=warning] { --level: var(--usage-warning); --level-text: var(--usage-warning-text); }
 :is(.usage-panel, .usage-gauge) [data-level=critical] { --level: var(--usage-critical); --level-text: var(--usage-critical-text); }
 .usage-bar {
@@ -74,7 +108,14 @@
 .usage-quota li:nth-child(4) i { animation-delay: 160ms; }
 @keyframes usage-enter { from { opacity: 0; transform: translateY(5px); } }
 @keyframes usage-grow { from { transform: scaleX(0); } }
+@media (prefers-contrast: more) {
+  .usage-gauge:not([data-high]) {
+    --veil: 1;
+    --hub: 1;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  .usage-dial, .usage-gauge .usage-hub,
   .usage-gauge [data-level], .usage-row strong,
   .usage-gauge, .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-arc,
   .usage-gauge:is(:hover, :focus-visible, [aria-expanded=true]) .usage-needle,

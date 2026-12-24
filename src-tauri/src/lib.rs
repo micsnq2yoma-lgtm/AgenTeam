@@ -169,7 +169,7 @@ pub(crate) enum NavDecision {
 // `--paper` tokens in agenteam-warm.css; the unit guard below fails if this
 // platform projection drifts. Keeping the surface to one flat token avoids
 // duplicating the actual Theme palette or material system in Rust.
-pub(crate) const THEME_BOOTSTRAP_LIGHT_PAPER: Color = Color(254, 253, 251, 255);
+pub(crate) const THEME_BOOTSTRAP_LIGHT_PAPER: Color = Color(250, 249, 246, 255);
 const THEME_BOOTSTRAP_DARK_PAPER: Color = Color(30, 28, 25, 255);
 const THEME_BOOTSTRAP_APPEARANCE_MARKER: &str = "__AGENTEAM_APPEARANCE_MODE__";
 const THEME_BOOTSTRAP_RUN_ID_MARKER: &str = "__AGENTEAM_BOOTSTRAP_RUN_ID__";

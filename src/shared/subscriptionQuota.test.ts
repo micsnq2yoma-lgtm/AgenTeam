@@ -92,12 +92,23 @@ describe('quota presentation policy', () => {
     for (const id of ['', undefined, 'unknown']) expect(antigravityQuotaFamilyForModel(id)).toBeNull();
   });
 
-  it('classifies severity, and an already reset window is stale rather than full', () => {
-    for (const [utilization, expected] of [[50, 'normal'], [50.1, 'warning'], [51, 'warning'], [80, 'warning'], [80.1, 'critical'], [81, 'critical']] as const) {
+  it('classifies severity across 30/60/80 boundaries, and an already reset window is stale rather than full', () => {
+    for (const [utilization, expected] of [
+      [0, 'ample'],
+      [30, 'ample'],
+      [30.1, 'steady'],
+      [50, 'steady'],
+      [60, 'steady'],
+      [60.1, 'warning'],
+      [80, 'warning'],
+      [80.1, 'critical'],
+      [81, 'critical'],
+    ] as const) {
       expect(quotaSeverity(reading({ utilization, status: 'allowed' }), NOW)).toBe(expected);
     }
     expect(quotaSeverity(reading({ utilization: 80 }), NOW)).toBe('warning');
     expect(quotaSeverity(reading({ utilization: 20, status: 'warning' }), NOW)).toBe('warning');
+    expect(quotaSeverity(reading({ utilization: 45, status: 'warning' }), NOW)).toBe('warning');
     expect(quotaSeverity(reading({ utilization: 95 }), NOW)).toBe('critical');
     expect(quotaSeverity(reading({ utilization: null, status: 'rejected' }), NOW)).toBe('critical');
     expect(quotaSeverity(reading({ utilization: 100, resetsAt: NOW - 1 }), NOW)).toBe('stale');
