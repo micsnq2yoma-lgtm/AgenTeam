@@ -42,8 +42,11 @@ it('coordinator enforces the current employee policy against the team root, incl
     expect(coordinatorToolDenial(context, 'Read', { file_path: repo })).toBeUndefined();
     expect(coordinatorToolDenial(context, 'Bash', { command: 'git -C ../Team-Hub commit -am change' })).toBeTruthy();
     expect(coordinatorToolDenial(context, 'Bash', { command: 'sleep 60' })).toBeTruthy();
-    for (const command of ['pool status', 'dispatch plan', 'dispatch enqueue', 'dispatch list', 'dispatch cancel']) {
+    for (const command of ['matter list', 'matter get m', 'matter create --title demo', 'pool status', 'dispatch plan', 'dispatch enqueue', 'dispatch list', 'dispatch cancel']) {
       expect(coordinatorToolDenial(context, 'Bash', { command: 'agenteam ' + command + ' --json' })).toBeUndefined();
+    }
+    for (const action of ['update', 'deliver', 'undo', 'remove', 'list > file']) {
+      expect(coordinatorToolDenial(context, 'Bash', { command: 'agenteam matter ' + action })).toBeTruthy();
     }
     expect(coordinatorToolDenial(context, 'Bash', { command: 'agenteam dispatch resume' })).toBeTruthy();
     expect(coordinatorToolDenial(context, 'Bash', { command: 'agenteam employee send e --no-wait -p work' })).toBeUndefined();
