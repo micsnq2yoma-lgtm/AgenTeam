@@ -263,7 +263,7 @@ describe('App Shell chrome contract', () => {
     expect(sidebar).toContain(
       '[--global-sidebar-surface:var(--global-sidebar-bg)]',
     );
-    expect(titlebar).toContain('bg-[var(--paper-elevated)]');
+    expect(titlebar).toContain('bg-[var(--chat-surface)]');
     expect(titlebar).toContain('global-titlebar');
     expect(titlebar).toContain("isWindows ? 'h-6' : 'h-11'");
     expect(titlebar).not.toContain('border-b border-[var(--line)]');
