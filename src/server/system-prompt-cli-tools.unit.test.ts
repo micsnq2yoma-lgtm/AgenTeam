@@ -216,5 +216,5 @@ it('routes multi-step deliverables to candidate registration only on user surfac
   expect(line).toMatch(/list.*create/);
   expect(line!.length).toBeLessThanOrEqual(120);
   expect(buildCliToolsAppend({ type: 'cron', taskId: 't', intervalMinutes: 1, aiCanExit: false })).not.toContain(marker);
-  expect((await import('../shared/systemSkills')).SYSTEM_SKILLS_VERSION).toBe('103');
+  expect((await import('../shared/systemSkills')).SYSTEM_SKILLS_VERSION).toBe('104');
 });

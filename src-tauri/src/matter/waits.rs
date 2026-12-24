@@ -345,11 +345,10 @@ pub(crate) async fn try_resolve_disk_wait_from_watcher(
     let goal_manager = crate::session_goal::get_session_goal_manager();
     let mut active_goal_sessions = std::collections::HashSet::new();
     for sid in sessions {
-        if goal_manager
-            .get_for_session(&sid, None, false)
-            .await
-            .is_some()
-        {
+        if matches!(
+            goal_manager.get_for_session(&sid, None, false).await,
+            Ok(Some(_)) | Err(_)
+        ) {
             active_goal_sessions.insert(sid);
         }
     }
