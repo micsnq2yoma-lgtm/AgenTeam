@@ -39,6 +39,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9.1] - 2026-12-24
+
+### Fixed
+
+- **桌面伴侣浮窗显示与 Windows 联动修复**：修复 WebView2 隐藏态初始化导致伴宠不可见与首轮冷启动事件丢失问题；确保透明背景无底色遮挡并按多屏及高 DPI 真实缩放比例渲染；补齐 Windows PowerShell、变量与 `Start-Process`/嵌套命令 `cuse` 自动识别及粘性急停保护，并修正急停态 `overlayActive` 状态一致性。
+- **对话过程报错展示修复**：修复内置运行时工具失败结果（`is_error`）未透传至前端与历史记录的问题，确保折叠态与展开态准确标出中间步骤报错。
+- **Markdown 行内代码与主题细节修复**：避免将尖括号标签类行内代码（如 `<USER_REQUEST>`）误渲染为文件链接；优化法庭主题工作区底色映射与智能体会议画布清晰度。
+- **CLI 字段投影一致性修复**：修复 `agenteam session list --fields id` 字段静默丢失，并统一对齐列表命令字段白名单与实际返回字段。
+
+---
+
 ## [0.9.0] - 2026-12-24
 
 ### Added
