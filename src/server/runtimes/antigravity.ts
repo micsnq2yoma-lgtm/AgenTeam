@@ -546,6 +546,8 @@ class AntigravitySession implements RuntimeProcess {
   private readonly childTraces = new Map<string, AntigravityChildTrace>();
   private childPoll?: NodeJS.Timeout;
   private lastReplyText = '';
+  private turnReplyText = '';
+  private turnReplyTextOverflowed = false;
   // A prompt may span several text blocks interleaved with thinking/tools.
   private planPrompt = false;
   private planDenied = false;
@@ -1040,6 +1042,8 @@ class AntigravitySession implements RuntimeProcess {
     this.turnKind = kind;
     this.turnId = randomUUID();
     this.lastReplyText = '';
+    this.turnReplyText = '';
+    this.turnReplyTextOverflowed = false;
     this.tools.clear();
     this.deniedTools.clear();
   }
@@ -1158,6 +1162,13 @@ class AntigravitySession implements RuntimeProcess {
         if (stream === "text") {
           if (update.content.text.trim()) this.hasReplyText = true;
           if (this.childLaunches.size) this.lastReplyText += update.content.text;
+          if (!this.turnReplyTextOverflowed) {
+            if (this.turnReplyText.length + update.content.text.length <= 512) {
+              this.turnReplyText += update.content.text;
+            } else {
+              this.turnReplyTextOverflowed = true;
+            }
+          }
           this.emit({ kind: "text_delta", text: update.content.text });
         } else
           this.emit({
@@ -1258,6 +1269,8 @@ class AntigravitySession implements RuntimeProcess {
                 this.finishTurn("failed", this.planDenied
                   ? "[ANTIGRAVITY_PLAN_DENIED] 只读模式已拦截工具调用，Antigravity 未返回正文。请改用原生文件读取或搜索工具重试。"
                   : "[ANTIGRAVITY_PLAN_EMPTY] Antigravity 在只读模式下结束了本轮，但未返回正文。请重试。");
+              } else if (!this.turnReplyTextOverflowed && isAntigravitySafetyFilterReply(this.turnReplyText)) {
+                this.finishTurn("failed", ANTIGRAVITY_CONTENT_SAFETY_MESSAGE);
               } else {
                 this.finishTurn("completed");
               }
@@ -1746,6 +1759,33 @@ export function isAcpSessionNotFoundError(error: unknown): boolean {
   );
 }
 
+export const ANTIGRAVITY_CONTENT_SAFETY_MESSAGE =
+  "本轮回复触发了 Antigravity 上游内容安全过滤（常见于超长上下文或敏感词误判）。请重试、调整表述，或执行 /compact 压缩上下文后再试。";
+
+const ANTIGRAVITY_CONTENT_SAFETY_ERROR_RE =
+  /(?:blocked\s+by\s+(?:content\s+)?safety(?:\s+filters?)?|content\s+safety\s+filters?|\bPROHIBITED_CONTENT\b|\bRECITATION\b|\bBLOCKLIST\b)/i;
+
+const ANTIGRAVITY_STANDALONE_SAFETY_REPLY_RE =
+  /^(?:the\s+response\s+was\s+blocked\s+by\s+(?:content\s+)?safety(?:\s+filters?)?|response\s+blocked\s+by\s+(?:content\s+)?safety(?:\s+filters?)?)\.?$/i;
+
+export function isAntigravityContentSafetyError(detail: string): boolean {
+  return Boolean(detail) && ANTIGRAVITY_CONTENT_SAFETY_ERROR_RE.test(detail);
+}
+
+/**
+ * Strictly matches when an entire turn's text is ONLY the upstream standalone
+ * content safety warning line (with optional ⚠️ / Warning: prefix and whitespace).
+ * Never matches normal prose that merely quotes or discusses the warning string.
+ */
+export function isAntigravitySafetyFilterReply(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const stripped = trimmed
+    .replace(/^(?:⚠️?\s*|(?:warning|error)\s*:\s*)+/i, "")
+    .trim();
+  return ANTIGRAVITY_STANDALONE_SAFETY_REPLY_RE.test(stripped);
+}
+
 export function classifyAntigravityRpcError(
   error: unknown,
   method: string,
@@ -1785,6 +1825,11 @@ function nativeError(error: unknown, method: string, runtimeSessionId = "") {
     );
     if (payloadTooLarge) {
       return new Error(payloadTooLarge.userMessage);
+    }
+    if (isAntigravityContentSafetyError(detail)) {
+      return Object.assign(new Error(ANTIGRAVITY_CONTENT_SAFETY_MESSAGE), {
+        code: "CONTENT_SAFETY_FILTERED",
+      });
     }
     if (/quota|capacity|resource.exhausted|rate.limit|429/i.test(error.message))
       return new Error("Antigravity 账号额度不足或请求过于频繁，请稍后重试");

@@ -1561,3 +1561,84 @@ lines.on('line', line => {
   await expect(runtime.startSession(request, receive)).rejects.toMatchObject({ name: "AbortError" });
   expect(warn).toHaveBeenCalled();
 });
+
+it("turns standalone upstream content safety warning chunk with end_turn into failed turn with actionable Chinese message", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-standalone', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    send({method:'session/update', params:{sessionId:'safety-standalone', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'⚠️ The response was blocked by content safety filters.'}}}});
+    return send({id:f.id, result:{stopReason:'end_turn'}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "trigger safety filter");
+  await expect.poll(() => events.find(e => e.kind === "turn_complete"), { timeout: 4000 }).toMatchObject({
+    kind: "turn_complete",
+    status: "failed",
+    error: expect.stringContaining("内容安全过滤"),
+  });
+  expect(events.find(e => e.kind === "turn_complete")).toMatchObject({
+    error: expect.stringContaining("/compact"),
+  });
+});
+
+it("does not misclassify normal prose quoting the content safety warning string as a failed turn", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-quote', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    send({method:'session/update', params:{sessionId:'safety-quote', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:'排查报告：日志中出现 "The response was blocked by content safety filters." 是上游内容安全过滤导致。'}}}});
+    return send({id:f.id, result:{stopReason:'end_turn'}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "explain error");
+  await expect.poll(() => events.find(e => e.kind === "turn_complete"), { timeout: 4000 }).toMatchObject({
+    kind: "turn_complete",
+    status: "completed",
+  });
+});
+
+it("classifies session/prompt HTTP 400 FAILED_PRECONDITION content safety RPC error into Chinese message", async () => {
+  const fixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f}) + '\\n');
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'safety-rpc', configOptions:[]}});
+  if (f.method === 'session/set_config_option') return send({id:f.id, result:{configOptions:[{id:'mode',name:'mode',type:'select',currentValue:f.params.value,options:[{value:f.params.value,name:f.params.value}]}]}});
+  if (f.method === 'session/prompt') {
+    return send({id:f.id, error:{code:-32603, message:'transport error (InvalidArgument, HTTP 400): The response was blocked by content safety filters.: FAILED_PRECONDITION (code 400): The response was blocked by content safety filters.'}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+});
+`;
+  const { options, receive, events } = await setupWithFixture(fixture);
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "trigger rpc safety filter").catch(() => {});
+  await expect.poll(() => events.find(e => e.kind === "turn_complete"), { timeout: 4000 }).toMatchObject({
+    kind: "turn_complete",
+    status: "failed",
+    error: expect.stringContaining("内容安全过滤"),
+  });
+  expect(events.find(e => e.kind === "turn_complete")?.error).toContain("/compact");
+  expect(events.find(e => e.kind === "turn_complete")?.error).not.toContain("ACP -32603");
+});
