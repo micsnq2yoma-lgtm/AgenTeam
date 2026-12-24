@@ -59,6 +59,7 @@ interface MessageProps {
   message: MessageType;
   citationSources?: CitationSources;
   isLoading?: boolean;
+  getQueryElapsedSeconds?: () => number;
   onRewind?: (messageId: string) => void;
   onRetry?: (assistantMessageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
@@ -421,6 +422,7 @@ const Message = memo(function Message({
   message,
   citationSources,
   isLoading = false,
+  getQueryElapsedSeconds,
   onRewind,
   onRetry,
   onFork,
@@ -797,6 +799,11 @@ const Message = memo(function Message({
   const allProcessBlocks = firstBlockGroupIndex === -1
     ? []
     : groupedBlocks.flatMap((item) => (Array.isArray(item) ? item : []));
+  const hasTrailingVisibleText =
+    lastBlockGroupIndex !== -1 &&
+    groupedBlocks
+      .slice(lastBlockGroupIndex + 1)
+      .some((item) => !Array.isArray(item) && item.type === 'text' && Boolean(item.text?.trim()));
 
   // Check if there are any incomplete blocks (still streaming)
   const hasIncompleteBlocks = blocks.some((block) => {
@@ -925,6 +932,9 @@ const Message = memo(function Message({
                           messageDurationMs={message.durationMs}
                           transcriptState={message.transcriptState}
                           isStreaming={isAssistantStreaming}
+                          isTurnLoading={isLoading}
+                          hasTrailingVisibleText={hasTrailingVisibleText}
+                          getQueryElapsedSeconds={getQueryElapsedSeconds}
                           expanded={turnProcessExpanded}
                           onToggle={() => {
                             const nextExpanded = !turnProcessExpanded;

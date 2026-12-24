@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { i18n } from '@/i18n';
 import { ChatRowLayoutProvider } from '@/context/ChatRowLayoutContext';
 import { applyTranscriptToolDisplayEvent } from '@/context/transcriptToolDisplay';
@@ -326,5 +326,71 @@ describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
     expect(screen.queryByTestId('turn-process-error-row')).toBeNull();
     fireEvent.click(screen.getByTestId('turn-process-trigger'));
     expect(okContainer.querySelector('[data-step-error="true"]')).toBeNull();
+  });
+
+  it('uses unified turn clock, keeps working state during inter-step gap, and converges once trailing text streams', () => {
+    vi.useFakeTimers();
+    try {
+      let elapsedSec = 14;
+      const getQueryElapsedSeconds = () => elapsedSec;
+
+      // 1. Active thinking with unified turn clock starting at 14s (no reset to 0s)
+      const thinkingMsg = makeMessage([
+        { type: 'thinking', thinking: '正在定位原因', isComplete: false },
+      ]);
+      const { container, rerender } = render(
+        <Message
+          message={thinkingMsg}
+          isLoading={true}
+          getQueryElapsedSeconds={getQueryElapsedSeconds}
+        />,
+      );
+      const trigger = screen.getByTestId('turn-process-trigger');
+      expect(trigger.textContent).toContain('工作中');
+      expect(trigger.textContent).toContain('14');
+      expect(trigger.textContent).toContain('正在思考');
+      expect(container.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-animated', 'true');
+
+      elapsedSec = 15;
+      act(() => vi.advanceTimersByTime(1000));
+      expect(trigger.textContent).toContain('15');
+
+      // 2. Inter-step gap: tool finished, turn still loading, no trailing text yet -> stays working ("工作中 16s · 正在思考")
+      elapsedSec = 16;
+      const gapMsg = makeMessage([
+        { type: 'thinking', thinking: '正在定位原因', isComplete: true, thinkingDurationMs: 4000 },
+        makeToolBlock('t-read', 'Read', { file_path: 'src/a.ts' }, { isLoading: false, result: 'ok' }),
+      ]);
+      rerender(
+        <Message
+          message={gapMsg}
+          isLoading={true}
+          getQueryElapsedSeconds={getQueryElapsedSeconds}
+        />,
+      );
+      expect(trigger.textContent).toContain('工作中');
+      expect(trigger.textContent).toContain('16');
+      expect(trigger.textContent).toContain('正在思考');
+      expect(container.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-animated', 'true');
+
+      // 3. Final answer text starts streaming while isLoading=true -> converges to "工作了" with static brand mark
+      const finalTextStreamingMsg = makeMessage([
+        { type: 'thinking', thinking: '正在定位原因', isComplete: true, thinkingDurationMs: 4000 },
+        makeToolBlock('t-read', 'Read', { file_path: 'src/a.ts' }, { isLoading: false, result: 'ok' }),
+        { type: 'text', text: '根因已定位，修复如下：' },
+      ]);
+      rerender(
+        <Message
+          message={finalTextStreamingMsg}
+          isLoading={true}
+          getQueryElapsedSeconds={getQueryElapsedSeconds}
+        />,
+      );
+      expect(trigger.textContent).toContain('工作了');
+      expect(trigger.textContent).not.toContain('工作中');
+      expect(container.querySelector('[data-testid="animated-brand-mark"]')).toHaveAttribute('data-animated', 'false');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

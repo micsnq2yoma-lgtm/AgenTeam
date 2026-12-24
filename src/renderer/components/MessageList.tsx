@@ -2,11 +2,10 @@ import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion'
 import {
   AlertIcon,
   SuccessIcon,
-  LoaderIcon,
   CloseIcon,
 } from '@/components/icons';
+import AnimatedBrandMark from '@/components/AnimatedBrandMark';
 import React, {
-  createContext,
   memo,
   useCallback,
   useContext,
@@ -44,6 +43,7 @@ import {
   ChatRowLayoutProvider,
   type RowLayoutChangeReason,
 } from '@/context/ChatRowLayoutContext';
+import { MessageListPresentationContext } from '@/context/MessageListPresentationContext';
 import type { RowLayoutContract } from '@/utils/chatRowLayout';
 import { useChatViewportDiagnostics } from '@/hooks/useChatViewportDiagnostics';
 import { useChatScrollDebugProbe } from '@/hooks/useChatScrollDebugProbe';
@@ -189,9 +189,23 @@ const noopViewportAdmissionChanged = (
 ) => {};
 const noopItemsRendered = () => {};
 
-// Presentation admission remains owned by MessageList. Its projection must
-// reach the sampler even while Virtuoso's data/context are deliberately frozen.
-const MessageListPresentationContext = createContext(true);
+function hasTurnProcessBlocks(
+  message: MessageType | null | undefined,
+  isLoading: boolean,
+): boolean {
+  if (!message || message.role !== 'assistant' || typeof message.content === 'string') {
+    return false;
+  }
+  if (silentReplyDisplay(message, isLoading) !== null) {
+    return false;
+  }
+  return message.content.some(
+    (block) =>
+      block.type === 'thinking' ||
+      block.type === 'tool_use' ||
+      block.type === 'server_tool_use',
+  );
+}
 
 function isLargeRowShrink(reason: RowLayoutChangeReason): boolean {
   return (
@@ -250,17 +264,17 @@ const StatusTimer = memo(function StatusTimer({
   return (
     <div
       data-chat-status-row=""
-      className="flex items-center gap-2 overflow-hidden py-1.5 text-xs text-[var(--ink-muted)]"
+      className="flex items-center gap-2 overflow-hidden py-1 text-sm text-[var(--ink-muted)]"
       style={{ height: STATUS_ROW_HEIGHT_PX }}
       title={displayText}
     >
       {/* Retire the animated node, preserving its slot. Chromium can defer a
           class/style removal inside content-visibility:hidden, retaining the
           old CSS animation until the subtree becomes renderable again. */}
-      <span className="h-3 w-3 shrink-0" aria-hidden="true">
-        {canPresent && <LoaderIcon className="h-full w-full animate-spin" />}
+      <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center" aria-hidden="true">
+        {canPresent && <AnimatedBrandMark size="sm" animated={true} className="mr-0.5" />}
       </span>
-      <span className="min-w-0 truncate">{displayText}</span>
+      <span className="min-w-0 truncate tabular-nums">{displayText}</span>
     </div>
   );
 });
@@ -366,6 +380,7 @@ interface MessageRowContext {
   streamingStore: TabStreamingStore | null;
   hasPendingExitPlanMode: boolean;
   isLoading: boolean;
+  getQueryElapsedSeconds: () => number;
   exitPlanModeAnchorId: string | null;
   exitPlanModeSlot: React.ReactNode;
   layoutByMessageId: ReadonlyMap<string, RowLayoutContract> | undefined;
@@ -477,6 +492,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
   streamingStore,
   historyCitationSources,
   isLoading,
+  getQueryElapsedSeconds,
   canRewind,
   canFork,
   onRewind,
@@ -498,6 +514,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
   streamingStore: TabStreamingStore;
   historyCitationSources: ReadonlyMap<string, CitationSources>;
   isLoading: boolean;
+  getQueryElapsedSeconds?: () => number;
   canRewind: boolean;
   canFork: boolean;
   onRewind?: (messageId: string) => void;
@@ -553,6 +570,7 @@ export const StreamingMessageRow = memo(function StreamingMessageRow({
       message={resolvedMessage}
       citationSources={resolvedCitationSources}
       isLoading={isLoading}
+      getQueryElapsedSeconds={getQueryElapsedSeconds}
       onRewind={canRewind ? onRewind : undefined}
       onRetry={onRetry}
       onFork={canFork ? onFork : undefined}
@@ -802,12 +820,41 @@ const MessageList = memo(function MessageList({
     );
   }, [pendingExitPlanMode, onExitPlanModeApprove, onExitPlanModeReject]);
 
+  const streamingMessageId = streamingMessageIdProp ?? streamingMessage?.id ?? null;
+
+  const getHasStoreTurnProcess = useCallback(() => {
+    if (!isLoading || !effectiveStreamingStore) return false;
+    const live = effectiveStreamingStore.getSnapshot();
+    if (!live) return false;
+    if (streamingMessageId && live.id !== streamingMessageId) return false;
+    return hasTurnProcessBlocks(live, isLoading);
+  }, [isLoading, effectiveStreamingStore, streamingMessageId]);
+
+  const hasStoreTurnProcess = useSyncExternalStore(
+    isLoading && effectiveStreamingStore ? effectiveStreamingStore.subscribe : noopStreamingSubscribe,
+    getHasStoreTurnProcess,
+    getHasStoreTurnProcess,
+  );
+
+  const propStreamingMsg = useMemo(() => {
+    if (streamingMessage) return streamingMessage;
+    if (!streamingMessageId) return null;
+    return messages.find((m) => m.id === streamingMessageId) ?? null;
+  }, [streamingMessage, streamingMessageId, messages]);
+
+  const hasStreamingTurnProcess =
+    isLoading &&
+    (hasStoreTurnProcess || hasTurnProcessBlocks(propStreamingMsg, isLoading));
+
   const waitingForInteraction = Boolean(
     pendingPermission ||
       pendingAskUserQuestion ||
       (pendingExitPlanMode && pendingExitPlanMode.resolved === undefined),
   );
-  const showStatus = waitingForInteraction || isLoading || !!systemStatus;
+  const showStatus =
+    waitingForInteraction ||
+    Boolean(systemStatus) ||
+    (isLoading && !hasStreamingTurnProcess);
   // (issue #174) During 'starting' the SDK subprocess is alive but hasn't
   // sent system_init — the generic "思考中…" line would falsely imply the
   // model is already thinking. Surface a startup-specific hint instead.
@@ -1074,6 +1121,7 @@ const MessageList = memo(function MessageList({
                   streamingStore={row.streamingStore}
                   historyCitationSources={actionContext.citationSources}
                   isLoading={row.isLoading}
+                  getQueryElapsedSeconds={row.getQueryElapsedSeconds}
                   canRewind={canRewind}
                   canFork={canFork}
                   onRewind={actionContext.onRewind}
@@ -1098,6 +1146,7 @@ const MessageList = memo(function MessageList({
                   message={message}
                   citationSources={actionContext.citationSources.get(citationScope(message))}
                   isLoading={isStreamingMsg && row.isLoading}
+                  getQueryElapsedSeconds={isStreamingMsg ? row.getQueryElapsedSeconds : undefined}
                   onRewind={canRewind ? actionContext.onRewind : undefined}
                   onRetry={retryAvailable ? handleRetry : undefined}
                   onFork={canFork ? actionContext.onFork : undefined}
@@ -1136,7 +1185,6 @@ const MessageList = memo(function MessageList({
     retryDelivery: retryImDelivery,
   } = useImDeliveryReceipts(sessionId);
 
-  const streamingMessageId = streamingMessageIdProp ?? streamingMessage?.id ?? null;
   const hasPendingExitPlanMode = Boolean(pendingExitPlanMode);
   const rowContext = useMemo<MessageRowContext>(
     () => ({
@@ -1145,6 +1193,7 @@ const MessageList = memo(function MessageList({
       streamingStore: effectiveStreamingStore,
       hasPendingExitPlanMode,
       isLoading,
+      getQueryElapsedSeconds,
       exitPlanModeAnchorId: exitPlanModeAnchorId ?? null,
       exitPlanModeSlot,
       layoutByMessageId,
@@ -1157,6 +1206,7 @@ const MessageList = memo(function MessageList({
       effectiveStreamingStore,
       hasPendingExitPlanMode,
       isLoading,
+      getQueryElapsedSeconds,
       exitPlanModeAnchorId,
       exitPlanModeSlot,
       layoutByMessageId,
