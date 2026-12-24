@@ -2334,10 +2334,14 @@ it.each([false, true])('keeps the immediate native user boundary with an earlier
   expect(store.getSessionMetadata(meta.id)).toMatchObject({ sdkSessionId: meta.id, sdkResumeSessionAt: 'native-u2' });
 });
 
-async function startSdkContractSession(): Promise<Options> {
+async function startSdkContractSession(employeeId?: string): Promise<Options> {
   const workspace = join(state.home, 'sdk-contract');
   await mkdir(workspace);
-  const metadata = await store.createSession(workspace, { runtime: 'builtin' });
+  if (employeeId) {
+    await mkdir(join(workspace, 'employees', employeeId), { recursive: true });
+    await writeFile(join(workspace, 'employees', employeeId, 'IDENTITY.md'), 'ORIGINAL_PERSONA');
+  }
+  const metadata = await store.createSession(workspace, { runtime: 'builtin', employeeId });
   await agent.initializeAgent(workspace, null, metadata.id, { preWarmDisabled: true });
   await agent.enqueueUserMessage('contract question', [], undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, undefined, undefined, { channelDelivery: NO_CHANNEL_DELIVERY });
@@ -2461,6 +2465,7 @@ it('persists SDK cumulative usage as per-turn deltas across a Query restart', as
   await send('after restart');
   assistants = agent.getMessages().filter(message => message.role === 'assistant');
   expect(state.query.mock.calls.at(-1)?.[0].options.resume).toBe(metadata.id);
+  expect(state.query.mock.calls.at(-1)?.[0].options.systemPrompt.snapshot).toBe(false);
   expect(assistants.map(message => message.usage?.inputTokens)).toEqual([4, 4, 4]);
   expect(assistants[2].usage?.sdkCumulativeModelUsage?.['test-model']).toMatchObject({ inputTokens: 12, outputTokens: 15 });
 });
@@ -3670,4 +3675,49 @@ it('captures changed Agent defaults on real lazy birth and gives the first SDK Q
 
 afterAll(() => {
   if (savedEgressExpectedIp !== undefined) process.env.AGENTEAM_EGRESS_EXPECTED_IP = savedEgressExpectedIp;
+});
+
+it.each(['rules', 'permission', 'identity', 'native rules'] as const)('guards builtin prompt snapshots across stable resume and %s drift', async drift => {
+  state.interruptCloses = true;
+  const first = await startSdkContractSession(drift === 'identity' ? 'emp-fixture' : undefined);
+  const { lifecycleState } = await import('../builtin-session/lifecycle');
+  const closeQuery = async () => {
+    lifecycleState.query?.close();
+    await vi.waitFor(() => expect(lifecycleState.query).toBeFalsy());
+  };
+  expect(first.systemPrompt).toMatchObject({ snapshot: false });
+  const send = async () => {
+    const count = state.query.mock.calls.length;
+    await agent.enqueueUserMessage('next', [], undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, { channelDelivery: NO_CHANNEL_DELIVERY });
+    await vi.waitFor(() => expect(agent.isSessionBusy()).toBe(false));
+    await vi.waitFor(() => expect(state.query.mock.calls.length).toBe(count + 1), { timeout: 3000 });
+    const options = state.query.mock.calls.at(-1)![0].options as Options;
+    expect(options.resume).toBe(first.sessionId);
+    return options.systemPrompt;
+  };
+  await closeQuery();
+  const stable = await send();
+  expect(stable).toMatchObject({ snapshot: true });
+  expect({ ...(stable as object), snapshot: false }).toEqual(first.systemPrompt);
+  if (drift === 'rules') {
+    await writeFile(join(first.cwd!, 'TEAM.md'), 'REVISED_TEAM_RULE');
+  } else if (drift === 'identity') {
+    expect(first.systemPrompt).toMatchObject({ append: expect.stringContaining('ORIGINAL_PERSONA') });
+    await writeFile(join(first.cwd!, 'employees', 'emp-fixture', 'IDENTITY.md'), 'NEW_PERSONA');
+  } else if (drift === 'native rules') {
+    await writeFile(join(first.cwd!, 'CLAUDE.md'), 'REVISED_NATIVE_RULE');
+  } else {
+    agent.setSessionPermissionMode('plan', 'desktop');
+  }
+  const refreshed = await send();
+  expect(refreshed).toMatchObject({ snapshot: false });
+  if (drift === 'rules') expect(refreshed).toMatchObject({ append: expect.stringContaining('REVISED_TEAM_RULE') });
+  if (drift === 'identity') {
+    expect(refreshed).toMatchObject({ append: expect.stringContaining('NEW_PERSONA') });
+    expect(refreshed).toMatchObject({ append: expect.not.stringContaining('ORIGINAL_PERSONA') });
+  }
+  // SDK 0.3.355 does not overwrite an older recorded prompt on false.
+  await closeQuery();
+  expect(await send()).toEqual(refreshed);
 });
