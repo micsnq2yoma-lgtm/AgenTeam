@@ -136,6 +136,13 @@ export interface SessionStartOptions {
    */
   mcpServers?: McpServerDefinition[];
   /**
+   * Authoritative server-side employee guardrail (`coordinatorGuardrails.forbidDirectCodeWrites`).
+   * Computed exclusively by `external-session.ts` from `employees.json`, never trusted from frontend
+   * parameters. Supported external runtimes (`antigravity`, `codex`) lock read-only execution underneath
+   * while preserving the user-facing permission mode.
+   */
+  enforceReadOnlyGuardrail?: boolean;
+  /**
    * AgenTeam-owned extension projection for the existing managed Codex
    * adapter. It is generation-scoped and never persisted by the runtime.
    */
@@ -152,6 +159,8 @@ export interface RuntimeProcess {
   hasPendingBackgroundWork?(): boolean;
   /** True when the next permission selection requires different subprocess launch flags. */
   requiresPermissionModeRestart?(mode: string | undefined): boolean;
+  /** Live read-only guardrail enforcement flag on this process, when supported by the adapter. */
+  isReadOnlyGuardrailEnforced?(): boolean;
   /** Adapter-owned effective permission selection, including live host mediation. */
   getEffectivePermissionMode?(): string;
   /** Optional adapter-owned identity for generation-scoped projections/callbacks. */

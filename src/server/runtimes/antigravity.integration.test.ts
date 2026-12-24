@@ -1825,3 +1825,159 @@ lines.on('line', line => {
   expect(events.find(e => e.kind === "turn_complete")?.error).toContain("/compact");
   expect(events.find(e => e.kind === "turn_complete")?.error).not.toContain("ACP -32603");
 });
+
+it("enforces read-only guardrail under dangerously-skip-permissions: locks ACP plan, blocks writes, auto-grants unique allow_once reads, and fails closed on ambiguous options", async () => {
+  const guardrailFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let mode = 'accept-edits';
+const modesApplied = [];
+const outcomes = {};
+let turn;
+const configOptions = () => [{ id: 'mode', name: 'mode', type: 'select', currentValue: mode, options: [{ value: mode, name: mode }] }];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:false},sessionCapabilities:{}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'guardrail-native', configOptions:configOptions()}});
+  if (f.method === 'session/set_config_option') {
+    if (f.params.configId === 'mode') {
+      mode = f.params.value;
+      modesApplied.push(mode);
+    }
+    return send({id:f.id, result:{configOptions:configOptions()}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+  if (f.method === 'session/prompt') {
+    turn = f.id;
+    // 1. Non-readonly edit tool -> must be rejected via reject_once (NEVER allowForFullAccess)
+    send({id:501, method:'session/request_permission', params:{
+      sessionId:'guardrail-native',
+      toolCall:{toolCallId:'tc-edit', kind:'edit', title:'Edit', rawInput:{file_path:'src/app.ts'}},
+      options:[{kind:'allow_once',optionId:'allow-edit',name:'Allow once'},{kind:'reject_once',optionId:'reject-edit',name:'Reject'}]
+    }});
+    // 2. Non-readonly execute/Bash tool -> must be rejected via reject_once
+    send({id:502, method:'session/request_permission', params:{
+      sessionId:'guardrail-native',
+      toolCall:{toolCallId:'tc-bash', kind:'execute', title:'Bash', rawInput:{command:'rm -rf .'}},
+      options:[{kind:'allow_once',optionId:'allow-bash',name:'Allow once'},{kind:'reject_once',optionId:'reject-bash',name:'Reject'}]
+    }});
+    // 3. Non-readonly delete toolKind -> must be rejected via reject_once
+    send({id:503, method:'session/request_permission', params:{
+      sessionId:'guardrail-native',
+      toolCall:{toolCallId:'tc-del', kind:'delete', title:'CustomRemove', rawInput:{path:'x'}},
+      options:[{kind:'allow_once',optionId:'allow-del',name:'Allow once'},{kind:'reject_once',optionId:'reject-del',name:'Reject'}]
+    }});
+    // 4. Cross-directory read-only Read -> must auto-grant allow_once with ZERO permission_request popup
+    send({id:504, method:'session/request_permission', params:{
+      sessionId:'guardrail-native',
+      toolCall:{toolCallId:'tc-read', kind:'read', title:'read_file', rawInput:{Path:'C:/repo/.git/worktrees/wt/HEAD'}},
+      options:[{kind:'allow_once',optionId:'allow-read',name:'Allow once'},{kind:'allow_always',optionId:'always-read',name:'Always'},{kind:'reject_once',optionId:'reject-read',name:'Reject'}]
+    }});
+    // 5. Read with ONLY allow_always (no allow_once) -> must fail closed (cancelled)
+    send({id:505, method:'session/request_permission', params:{
+      sessionId:'guardrail-native',
+      toolCall:{toolCallId:'tc-read-always-only', kind:'read', title:'read_file', rawInput:{Path:'README.md'}},
+      options:[{kind:'allow_always',optionId:'always-only',name:'Always'},{kind:'reject_once',optionId:'reject-always-only',name:'Reject'}]
+    }});
+    // 6. Read with ambiguous multiple allow_once options -> must fail closed (cancelled)
+    send({id:506, method:'session/request_permission', params:{
+      sessionId:'guardrail-native',
+      toolCall:{toolCallId:'tc-read-ambig', kind:'read', title:'read_file', rawInput:{Path:'README.md'}},
+      options:[{kind:'allow_once',optionId:'once-a',name:'Once A'},{kind:'allow_once',optionId:'once-b',name:'Once B'},{kind:'reject_once',optionId:'reject-ambig',name:'Reject'}]
+    }});
+    return;
+  }
+  if (f.id && [501, 502, 503, 504, 505, 506].includes(f.id)) {
+    outcomes[f.id] = f.result?.outcome;
+    if (Object.keys(outcomes).length === 6) {
+      send({method:'session/update', params:{sessionId:'guardrail-native', update:{sessionUpdate:'agent_message_chunk', content:{type:'text', text:JSON.stringify({modesApplied, outcomes})}}}});
+      send({id:turn, result:{stopReason:'end_turn'}});
+    }
+  }
+});
+`;
+  const { options, receive, events } = await setupWithFixture(guardrailFixture);
+  processHandle = await runtime.startSession(
+    {
+      ...options,
+      permissionMode: "dangerously-skip-permissions",
+      enforceReadOnlyGuardrail: true,
+    },
+    receive,
+  );
+  expect(processHandle.isReadOnlyGuardrailEnforced?.()).toBe(true);
+  expect(processHandle.getEffectivePermissionMode?.()).toBe("dangerously-skip-permissions");
+
+  // Hot-switching permissionMode must still keep ACP mode locked to 'plan'.
+  await runtime.setPermissionMode(processHandle, "accept-edits");
+  await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+  expect(processHandle.getEffectivePermissionMode?.()).toBe("dangerously-skip-permissions");
+
+  await runtime.sendMessage(processHandle, "review worktree");
+  await expect.poll(() => events.some((event) => event.kind === "turn_complete"), { timeout: 5000 }).toBe(true);
+
+  expect(events.some((event) => event.kind === "permission_request")).toBe(false);
+  const replyText = events
+    .filter((event): event is Extract<UnifiedEvent, { kind: "text_delta" }> => event.kind === "text_delta")
+    .map((event) => event.text)
+    .join("");
+  const report = JSON.parse(replyText) as { modesApplied: string[]; outcomes: Record<string, unknown> };
+  expect(report.modesApplied.length).toBeGreaterThanOrEqual(3);
+  expect(report.modesApplied.every((m) => m === "plan")).toBe(true);
+  expect(report.outcomes["501"]).toEqual({ outcome: "selected", optionId: "reject-edit" });
+  expect(report.outcomes["502"]).toEqual({ outcome: "selected", optionId: "reject-bash" });
+  expect(report.outcomes["503"]).toEqual({ outcome: "selected", optionId: "reject-del" });
+  expect(report.outcomes["504"]).toEqual({ outcome: "selected", optionId: "allow-read" });
+  expect(report.outcomes["505"]).toEqual({ outcome: "cancelled" });
+  expect(report.outcomes["506"]).toEqual({ outcome: "cancelled" });
+});
+
+it("fails with [ANTIGRAVITY_PLAN_DENIED] when guarded tool is rejected and model ends turn without reply text", async () => {
+  const deniedEmptyFixture = `
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => process.stdout.write(JSON.stringify({jsonrpc:'2.0', ...f})+'\\n');
+let mode = 'accept-edits';
+let turn;
+const configOptions = () => [{ id: 'mode', name: 'mode', type: 'select', currentValue: mode, options: [{ value: mode, name: mode }] }];
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:false},sessionCapabilities:{}},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'guardrail-denied-empty', configOptions:configOptions()}});
+  if (f.method === 'session/set_config_option') {
+    if (f.params.configId === 'mode') mode = f.params.value;
+    return send({id:f.id, result:{configOptions:configOptions()}});
+  }
+  if (f.method === 'session/close') return send({id:f.id, result:{}});
+  if (f.method === 'session/prompt') {
+    turn = f.id;
+    send({id:601, method:'session/request_permission', params:{
+      sessionId:'guardrail-denied-empty',
+      toolCall:{toolCallId:'tc-edit-empty', kind:'edit', title:'Edit', rawInput:{file_path:'src/app.ts'}},
+      options:[{kind:'allow_once',optionId:'allow-edit',name:'Allow once'},{kind:'reject_once',optionId:'reject-edit',name:'Reject'}]
+    }});
+    return;
+  }
+  if (f.id === 601) {
+    // Model returns no text after write rejection and ends the turn.
+    send({id:turn, result:{stopReason:'end_turn'}});
+  }
+});
+`;
+  const { options, receive, events } = await setupWithFixture(deniedEmptyFixture);
+  processHandle = await runtime.startSession(
+    {
+      ...options,
+      permissionMode: "dangerously-skip-permissions",
+      enforceReadOnlyGuardrail: true,
+    },
+    receive,
+  );
+  await runtime.sendMessage(processHandle, "edit a file");
+  await expect.poll(() => events.some((event) => event.kind === "turn_complete"), { timeout: 5000 }).toBe(true);
+  expect(events.some((event) => event.kind === "permission_request")).toBe(false);
+  expect(events.find((event) => event.kind === "turn_complete")).toMatchObject({
+    kind: "turn_complete",
+    status: "failed",
+    error: expect.stringContaining("[ANTIGRAVITY_PLAN_DENIED]"),
+  });
+});

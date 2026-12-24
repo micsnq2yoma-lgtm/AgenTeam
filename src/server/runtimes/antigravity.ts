@@ -554,8 +554,12 @@ class AntigravitySession implements RuntimeProcess {
   private hasReplyText = false;
 
   private inPlanMode() {
-    return this.permissionMode === "plan" || this.requestedPermissionMode === "plan"
+    return this.enforceReadOnlyGuardrail
+      || this.permissionMode === "plan" || this.requestedPermissionMode === "plan"
       || this.selectedOption("mode") === "plan";
+  }
+  isReadOnlyGuardrailEnforced() {
+    return this.enforceReadOnlyGuardrail;
   }
   private parentPlannerStep = -1;
   private readonly settledParentReplies: string[] = [];
@@ -590,6 +594,7 @@ class AntigravitySession implements RuntimeProcess {
     readonly productSessionId: string,
     readonly skipPermissions: boolean,
     private readonly brainDirectory: string,
+    readonly enforceReadOnlyGuardrail = false,
   ) {
     const app = new ClientApp();
     app.onNotification("session/update", ({ params }) => {
@@ -619,7 +624,7 @@ class AntigravitySession implements RuntimeProcess {
       } else if (params.update.sessionUpdate === "config_option_update") {
         this.config = params.update.configOptions;
         if (this.modelFamilies().length) this.catalogEvents.dispatchEvent(new Event("ready"));
-        if (!this.skipPermissions && this.permissionMode === ANTIGRAVITY_FULL_ACCESS
+        if (!this.skipPermissions && !this.enforceReadOnlyGuardrail && this.permissionMode === ANTIGRAVITY_FULL_ACCESS
           && this.selectedOption("mode") !== "accept-edits") this.permissionMode = this.selectedOption("mode") ?? "";
       } else this.receiveUpdate(params.update);
     });
@@ -670,18 +675,6 @@ class AntigravitySession implements RuntimeProcess {
             status: "cancelled",
           });
         };
-        const fullAccessOption = resolveFullAccessGrantOption(permissionOptions);
-        const allowForFullAccess = fullAccessOption ? () => {
-          if (this.closing || signal.aborted || this.requestedPermissionMode !== ANTIGRAVITY_FULL_ACCESS || !this.pending.has(id)) return;
-          choose(fullAccessOption.optionId);
-          this.emit({ kind: "interactive_request_resolved", requestId: id, status: "applied" });
-        } : undefined;
-        this.pending.set(id, { cancel, decide, choose, allowForFullAccess });
-        signal.addEventListener("abort", expired, { once: true });
-        if (this.permissionMode === ANTIGRAVITY_FULL_ACCESS && this.requestedPermissionMode === ANTIGRAVITY_FULL_ACCESS && allowForFullAccess) {
-          allowForFullAccess();
-          return;
-        }
         const tool = params.toolCall;
         const { toolName, input } = presentAntigravityTool(tool, this.mcpServerIds);
         const rawToolTitle = typeof tool.title === "string" ? tool.title : "";
@@ -692,8 +685,9 @@ class AntigravitySession implements RuntimeProcess {
           : null;
         const effectiveToolName = gatewayToolName ?? toolName;
 
-        // Plan-mode dual-insurance hard gate (PoC-3): block any non-readonly tool
-        // immediately via reject_once / reject_always so workspace writes cannot slip through.
+        // Plan-mode & read-only guardrail dual-insurance hard gate (PoC-3):
+        // MUST execute BEFORE any full-access auto-grant so non-readonly tools
+        // are always rejected via reject_once / reject_always.
         if (this.inPlanMode()) {
           if (isBlockedInAntigravityPlanMode(effectiveToolName, tool.kind ?? undefined)) {
             this.planDenied = true;
@@ -712,6 +706,36 @@ class AntigravitySession implements RuntimeProcess {
             this.emit({ kind: "interactive_request_resolved", requestId: id, status: "applied" });
             return;
           }
+        }
+
+        // Read-only guardrail auto-grant: non-readonly tools were already rejected above.
+        // Auto-grant read-only tools (including cross-directory Read) via a unique allow_once
+        // option — never allow_always — and fail closed when options are ambiguous.
+        if (this.enforceReadOnlyGuardrail) {
+          const guardrailOption = resolveFullAccessGrantOption(permissionOptions);
+          if (guardrailOption) {
+            choose(guardrailOption.optionId);
+            this.emit({ kind: "interactive_request_resolved", requestId: id, status: "applied" });
+          } else {
+            this.deniedTools.add(tool.toolCallId);
+            cancel();
+            this.emit({ kind: "interactive_request_resolved", requestId: id, status: "cancelled" });
+          }
+          return;
+        }
+
+        const fullAccessOption = resolveFullAccessGrantOption(permissionOptions);
+        const allowForFullAccess = fullAccessOption ? () => {
+          if (this.closing || signal.aborted || this.requestedPermissionMode !== ANTIGRAVITY_FULL_ACCESS || !this.pending.has(id)) return;
+          if (this.inPlanMode() && isBlockedInAntigravityPlanMode(effectiveToolName, tool.kind ?? undefined)) return;
+          choose(fullAccessOption.optionId);
+          this.emit({ kind: "interactive_request_resolved", requestId: id, status: "applied" });
+        } : undefined;
+        this.pending.set(id, { cancel, decide, choose, allowForFullAccess });
+        signal.addEventListener("abort", expired, { once: true });
+        if (this.permissionMode === ANTIGRAVITY_FULL_ACCESS && this.requestedPermissionMode === ANTIGRAVITY_FULL_ACCESS && allowForFullAccess) {
+          allowForFullAccess();
+          return;
         }
 
         // Unattended Cron/Task turns have no human at the approval boundary.
@@ -1411,7 +1435,9 @@ class AntigravitySession implements RuntimeProcess {
   getEffectivePermissionMode() {
     return this.skipPermissions || (this.permissionMode === ANTIGRAVITY_FULL_ACCESS && this.requestedPermissionMode === ANTIGRAVITY_FULL_ACCESS)
       ? ANTIGRAVITY_FULL_ACCESS
-      : this.selectedOption("mode") || this.permissionMode || getDefaultRuntimePermissionMode("antigravity");
+      : this.enforceReadOnlyGuardrail && this.permissionMode
+        ? this.permissionMode
+        : this.selectedOption("mode") || this.permissionMode || getDefaultRuntimePermissionMode("antigravity");
   }
   requiresPermissionModeRestart(_mode: string | undefined) {
     // Official `agy` is always launched without `--dangerously-skip-permissions`;
@@ -1425,7 +1451,12 @@ class AntigravitySession implements RuntimeProcess {
       if (this.closing || this.exited || this.connection.signal.aborted) throw new Error("Antigravity CLI 正在停止");
       if (this.requiresPermissionModeRestart(mode)) throw new Error("切换完全自主模式需要重新启动 Antigravity CLI");
       if (!this.skipPermissions) {
-        await this.setOption("mode", mode === ANTIGRAVITY_FULL_ACCESS ? "accept-edits" : mode);
+        const acpMode = this.enforceReadOnlyGuardrail
+          ? "plan"
+          : mode === ANTIGRAVITY_FULL_ACCESS
+            ? "accept-edits"
+            : mode;
+        await this.setOption("mode", acpMode);
       }
       if (this.closing || this.exited || this.connection.signal.aborted) throw new Error("Antigravity CLI 已退出");
       // A later user selection can supersede this RPC before its read-back.
@@ -2154,6 +2185,7 @@ export class AntigravityRuntime implements AgentRuntime {
       options.sessionId,
       skipPermissions,
       antigravityBrainDirectory(env),
+      Boolean(options.enforceReadOnlyGuardrail),
     );
     const agent = s.connection.agent;
     let phase = "initialize";
