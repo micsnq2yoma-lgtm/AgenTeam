@@ -216,6 +216,12 @@ class McpHostToolDispatcher implements ProductHostToolDispatcher {
     this.descriptors = tools.map(tool => tool.descriptor);
   }
 
+  resolveIdentity(exposedName: string) {
+    const tool = this.tools.get(exposedName);
+    if (!this.disposed && tool) return { serverId: tool.serverId, nativeName: tool.nativeName };
+    return undefined;
+  }
+
   async dispatch(call: ProductHostToolCall): Promise<ProductHostToolResult> {
     if (this.disposed) throw new Error('Product Host tool generation is closed');
     if (this.processGeneration === null) this.processGeneration = call.processGeneration;

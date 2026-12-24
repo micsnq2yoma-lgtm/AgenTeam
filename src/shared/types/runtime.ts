@@ -663,7 +663,7 @@ export function isRuntimePermissionMode(
   const trimmed = typeof mode === 'string' ? mode.trim() : '';
   return Boolean(trimmed)
     // Historical read-only sessions and managed planning still use suggest.
-    && ((runtime === 'codex' && trimmed === 'suggest')
+    && ((runtime === 'codex' && (trimmed === 'suggest' || trimmed === 'read-only-unattended'))
       || getRuntimePermissionModes(runtime).some(candidate => candidate.value === trimmed));
 }
 
@@ -690,7 +690,7 @@ export function permissionModeLooksLikeRuntime(mode: string, runtime: RuntimeTyp
   if (!trimmed) return true;
   // Hidden historical modes still belong to their runtime; removing a menu
   // option must not make that value an unknown, portable future extension.
-  if (trimmed === 'suggest') return runtime === 'codex';
+  if (trimmed === 'suggest' || trimmed === 'read-only-unattended') return runtime === 'codex';
 
   const ownModes = new Set(getRuntimePermissionModes(runtime).map((m) => m.value));
   if (ownModes.has(trimmed)) return true;

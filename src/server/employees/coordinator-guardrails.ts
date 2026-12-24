@@ -39,6 +39,7 @@ function policyFor(ctx: Context) {
 // modes before dispatch instead of relying on the prompt or ACP approvals.
 export function assertCoordinatorRuntimePermission(ctx: Context, mode: string | undefined): void {
   if (!ctx.runtime || ctx.runtime === 'builtin') return;
+  if (ctx.runtime === 'codex' && mode === 'read-only-unattended') return;
   if (mode === (ctx.runtime === 'codex' ? 'suggest' : 'plan')) return;
   if (policyFor(ctx)?.forbidDirectCodeWrites) {
     throw new Error('COORDINATOR_WRITE_DENIED: select read-only mode or delegate via agenteam employee send.');

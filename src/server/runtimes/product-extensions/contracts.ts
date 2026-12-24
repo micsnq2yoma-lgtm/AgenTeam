@@ -56,6 +56,7 @@ export interface ProductHostToolResult {
 }
 
 export interface ProductHostToolDispatcher {
+  resolveIdentity?(exposedName: string): { serverId: string; nativeName: string } | undefined;
   readonly descriptors: readonly ProductDynamicToolSpec[];
   dispatch(call: ProductHostToolCall): Promise<ProductHostToolResult>;
   dispose(reason: string): void;
