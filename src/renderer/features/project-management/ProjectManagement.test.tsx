@@ -209,6 +209,16 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     await userEvent.click(within(pendingSection).getByRole('button', { name: '全部忽略' }));
     expect(mockMatterApi.matterArchive).toHaveBeenCalledWith({ id: 'cand-stale-1', expectedRevision: 2 });
     expect(mockMatterApi.matterArchive).toHaveBeenCalledWith({ id: 'cand-stale-2', expectedRevision: 3 });
+
+    // Partial failure on first item must still archive subsequent candidates and report once.
+    mockMatterApi.matterArchive.mockReset();
+    mockMatterApi.matterArchive
+      .mockRejectedValueOnce(new Error('revision conflict'))
+      .mockResolvedValueOnce({} as MatterRecord);
+    await userEvent.click(within(pendingSection).getByRole('button', { name: '全部忽略' }));
+    expect(mockMatterApi.matterArchive).toHaveBeenCalledTimes(2);
+    expect(mockMatterApi.matterArchive).toHaveBeenNthCalledWith(2, { id: 'cand-stale-2', expectedRevision: 3 });
+    expect(await screen.findByText('revision conflict')).toBeVisible();
   });
 
   it('shows anchored history, reads a diff and submits an annotation and gate choice', async () => {

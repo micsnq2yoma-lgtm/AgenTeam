@@ -100,7 +100,15 @@ pub(super) fn bind_input(
     Ok(())
 }
 
+fn unescape_wrapper_entities(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 pub(super) fn safe_excerpt(text: &str) -> Option<String> {
+    let decoded = unescape_wrapper_entities(text);
+    let text = decoded.as_str();
     // Strip whole injected blocks before redaction. An unfinished block consumes the tail.
     let lower = text.to_ascii_lowercase();
     let mut visible = String::new();
@@ -192,14 +200,15 @@ pub(super) fn safe_excerpt(text: &str) -> Option<String> {
 }
 
 pub(super) fn has_wrapper_noise(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
+    let decoded = unescape_wrapper_entities(text);
+    let lower = decoded.to_ascii_lowercase();
     lower.contains("<channel_context")
         || lower.contains("<system-reminder")
         || lower.contains("<network_resume")
         || lower.contains("<agenteam-session-event")
-        || text.contains("当前处于自动回复模式")
-        || text.contains("你输出的文本会自动推送到用户")
-        || text.trim_start().starts_with("[系统提醒]")
+        || decoded.contains("当前处于自动回复模式")
+        || decoded.contains("你输出的文本会自动推送到用户")
+        || decoded.trim_start().starts_with("[系统提醒]")
 }
 
 pub(super) fn content(row: &Value) -> String {

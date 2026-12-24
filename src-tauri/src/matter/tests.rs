@@ -1461,13 +1461,30 @@ fn evidence_scope_and_archive() {
 #[test]
 fn stale_candidate_ttl_2h_strip_wrapper_and_legacy_self_heal_never_touches_confirmed() {
     let (dir, store) = fixture();
-    // 1. System-injected wrapper / auto-reply boilerplate must be rejected by safe_excerpt.
+    // 1. System-injected wrapper / auto-reply boilerplate (literal & escaped entities) must be stripped/rejected.
     assert!(evidence::safe_excerpt("<NETWORK_RESUME>reconnecting</NETWORK_RESUME>").is_none());
     assert!(evidence::safe_excerpt(
         "<CHANNEL_CONTEXT>当前处于自动回复模式，你输出的文本会自动推送到用户所</CHANNEL_CONTEXT>"
     )
     .is_none());
     assert!(evidence::safe_excerpt("当前处于自动回复模式，你输出的文本会自动推送到用户所").is_none());
+    assert!(evidence::safe_excerpt(
+        "&lt;CHANNEL_CONTEXT version=\"1\"&gt;\nnoise\n&lt;/CHANNEL_CONTEXT&gt;"
+    )
+    .is_none());
+    assert_eq!(
+        evidence::safe_excerpt(
+            "&lt;CHANNEL_CONTEXT version=\"1\"&gt;\nnoise\n&lt;/CHANNEL_CONTEXT&gt;\n整理发布说明"
+        )
+        .as_deref(),
+        Some("整理发布说明")
+    );
+    assert!(evidence::has_wrapper_noise(
+        "&lt;CHANNEL_CONTEXT version=\"1\"&gt;dirty&lt;/CHANNEL_CONTEXT&gt;"
+    ));
+    assert!(evidence::has_wrapper_noise(
+        "&lt;system-reminder&gt;injected&lt;/system-reminder&gt;"
+    ));
 
     // 2. reply: finish clearing last pending sets 2h TTL (never None).
     let (cand, _, _) = store.host_start(create(), "reply:r1", "child-1").unwrap();
@@ -1684,7 +1701,9 @@ fn host_disk_wait_clears_confirmed_only_with_goal_exclusion_and_zero_red_dot() {
         .resolve_watcher_disk_waits("watch-2", 3, std::slice::from_ref(&conf_id), |_| false)
         .unwrap();
     assert_eq!(cleared.cleared, 1);
-    assert_eq!(cleared.continued_sessions, vec!["s".to_string()]);
+    assert_eq!(cleared.continuations.len(), 1);
+    assert_eq!(cleared.continuations[0].session_id, "s");
+    assert_eq!(cleared.continuations[0].matter_id, conf_id);
     let updated = store.execute("get", json!({"id": conf_id}), None).unwrap();
     assert_eq!(updated["externalWaits"], json!([]));
     assert_eq!(updated["status"], "in_progress");
@@ -1693,6 +1712,126 @@ fn host_disk_wait_clears_confirmed_only_with_goal_exclusion_and_zero_red_dot() {
         .resolve_watcher_disk_waits("watch-2", 3, std::slice::from_ref(&conf_id), |_| false)
         .unwrap();
     assert_eq!(replay.cleared, 0);
+    assert!(replay.continuations.is_empty());
+}
+
+#[tokio::test]
+async fn watcher_disk_wait_delivers_non_red_dot_continuation_once_and_respects_goal_exclusion() {
+    let (_dir, store) = fixture();
+    let conf = store
+        .execute(
+            "create",
+            json!({
+                "expectedRevision": 0,
+                "title": "confirmed async delivery",
+                "teamId": "team",
+                "workspaceId": "ws",
+                "ownerEmployeeId": "owner",
+                "sourceAnchor": {
+                    "sourceKind": "manual",
+                    "sessionId": "s",
+                    "channelKind": "desktop"
+                }
+            }),
+            None,
+        )
+        .unwrap();
+    let conf_id = conf["id"].as_str().unwrap().to_owned();
+    store
+        .execute(
+            "wait-set",
+            json!({
+                "id": conf_id,
+                "expectedRevision": 1,
+                "waitKey": "disk-artifact",
+                "kind": "external",
+                "ref": "disk:watch-deliv",
+                "reason": "wait disk output",
+                "notBeforeMs": null
+            }),
+            None,
+        )
+        .unwrap();
+    {
+        let mut st = store.lock().unwrap();
+        let mut row = st.get(&conf_id).unwrap();
+        row.watcher_generations.insert("watch-deliv".into(), 7);
+        st.save(&row).unwrap();
+    }
+
+    let delivered = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut active_goals = std::collections::HashSet::new();
+    active_goals.insert("s".to_string());
+
+    // 1. Active goal suppresses both clear and delivery.
+    let d1 = Arc::clone(&delivered);
+    let blocked = waits::resolve_and_deliver_watcher_disk_waits(
+        &store,
+        "watch-deliv",
+        7,
+        std::slice::from_ref(&conf_id),
+        &active_goals,
+        move |msg| {
+            let d = Arc::clone(&d1);
+            async move {
+                d.lock().unwrap().push(msg);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(blocked.cleared, 0);
+    assert!(delivered.lock().unwrap().is_empty());
+
+    // 2. Without active goal, wait clears once and delivers exactly one non-red-dot Event continuation.
+    active_goals.clear();
+    let d2 = Arc::clone(&delivered);
+    let ok = waits::resolve_and_deliver_watcher_disk_waits(
+        &store,
+        "watch-deliv",
+        7,
+        std::slice::from_ref(&conf_id),
+        &active_goals,
+        move |msg| {
+            let d = Arc::clone(&d2);
+            async move {
+                d.lock().unwrap().push(msg);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok.cleared, 1);
+    {
+        let msgs = delivered.lock().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].to_session_id, "s");
+        assert_eq!(msgs[0].kind, crate::inbox::types::InboxMessageKind::Event);
+        assert!(!msgs[0].reply_back);
+        assert!(msgs[0].message_id.starts_with("matter-wait-continue:"));
+    }
+    let after = store.execute("get", json!({"id": conf_id}), None).unwrap();
+    assert_eq!(after["status"], "in_progress");
+
+    // 3. Replaying the same watcher trigger is strictly idempotent (zero duplicate deliveries).
+    let d3 = Arc::clone(&delivered);
+    let replay = waits::resolve_and_deliver_watcher_disk_waits(
+        &store,
+        "watch-deliv",
+        7,
+        std::slice::from_ref(&conf_id),
+        &active_goals,
+        move |msg| {
+            let d = Arc::clone(&d3);
+            async move {
+                d.lock().unwrap().push(msg);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay.cleared, 0);
+    assert_eq!(delivered.lock().unwrap().len(), 1);
 }
 
 #[test]

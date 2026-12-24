@@ -190,9 +190,45 @@ impl MatterRecord {
         })
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WaitContinuation {
+    pub session_id: String,
+    pub matter_id: String,
+    pub matter_title: String,
+    pub wait_key: String,
+    pub wait_id: String,
+    pub revision: u64,
+}
+
+impl WaitContinuation {
+    pub(crate) fn to_inbox_message(&self) -> crate::inbox::types::PendingInboxMessage {
+        crate::inbox::types::PendingInboxMessage {
+            message_id: format!(
+                "matter-wait-continue:{}:{}:{}",
+                self.matter_id, self.wait_id, self.revision
+            ),
+            from_session_id: None,
+            source_kind: crate::inbox::types::InboxSourceKind::InternalSession,
+            from_label: "Matter Wait Resolver".to_string(),
+            to_session_id: self.session_id.clone(),
+            text: format!(
+                "[Matter Wait Cleared] External disk wait `{}` for confirmed matter \"{}\" ({}) is now satisfied. Continue the matter without waiting for manual confirmation.",
+                self.wait_key, self.matter_title, self.matter_id
+            ),
+            attachments: None,
+            reply_back: false,
+            timestamp_ms: now(),
+            kind: crate::inbox::types::InboxMessageKind::Event,
+            in_reply_to: None,
+            session_event: None,
+            network_return: None,
+        }
+    }
+}
+
 pub(crate) struct WatcherDiskResolveResult {
     pub cleared: usize,
-    pub continued_sessions: Vec<String>,
+    pub continuations: Vec<WaitContinuation>,
 }
 
 impl MatterStore {
@@ -208,7 +244,7 @@ impl MatterStore {
         let watcher_key = format!("watcher:{task_id}");
         let mut result = WatcherDiskResolveResult {
             cleared: 0,
-            continued_sessions: Vec::new(),
+            continuations: Vec::new(),
         };
         for parent_id in parent_ids {
             let Some(mut row) = state.snapshot.records.get(parent_id).cloned() else {
@@ -237,7 +273,7 @@ impl MatterStore {
             }) else {
                 continue;
             };
-            row.external_waits.remove(index);
+            let removed = row.external_waits.remove(index);
             let remaining = row.external_waits.len() as u64;
             row.bump();
             state.save(&row)?;
@@ -262,9 +298,14 @@ impl MatterStore {
                     crate::wake_policy::Decision::Deliver
                 ) && !row.source_anchor.session_id.is_empty()
                 {
-                    result
-                        .continued_sessions
-                        .push(row.source_anchor.session_id.clone());
+                    result.continuations.push(WaitContinuation {
+                        session_id: row.source_anchor.session_id.clone(),
+                        matter_id: row.id.clone(),
+                        matter_title: row.title.clone(),
+                        wait_key: removed.input.wait_key,
+                        wait_id: removed.wait_id,
+                        revision: row.revision,
+                    });
                 }
             }
         }
@@ -318,10 +359,35 @@ pub(super) fn reset() {
     RESET.notify_one();
 }
 
+pub(crate) async fn resolve_and_deliver_watcher_disk_waits<F, Fut>(
+    store: &MatterStore,
+    task_id: &str,
+    lease_generation: u64,
+    parent_ids: &[String],
+    active_goal_sessions: &std::collections::HashSet<String>,
+    mut deliver: F,
+) -> Result<WatcherDiskResolveResult, String>
+where
+    F: FnMut(crate::inbox::types::PendingInboxMessage) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let outcome = store.resolve_watcher_disk_waits(
+        task_id,
+        lease_generation,
+        parent_ids,
+        |sid| active_goal_sessions.contains(sid),
+    )?;
+    for cont in &outcome.continuations {
+        deliver(cont.to_inbox_message()).await;
+    }
+    Ok(outcome)
+}
+
 /// Host-level zero-token disk wait clearance for authorized Confirmed matters.
 /// Runs before task_scheduler reserves any model session or consumes tokens.
 pub(crate) async fn try_resolve_disk_wait_from_watcher(
     task: &crate::task::Task,
+    app_handle: &std::sync::Arc<tokio::sync::RwLock<Option<tauri::AppHandle>>>,
 ) -> Result<bool, String> {
     let Some(lease) = task.lease_policy.as_ref() else {
         return Ok(false);
@@ -332,36 +398,52 @@ pub(crate) async fn try_resolve_disk_wait_from_watcher(
     let Some(store) = ipc::initialized() else {
         return Ok(false);
     };
-    let sessions: Vec<String> = {
-        let state = store.lock()?;
-        lease
-            .parent_ids
-            .iter()
-            .filter_map(|id| state.snapshot.records.get(id))
-            .map(|row| row.source_anchor.session_id.clone())
-            .filter(|sid| !sid.is_empty())
-            .collect()
-    };
     let goal_manager = crate::session_goal::get_session_goal_manager();
-    let mut active_goal_sessions = std::collections::HashSet::new();
-    for sid in sessions {
-        if matches!(
-            goal_manager.get_for_session(&sid, None, false).await,
-            Ok(Some(_)) | Err(_)
-        ) {
-            active_goal_sessions.insert(sid);
+    // Hold ipc::CONTROL across both the fail-closed Goal check and the atomic wait clear
+    // to eliminate the concurrent Goal-start window, then drop before async inbox delivery.
+    let outcome = {
+        let _control = ipc::CONTROL.lock().await;
+        let sessions: Vec<String> = {
+            let state = store.lock()?;
+            lease
+                .parent_ids
+                .iter()
+                .filter_map(|id| state.snapshot.records.get(id))
+                .map(|row| row.source_anchor.session_id.clone())
+                .filter(|sid| !sid.is_empty())
+                .collect()
+        };
+        let mut active_goal_sessions = std::collections::HashSet::new();
+        for sid in sessions {
+            if matches!(
+                goal_manager.get_for_session(&sid, None, false).await,
+                Ok(Some(_)) | Err(_)
+            ) {
+                active_goal_sessions.insert(sid);
+            }
         }
-    }
-    let _control = ipc::CONTROL.lock().await;
-    let outcome = store.resolve_watcher_disk_waits(
-        &task.id,
-        lease.generation,
-        &lease.parent_ids,
-        |sid| active_goal_sessions.contains(sid),
-    )?;
-    drop(_control);
+        store.resolve_watcher_disk_waits(
+            &task.id,
+            lease.generation,
+            &lease.parent_ids,
+            |sid| active_goal_sessions.contains(sid),
+        )?
+    };
     if outcome.cleared > 0 {
         ipc::broadcast();
+        if !outcome.continuations.is_empty() {
+            let app = app_handle.read().await.clone();
+            let manager = crate::management_api::get_sidecar_state();
+            if let (Some(app), Some(manager)) = (app, manager) {
+                for cont in &outcome.continuations {
+                    let msg = cont.to_inbox_message();
+                    let _ = crate::inbox::deliver::deliver_existing_session_with_resume(
+                        &app, manager, msg, None,
+                    )
+                    .await;
+                }
+            }
+        }
         return Ok(true);
     }
     Ok(false)

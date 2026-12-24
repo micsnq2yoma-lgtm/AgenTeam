@@ -628,14 +628,20 @@ export default function ProjectManagementPage({
     async (targets: MatterRecord[]) => {
       if (targets.length === 0) return;
       setBusy(true);
+      const errors: string[] = [];
       try {
         for (const matter of targets) {
-          await matterArchive({ id: matter.id, expectedRevision: matter.revision });
-          if (selectedMatterId === matter.id) setSelectedMatterId(null);
+          try {
+            await matterArchive({ id: matter.id, expectedRevision: matter.revision });
+            if (selectedMatterId === matter.id) setSelectedMatterId(null);
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err));
+          }
         }
         await loadAll();
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : String(err));
+        if (errors.length > 0) {
+          toast.error(errors[0]!);
+        }
       } finally {
         setBusy(false);
       }

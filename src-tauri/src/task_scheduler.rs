@@ -3152,7 +3152,7 @@ async fn dispatch_pending_activation(
     }
     if current_task.lease_policy.is_some()
         && current_task.effective_trigger().is_command()
-        && crate::matter::waits::try_resolve_disk_wait_from_watcher(&current_task)
+        && crate::matter::waits::try_resolve_disk_wait_from_watcher(&current_task, app_handle)
             .await
             .unwrap_or(false)
     {
