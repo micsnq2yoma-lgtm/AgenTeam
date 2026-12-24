@@ -6962,6 +6962,8 @@ export function buildClaudeSessionEnv(
     }
     // SDK requests go to sidecar's /bridge/<token>/v1/messages route, which
     // translates to OpenAI format and forwards to the per-token upstream.
+    // Only the OpenAI translator loses Anthropic tool_reference blocks.
+    if (effectiveProviderEnv.apiProtocol === 'openai') env.ENABLE_TOOL_SEARCH = 'false';
     const nativePath = restrictedModel && effectiveProviderEnv.apiProtocol !== 'openai' ? '/anthropic' : '';
     env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${sidecarPort}/bridge/${bridgeToken}${nativePath}`;
     env.ANTHROPIC_API_KEY = effectiveProviderEnv.credentialSource

@@ -1,7 +1,6 @@
 ---
 name: agenteam-knowledge
-description: >-
-  当前 Session 绑定了知识库，且用户的问题可能要依据库内资料回答时使用：查找、引用或核对资料中的事实、条款、数据、会议记录与文档内容，或把一个本地文件导入知识库。通过内置 `agenteam kb` CLI 检索和读取，回答时必须附 `kb://` 引用。不用于本地文件格式转换（用 agenteam-anydoc）、长期记忆的记录与整理（用 memory 系列），也不用于知识库的批量整理（由整理 Task 负责）。
+description: 当前会话已绑定知识库，需查找、引用、核对库内事实、条款、数据、会议或文档，或导入单个本地文件时用 `agenteam kb`，回答必附 kb:// 引用。格式转换用 agenteam-anydoc，长期记忆用 memory，排除批量整理。
 metadata:
   author: AgenTeam
 ---

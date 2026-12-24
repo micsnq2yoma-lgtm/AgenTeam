@@ -1,7 +1,6 @@
 ---
 name: agenteam-speech-recognition
-description: >-
-  当用户要把当前 AgenTeam Workspace 内的单个音频附件转成带时间戳的文字稿，或要查询、等待、取消、列出自己当前 Session 发起的语音识别任务时使用。通过内置 `agenteam speech` CLI 调用 App 持有的云转写异步任务；不用于录制会议、读取 Record、批量目录、URL、说话人区分或 AI 纪要。
+description: 用 agenteam speech 云转写当前工作区单个音频附件为带时间戳文字，查询、等待、取消或列出本会话异步任务。排除会议录制、读取 Record、批量目录、URL、说话人区分与 AI 纪要。
 metadata:
   author: AgenTeam
 ---

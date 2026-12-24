@@ -156,7 +156,14 @@ export interface SystemPromptOptions {
 
 
 function buildKnowledgePrompt(libraries: readonly SessionKnowledgeLibrary[]): string {
-  const catalogue = JSON.stringify(libraries)
+  const catalogue = JSON.stringify(libraries
+    .map(({ name, description }) => ({ name, description }))
+    .sort((a, b) => {
+      if (a.name !== b.name) return a.name < b.name ? -1 : 1;
+      if (a.description === b.description) return 0;
+      if (a.description === undefined) return -1;
+      return b.description === undefined || a.description > b.description ? 1 : -1;
+    }))
     .replace(/[<>&\u2028\u2029]/gu, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
   return [
     '<agenteam-knowledge>',

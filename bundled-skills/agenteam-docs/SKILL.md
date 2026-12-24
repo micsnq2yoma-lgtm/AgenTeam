@@ -1,11 +1,6 @@
 ---
 name: agenteam-docs
-description: >-
-  AgenTeam 产品使用知识库与用户可见行为说明。用户或 Agent 只要需要了解 AgenTeam 是什么、能做什么、某项功能怎么用、
-  功能入口或前置条件、功能之间的区别与关系、正确情况下应该出现什么结果、有哪些限制或常见误解，就使用这个 skill；
-  也适用于在任意团队规划怎样借助 AgenTeam 的团队、智能体、Session、Task、Goal、Provider、Runtime、插件中心、MCP、Skill、IM 渠道、
-  自建设备组网（AgentNet）等能力完成工作。它面向软件使用而非源码开发。需要查询或修改当前实例状态时再加载 `/agenteam-cli`；
-  已经出现报错、崩溃或实际行为偏离预期时，在内置小助理中转入 `/support`。
+description: 查询 AgenTeam 功能、入口、条件、限制、预期行为，规划团队、智能体、会话、任务、Goal、插件、MCP、AgentNet 用法。它面向软件使用而非源码开发。查改实例用 /agenteam-cli，小助理排错转 /support。
 metadata:
   author: AgenTeam
 ---
