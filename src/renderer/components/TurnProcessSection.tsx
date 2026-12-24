@@ -39,7 +39,6 @@ import {
 } from '@/components/tools/subagentActivity';
 import {
   computeProcessDurationSec,
-  extractProcessErrorReason,
   getEarliestProcessStartMs,
   isProcessBlockError,
   isProcessBlockPending,
@@ -158,6 +157,13 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
     : Math.max(fallbackElapsedSec, peakLiveSec);
   const settledSec = Math.max(completedSec, monotonicLiveSec);
 
+  const failedCount = useMemo(
+    () => allProcessBlocks.filter(
+      (block, index) => isProcessBlockError(block) && !isProcessBlockRunning(block, isStreaming, index === allProcessBlocks.length - 1),
+    ).length,
+    [allProcessBlocks, isStreaming],
+  );
+
   const activeActionText = useMemo(() => {
     if (!isWorking) return '';
     if (!activeBlock || activeBlock.type === 'thinking') {
@@ -198,13 +204,24 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
       data-testid="turn-process-trigger"
       aria-expanded={expanded}
       onClick={onToggle}
-      className="turn-process-head group/head inline-flex min-h-8 max-w-full items-center gap-2 rounded-lg text-left text-sm text-[var(--ink-muted)] transition-colors duration-[var(--duration-fast)] hover:text-[var(--ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-warm)] cursor-pointer select-none"
+      className="turn-process-head group/head inline-flex min-h-8 max-w-full items-center gap-2 overflow-hidden rounded-lg text-left text-sm text-[var(--ink-muted)] transition-colors duration-[var(--duration-fast)] hover:text-[var(--ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-warm)] cursor-pointer select-none"
     >
-      <AnimatedBrandMark size="sm" animated={isWorking && canPresent} className="mr-0.5" />
+      <AnimatedBrandMark size="sm" animated={isWorking && canPresent} className="mr-0.5 shrink-0" />
       <span className="shrink-0 tabular-nums">{summaryText}</span>
+      {!isWorking && !hasPending && failedCount > 0 && (
+        <>
+          <span aria-hidden="true" className="shrink-0">·</span>
+          <span
+            data-testid="turn-process-error-count"
+            className="shrink-0 tabular-nums text-[var(--error)]"
+          >
+            {t('blockGroup.turnFailedSteps', { count: failedCount })}
+          </span>
+        </>
+      )}
       {isWorking && activeActionText && (
         <>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true" className="shrink-0">·</span>
           <span className="turn-process-live min-w-0 truncate">{activeActionText}</span>
         </>
       )}
@@ -212,64 +229,6 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
         className={`size-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-[var(--duration-fast)] motion-reduce:transition-none group-hover/head:text-[var(--ink)] ${expanded ? 'rotate-90' : ''}`}
       />
     </button>
-  );
-});
-
-interface SurfacedErrorRowProps {
-  block: ContentBlock;
-  messageId?: string;
-}
-
-const SurfacedErrorRow = memo(function SurfacedErrorRow({ block, messageId }: SurfacedErrorRowProps) {
-  const { t } = useTranslation('app');
-  const { t: tChat } = useTranslation('chat');
-  const [expanded, setExpanded] = useState(false);
-  const notifyRowLayoutChanged = useNotifyRowLayoutChanged();
-
-  const isTool = (block.type === 'tool_use' || block.type === 'server_tool_use') && Boolean(block.tool);
-  const label = isTool && block.tool
-    ? getToolLabel(block.tool, tChat) || getToolMainLabel(block.tool, tChat)
-    : tChat('shell.toolChrome.thinking.failed');
-  const reason = extractProcessErrorReason(block);
-
-  const handleToggle = () => {
-    const willExpand = !expanded;
-    notifyRowLayoutChanged(willExpand ? 'process-row-expand' : 'process-row-collapse');
-    setExpanded(willExpand);
-  };
-
-  return (
-    <ProcessBlockErrorBoundary messageId={messageId} block={block}>
-      <div className="my-1.5" data-testid="turn-process-error-row">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={handleToggle}
-          className="grid w-full grid-cols-[16px_1fr_16px] items-center gap-x-2 rounded-lg bg-[var(--error-subtle)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--error-bg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)] cursor-pointer select-none"
-        >
-          <AlertIcon className="size-4 shrink-0 text-[var(--error)]" />
-          <span className="min-w-0 truncate text-sm font-medium text-[var(--error)]">
-            {t('blockGroup.turnStepFailed', { label })}
-          </span>
-          <ChevronRightIcon
-            className={`size-3.5 shrink-0 text-[var(--ink-muted)] transition-transform duration-[var(--duration-fast)] motion-reduce:transition-none ${expanded ? 'rotate-90' : ''}`}
-          />
-          {reason && (
-            <span className="col-start-2 min-w-0 truncate text-xs text-[var(--ink-secondary)]">
-              {reason}
-            </span>
-          )}
-        </button>
-        {expanded && (
-          <div className="mt-1.5 overflow-hidden rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-elevated)]/60 p-3 select-text">
-            {block.type === 'thinking' && block.thinking && (
-              <Markdown compact>{block.thinking}</Markdown>
-            )}
-            {isTool && block.tool && <ToolUse tool={block.tool} />}
-          </div>
-        )}
-      </div>
-    </ProcessBlockErrorBoundary>
   );
 });
 
@@ -484,7 +443,7 @@ const CoaxialStepRow = memo(function CoaxialStepRow({
       </button>
 
       {hasContent && expanded && (
-        <div className="turn-process-detail turn-process-enter mb-2 ml-8 select-text">
+        <div className="turn-process-detail turn-process-enter mb-2 ml-8 min-w-0 max-w-full overflow-hidden break-words select-text">
           {isThinking && block.thinking && (
             <div className="group/think text-sm leading-relaxed text-[var(--ink-muted)]">
               <Markdown compact>{block.thinking}</Markdown>
@@ -545,26 +504,12 @@ export const TurnProcessSegment = memo(function TurnProcessSegment({
   isLatestActiveSection,
   isStreaming,
 }: TurnProcessSegmentProps) {
-  if (blocks.length === 0) return null;
+  if (blocks.length === 0 || !expanded) return null;
 
   const isStreamingActive = isStreaming && isLatestActiveSection;
 
-  if (!expanded) {
-    const errorBlocks = blocks.filter(
-      (block, index) => isProcessBlockError(block) && !isProcessBlockRunning(block, isStreamingActive, index === blocks.length - 1),
-    );
-    if (errorBlocks.length === 0) return null;
-    return (
-      <div className="turn-process-errors">
-        {errorBlocks.map((block, index) => (
-          <SurfacedErrorRow key={block.tool?.id ?? `err-${index}`} block={block} messageId={messageId} />
-        ))}
-      </div>
-    );
-  }
-
   return (
-    <div className="turn-process-flow turn-process-enter select-none">
+    <div className="turn-process-flow turn-process-enter min-w-0 max-w-full overflow-hidden select-none">
       {blocks.map((block, index) => (
         <ProcessBlockErrorBoundary key={block.tool?.id ?? `step-${index}`} messageId={messageId} block={block}>
           <CoaxialStepRow

@@ -264,7 +264,7 @@
     "turnWaitingConfirm": "等待你确认",
     "turnActionThinking": "正在思考",
     "turnActionActive": "正在 {{action}}",
-    "turnStepFailed": "{{label}} 失败"
+    "turnFailedSteps": "{{count}} 步失败"
   },
   "agentStatus": {
     "runningCount": "{{count}} 个运行中",

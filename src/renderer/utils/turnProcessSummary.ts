@@ -62,17 +62,6 @@ export function isProcessBlockRunning(
   return Boolean(block.tool.isLoading ?? (isLastBlock && block.tool.result === undefined));
 }
 
-export function extractProcessErrorReason(block: ContentBlock): string {
-  const raw = block.tool?.result;
-  if (typeof raw !== 'string' || !raw.trim()) return '';
-  const firstLine = raw
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .find(Boolean) ?? '';
-  if (firstLine.length <= 140) return firstLine;
-  return `${firstLine.slice(0, 139)}…`;
-}
-
 export function computeProcessDurationSec(
   messageDurationMs: number | undefined,
   blocks: readonly ContentBlock[],

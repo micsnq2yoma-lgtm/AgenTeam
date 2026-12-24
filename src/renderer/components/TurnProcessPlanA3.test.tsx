@@ -170,11 +170,14 @@ describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
     expect(screen.getByTestId('turn-process-trigger').textContent).toContain('已停止');
   });
 
-  it('surfaces middle tool errors outside the collapsed 4+ step process row and avoids duplication when expanded', () => {
+  it('keeps failed steps inside the collapsed TurnProcessHeader with an inline count and shows red steps in place when expanded', () => {
     const message = makeMessage(
       [
         { type: 'thinking', thinking: 'step 0', isComplete: true, thinkingDurationMs: 1000 },
-        makeToolBlock('t-1', 'Read', { file_path: 'a.ts' }),
+        makeToolBlock('t-1', 'Read', { file_path: 'a.ts' }, {
+          isError: true,
+          result: 'Command exited with code 1.',
+        }),
         makeToolBlock('t-err', 'Bash', { command: 'npm test' }, {
           isError: true,
           result: 'AssertionError: 64000 <= 30000',
@@ -191,20 +194,25 @@ describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
       </ThemeRuntimeProvider>,
     );
 
-    // Collapsed: error row MUST be surfaced directly outside the fold
-    const errRow = screen.getByTestId('turn-process-error-row');
-    expect(errRow).not.toBeNull();
-    expect(errRow.textContent).toContain('AssertionError: 64000 <= 30000');
-
-    // Click surfaced error row to inspect details
-    fireEvent.click(errRow.querySelector('button')!);
-    expect(errRow.querySelector('button')).toHaveAttribute('aria-expanded', 'true');
-
-    // Expand the whole process -> surfaced error banner disappears (no duplicate), error appears in its step position
-    fireEvent.click(screen.getByTestId('turn-process-trigger'));
+    // Collapsed: MUST NOT overflow external error cards outside the single collapsed header row
     expect(screen.queryByTestId('turn-process-error-row')).toBeNull();
-    const errorStep = container.querySelector('.turn-process-step-item [data-step-error="true"]');
-    expect(errorStep).not.toBeNull();
+    expect(container.querySelector('.turn-process-errors')).toBeNull();
+
+    // Inline restrained failure count inside the single trigger row
+    const trigger = screen.getByTestId('turn-process-trigger');
+    const errCount = screen.getByTestId('turn-process-error-count');
+    expect(trigger.contains(errCount)).toBe(true);
+    expect(errCount.textContent).toContain('2 步失败');
+
+    // Expand the whole process -> no external error cards, both failed steps appear in their timeline positions
+    fireEvent.click(trigger);
+    expect(screen.queryByTestId('turn-process-error-row')).toBeNull();
+    const errorSteps = container.querySelectorAll('.turn-process-step-item [data-step-error="true"]');
+    expect(errorSteps).toHaveLength(2);
+
+    // Clicking the failed Bash step opens its full error detail
+    fireEvent.click(errorSteps[1]);
+    expect(container.textContent).toContain('AssertionError: 64000 <= 30000');
   });
 
   it('never folds intermediate prose, artifact attachments, async questions, or ExitPlanMode approval slots', () => {
@@ -284,21 +292,27 @@ describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
       </ThemeRuntimeProvider>,
     );
 
-    // Collapsed state must surface step 2 error row
-    const errRow = screen.getByTestId('turn-process-error-row');
-    expect(errRow.textContent).toContain('ENOENT: no such file or directory');
+    // Collapsed state must NOT overflow external error cards; shows inline 1-failed count inside trigger
+    expect(screen.queryByTestId('turn-process-error-row')).toBeNull();
+    const errCount = screen.getByTestId('turn-process-error-count');
+    expect(screen.getByTestId('turn-process-trigger').contains(errCount)).toBe(true);
+    expect(errCount.textContent).toContain('1 步失败');
 
     // Expanded state must mark step 2 with data-step-error="true" and leave others non-error
     fireEvent.click(screen.getByTestId('turn-process-trigger'));
     const steps = container.querySelectorAll('.turn-process-step-item');
     expect(steps).toHaveLength(4);
     expect(steps[0].querySelector('[data-step-error="true"]')).toBeNull();
-    expect(steps[1].querySelector('[data-step-error="true"]')).not.toBeNull();
+    const failedStepBtn = steps[1].querySelector('[data-step-error="true"]');
+    expect(failedStepBtn).not.toBeNull();
     expect(steps[2].querySelector('[data-step-error="true"]')).toBeNull();
     expect(steps[3].querySelector('[data-step-error="true"]')).toBeNull();
+    // Clicking step 2 reveals the full error detail
+    fireEvent.click(failedStepBtn!);
+    expect(container.textContent).toContain('ENOENT: no such file or directory');
     unmount();
 
-    // Normal 4-step turn with isError: false / undefined has zero surfaced errors
+    // Normal 4-step turn with isError: false / undefined has zero error count & zero error cards
     let okTurn = applyTranscriptToolDisplayEvent(baseFourStep, 'chat:tool-result-complete', {
       toolUseId: 't-1',
       content: 'ok-a',
@@ -325,6 +339,7 @@ describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
       </ThemeRuntimeProvider>,
     );
     expect(screen.queryByTestId('turn-process-error-row')).toBeNull();
+    expect(screen.queryByTestId('turn-process-error-count')).toBeNull();
     fireEvent.click(screen.getByTestId('turn-process-trigger'));
     expect(okContainer.querySelector('[data-step-error="true"]')).toBeNull();
   });

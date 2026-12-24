@@ -267,7 +267,7 @@
     "turnWaitingConfirm": "Waiting for your confirmation",
     "turnActionThinking": "Thinking",
     "turnActionActive": "{{action}}",
-    "turnStepFailed": "{{label}} failed"
+    "turnFailedSteps": "{{count}} failed"
   },
   "agentStatus": {
     "runningCount": "{{count}} running",
