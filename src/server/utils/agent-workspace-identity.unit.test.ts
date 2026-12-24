@@ -414,6 +414,92 @@ describe('persisted Agent workspace identity', () => {
       expect(existsSync(join(dataDir, 'projects', 'AgenTeam-2'))).toBe(true);
     });
 
+    it('enables proactive heartbeat and memory evolution by default for newly created teams', async () => {
+      state.projects = [];
+      state.config = { defaultPermissionMode: 'auto', agents: [] };
+      const dataDir = makeFakeDataDir();
+
+      const result = await handleTeamCreate(
+        {
+          name: 'DefaultProactiveTeam',
+          permissionMode: 'dangerously-skip-permissions',
+          templateSource: 'imported-team-bundle',
+        },
+        { homeDir: dataDir },
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.data).toMatchObject({
+        heartbeatEnabled: true,
+        memoryAutoUpdateEnabled: true,
+        memoryEvolutionEnabled: true,
+      });
+      expect(state.config.agents).toHaveLength(1);
+      expect(state.config.agents?.[0]).toMatchObject({
+        enabled: true,
+        permissionMode: 'dangerously-skip-permissions',
+        heartbeat: expect.objectContaining({ enabled: true }),
+        memoryAutoUpdate: expect.objectContaining({ enabled: true }),
+        memoryEvolution: expect.objectContaining({ enabled: true }),
+      });
+      expect(state.projects[0]).toMatchObject({ isAgent: true });
+    });
+
+    it('keeps an existing explicitly disabled team disabled when handleTeamCreate re-registers its workspace', async () => {
+      const dataDir = makeFakeDataDir();
+      const workspacePath = join(dataDir, 'projects', 'ExistingDisabledTeam');
+      mkdirSync(workspacePath, { recursive: true });
+      state.projects = [{
+        id: 'existing-project',
+        name: 'ExistingDisabledTeam',
+        path: workspacePath,
+        agentId: 'existing-agent',
+        templateSource: 'imported-team-bundle',
+      }];
+      state.config = {
+        defaultPermissionMode: 'auto',
+        agents: [{
+          id: 'existing-agent',
+          name: 'ExistingDisabledTeam',
+          enabled: false,
+          channels: [],
+          heartbeat: { enabled: false, intervalMinutes: 180 },
+          memoryAutoUpdate: {
+            enabled: false,
+            intervalHours: 48,
+            queryThreshold: 5,
+            updateWindowStart: '21:00',
+            updateWindowEnd: '09:00',
+          },
+          memoryEvolution: { enabled: false },
+        }],
+      };
+
+      const result = await handleTeamCreate(
+        {
+          name: 'ExistingDisabledTeam',
+          workspacePath,
+          templateSource: 'imported-team-bundle',
+        },
+        { homeDir: dataDir },
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.data).toMatchObject({
+        heartbeatEnabled: false,
+        memoryAutoUpdateEnabled: false,
+        memoryEvolutionEnabled: false,
+      });
+      expect(state.config.agents?.[0]).toMatchObject({
+        id: 'existing-agent',
+        enabled: false,
+        heartbeat: { enabled: false, intervalMinutes: 180 },
+        memoryAutoUpdate: { enabled: false, intervalHours: 48 },
+        memoryEvolution: { enabled: false },
+      });
+      expect(state.projects[0].isAgent).toBeUndefined();
+    });
+
     it('allows explicit --workspace-path pointing to a single-level child under <dataDir>/projects/<name>', async () => {
       state.projects = [];
       state.config = { defaultPermissionMode: 'auto', agents: [] };

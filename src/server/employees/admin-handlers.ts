@@ -203,9 +203,10 @@ function resolveDefaultTeamWorkspacePath(name: string, homeDir?: string): string
 /**
  * Create a Team workspace & AgentConfig via CLI (`agenteam team create`),
  * explicitly recording `templateSource` (without a built-in `templateId` when
- * non-builtin), applying explicit `permissionMode`, and keeping background
- * token-burning features (`heartbeat`, `memoryAutoUpdate`, `memoryEvolution`)
- * disabled by default.
+ * non-builtin), applying explicit `permissionMode`, and enabling proactive
+ * `heartbeat`, `memoryAutoUpdate`, and `memoryEvolution` by default for newly
+ * created teams. Re-registering an existing workspace never flips its explicit
+ * master/child switches.
  */
 export async function handleTeamCreate(
   payload: TeamCreatePayload,
@@ -312,9 +313,16 @@ export async function handleTeamCreate(
     };
   }
 
-  const { agentId, projectId, workspacePath } = registered;
+  const { agentId, projectId, workspacePath, created } = registered;
   const modifyProjects = deps?.modifyProjects ?? atomicModifyProjects;
   const modifyConfig = deps?.modifyConfig ?? atomicModifyConfig;
+  let persistedAgent:
+    | {
+        heartbeat?: { enabled?: boolean };
+        memoryAutoUpdate?: { enabled?: boolean };
+        memoryEvolution?: { enabled?: boolean };
+      }
+    | undefined;
 
   try {
     await modifyProjects((projects) =>
@@ -325,6 +333,7 @@ export async function handleTeamCreate(
           name,
           displayName: name,
           templateSource,
+          ...(created ? { isAgent: true } : {}),
           ...(icon ? { icon } : {}),
           ...(permissionMode ? { permissionMode } : {}),
         };
@@ -340,13 +349,15 @@ export async function handleTeamCreate(
       const agents = Array.isArray(config.agents) ? config.agents : [];
       const nextAgents = agents.map((agent) => {
         if (agent.id !== agentId) return agent;
-        return {
+        const updated = {
           ...agent,
-          ...buildProactiveAgentTogglePatch(agent, false),
+          ...(created ? buildProactiveAgentTogglePatch(agent, true) : {}),
           name,
           ...(icon ? { icon } : {}),
           ...(permissionMode ? { permissionMode } : {}),
         };
+        persistedAgent = updated;
+        return updated;
       });
       return { ...config, agents: nextAgents };
     });
@@ -360,6 +371,9 @@ export async function handleTeamCreate(
     };
   }
 
+  const heartbeatEnabled = persistedAgent?.heartbeat?.enabled === true;
+  const memoryAutoUpdateEnabled = persistedAgent?.memoryAutoUpdate?.enabled === true;
+  const memoryEvolutionEnabled = persistedAgent?.memoryEvolution?.enabled === true;
   const data = {
     ok: true,
     teamId: agentId,
@@ -370,9 +384,9 @@ export async function handleTeamCreate(
     templateSource,
     ...(icon ? { icon } : {}),
     ...(permissionMode ? { permissionMode } : {}),
-    heartbeatEnabled: false,
-    memoryAutoUpdateEnabled: false,
-    memoryEvolutionEnabled: false,
+    heartbeatEnabled,
+    memoryAutoUpdateEnabled,
+    memoryEvolutionEnabled,
   };
   return {
     success: true,

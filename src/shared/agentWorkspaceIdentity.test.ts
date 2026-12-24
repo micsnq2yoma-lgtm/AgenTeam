@@ -3,12 +3,19 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildAgentForProject,
   reconcileAgentWorkspaceIdentities,
   resolveAgentWorkspaceProjections,
   resolveAgentWorkspaceClaimConflict,
   type AgentWorkspaceAgentRecord,
   type AgentWorkspaceProjectRecord,
 } from './agentWorkspaceIdentity';
+import type { Project } from './config-types';
+import {
+  DEFAULT_HEARTBEAT_CONFIG,
+  DEFAULT_MEMORY_AUTO_UPDATE_CONFIG,
+  DEFAULT_MEMORY_EVOLUTION_CONFIG,
+} from './types/im';
 
 const compatibilityFixture = JSON.parse(readFileSync(
   new URL('./fixtures/agent-workspace-compatibility.json', import.meta.url),
@@ -332,5 +339,105 @@ describe('reconcileAgentWorkspaceIdentities', () => {
 
     expect(result.projects[0].isAgent).toBeUndefined();
     expect(result.projects[1].isAgent).toBe(true);
+  });
+});
+
+describe('buildAgentForProject proactive defaults', () => {
+  function buildSource(overrides: Partial<Project> = {}): Project {
+    return {
+      id: 'project-1',
+      name: 'workspace',
+      path: '/work/workspace',
+      providerId: null,
+      permissionMode: null,
+      ...overrides,
+    };
+  }
+
+  it('enables proactive Agent mode and all three child features when no defaults are passed', () => {
+    const agent = buildAgentForProject(buildSource(), { agentId: 'agent-1' });
+
+    expect(agent.enabled).toBe(true);
+    expect(agent.heartbeat).toEqual(DEFAULT_HEARTBEAT_CONFIG);
+    expect(agent.memoryAutoUpdate).toEqual(DEFAULT_MEMORY_AUTO_UPDATE_CONFIG);
+    expect(agent.memoryEvolution).toEqual(DEFAULT_MEMORY_EVOLUTION_CONFIG);
+  });
+
+  it('respects explicit disabled master and child defaults', () => {
+    const disabledMaster = buildAgentForProject(buildSource(), {
+      agentId: 'agent-1',
+      agentDefaults: { enabled: false },
+    });
+    expect(disabledMaster.enabled).toBe(false);
+    expect(disabledMaster.heartbeat).toBeUndefined();
+    expect(disabledMaster.memoryAutoUpdate).toBeUndefined();
+    expect(disabledMaster.memoryEvolution).toBeUndefined();
+
+    const disabledChild = buildAgentForProject(buildSource(), {
+      agentId: 'agent-2',
+      agentDefaults: { enabled: true, memoryAutoUpdate: { ...DEFAULT_MEMORY_AUTO_UPDATE_CONFIG, enabled: false } },
+    });
+    expect(disabledChild.enabled).toBe(true);
+    expect(disabledChild.memoryAutoUpdate).toMatchObject({ enabled: false });
+    expect(disabledChild.heartbeat?.enabled).toBe(true);
+    expect(disabledChild.memoryEvolution?.enabled).toBe(true);
+  });
+
+  it('keeps an archived workspace disabled by default', () => {
+    const archived = buildAgentForProject(buildSource({ archivedAt: '2026-08-01T00:00:00.000Z' }), {
+      agentId: 'agent-archived',
+    });
+    expect(archived.enabled).toBe(false);
+    expect(archived.heartbeat).toBeUndefined();
+    expect(archived.memoryAutoUpdate).toBeUndefined();
+    expect(archived.memoryEvolution).toBeUndefined();
+  });
+
+  it('creates an enabled Agent and promotes isAgent when reconciling a new workspace', () => {
+    const freshProjects: TestProject[] = [{ id: 'fresh', name: 'Fresh', path: '/fresh' }];
+    const result = reconcileAgentWorkspaceIdentities(
+      freshProjects,
+      [] as TestAgent[],
+      {
+        buildAgent: (source, requestedAgentId) =>
+          buildAgentForProject(source as unknown as Project, { agentId: requestedAgentId }) as unknown as TestAgent,
+      },
+    );
+
+    expect(result.createdAgentIds).toHaveLength(1);
+    expect(result.projects[0]).toMatchObject({ isAgent: true });
+    expect(result.projects[0].agentId).toBe(result.createdAgentIds[0]);
+    expect(result.agents[0]).toMatchObject({
+      enabled: true,
+      heartbeat: expect.objectContaining({ enabled: true }),
+      memoryAutoUpdate: expect.objectContaining({ enabled: true }),
+      memoryEvolution: expect.objectContaining({ enabled: true }),
+    });
+  });
+
+  it('never re-enables an existing explicitly disabled Agent during reconciliation', () => {
+    const existing = {
+      id: 'existing',
+      name: 'Existing',
+      enabled: false,
+      channels: [],
+      heartbeat: { enabled: false, intervalMinutes: 180 },
+      memoryAutoUpdate: { ...DEFAULT_MEMORY_AUTO_UPDATE_CONFIG, enabled: false },
+      memoryEvolution: { enabled: false },
+    };
+    const linkedProjects: TestProject[] = [{ id: 'linked', name: 'Linked', path: '/linked', agentId: 'existing' }];
+    const result = reconcileAgentWorkspaceIdentities(
+      linkedProjects,
+      [existing] as unknown as TestAgent[],
+      {
+        buildAgent: (source, requestedAgentId) =>
+          buildAgentForProject(source as unknown as Project, { agentId: requestedAgentId }) as unknown as TestAgent,
+      },
+    );
+
+    expect(result.changed).toBe(false);
+    expect(result.createdAgentIds).toEqual([]);
+    expect(result.agents[0]).toMatchObject({ enabled: false, heartbeat: { enabled: false } });
+    expect(result.projects[0].isAgent).toBeUndefined();
   });
 });

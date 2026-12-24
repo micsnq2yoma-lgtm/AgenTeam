@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { AppConfig, Project, WorkspaceTemplate } from '../types';
 import { DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID, PRESET_TEMPLATES } from '../types';
 import {
+  DEFAULT_HEARTBEAT_CONFIG,
+  DEFAULT_MEMORY_AUTO_UPDATE_CONFIG,
+  DEFAULT_MEMORY_EVOLUTION_CONFIG,
+} from '../../../shared/types/im';
+import {
   applyOpenClawPluginConfigMutation,
   buildAgentForProject,
   ensureAllProjectsHaveAgent,
@@ -40,7 +45,7 @@ function project(overrides: Partial<Project> = {}): Project {
 }
 
 describe('agentConfigService template Agent defaults', () => {
-  it('builds ordinary projects as disabled basic Agents', () => {
+  it('builds ordinary projects as proactive Agents with heartbeat, memory update, and evolution enabled by default', () => {
     const agent = buildAgentForProject(project({
       enabledPluginIds: ['plugin-one'],
       enabledOfficialToolIds: ['image-understanding'],
@@ -51,14 +56,53 @@ describe('agentConfigService template Agent defaults', () => {
     expect(agent).toMatchObject({
       id: 'agent-1',
       name: 'workspace',
-      enabled: false,
+      enabled: true,
       channels: [],
       enabledPluginIds: ['plugin-one'],
       enabledOfficialToolIds: ['image-understanding'],
     });
+    expect(agent.heartbeat).toEqual(DEFAULT_HEARTBEAT_CONFIG);
+    expect(agent.memoryAutoUpdate).toEqual(DEFAULT_MEMORY_AUTO_UPDATE_CONFIG);
+    expect(agent.memoryEvolution).toEqual(DEFAULT_MEMORY_EVOLUTION_CONFIG);
+    expect(agent).not.toHaveProperty('permissionMode');
+  });
+
+  it('honors an explicit disabled Agent default without injecting proactive child configs', () => {
+    const agent = buildAgentForProject(project(), {
+      agentId: 'agent-1',
+      agentDefaults: { enabled: false },
+    });
+
+    expect(agent.enabled).toBe(false);
     expect(agent.heartbeat).toBeUndefined();
     expect(agent.memoryAutoUpdate).toBeUndefined();
-    expect(agent).not.toHaveProperty('permissionMode');
+    expect(agent.memoryEvolution).toBeUndefined();
+  });
+
+  it('keeps explicitly disabled child switches while default-filling the remaining enabled children', () => {
+    const agent = buildAgentForProject(project(), {
+      agentId: 'agent-1',
+      agentDefaults: {
+        enabled: true,
+        heartbeat: { enabled: false, intervalMinutes: 30 },
+        memoryEvolution: { enabled: false },
+      },
+    });
+
+    expect(agent.enabled).toBe(true);
+    expect(agent.heartbeat).toEqual({ enabled: false, intervalMinutes: 30 });
+    expect(agent.memoryAutoUpdate).toEqual(DEFAULT_MEMORY_AUTO_UPDATE_CONFIG);
+    expect(agent.memoryEvolution).toEqual({ enabled: false });
+  });
+
+  it('clones default proactive configs so callers cannot mutate shared defaults', () => {
+    const first = buildAgentForProject(project(), { agentId: 'agent-1' });
+    first.heartbeat!.activeHours!.start = '10:00';
+    first.memoryAutoUpdate!.enabled = false;
+
+    const second = buildAgentForProject(project(), { agentId: 'agent-2' });
+    expect(second.heartbeat).toEqual(DEFAULT_HEARTBEAT_CONFIG);
+    expect(second.memoryAutoUpdate).toEqual(DEFAULT_MEMORY_AUTO_UPDATE_CONFIG);
   });
 
   it('applies builtin template defaults and clones nested config objects', () => {

@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe('ISS-020 team-copy CLI bridge & guards', () => {
-  it('handleTeamCreate persists imported-team-bundle without builtin templateId, applies full-open permissionMode, and disables background token burners', async () => {
+  it('handleTeamCreate persists imported-team-bundle without builtin templateId, applies full-open permissionMode, and enables proactive heartbeat and memory evolution by default', async () => {
     const homeDir = makeTempDir('agenteam-team-create-home-');
     const customWorkspace = join(homeDir, 'projects', 'custom-team-dir');
 
@@ -98,11 +98,16 @@ describe('ISS-020 team-copy CLI bridge & guards', () => {
 
     const updatedAgent = (config.agents as Array<Record<string, unknown>>)[0]!;
     expect(updatedAgent.name).toBe('克隆开发团队');
-    expect(updatedAgent.enabled).toBe(false);
+    expect(updatedAgent.enabled).toBe(true);
     expect(updatedAgent.permissionMode).toBe('dangerously-skip-permissions');
-    expect(updatedAgent.heartbeat).toMatchObject({ enabled: false });
-    expect(updatedAgent.memoryAutoUpdate).toMatchObject({ enabled: false });
-    expect(updatedAgent.memoryEvolution).toMatchObject({ enabled: false });
+    expect(updatedAgent.heartbeat).toMatchObject({ enabled: true });
+    expect(updatedAgent.memoryAutoUpdate).toMatchObject({ enabled: true });
+    expect(updatedAgent.memoryEvolution).toMatchObject({ enabled: true });
+    expect(result.data).toMatchObject({
+      heartbeatEnabled: true,
+      memoryAutoUpdateEnabled: true,
+      memoryEvolutionEnabled: true,
+    });
   });
 
   it('listEmployees operates strictly read-only without rewriting employees.json or changing mtime', () => {

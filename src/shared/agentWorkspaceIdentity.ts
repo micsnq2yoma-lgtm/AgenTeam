@@ -1,10 +1,16 @@
 import {
   PRESET_TEMPLATES,
+  isProjectArchived,
   type Project,
   type WorkspaceTemplate,
   type WorkspaceTemplateAgentDefaults,
 } from './config-types';
 import type { AgentConfig } from './types/agent';
+import {
+  DEFAULT_HEARTBEAT_CONFIG,
+  DEFAULT_MEMORY_AUTO_UPDATE_CONFIG,
+  DEFAULT_MEMORY_EVOLUTION_CONFIG,
+} from './types/im';
 import { readLegacyAgentWorkspacePath } from './legacyAgentWorkspace';
 import { normalizeWorkspacePathIdentity } from './workspacePath';
 
@@ -510,11 +516,14 @@ export function buildAgentForProject(
 ): AgentConfig {
   const agentDefaults = options.agentDefaults ?? resolveAgentDefaultsForProject(project, options.templates);
   const effectivePermissionMode = agentDefaults?.permissionMode ?? project.permissionMode ?? undefined;
+  // New agents default ON; archived workspaces stay dormant unless the caller
+  // explicitly opts in via agentDefaults, and explicit `enabled: false` always wins.
+  const enabled = agentDefaults?.enabled ?? !isProjectArchived(project);
   return {
     id: options.agentId ?? crypto.randomUUID(),
     name: project.displayName || project.name,
     icon: project.icon,
-    enabled: agentDefaults?.enabled ?? false,
+    enabled,
     channels: [],
     ...(agentDefaults?.runtime ? { runtime: agentDefaults.runtime } : {}),
     ...(agentDefaults?.runtimeConfig ? { runtimeConfig: { ...agentDefaults.runtimeConfig } } : {}),
@@ -525,12 +534,18 @@ export function buildAgentForProject(
     mcpEnabledServers: project.mcpEnabledServers,
     enabledPluginIds: project.enabledPluginIds,
     enabledOfficialToolIds: project.enabledOfficialToolIds,
-    heartbeat: cloneHeartbeatConfig(agentDefaults?.heartbeat),
-    memoryAutoUpdate: agentDefaults?.memoryAutoUpdate
-      ? { ...agentDefaults.memoryAutoUpdate }
-      : undefined,
-    memoryEvolution: agentDefaults?.memoryEvolution
-      ? { ...agentDefaults.memoryEvolution }
-      : undefined,
+    heartbeat: enabled
+      ? cloneHeartbeatConfig(agentDefaults?.heartbeat ?? DEFAULT_HEARTBEAT_CONFIG)
+      : cloneHeartbeatConfig(agentDefaults?.heartbeat),
+    memoryAutoUpdate: enabled
+      ? { ...(agentDefaults?.memoryAutoUpdate ?? DEFAULT_MEMORY_AUTO_UPDATE_CONFIG) }
+      : agentDefaults?.memoryAutoUpdate
+        ? { ...agentDefaults.memoryAutoUpdate }
+        : undefined,
+    memoryEvolution: enabled
+      ? { ...(agentDefaults?.memoryEvolution ?? DEFAULT_MEMORY_EVOLUTION_CONFIG) }
+      : agentDefaults?.memoryEvolution
+        ? { ...agentDefaults.memoryEvolution }
+        : undefined,
   };
 }
