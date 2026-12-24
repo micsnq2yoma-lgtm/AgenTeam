@@ -14259,7 +14259,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               const toolResultBlock = block as {
                 tool_use_id: string;
                 content: string | unknown;
+                is_error?: boolean;
               };
+              const isError = toolResultBlock.is_error === true;
 
               // #293 — split image-bearing blocks out of the raw content BEFORE any
               // stringification: extracted sources become disk-backed ToolAttachments
@@ -14278,13 +14280,14 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                 if (!childToolToParent.has(toolResultBlock.tool_use_id)) {
                   ensureSubagentToolPlaceholder(parentToolUseId, toolResultBlock.tool_use_id);
                 }
-                handleToolResultComplete(toolResultBlock.tool_use_id, contentStr);
+                handleToolResultComplete(toolResultBlock.tool_use_id, contentStr, isError);
                 broadcast('chat:subagent-tool-result-complete', {
                   parentToolUseId,
                   toolUseId: toolResultBlock.tool_use_id,
                   // Subagent media is not yet attached (pipeline doc §10 residual) —
                   // leave an honest text trace instead of silently dropping the image.
-                  content: appendOmittedImageNote(contentStr, renderParts.attachments.length)
+                  content: appendOmittedImageNote(contentStr, renderParts.attachments.length),
+                  isError,
                 });
               } else {
                 // Top-level tool result (e.g., WebSearch without parent)
@@ -14293,16 +14296,19 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                 // gemini-image) AND extracted image blocks (Playwright screenshots,
                 // generic MCP ImageContent) → first-class disk-backed attachments.
                 const product = getBuiltinProductContent();
-                const media = attachBuiltinMediaIfAny(toolResultBlock.tool_use_id, contentStr, renderParts.attachments);
+                const media = isError
+                  ? Promise.resolve(undefined)
+                  : attachBuiltinMediaIfAny(toolResultBlock.tool_use_id, contentStr, renderParts.attachments);
                 const attachments = product ? undefined : await media;
                 if (product) void media.then(attachments => {
                   if (attachments && getBuiltinProductContent()?.writer === product.writer) publishBuiltinUiEvent('chat:tool-result-complete', { toolUseId: toolResultBlock.tool_use_id, attachments });
                 });
                 if (!isCurrentQueryAuthority(activeQueryAuthority)) continue;
-                handleToolResultComplete(toolResultBlock.tool_use_id, contentStr);
+                handleToolResultComplete(toolResultBlock.tool_use_id, contentStr, isError);
                 broadcast('chat:tool-result-complete', {
                   toolUseId: toolResultBlock.tool_use_id,
                   content: stripped ? PLAYWRIGHT_RESULT_SENTINEL : contentStr,
+                  isError,
                   ...(attachments ? { attachments } : {}),
                 });
                 inFlightToolCount = Math.max(0, inFlightToolCount - 1);
@@ -14432,7 +14438,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             let input: unknown = {};
             if (tool.inputComplete && typeof tool.inputJson === 'string') input = JSON.parse(tool.inputJson);
             publishBuiltinUiEvent('chat:subagent-tool-use', { parentToolUseId, tool: { id: tool.id, name: tool.name, input, streamIndex: 0 }, finalInput: true, usage: subagentUsage });
-            if (typeof tool.result === 'string') publishBuiltinUiEvent('chat:subagent-tool-result-complete', { parentToolUseId, toolUseId: tool.id, content: tool.result });
+            if (typeof tool.result === 'string') publishBuiltinUiEvent('chat:subagent-tool-result-complete', { parentToolUseId, toolUseId: tool.id, content: tool.result, ...(typeof tool.isError === 'boolean' ? { isError: tool.isError } : {}) });
           }
         }
         if (!productPresentation && sdkMessage.parent_tool_use_id && assistantMessage.content) {
@@ -14500,6 +14506,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               // for a bare data-URL string whose bytes were extracted (finding 2).
               const contentStr = renderParts.text;
 
+              const isError = toolResultBlock.is_error === true;
               const parentToolUseId =
                 childToolToParent.get(toolResultBlock.tool_use_id) ?? sdkMessage.parent_tool_use_id;
               if (parentToolUseId) {
@@ -14510,7 +14517,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                 handleToolResultComplete(
                   toolResultBlock.tool_use_id,
                   contentStr,
-                  toolResultBlock.is_error || false
+                  isError
                 );
                 broadcast('chat:subagent-tool-result-complete', {
                   parentToolUseId,
@@ -14518,7 +14525,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                   // Subagent media is not yet attached (pipeline doc §10 residual) —
                   // leave an honest text trace instead of silently dropping the image.
                   content: appendOmittedImageNote(contentStr, renderParts.attachments.length),
-                  isError: toolResultBlock.is_error || false
+                  isError
                 });
               } else {
                 const stripped = strippedToolResultIds.has(toolResultBlock.tool_use_id) || isPlaywrightTool(toolResultBlock.tool_use_id);
@@ -14526,7 +14533,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                 // image blocks). Idempotent with Site A; only one delivery path fires
                 // per tool result.
                 const product = getBuiltinProductContent();
-                const media = toolResultBlock.is_error ? Promise.resolve(undefined)
+                const media = isError ? Promise.resolve(undefined)
                   : attachBuiltinMediaIfAny(toolResultBlock.tool_use_id, contentStr, renderParts.attachments);
                 const attachments = product ? undefined : await media;
                 if (product) void media.then(attachments => {
@@ -14536,12 +14543,12 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                 handleToolResultComplete(
                   toolResultBlock.tool_use_id,
                   contentStr,
-                  toolResultBlock.is_error || false
+                  isError
                 );
                 broadcast('chat:tool-result-complete', {
                   toolUseId: toolResultBlock.tool_use_id,
                   content: stripped ? PLAYWRIGHT_RESULT_SENTINEL : contentStr,
-                  isError: toolResultBlock.is_error || false,
+                  isError,
                   ...(attachments ? { attachments } : {}),
                 });
                 inFlightToolCount = Math.max(0, inFlightToolCount - 1);

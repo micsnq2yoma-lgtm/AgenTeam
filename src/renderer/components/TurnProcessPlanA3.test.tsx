@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { i18n } from '@/i18n';
 import { ChatRowLayoutProvider } from '@/context/ChatRowLayoutContext';
+import { applyTranscriptToolDisplayEvent } from '@/context/transcriptToolDisplay';
 import { ThemeRuntimeProvider } from '@/theme/ThemeRuntime';
 import Message from './Message';
 import type { ContentBlock, Message as MessageType } from '@/types/chat';
@@ -236,5 +237,94 @@ describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
     expect(screen.getByTestId('approval-card-slot')).toBeTruthy();
     // Artifact gallery is hoisted outside the collapsed process row
     expect(container.querySelector('.mt-2.flex.flex-wrap.gap-2')).not.toBeNull();
+  });
+
+  it('surfaces middle Read error after chat:tool-result-complete(isError:true) in 4-step turn and keeps normal 4-step clean (DEF-025)', () => {
+    const baseFourStep = makeMessage(
+      [
+        makeToolBlock('t-1', 'Read', { file_path: 'a.ts' }, { isLoading: true, result: undefined }),
+        makeToolBlock('t-2', 'Read', { file_path: 'missing.ts' }, { isLoading: true, result: undefined }),
+        makeToolBlock('t-3', 'Read', { file_path: 'c.ts' }, { isLoading: true, result: undefined }),
+        makeToolBlock('t-4', 'Read', { file_path: 'd.ts' }, { isLoading: true, result: undefined }),
+        { type: 'text', text: '文件读取完成。' },
+      ],
+      { durationMs: 1_200 },
+    );
+
+    // Apply SSE chat:tool-result-complete events (step 2 carries isError: true; plus a partial attachment restate)
+    let errorTurn = applyTranscriptToolDisplayEvent(baseFourStep, 'chat:tool-result-complete', {
+      toolUseId: 't-1',
+      content: 'ok-a',
+      isError: false,
+    });
+    errorTurn = applyTranscriptToolDisplayEvent(errorTurn, 'chat:tool-result-complete', {
+      toolUseId: 't-2',
+      content: 'ENOENT: no such file or directory, open missing.ts',
+      isError: true,
+    });
+    errorTurn = applyTranscriptToolDisplayEvent(errorTurn, 'chat:tool-result-complete', {
+      toolUseId: 't-2',
+      attachments: [],
+    });
+    errorTurn = applyTranscriptToolDisplayEvent(errorTurn, 'chat:tool-result-complete', {
+      toolUseId: 't-3',
+      content: 'ok-c',
+      isError: false,
+    });
+    errorTurn = applyTranscriptToolDisplayEvent(errorTurn, 'chat:tool-result-complete', {
+      toolUseId: 't-4',
+      content: 'ok-d',
+      isError: false,
+    });
+
+    const { container, unmount } = render(
+      <ThemeRuntimeProvider selection={TEST_THEME_SELECTION}>
+        <Message message={errorTurn} />
+      </ThemeRuntimeProvider>,
+    );
+
+    // Collapsed state must surface step 2 error row
+    const errRow = screen.getByTestId('turn-process-error-row');
+    expect(errRow.textContent).toContain('ENOENT: no such file or directory');
+
+    // Expanded state must mark step 2 with data-step-error="true" and leave others non-error
+    fireEvent.click(screen.getByTestId('turn-process-trigger'));
+    const steps = container.querySelectorAll('.turn-process-step-item');
+    expect(steps).toHaveLength(4);
+    expect(steps[0].querySelector('[data-step-error="true"]')).toBeNull();
+    expect(steps[1].querySelector('[data-step-error="true"]')).not.toBeNull();
+    expect(steps[2].querySelector('[data-step-error="true"]')).toBeNull();
+    expect(steps[3].querySelector('[data-step-error="true"]')).toBeNull();
+    unmount();
+
+    // Normal 4-step turn with isError: false / undefined has zero surfaced errors
+    let okTurn = applyTranscriptToolDisplayEvent(baseFourStep, 'chat:tool-result-complete', {
+      toolUseId: 't-1',
+      content: 'ok-a',
+      isError: false,
+    });
+    okTurn = applyTranscriptToolDisplayEvent(okTurn, 'chat:tool-result-complete', {
+      toolUseId: 't-2',
+      content: 'ok-b',
+      isError: false,
+    });
+    okTurn = applyTranscriptToolDisplayEvent(okTurn, 'chat:tool-result-complete', {
+      toolUseId: 't-3',
+      content: 'ok-c',
+    });
+    okTurn = applyTranscriptToolDisplayEvent(okTurn, 'chat:tool-result-complete', {
+      toolUseId: 't-4',
+      content: 'ok-d',
+      isError: false,
+    });
+
+    const { container: okContainer } = render(
+      <ThemeRuntimeProvider selection={TEST_THEME_SELECTION}>
+        <Message message={okTurn} />
+      </ThemeRuntimeProvider>,
+    );
+    expect(screen.queryByTestId('turn-process-error-row')).toBeNull();
+    fireEvent.click(screen.getByTestId('turn-process-trigger'));
+    expect(okContainer.querySelector('[data-step-error="true"]')).toBeNull();
   });
 });

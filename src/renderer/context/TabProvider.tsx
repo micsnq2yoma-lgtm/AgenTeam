@@ -4411,7 +4411,7 @@ export default function TabProvider({
               tool: {
                 ...block.tool,
                 result: payload.content ?? block.tool.result,
-                isError: payload.isError,
+                isError: payload.isError ?? block.tool.isError,
                 isLoading: eventName !== 'chat:tool-result-complete',
                 resultMeta: payload.metadata ?? block.tool.resultMeta,
                 attachments: mergedAttachments,
@@ -5308,7 +5308,7 @@ export default function TabProvider({
                           ...call,
                           result: payload.content,
                           resultMeta: payload.metadata,
-                          isError: payload.isError,
+                          isError: payload.isError ?? call.isError,
                           isLoading: false,
                           attachments: payload.attachments ?? call.attachments,
                         }
