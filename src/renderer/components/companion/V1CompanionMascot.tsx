@@ -16,34 +16,39 @@ const BUDDY_STROKE_LIGHT = '#0E0C0B';
 const BUDDY_STROKE_DARK = '#5B544E';
 const CREAM = '#F4E9DD';
 
-interface ArmSpec {
+const HAND_SIZE = 16;
+
+interface HandSpec {
   px: number;
   py: number;
   angle: number;
-  len: number;
-  front?: boolean;
   animated?: boolean;
 }
 
-function renderBlockArm(
-  arm: ArmSpec,
-  fill: string,
-  stroke: string,
+/**
+ * Free-floating square block hand (no connecting arm), positioned in body-local
+ * coordinates and rotated around its own center.
+ */
+function renderBlockHand(
+  hand: HandSpec,
+  side: 'left' | 'right',
   key: string,
 ): React.ReactNode {
-  const width = 15;
-  const y0 = arm.front ? -width / 2 + 1 : -9;
   return (
-    <g key={key} transform={`translate(${arm.px} ${arm.py}) rotate(${arm.angle})`}>
-      <g className={arm.animated ? 'animate-pulse motion-reduce:animate-none' : undefined}>
+    <g
+      key={key}
+      data-v1-hand={side}
+      transform={`translate(${hand.px} ${hand.py}) rotate(${hand.angle})`}
+    >
+      <g className={hand.animated ? 'animate-pulse motion-reduce:animate-none' : undefined}>
         <rect
-          x={-width / 2}
-          y={y0}
-          width={width}
-          height={arm.len - y0}
-          rx={3.5}
-          fill={fill}
-          stroke={stroke}
+          x={-HAND_SIZE / 2}
+          y={-HAND_SIZE / 2}
+          width={HAND_SIZE}
+          height={HAND_SIZE}
+          rx={4}
+          fill={TERRA}
+          stroke={INK}
           strokeWidth={4}
           strokeLinejoin="round"
         />
@@ -100,36 +105,42 @@ function renderV1Mouth(
   );
 }
 
-function poseArms(mode: Exclude<CompanionOverlayMode, 'hidden'>): ArmSpec[] {
+function poseHands(
+  mode: Exclude<CompanionOverlayMode, 'hidden'>,
+): [HandSpec, HandSpec] {
   switch (mode) {
     case 'working':
+      // Two nimble blocks hovering over the keys, pulsing gently.
       return [
-        { px: 4, py: 72, angle: -38, len: 36, front: true, animated: true },
-        { px: 96, py: 72, angle: 38, len: 36, front: true, animated: true },
+        { px: 22, py: 100, angle: -8, animated: true },
+        { px: 78, py: 100, angle: 8, animated: true },
       ];
     case 'dodging':
+      // Tucked in and slightly tilted alongside the darting body.
       return [
-        { px: 3, py: 70, angle: 24, len: 24 },
-        { px: 97, py: 70, angle: -24, len: 24 },
+        { px: -20, py: 60, angle: -12 },
+        { px: 119, py: 68, angle: 10 },
       ];
     case 'paused':
-      // Unified hands-off pause posture (never covers eyes; clear pause stance).
+      // Raised hands-off pause stance, well clear of the eyes.
       return [
-        { px: 2, py: 54, angle: 118, len: 28 },
-        { px: 98, py: 54, angle: -118, len: 28 },
+        { px: -19, py: 28, angle: -14 },
+        { px: 119, py: 28, angle: 14 },
       ];
     case 'idle':
+      // Calm symmetric hover beside the lower body.
       return [
-        { px: 3, py: 76, angle: -3, len: 17, front: true },
-        { px: 97, py: 76, angle: 3, len: 17, front: true },
+        { px: -19, py: 74, angle: 0 },
+        { px: 119, py: 74, angle: 0 },
       ];
   }
 }
 
 /**
- * Authoritative V1 ("灵动微笑弧嘴 × 方块儿胳膊") single-protagonist desktop
+ * Authoritative V1 ("灵动微笑弧嘴 × 悬浮方块手") single-protagonist desktop
  * companion SVG illustration. Pure front-facing flat terracotta cube, zero
- * 3D side folds, zero top protrusions, straight-edged blocky arms.
+ * 3D side folds, zero top protrusions, zero long arms — just two floating
+ * rounded square block hands.
  */
 export const V1CompanionMascot: React.FC<V1CompanionMascotProps> = ({
   mode,
@@ -140,9 +151,8 @@ export const V1CompanionMascot: React.FC<V1CompanionMascotProps> = ({
   const deskStroke = dark ? '#D8D0C7' : INK;
   const kbFill = dark ? '#2E2A27' : '#FFFFFF';
   const buddyStroke = dark ? BUDDY_STROKE_DARK : BUDDY_STROKE_LIGHT;
-  const arms = poseArms(mode);
-  const backArms = arms.filter((a) => !a.front);
-  const frontArms = arms.filter((a) => a.front);
+  const bodyX = mode === 'dodging' ? 72 : 80;
+  const [leftHand, rightHand] = poseHands(mode);
 
   return (
     <svg
@@ -224,8 +234,7 @@ export const V1CompanionMascot: React.FC<V1CompanionMascotProps> = ({
       )}
 
       {/* V1 Protagonist: pure front-facing smooth terracotta cube, zero top protrusions */}
-      <g transform={`translate(${mode === 'dodging' ? 72 : 80} 40)`}>
-        {backArms.map((a, i) => renderBlockArm(a, TERRA, INK, `back-${i}`))}
+      <g transform={`translate(${bodyX} 40)`}>
         <rect
           x={0}
           y={0}
@@ -240,7 +249,6 @@ export const V1CompanionMascot: React.FC<V1CompanionMascotProps> = ({
         <ellipse cx={85.5} cy={52} rx={6.2} ry={3.4} fill={CHEEK} opacity={0.26} />
         {renderEyes(mode, false)}
         {renderV1Mouth(mode, false)}
-        {frontArms.map((a, i) => renderBlockArm(a, TERRA, INK, `front-${i}`))}
       </g>
 
       {/* Compact single-protagonist workstation keyboard + mouse (1B) */}
@@ -281,6 +289,12 @@ export const V1CompanionMascot: React.FC<V1CompanionMascotProps> = ({
           strokeWidth={2.2}
         />
         <line x1={188} y1={139} x2={188} y2={147} stroke={deskStroke} strokeWidth={1.6} />
+      </g>
+
+      {/* Two floating square block hands (no arms), drawn above desk props */}
+      <g transform={`translate(${bodyX} 40)`}>
+        {renderBlockHand(leftHand, 'left', 'left')}
+        {renderBlockHand(rightHand, 'right', 'right')}
       </g>
     </svg>
   );

@@ -89,6 +89,79 @@ describe('CompanionOverlayApp (ISS-038 V1 permanently click-through overlay)', (
     expect(screen.queryByText(/密码/)).toBeNull();
   });
 
+  it.each(['working', 'idle', 'dodging', 'paused'] as const)(
+    'renders exactly two floating square block hands and zero long arm bars in %s mode',
+    (mode) => {
+      const { container } = render(
+        <CompanionOverlayApp
+          initialSnapshot={{
+            mode,
+            generation: 1,
+            layoutVersion: 1,
+            updatedAtMs: 1_700_000_000_000,
+          }}
+        />,
+      );
+
+      const mascot = container.querySelector('[data-v1-mascot-mode]') as SVGSVGElement;
+      expect(mascot).not.toBeNull();
+
+      // Two free-floating terracotta block hands, one per side.
+      const hands = Array.from(mascot.querySelectorAll('[data-v1-hand]'));
+      expect(hands).toHaveLength(2);
+      expect(hands.map((hand) => hand.getAttribute('data-v1-hand')).sort()).toEqual([
+        'left',
+        'right',
+      ]);
+      for (const hand of hands) {
+        const rects = hand.querySelectorAll('rect');
+        expect(rects).toHaveLength(1);
+        const rect = rects[0];
+        const width = Number(rect.getAttribute('width'));
+        const height = Number(rect.getAttribute('height'));
+        expect(width).toBe(height);
+        expect(width).toBeGreaterThanOrEqual(12);
+        expect(width).toBeLessThanOrEqual(20);
+        expect(rect.getAttribute('fill')).toBe('#E3876A');
+        expect(rect.getAttribute('stroke')).toBe('#1F1B18');
+      }
+
+      // No long arm bars anywhere: every terracotta-filled rect is either the
+      // 100x90 body or one of the square hands.
+      const terracottaRects = Array.from(mascot.querySelectorAll('rect')).filter(
+        (rect) => rect.getAttribute('fill') === '#E3876A',
+      );
+      for (const rect of terracottaRects) {
+        const width = Number(rect.getAttribute('width'));
+        const height = Number(rect.getAttribute('height'));
+        const isBody = width === 100 && height === 90;
+        expect(isBody || width === height).toBe(true);
+      }
+      expect(terracottaRects).toHaveLength(3);
+
+      // Working hands keep the reduced-motion-safe pulse; paused hands never
+      // cover the eyes; overlay never grows interactive controls.
+      if (mode === 'working') {
+        for (const hand of hands) {
+          expect(hand.querySelector('.motion-reduce\\:animate-none')).not.toBeNull();
+        }
+      }
+      if (mode === 'paused') {
+        // Raised hands sit outside the body's horizontal span so eyes stay clear.
+        const xs = hands.map((hand) => {
+          const match = /translate\((-?[\d.]+)\s+(-?[\d.]+)\)/.exec(
+            hand.getAttribute('transform') ?? '',
+          );
+          expect(match).not.toBeNull();
+          return Number(match![1]);
+        });
+        expect(xs[0]).toBeLessThan(0);
+        expect(xs[1]).toBeGreaterThan(100);
+      }
+      expect(screen.queryAllByRole('button')).toHaveLength(0);
+    },
+  );
+
   it('switches modes reactively from read-only Tauri state events', () => {
     mocks.isTauri = true;
     const { container } = render(
