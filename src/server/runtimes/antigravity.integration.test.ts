@@ -2,11 +2,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import * as catalogCache from "./runtime-model-catalog-cache";
 import * as subprocess from "../utils/subprocess";
 import type { UnifiedEvent } from "./types";
 import {
   AntigravityModelQueryError,
   AntigravityRuntime,
+  catalogRetryDelay,
+  waitForCatalogChange,
   buildAntigravitySpawnArgs,
   FORBIDDEN_ANTIGRAVITY_CLI_FLAGS,
   isCrossRuntimeNonAntigravityModel,
@@ -1484,4 +1487,77 @@ lines.on('line', line => {
   expect(events.find(event => event.kind === "session_init")).toMatchObject({
     sessionId: "fresh-rebound-session", model: "gemini-4-carbon",
   });
+});
+
+it("toggle4 bounds empty catalog retries and skips authoritative hits", async () => {
+  expect([0, 1, 2, 3].map(i => catalogRetryDelay(i, false))).toEqual([400, 800, 1600, undefined]);
+  expect(catalogRetryDelay(0, true)).toBeUndefined();
+  for (const source of ["abort", "catalog"]) {
+    const controller = new AbortController();
+    const catalog = new EventTarget();
+    const pending = waitForCatalogChange(60_000, controller.signal, catalog);
+    if (source === "abort") controller.abort();
+    else catalog.dispatchEvent(new Event("ready"));
+    await pending;
+  }
+}, 1000);
+
+it("toggle4 reaps the idle ACP process on sidecar exit", async () => {
+  const { options, receive } = await setup();
+  vi.stubEnv("AGENTEAM_ANTIGRAVITY_PREWARM", "1");
+  try {
+    processHandle = await runtime.startSession(options, receive);
+    const pid = processHandle.pid;
+    const shutdown = process.listeners("exit").find(listener => listener.name === "shutdownAgyTree");
+    expect(shutdown).toBeDefined();
+    shutdown?.(0);
+    await expect.poll(() => processHandle?.exited, { timeout: 4000 }).toBe(true);
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(process.listeners("exit")).not.toContain(shutdown);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it.each(["live", "cached"])("toggle4 never waits or accepts a rejected %s model", async source => {
+  if (source === "cached") {
+    vi.spyOn(catalogCache, "createRuntimeModelCatalogCache").mockReturnValue({
+      read: () => ({ storedAt: Date.now(), models: [{ value: "gemini-4-carbon" }] }),
+      remember: vi.fn(),
+    });
+  }
+  const { options, receive } = await setupWithFixture(`
+const lines = require('node:readline').createInterface({input: process.stdin});
+const send = f => console.log(JSON.stringify({jsonrpc:'2.0', ...f}));
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id, result:{protocolVersion:1,agentCapabilities:{},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id, result:{sessionId:'native', models:{currentModelId:'other', availableModels:${source === 'cached' ? '[]' : "[{modelId:'gemini-4-carbon',name:'Carbon'}]"}}, configOptions:[]}});
+  if (f.method === 'session/set_model') return send({id:f.id,error:{code:-32602,message:'Unknown model ID: gemini-4-carbon'}});
+  if (f.method === 'session/close') return send({id:f.id,result:{}});
+});
+`);
+  const warn = vi.spyOn(console, "warn");
+  await expect(runtime.startSession({ ...options, model: "gemini-4-carbon" }, receive)).rejects.toThrow(/-32602/);
+  expect(warn.mock.calls.flat().join(" ")).not.toContain("retrying in");
+});
+
+it("toggle4 cancels an opening prewarm during empty catalog backoff", async () => {
+  const { options, receive } = await setupWithFixture(`
+const lines = require('node:readline').createInterface({input:process.stdin});
+const send = f => console.log(JSON.stringify({jsonrpc:'2.0', ...f}));
+lines.on('line', line => {
+  const f = JSON.parse(line);
+  if (f.method === 'initialize') return send({id:f.id,result:{protocolVersion:1,agentCapabilities:{},authMethods:[]}});
+  if (f.method === 'session/new') return send({id:f.id,result:{sessionId:'idle',configOptions:[]}});
+  if (f.method === 'session/set_model') return send({id:f.id,error:{code:-32602,message:'Unknown model ID: gemini-4-carbon'}});
+  if (f.method === 'session/close') return send({id:f.id,result:{}});
+});
+`);
+  const controller = new AbortController();
+  const request = { ...options, model: "gemini-4-carbon", prewarmSignal: controller.signal };
+  setAntigravitySetModelRetryDelaysForTest([200]);
+  const warn = vi.spyOn(console, "warn").mockImplementation(line => {
+    if (String(line).includes("retrying in")) queueMicrotask(() => controller.abort());
+  });
+  await expect(runtime.startSession(request, receive)).rejects.toMatchObject({ name: "AbortError" });
+  expect(warn).toHaveBeenCalled();
 });
