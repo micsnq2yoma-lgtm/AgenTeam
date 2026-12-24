@@ -158,6 +158,7 @@ function shellWords(command: string) {
 function inspectionOrDispatch([bin, ...args]: string[]): boolean {
   const [group, action, ...rest] = args;
   if (bin === 'agenteam') {
+    if (group === 'matter') return ['list', 'get', 'create'].includes(action);
     if (group === 'pool') return action === 'status' && rest.every(arg => arg === '--json');
     if (group === 'dispatch') return ['plan', 'enqueue', 'list', 'cancel'].includes(action);
     if (group === 'employee' && action === 'guardrails') {

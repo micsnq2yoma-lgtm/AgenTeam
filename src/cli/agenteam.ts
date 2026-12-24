@@ -1,3 +1,5 @@
+import { channel } from 'node:diagnostics_channel';
+import { randomUUID } from 'node:crypto';
 import { MATTER_COMMANDS } from '../shared/types/matter';
 import { readFileSync } from 'node:fs';
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
@@ -496,6 +498,7 @@ Examples:
   agenteam diagnose runtime codex             # alias for runtime diagnose
   agenteam agent list --archived              # archived Agent workspaces
   agenteam agent create --workspacePath /absolute/path --json
+  agenteam employee list --fields id,name --limit 5 --compact
   agenteam agent current --json               # compact current context diagnostic
   agenteam agent show <agentId>                # identity + effective defaults
   agenteam agent network-diagnose --json      # protocol/devices/connection state
@@ -616,15 +619,29 @@ async function canShowInternalTopHelp(
 // HTTP client
 // ---------------------------------------------------------------------------
 
+function confirmedConnectFailure(error: unknown): boolean {
+  if (!(error instanceof TypeError) || error.name !== 'TypeError') return false;
+  const cause = error.cause as Record<string, unknown> | undefined;
+  // A socket write failure can also carry ENOTCONN. Require connect provenance.
+  return cause?.syscall === 'connect'
+    && (cause.code === 'ECONNREFUSED' || cause.code === 'ENOTCONN')
+    && [error as unknown as Record<string, unknown>, cause].every(item =>
+      !item.ambiguous && !item.unconfirmed && !item.response && !item.status && !item.statusCode
+      && (item.bytesWritten === undefined || item.bytesWritten === 0)
+      && (!item.code || item.code === cause.code)
+      && item.code !== 'admission_unconfirmed' && item.code !== 'MESSAGE_ID_CONFLICT');
+}
+
 export async function callApi(
   route: string,
   body: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
   const internalToken = process.env.AGENTEAM_INTERNAL_CLI_TOKEN?.trim();
   const externalToken = process.env.AGENTEAM_API_TOKEN?.trim();
+  const send = route === 'employee/send' || route === 'session/send';
+  const messageId = send ? randomUUID() : undefined;
+  let receivedResponse = false;
   try {
-    // A business request is sent exactly once. Retrying after a transport
-    // failure could duplicate mutations whose response was lost after commit.
     const timeoutMs = cliRequestTimeoutMs(route, body);
     const requestInit: RequestInit & { dispatcher?: Agent } = {
       method: 'POST',
@@ -639,14 +656,25 @@ export async function callApi(
           [CLI_SESSION_HEADER]: process.env.AGENTEAM_SESSION_ID,
         }),
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(send ? { ...body, messageId } : body),
+      ...(send ? { redirect: 'error' as const } : {}),
       signal: AbortSignal.timeout(timeoutMs),
       ...(timeoutMs > 300_000 ? { dispatcher: longRequestDispatcher } : {}),
     };
     // Keep the fetch/dispatcher protocol on the same pinned library version.
-    const resp = timeoutMs > 300_000
-      ? await undiciFetch(`${BASE}/${route}`, requestInit as UndiciRequestInit)
-      : await fetch(`${BASE}/${route}`, requestInit);
+    const request = () => timeoutMs > 300_000
+      ? undiciFetch(`${BASE}/${route}`, requestInit as UndiciRequestInit)
+      : fetch(`${BASE}/${route}`, requestInit);
+    let resp: Awaited<ReturnType<typeof request>>;
+    try {
+      resp = await request();
+    } catch (error) {
+      if (!send || !confirmedConnectFailure(error)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 100));
+      requestInit.signal?.throwIfAborted();
+      resp = await request();
+    }
+    receivedResponse = true;
     // Non-JSON error bodies (e.g. axum 4xx returns plain text like
     // "Failed to deserialize query string: missing field `doc`") would
     // crash `resp.json()` with a SyntaxError — translate to an
@@ -654,6 +682,9 @@ export async function callApi(
     const contentType = resp.headers.get('content-type') ?? '';
     if (!contentType.includes('application/json')) {
       const text = await resp.text();
+      if (send) return sessionAdmissionUnconfirmedResult(
+        text.trim() || 'Unreadable send acknowledgement.', { messageId, status: resp.status, ambiguous: true },
+      );
       if (resp.ok && isSessionMutationRoute(route)) {
         return sessionAdmissionUnconfirmedResult(
           `AgenTeam returned an unreadable admission acknowledgement (HTTP ${resp.status}).`,
@@ -666,14 +697,23 @@ export async function callApi(
       );
     }
     const result = await resp.json() as Record<string, unknown>;
+    if (send && (result?.success === false || result?.ambiguous === true || !resp.ok)) {
+      return { messageId, ...result, success: false };
+    }
     return isSessionMutationRoute(route)
       ? validateSessionMutationAcknowledgement(route, result)
       : result;
   } catch (err) {
+    if (send && (receivedResponse || !confirmedConnectFailure(err))) {
+      return sessionAdmissionUnconfirmedResult(
+        'The request may have reached AgenTeam. Check admission before resending.',
+        { messageId, ambiguous: true },
+      );
+    }
     const msg = err instanceof Error ? err.message : String(err);
     const causeCode = (err as { cause?: { code?: unknown } } | undefined)?.cause?.code;
     const preConnectFailure =
-      msg.includes('ECONNREFUSED') || causeCode === 'ECONNREFUSED';
+      send || msg.includes('ECONNREFUSED') || causeCode === 'ECONNREFUSED';
     const timedOut = err instanceof Error && err.name === 'TimeoutError';
     const transportFailure =
       timedOut ||
@@ -827,6 +867,68 @@ export function commandResultExitCode(result: Record<string, unknown>): 0 | 1 | 
 // Output formatting
 // ---------------------------------------------------------------------------
 
+const listFields: Record<string, string[]> = {
+  'employee/list': ['id', 'name', 'roleTitle', 'teamAgentId', 'activeSessionId', 'defaultTarget', 'status', 'createdAt', 'updatedAt'],
+  'session/list': ['id', 'sessionId', 'title', 'lastActiveAt', 'lastMessagePreview', 'runtime', 'runtimeSource', 'model', 'origin'],
+  'task/list': ['id', 'name', 'runMode', 'detectorType', 'executionCount', 'lastExecutedAt', 'executionState', 'status', 'executionMode', 'dispatchOrigin', 'workspaceId', 'sessionCount', 'tags', 'createdAt', 'updatedAt', 'nextExecutionAt'],
+  'matter/list': ['id', 'title', 'status', 'progressSummary', 'createdAt', 'updatedAt', 'sourceKind'],
+};
+const listOptions = ['limit', 'compact', 'fields'];
+
+function validateListOptions(route: string, flags: Record<string, unknown>): AgentCliError | undefined {
+  if (!Object.hasOwn(listFields, route)) return;
+  if (flags.compact !== undefined && flags.compact !== true) {
+    return { code: 'ARGUMENT_INVALID', error: '--compact takes no value.' };
+  }
+  if (flags.limit !== undefined && (!/^[1-9]\d*$/.test(String(flags.limit)) || !Number.isSafeInteger(Number(flags.limit)))) {
+    return { code: 'ARGUMENT_INVALID', error: '--limit requires a positive integer.' };
+  }
+  if (flags.fields !== undefined && (typeof flags.fields !== 'string'
+    || flags.fields.split(',').some(field => !listFields[route].includes(field.trim())))) {
+    return { code: 'ARGUMENT_INVALID', error: 'Allowed --fields: ' + listFields[route].join(',') };
+  }
+}
+
+const largeOutputChannel = channel('agenteam.cli.large-output');
+const largeOutput = { count: 0, bytes: 0 };
+
+export function measureLargeOutput(output: string, stats = largeOutput) {
+  const bytes = Buffer.byteLength(output);
+  if (bytes > 8192) {
+    stats.count++;
+    stats.bytes += bytes;
+    largeOutputChannel.publish({ bytes, count: stats.count, totalBytes: stats.bytes });
+  }
+  return stats;
+}
+
+function printJson(output: unknown, compact = false) {
+  const text = JSON.stringify(output, null, compact ? undefined : 2);
+  measureLargeOutput(text);
+  console.log(text);
+}
+
+function projectList(source: string, result: Record<string, unknown>, flags: Record<string, unknown>) {
+  if (!result.success || !Array.isArray(result.data)) return result;
+  const fields = typeof flags.fields === 'string' ? flags.fields.split(',').map(key => key.trim()) : undefined;
+  const totalCount = result.data.length;
+  const limit = flags.limit === undefined ? (source === 'session/list' ? 5 : totalCount) : Number(flags.limit);
+  const rows = result.data.slice(0, limit);
+  const data = fields ? rows.map(row => Object.fromEntries(fields
+    .filter(key => listFields[source].includes(key) && Object.hasOwn(row, key))
+    .map(key => [key, row[key]]))) : rows;
+  // Session API caps reads at 50 and supplies no global count.
+  const capped = source === 'session/list' && totalCount === 50;
+  return {
+    ...result, data,
+    ...(source === 'session/list' && 'limit' in result ? { limit } : {}),
+    meta: {
+      source, totalCount, returnedCount: data.length, truncated: capped || data.length < totalCount,
+      ...(fields ? { fields } : {}), ...(capped ? { totalCountIsLowerBound: true } : {}),
+    },
+  };
+}
+
 export function printResult(
   group: string,
   action: string,
@@ -835,6 +937,11 @@ export function printResult(
   flags: Record<string, unknown> = {},
   rest: string[] = [],
 ): void {
+  const source = group + '/' + action;
+  if (Object.hasOwn(listFields, source) && listOptions.some(key => flags[key] !== undefined)) {
+    printJson(projectList(source, result, flags), flags.compact === true);
+    return;
+  }
   if (group === 'kb' && action === 'curation' && result.success && result.data && typeof result.data === 'object') {
     result = { ...result, data: projectCurationOutput(result.data as Record<string, unknown>) };
   }
@@ -848,7 +955,7 @@ export function printResult(
       delete data.attemptOrdinal;
       output = { ...result, data };
     }
-    console.log(JSON.stringify(output, null, 2));
+    printJson(output);
     return;
   }
 
@@ -3558,6 +3665,11 @@ async function main(): Promise<void> {
     const body = buildRequestBody(group, action, restArgs, flags);
     const route = buildRoute(group, action, restArgs);
 
+    // Count before slicing, keeping normal requests unchanged.
+    if (listOptions.some(key => flags[key] !== undefined)) {
+      if (route === 'task/list') delete body.limit;
+      if (route === 'session/list') body.limit = 50;
+    }
     result = await callApi(route, body);
 
     if (group === 'anydoc' && result.success) {
@@ -3834,6 +3946,11 @@ export function validateInternalCliInvocation(positional: string[], flags: Recor
   }
   const publicLeaf = findExternalCliPublicCapability(group && positional.length === 1 ? [group, action] : positional);
   const allowed = new Set(groupHelp ? [] : [...(INTERNAL_CLI_FLAGS[route] ?? []), ...(publicLeaf?.capability.flags ?? [])]);
+  if (!groupHelp && Object.hasOwn(listFields, route)) {
+    const invalid = validateListOptions(route, flags);
+    if (invalid) return invalid;
+    for (const key of listOptions) allowed.add(key);
+  }
   const unknown = Object.keys(flags).find(flag => !globals.has(flag) && !allowed.has(flag));
   if (unknown) return {
     code: 'UNKNOWN_FLAG',
@@ -3901,8 +4018,12 @@ export function validateExternalCliInvocation(
       suggestion: 'Run agenteam --help for the supported public commands.',
     };
   }
+  const listRoute = matched.capability.route;
+  const invalid = validateListOptions(listRoute, flags);
+  if (invalid) return invalid;
   const unsupported = Object.keys(flags).find(
-    flag => !EXTERNAL_CLI_GLOBAL_FLAGS.has(flag) && !matched.capability.flags.includes(flag),
+    flag => !EXTERNAL_CLI_GLOBAL_FLAGS.has(flag) && !matched.capability.flags.includes(flag)
+      && !(Object.hasOwn(listFields, listRoute) && listOptions.includes(flag)),
   );
   if (unsupported) {
     return {
