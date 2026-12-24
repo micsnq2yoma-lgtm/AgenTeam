@@ -2591,7 +2591,7 @@ function WorkspaceSessionBranch({
                 )}
               </>
             ) : (
-              <div className="ml-6 flex flex-col gap-0.5 border-l border-[var(--line-subtle)] pl-1.5">
+              <div className="ml-6 flex flex-col gap-0.5 border-l border-[var(--line-subtle)] pl-[calc(1rem-1px)]">
                 {children}
               </div>
             )
@@ -2850,6 +2850,10 @@ function WorkspaceTree({
         const memberEarlier = leaderSessions.length > 0
           ? earlier.filter((session) => !isLeaderSession(session))
           : earlier;
+        // Chat labels start 3rem from the list edge. Tree controls share the
+        // members' 2rem branch indent, while plain rows already inherit it.
+        const pagingInset = faceMode === 'meeting' ? 'pl-[30px]' : leaderSessions.length ? 'pl-10' : 'pl-2';
+        const pagingClassName = `flex h-8 w-full items-center gap-2 rounded-lg ${pagingInset} pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]`;
         const hasTreeContent = leaderSessions.length === 0
           || Boolean(workspaceSessionState?.error)
           || memberRecent.length > 0
@@ -3023,7 +3027,7 @@ function WorkspaceTree({
                         <button
                           type="button"
                           onClick={() => onLoadMore(project, memberRecent.length, visibleRecent.length)}
-                          className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                          className={pagingClassName}
                           data-global-sidebar-load-more
                         >
                           <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
@@ -3039,7 +3043,7 @@ function WorkspaceTree({
                             type="button"
                             onClick={() => onToggleEarlier(project)}
                             aria-expanded={earlierExpanded}
-                            className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                            className={pagingClassName}
                             data-global-sidebar-earlier-toggle
                           >
                             <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.earlier')}</span>
@@ -3063,7 +3067,7 @@ function WorkspaceTree({
                                 <button
                                   type="button"
                                   onClick={() => onLoadMoreEarlier(project, memberEarlier.length)}
-                                  className="flex h-8 w-full items-center gap-2 rounded-lg pl-[30px] pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                                  className={pagingClassName}
                                   data-global-sidebar-earlier-load-more
                                 >
                                   <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
@@ -3358,7 +3362,7 @@ function ClassicWorkspaceRow({
       <button
         type="button"
         onClick={onToggle}
-        className="group/disclosure flex h-full min-w-0 flex-1 items-center gap-3 pl-4 pr-2 text-left text-sm text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+        className="group/disclosure flex h-full min-w-0 flex-1 items-center gap-4 pl-4 pr-2 text-left text-sm text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
       >
         <SidebarDisclosureSlot expanded={expanded} group="workspace">
           <WorkspaceIcon icon={project.icon} size={16} />
