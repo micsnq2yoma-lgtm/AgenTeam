@@ -498,10 +498,23 @@ export class PeerReviewOrchestrator {
         inactivityTimeoutMs: SYNTHESIS_REPAIR_TIMEOUT_MS,
         hardTimeoutMs: SYNTHESIS_REPAIR_TIMEOUT_MS,
         callerWorkspacePath: input.callerWorkspacePath,
+        homeDir: input.homeDir,
         captureOnly: true,
         reuseRunSessionId: synthResult.runSessionId,
         skipDispatchedStateUpdate: true,
       });
+      const repairAudit = auditPeerReviewToolTrajectory(repairRes.toolCalls ?? [], {
+        ownSessionId: synthResult.runSessionId,
+        homeDir: input.homeDir,
+      });
+      if (repairAudit.blindSuspect) {
+        audit.blindSuspect = true;
+      }
+      if (repairAudit.toolAuditHits.length > 0) {
+        audit.toolAuditHits = Array.from(
+          new Set([...audit.toolAuditHits, ...repairAudit.toolAuditHits]),
+        );
+      }
       if (repairRes.status === 'succeeded' && repairRes.rawContent) {
         parsed = extractSynthesisJson(repairRes.rawContent, run.assemblyNonce);
       }

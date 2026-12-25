@@ -4802,8 +4802,11 @@ async function _doStartExternalSession(options: {
     sessionId: options.sessionId,
     employeeId: existingMetadataAtStart?.employeeId,
   });
+  const isPeerReviewSession = existingMetadataAtStart?.origin?.surface === 'peer_review';
   const soulHomeDir = teamPaths.soulHomeDir || options.workspacePath;
-  const executionCwd = teamPaths.executionCwd || options.workspacePath;
+  const executionCwd = isPeerReviewSession
+    ? (existingMetadataAtStart?.agentDir || teamPaths.executionCwd || options.workspacePath)
+    : (teamPaths.executionCwd || options.workspacePath);
   const additionalReadWriteDirs = teamPaths.additionalReadWriteDirs;
 
   const sessionPromptOptions = async () => {
@@ -5308,10 +5311,7 @@ async function _doStartExternalSession(options: {
           ),
         ).map((plugin) => plugin.path).sort()
       : undefined;
-    const isPeerReviewSession = existingMetadataAtStart?.origin?.surface === 'peer_review';
-    const effectiveExecutionCwd = isPeerReviewSession
-      ? (existingMetadataAtStart?.agentDir || executionCwd)
-      : executionCwd;
+    const effectiveExecutionCwd = executionCwd;
     const baseAdditionalDirectories = runtimeType === 'claude-code'
       ? buildClaudeAdditionalDirectories(
           additionalReadWriteDirs,

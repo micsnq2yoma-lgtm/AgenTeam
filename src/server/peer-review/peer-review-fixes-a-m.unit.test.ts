@@ -175,48 +175,226 @@ describe('PR #602 review fixes A-M regression suite', () => {
     }
   });
 
-  it('Defect B & J: renews inactivity lease via onActivity() while progressing and exits cleanly on interrupted status', async () => {
-    let tick = 0;
-    const baseRun = makeRun();
-    const fakeRustClient = {
-      getRun: vi.fn(async () => {
-        tick += 1;
-        if (tick < 4) {
-          return makeRun({
-            seats: [
-              {
-                ...baseRun.seats[0],
-                r1: {
-                  ...baseRun.seats[0].r1,
-                  status: 'running',
-                  progressVersion: tick,
-                  lastActivityAtMs: 1700000000000 + tick * 1000,
-                },
-              },
-            ],
-          });
-        }
-        return makeRun({
-          seats: [
-            {
-              ...baseRun.seats[0],
-              r1: {
-                ...baseRun.seats[0].r1,
-                status: 'interrupted',
-                errorCode: 'host_restarted',
-              },
-            },
-          ],
-        });
-      }),
-    } as unknown as PeerReviewRustClient;
+  it('Defect B (anti-feedback-loop): single activity bump does NOT self-excite updateSeatState and converges to inactivity_timeout', async () => {
+    const homeDir = makeTempDir('agenteam-defect-b-neg-home-');
+    const teamWs = makeTempDir('agenteam-defect-b-neg-ws-');
+    writeEmployees(
+      [
+        {
+          id: 'emp-a',
+          teamAgentId: 'team-1',
+          name: '顾问 A',
+          defaultTarget: { executor: 'claude-code', providerId: 'claude-code-cli', modelId: 'claude-sonnet' },
+          coordinatorGuardrails: { forbidDirectCodeWrites: true },
+          activeSessionId: 'active-a',
+          archivedSessionIds: [],
+          createdAt: '2026-12-25T00:00:00.000Z',
+          updatedAt: '2026-12-25T00:00:00.000Z',
+        },
+      ],
+      { homeDir },
+    );
 
-    const onActivity = vi.fn();
+    let run = makeRun({
+      phase: 'pending',
+      roundMode: 'one_round',
+      policy: {
+        ...DEFAULT_PEER_REVIEW_POLICY,
+        inactivityTimeoutMs: 60,
+        round1HardTimeoutMs: 5_000,
+      },
+      seats: [
+        {
+          spec: makeSeat('seat-a', 'emp-a', '顾问 A'),
+          ballotNonce: 'nonce-a',
+          r1: {
+            attempt: 1,
+            status: 'pending',
+            progressVersion: 0,
+            lastActivityAtMs: Date.now(),
+            blindSuspect: false,
+            toolAuditHits: [],
+          },
+          ballots: [],
+        },
+      ],
+    });
+
+    let runningUpdateCalls = 0;
+    const sunkPayloads: Array<Record<string, unknown>> = [];
+
+    const fakeRustClient: PeerReviewRustClient = {
+      createOrGetRun: vi.fn(),
+      getRun: vi.fn(async () => structuredClone(run)),
+      listSessionRuns: vi.fn(async () => [structuredClone(run)]),
+      updateSeatState: vi.fn(async (_id, req) => {
+        // Simulate real async HTTP IPC round-trip to Rust management API
+        await new Promise((r) => setTimeout(r, 2));
+        const seat = run.seats.find((s) => s.spec.seatId === req.seatId);
+        if (seat && req.target === 'r1') {
+          if (req.status) seat.r1.status = req.status;
+          if (typeof req.progressVersion === 'number' && req.progressVersion > seat.r1.progressVersion) {
+            seat.r1.progressVersion = req.progressVersion;
+          }
+          if (req.runSessionId) seat.r1.runSessionId = req.runSessionId;
+          // Mirror Rust store.rs:412-417: unconditionally refresh lastActivityAtMs
+          seat.r1.lastActivityAtMs = Date.now();
+          if (req.status === 'running') {
+            runningUpdateCalls += 1;
+          }
+        }
+        return structuredClone(run);
+      }),
+      advanceRun: vi.fn(async (_id, req) => {
+        run = { ...run, phase: req.targetPhase };
+        return structuredClone(run);
+      }),
+      ingestSink: vi.fn(async (_id, req) => {
+        sunkPayloads.push(req as unknown as Record<string, unknown>);
+        const seat = run.seats.find((s) => s.spec.seatId === req.seatId);
+        if (seat && req.target === 'r1') {
+          seat.r1.status = req.terminalStatus === 'succeeded' ? 'succeeded' : 'failed';
+          seat.r1.errorCode = req.errorCode;
+          seat.r1.errorMessage = req.errorMessage;
+        }
+        return { ok: true, accepted: true, currentFence: run.fence, revision: run.revision + 1, run: structuredClone(run) };
+      }),
+      cancelRun: vi.fn(),
+      submitDecision: vi.fn(),
+      ackOutbox: vi.fn(),
+    };
+
+    let probeCalls = 0;
+    const runner = createPeerReviewSeatRunner({
+      rustClient: fakeRustClient,
+      managementPort: '19996',
+      pollIntervalMs: 10,
+      headers: () => ({ 'Content-Type': 'application/json' }),
+      saveMetadata: async () => undefined,
+      updateMetadata: async () => null,
+      getMetadata: () => null,
+      // Initial baseline = 'rev-1'; first poll tick bumps to 'rev-2', then stays frozen forever.
+      probeSessionActivityToken: () => {
+        probeCalls += 1;
+        return probeCalls === 1 ? 'rev-1' : 'rev-2';
+      },
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ ok: true, outcome: { status: 'delivered' } }), {
+          status: 200,
+        })) as typeof import('../utils/cancellation').cancellableFetch,
+    });
+
+    const orchestrator = new PeerReviewOrchestrator(fakeRustClient, runner);
+    const startedAt = Date.now();
+    await orchestrator.executeCreatedRun(run, {
+      request: {
+        callerSessionId: run.callerSessionId,
+        idempotencyKey: run.idempotencyKey,
+        roundMode: 'one_round',
+        seats: run.seats.map((s) => s.spec),
+      },
+      contextPacket: 'ctx',
+      advisoryTeamWorkspacePath: teamWs,
+      synthesizerSeat: makeSeat('mod', 'emp-a', '主持'),
+      homeDir,
+    });
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(elapsedMs).toBeLessThan(3_000);
+    expect(sunkPayloads.length).toBe(1);
+    expect(sunkPayloads[0].terminalStatus).toBe('failed');
+    expect(sunkPayloads[0].errorCode).toBe('inactivity_timeout');
+    expect(runningUpdateCalls).toBe(1);
+  });
+
+  it('Defect B (positive renewal) & J: continuous activity keeps seat alive past single inactivity window and exits cleanly on interrupted', async () => {
+    const homeDir = makeTempDir('agenteam-defect-b-pos-home-');
+    const teamWs = makeTempDir('agenteam-defect-b-pos-ws-');
+    writeEmployees(
+      [
+        {
+          id: 'emp-a',
+          teamAgentId: 'team-1',
+          name: '顾问 A',
+          defaultTarget: { executor: 'claude-code', providerId: 'claude-code-cli', modelId: 'claude-sonnet' },
+          coordinatorGuardrails: { forbidDirectCodeWrites: true },
+          activeSessionId: 'active-a',
+          archivedSessionIds: [],
+          createdAt: '2026-12-25T00:00:00.000Z',
+          updatedAt: '2026-12-25T00:00:00.000Z',
+        },
+      ],
+      { homeDir },
+    );
+
+    let run = makeRun({
+      phase: 'pending',
+      roundMode: 'one_round',
+      policy: {
+        ...DEFAULT_PEER_REVIEW_POLICY,
+        inactivityTimeoutMs: 50,
+        round1HardTimeoutMs: 5_000,
+      },
+      seats: [
+        {
+          spec: makeSeat('seat-a', 'emp-a', '顾问 A'),
+          ballotNonce: 'nonce-a',
+          r1: {
+            attempt: 1,
+            status: 'pending',
+            progressVersion: 0,
+            lastActivityAtMs: Date.now(),
+            blindSuspect: false,
+            toolAuditHits: [],
+          },
+          ballots: [],
+        },
+      ],
+    });
+
+    let pollCount = 0;
+    const fakeRustClient: PeerReviewRustClient = {
+      createOrGetRun: vi.fn(),
+      getRun: vi.fn(async () => {
+        pollCount += 1;
+        if (pollCount >= 6) {
+          run.seats[0].r1.status = 'succeeded';
+        }
+        return structuredClone(run);
+      }),
+      listSessionRuns: vi.fn(async () => [structuredClone(run)]),
+      updateSeatState: vi.fn(async (_id, req) => {
+        const seat = run.seats.find((s) => s.spec.seatId === req.seatId);
+        if (seat && req.target === 'r1') {
+          if (req.status) seat.r1.status = req.status;
+          if (typeof req.progressVersion === 'number' && req.progressVersion > seat.r1.progressVersion) {
+            seat.r1.progressVersion = req.progressVersion;
+          }
+          seat.r1.lastActivityAtMs = Date.now();
+        }
+        return structuredClone(run);
+      }),
+      advanceRun: vi.fn(async (_id, req) => {
+        run = { ...run, phase: req.targetPhase };
+        return structuredClone(run);
+      }),
+      ingestSink: vi.fn(async () => ({
+        ok: true,
+        accepted: true,
+        currentFence: run.fence,
+        revision: run.revision + 1,
+        run: structuredClone(run),
+      })),
+      cancelRun: vi.fn(),
+      submitDecision: vi.fn(),
+      ackOutbox: vi.fn(),
+    };
+
     let probeCounter = 0;
     const runner = createPeerReviewSeatRunner({
       rustClient: fakeRustClient,
       managementPort: '19996',
-      pollIntervalMs: 5,
+      pollIntervalMs: 15,
       headers: () => ({ 'Content-Type': 'application/json' }),
       saveMetadata: async () => undefined,
       updateMetadata: async () => null,
@@ -228,11 +406,55 @@ describe('PR #602 review fixes A-M regression suite', () => {
         })) as typeof import('../utils/cancellation').cancellableFetch,
     });
 
-    const res = await runner({
-      runId: baseRun.runId,
+    const orchestrator = new PeerReviewOrchestrator(fakeRustClient, runner);
+    await orchestrator.executeCreatedRun(run, {
+      request: {
+        callerSessionId: run.callerSessionId,
+        idempotencyKey: run.idempotencyKey,
+        roundMode: 'one_round',
+        seats: run.seats.map((s) => s.spec),
+      },
+      contextPacket: 'ctx',
+      advisoryTeamWorkspacePath: teamWs,
+      synthesizerSeat: makeSeat('mod', 'emp-a', '主持'),
+      homeDir,
+    });
+
+    // Survived > 75ms (6 ticks * 15ms > 50ms inactivityTimeoutMs) without timing out
+    expect(run.seats[0].r1.status).toBe('succeeded');
+    expect(run.seats[0].r1.errorCode).toBeUndefined();
+
+    // Defect J: interrupted terminal status exits runner cleanly
+    const interruptedRun = makeRun({
+      seats: [
+        {
+          ...makeRun().seats[0],
+          r1: {
+            ...makeRun().seats[0].r1,
+            status: 'interrupted',
+            errorCode: 'host_restarted',
+          },
+        },
+      ],
+    });
+    const interruptedRunner = createPeerReviewSeatRunner({
+      rustClient: { getRun: vi.fn(async () => interruptedRun) } as unknown as PeerReviewRustClient,
+      managementPort: '19996',
+      pollIntervalMs: 5,
+      headers: () => ({ 'Content-Type': 'application/json' }),
+      saveMetadata: async () => undefined,
+      updateMetadata: async () => null,
+      getMetadata: () => null,
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ ok: true, outcome: { status: 'delivered' } }), {
+          status: 200,
+        })) as typeof import('../utils/cancellation').cancellableFetch,
+    });
+    const interruptedRes = await interruptedRunner({
+      runId: interruptedRun.runId,
       fence: 1,
       target: 'r1',
-      seat: baseRun.seats[0].spec,
+      seat: interruptedRun.seats[0].spec,
       attempt: 1,
       prompt: 'review',
       lockedConfig: {
@@ -247,15 +469,13 @@ describe('PR #602 review fixes A-M regression suite', () => {
       signal: new AbortController().signal,
       callbacks: {
         onDispatched: vi.fn(),
-        onActivity,
+        onActivity: vi.fn(),
         onWaitingUserAction: () => ({ behavior: 'deny', message: 'deny', interrupt: false }),
       },
     });
-
-    expect(onActivity.mock.calls.length).toBeGreaterThanOrEqual(2);
-    expect(res.status).toBe('failed');
-    expect(res.errorCode).toBe('host_restarted');
-    expect(res.alreadySunk).toBe(true);
+    expect(interruptedRes.status).toBe('failed');
+    expect(interruptedRes.errorCode).toBe('host_restarted');
+    expect(interruptedRes.alreadySunk).toBe(true);
   });
 
   it('Defect C: /api/peer-review/start merges DEFAULT_PEER_REVIEW_POLICY (inactivityTimeoutMs=180_000) before calling Rust', async () => {
@@ -583,5 +803,140 @@ describe('PR #602 review fixes A-M regression suite', () => {
       homeDir,
     });
     expect(r2RunnerCalls).toEqual(['r2:seat-a']);
+  });
+
+  it('R2 polish: synthesis repair turn preserves homeDir & merges toolCalls audit; rearmPendingReminder=false skips even when consumed=false', async () => {
+    // 1. rearmPendingReminder=false skips updateMetadata even while consumed=false
+    const updateMetadataNotConsumed = vi.fn();
+    await appendPeerReviewCardMessage({
+      sessionId: 'main-2',
+      run: makeRun({
+        cardPayload: {
+          runId: 'pr-am-1',
+          revision: 2,
+          consensusTier: 'unanimous',
+          participatingSeats: ['顾问 A'],
+          absentSeats: [],
+          dimensions: [],
+          summaryMarkdown: '待拍板刷新',
+          markdownFallback: false,
+          draftRefs: [],
+        },
+        decisionState: { status: 'pending', consumed: false, selections: {} },
+      }),
+      observeMessage: vi.fn(),
+      updateMetadata: updateMetadataNotConsumed,
+      rearmPendingReminder: false,
+    });
+    expect(updateMetadataNotConsumed).not.toHaveBeenCalled();
+
+    // 2. Synthesis repair turn passes homeDir and merges repair toolCalls into ingestSink audit
+    const homeDir = makeTempDir('agenteam-repair-home-');
+    const teamWs = makeTempDir('agenteam-repair-ws-');
+    writeEmployees(
+      [
+        {
+          id: 'emp-a',
+          teamAgentId: 'team-1',
+          name: '顾问 A',
+          defaultTarget: { executor: 'claude-code', providerId: 'claude-code-cli', modelId: 'claude-sonnet' },
+          coordinatorGuardrails: { forbidDirectCodeWrites: true },
+          activeSessionId: 'active-a',
+          archivedSessionIds: [],
+          createdAt: '2026-12-25T00:00:00.000Z',
+          updatedAt: '2026-12-25T00:00:00.000Z',
+        },
+        {
+          id: 'emp-b',
+          teamAgentId: 'team-1',
+          name: '顾问 B',
+          defaultTarget: { executor: 'claude-code', providerId: 'claude-code-cli', modelId: 'claude-sonnet' },
+          coordinatorGuardrails: { forbidDirectCodeWrites: true },
+          activeSessionId: 'active-b',
+          archivedSessionIds: [],
+          createdAt: '2026-12-25T00:00:00.000Z',
+          updatedAt: '2026-12-25T00:00:00.000Z',
+        },
+      ],
+      { homeDir },
+    );
+
+    let run = makeRun({
+      phase: 'pending',
+      roundMode: 'one_round',
+    });
+    const synthesisSinks: Array<Record<string, unknown>> = [];
+    const repairHomeDirs: Array<string | undefined> = [];
+    let synthesisCallCount = 0;
+
+    const fakeRustClient: PeerReviewRustClient = {
+      createOrGetRun: vi.fn(),
+      getRun: vi.fn(async () => structuredClone(run)),
+      listSessionRuns: vi.fn(async () => [structuredClone(run)]),
+      updateSeatState: vi.fn(async () => structuredClone(run)),
+      advanceRun: vi.fn(async (_id, req) => {
+        run = { ...run, phase: req.targetPhase };
+        return structuredClone(run);
+      }),
+      ingestSink: vi.fn(async (_id, req) => {
+        if (req.target === 'synthesis') {
+          synthesisSinks.push(req as unknown as Record<string, unknown>);
+        } else {
+          const seat = run.seats.find((s) => s.spec.seatId === req.seatId);
+          if (seat && req.target === 'r1') {
+            seat.r1.status = req.terminalStatus === 'succeeded' ? 'succeeded' : 'failed';
+          }
+        }
+        return { ok: true, accepted: true, currentFence: run.fence, revision: run.revision + 1, run: structuredClone(run) };
+      }),
+      cancelRun: vi.fn(),
+      submitDecision: vi.fn(),
+      ackOutbox: vi.fn(),
+    };
+
+    const runner: SeatTurnRunner = async (input) => {
+      await input.callbacks.onDispatched(`sess-${input.target}-${input.seat.seatId}`);
+      if (input.target === 'r1') {
+        return { status: 'succeeded', rawContent: `R1 ${input.seat.seatId}`, runSessionId: `sess-r1-${input.seat.seatId}` };
+      }
+      synthesisCallCount += 1;
+      if (synthesisCallCount === 1) {
+        // Malformed synthesis output without JSON block -> triggers repair turn
+        return {
+          status: 'succeeded',
+          rawContent: '# 总装报告\n缺少 JSON 块',
+          runSessionId: 'sess-synth-1',
+          toolCalls: [],
+        };
+      }
+      // Repair turn: capture homeDir & emit a forbidden Write tool call
+      repairHomeDirs.push(input.homeDir);
+      return {
+        status: 'succeeded',
+        rawContent: `\`\`\`json:peer-review-${run.assemblyNonce}\n{"consensusTier":"unanimous","participatingSeats":["顾问 A","顾问 B"],"absentSeats":[],"dimensions":[],"summaryMarkdown":"已修复"}\n\`\`\``,
+        runSessionId: 'sess-synth-1',
+        toolCalls: [{ toolName: 'Write', input: { file_path: join(teamWs, 'sneaky.txt') } }],
+      };
+    };
+
+    const orchestrator = new PeerReviewOrchestrator(fakeRustClient, runner);
+    await orchestrator.executeCreatedRun(run, {
+      request: {
+        callerSessionId: run.callerSessionId,
+        idempotencyKey: run.idempotencyKey,
+        roundMode: 'one_round',
+        seats: run.seats.map((s) => s.spec),
+      },
+      contextPacket: 'ctx',
+      advisoryTeamWorkspacePath: teamWs,
+      synthesizerSeat: makeSeat('mod', 'emp-a', '主持'),
+      homeDir,
+    });
+
+    expect(synthesisCallCount).toBe(2);
+    expect(repairHomeDirs).toEqual([homeDir]);
+    expect(synthesisSinks.length).toBe(1);
+    expect(synthesisSinks[0].blindSuspect).toBe(true);
+    expect((synthesisSinks[0].toolAuditHits as string[]).some((h) => h.includes('write_tool:Write'))).toBe(true);
   });
 });

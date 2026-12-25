@@ -336,14 +336,20 @@ export function createPeerReviewSeatRunner(deps: PeerReviewSeatRunnerDeps): Seat
       ((sid: string) => defaultProbeSessionActivityToken(sid, deps.dataDir));
     let lastObservedActivityToken = probeActivity(runSessionId) ?? null;
     let lastObservedProgressVersion = -1;
-    let lastObservedActivityAtMs = -1;
     let lastObservedStatus: string | undefined;
+    let emittedActivityCount = 0;
+    let selfTransitionedToRunning = false;
+    const emitActivity = () => {
+      emittedActivityCount += 1;
+      selfTransitionedToRunning = true;
+      input.callbacks.onActivity();
+    };
 
     while (!input.signal.aborted) {
       const nextToken = probeActivity(runSessionId) ?? null;
       if (nextToken !== null && nextToken !== lastObservedActivityToken) {
         lastObservedActivityToken = nextToken;
-        input.callbacks.onActivity();
+        emitActivity();
       }
 
       if (captureOnly && stagingPath) {
@@ -376,19 +382,24 @@ export function createPeerReviewSeatRunner(deps: PeerReviewSeatRunnerDeps): Seat
           const seatState = latestRun.seats.find((s) => s.spec.seatId === input.seat.seatId);
           const attemptState = input.target === 'r2' ? seatState?.r2 : seatState?.r1;
           if (attemptState && attemptState.attempt >= input.attempt) {
-            const progressed =
+            const externalProgressWatermark = Math.max(
+              lastObservedProgressVersion,
+              emittedActivityCount,
+            );
+            const externalProgressed =
               (lastObservedProgressVersion >= 0 &&
-                attemptState.progressVersion > lastObservedProgressVersion) ||
-              (lastObservedActivityAtMs >= 0 &&
-                attemptState.lastActivityAtMs > lastObservedActivityAtMs) ||
+                attemptState.progressVersion > externalProgressWatermark) ||
               (lastObservedStatus !== undefined &&
                 lastObservedStatus !== 'running' &&
-                attemptState.status === 'running');
-            lastObservedProgressVersion = attemptState.progressVersion;
-            lastObservedActivityAtMs = attemptState.lastActivityAtMs;
+                attemptState.status === 'running' &&
+                !selfTransitionedToRunning);
+            lastObservedProgressVersion = Math.max(
+              attemptState.progressVersion,
+              emittedActivityCount,
+            );
             lastObservedStatus = attemptState.status;
-            if (progressed) {
-              input.callbacks.onActivity();
+            if (externalProgressed) {
+              emitActivity();
             }
 
             if (TERMINAL_ATTEMPT_STATUSES.has(attemptState.status)) {
