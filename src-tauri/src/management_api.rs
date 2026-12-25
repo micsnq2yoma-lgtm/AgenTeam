@@ -206,6 +206,8 @@ pub(crate) fn apply_activity_report_to_ledger(
     ledger: &crate::work_ledger::WorkLedger,
     session_id: &str,
     workspace: &str,
+    boot_id: &str,
+    sidecar_generation: Option<u64>,
     request: &SessionActivityRequest,
     now_ms: i64,
 ) {
@@ -224,6 +226,8 @@ pub(crate) fn apply_activity_report_to_ledger(
                         session_id: session_id.to_string(),
                         workspace: workspace.to_string(),
                         turn_id: request.turn_id.clone(),
+                        boot_id: Some(boot_id.to_string()),
+                        sidecar_generation,
                     },
                     state: crate::work_ledger::WorkItemState::Running,
                     created_at_ms: now_ms,
@@ -231,7 +235,13 @@ pub(crate) fn apply_activity_report_to_ledger(
                 });
                 if let Some(turn_id) = request.turn_id.as_deref() {
                     if matches!(request.turn_origin, Some(crate::session_activity::TurnOriginKind::SessionInbox)) {
-                        let _ = ledger.bind_session_inbox_to_turn(&session_id, turn_id, now_ms);
+                        let _ = ledger.bind_session_inbox_to_turn(
+                            session_id,
+                            turn_id,
+                            Some(boot_id),
+                            sidecar_generation,
+                            now_ms,
+                        );
                     }
                 }
             }
@@ -244,14 +254,22 @@ pub(crate) fn apply_activity_report_to_ledger(
                         session_id: session_id.to_string(),
                         workspace: workspace.to_string(),
                         turn_id: request.turn_id.clone(),
+                        boot_id: Some(boot_id.to_string()),
+                        sidecar_generation,
                     },
                     state: crate::work_ledger::WorkItemState::WaitingForUser,
                     created_at_ms: now_ms,
                     updated_at_ms: now_ms,
                 });
                 if let Some(turn_id) = request.turn_id.as_deref() {
-                    let _ = ledger.bind_session_inbox_to_turn(&session_id, turn_id, now_ms);
-                    ledger.mark_bound_inbox_waiting_for_user(&session_id, turn_id, now_ms);
+                    let _ = ledger.bind_session_inbox_to_turn(
+                        session_id,
+                        turn_id,
+                        Some(boot_id),
+                        sidecar_generation,
+                        now_ms,
+                    );
+                    ledger.mark_bound_inbox_waiting_for_user(session_id, turn_id, now_ms);
                 }
             }
             crate::session_activity::ActivityReport::Complete
@@ -265,22 +283,22 @@ pub(crate) fn apply_activity_report_to_ledger(
                 }
                 let _ = ledger.mark_settled(&desktop_id, now_ms);
                 if let Some(turn_id) = request.turn_id.as_deref() {
-                    let _ = ledger.settle_inbox_for_turn(&session_id, turn_id, true, now_ms);
+                    let _ = ledger.settle_inbox_for_turn(session_id, turn_id, true, now_ms);
                 }
             }
             crate::session_activity::ActivityReport::Error => {
                 ledger.settle_session_error_turn(
-                    &session_id,
+                    session_id,
                     request.turn_id.as_deref(),
                     now_ms,
                 );
             }
             crate::session_activity::ActivityReport::Idle => {
-                ledger.settle_session_idle(&session_id, now_ms);
+                ledger.settle_session_idle(session_id, boot_id, sidecar_generation, now_ms);
             }
         }
         if let Some(snapshot) = queued_snapshot.as_deref() {
-            let _ = ledger.reconcile_queued_messages(&session_id, &workspace, snapshot, now_ms);
+            let _ = ledger.reconcile_queued_messages(session_id, workspace, snapshot, now_ms);
         }
     }
 
@@ -326,13 +344,14 @@ async fn session_activity_handler(
                 matter::bind_private(&session_id, turn, request.matter_grant.as_deref());
             }
         }
+        let sidecar_generation = manager.generation_for(&session_id);
         let workspace = manager
             .session_owners_and_workspace(&session_id)
             .map(|(_, ws)| ws.to_string_lossy().into_owned())
             .unwrap_or_default();
-        Some((session_id, workspace, receipt))
+        Some((session_id, workspace, sidecar_generation, receipt))
     });
-    let Some((session_id, workspace, receipt)) = resolved else {
+    let Some((session_id, workspace, sidecar_generation, receipt)) = resolved else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
 
@@ -391,6 +410,8 @@ async fn session_activity_handler(
             ledger,
             &session_id,
             &workspace,
+            crate::external_cli::boot_id(),
+            sidecar_generation,
             &request,
             now_ms,
         );
@@ -7755,7 +7776,7 @@ mod session_activity_tests {
                 payload: Some(serde_json::json!({"text": "queued follow-up"})),
             }]),
         };
-        apply_activity_report_to_ledger(&ledger, session_id, "/ws/prod", &running, 1_000);
+        apply_activity_report_to_ledger(&ledger, session_id, "/ws/prod", "boot-1", Some(1), &running, 1_000);
         let active = ledger.get(&format!("session:{session_id}")).unwrap();
         assert_eq!(active.turn_id(), Some(turn_id));
         let queued_item = ledger.get("queue:sess-prod-chain:q-prod-1").unwrap();
@@ -7822,7 +7843,7 @@ mod session_activity_tests {
             turn_id: Some("turn-wait".to_string()),
             queued_messages: None,
         };
-        apply_activity_report_to_ledger(&ledger, "sess-wait", "/ws/w", &waiting, 1_000);
+        apply_activity_report_to_ledger(&ledger, "sess-wait", "/ws/w", "boot-1", Some(1), &waiting, 1_000);
         let item = ledger.get("session:sess-wait").unwrap();
         assert_eq!(
             item.state,
@@ -7842,7 +7863,7 @@ mod session_activity_tests {
             turn_id: Some("turn-err".to_string()),
             queued_messages: None,
         };
-        apply_activity_report_to_ledger(&ledger, "sess-err", "/ws/e", &error, 2_000);
+        apply_activity_report_to_ledger(&ledger, "sess-err", "/ws/e", "boot-1", Some(1), &error, 2_000);
         assert!(ledger.get("session:sess-err").is_none());
 
         let running = SessionActivityRequest {
@@ -7854,7 +7875,7 @@ mod session_activity_tests {
             turn_id: Some("turn-idle".to_string()),
             queued_messages: None,
         };
-        apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", &running, 3_000);
+        apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", "boot-1", Some(1), &running, 3_000);
         assert!(ledger.get("session:sess-idle").is_some());
         let idle = SessionActivityRequest {
             monotonic_version: None,
@@ -7865,7 +7886,11 @@ mod session_activity_tests {
             turn_id: None,
             queued_messages: None,
         };
-        apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", &idle, 4_000);
+        // A cold-start Idle from a new boot_id must NOT settle the interrupted turn.
+        apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", "boot-2", Some(1), &idle, 3_500);
+        assert!(ledger.get("session:sess-idle").is_some());
+        // Same boot_id and sidecar_generation settles normally.
+        apply_activity_report_to_ledger(&ledger, "sess-idle", "/ws/i", "boot-1", Some(1), &idle, 4_000);
         assert!(ledger.get("session:sess-idle").is_none());
         // WaitingForUser item survives unrelated Error/Idle cleanup.
         assert_eq!(

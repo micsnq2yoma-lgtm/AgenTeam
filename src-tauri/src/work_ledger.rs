@@ -52,6 +52,10 @@ pub enum WorkItemKind {
         workspace: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        boot_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sidecar_generation: Option<u64>,
     },
     SessionInbox {
         session_id: String,
@@ -61,6 +65,10 @@ pub enum WorkItemKind {
         turn_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         payload_json: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        boot_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sidecar_generation: Option<u64>,
     },
     QueuedMessage {
         session_id: String,
@@ -494,6 +502,8 @@ impl WorkLedger {
         &self,
         session_id: &str,
         turn_id: &str,
+        boot_id: Option<&str>,
+        sidecar_generation: Option<u64>,
         now_ms: i64,
     ) -> Result<usize, String> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -504,27 +514,41 @@ impl WorkLedger {
             if entry.state.is_settled() {
                 continue;
             }
-            let matches = matches!(
-                &entry.item,
+            let (matches, same_owner) = match &entry.item {
                 WorkItemKind::SessionInbox {
                     session_id: target,
                     event_id,
+                    boot_id: item_boot_id,
+                    sidecar_generation: item_generation,
                     ..
-                } if target == session_id && event_id == turn_id
-            );
+                } if target == session_id && event_id == turn_id => (
+                    true,
+                    item_boot_id.as_deref() == boot_id && *item_generation == sidecar_generation,
+                ),
+                _ => (false, false),
+            };
             if !matches {
                 continue;
             }
             let already_bound = matches!(
                 &entry.state,
                 WorkItemState::Running | WorkItemState::WaitingForUser
-            ) && entry.turn_id() == Some(turn_id);
+            ) && entry.turn_id() == Some(turn_id)
+                && same_owner;
             if already_bound {
                 continue;
             }
             let mut updated = entry.clone();
-            if let WorkItemKind::SessionInbox { turn_id: slot, .. } = &mut updated.item {
+            if let WorkItemKind::SessionInbox {
+                turn_id: slot,
+                boot_id: boot_slot,
+                sidecar_generation: gen_slot,
+                ..
+            } = &mut updated.item
+            {
                 *slot = Some(turn_id.to_string());
+                *boot_slot = boot_id.map(str::to_string);
+                *gen_slot = sidecar_generation;
             }
             updated.state = WorkItemState::Running;
             updated.updated_at_ms = now_ms;
@@ -723,13 +747,54 @@ impl WorkLedger {
         settled
     }
 
-    /// Idle report: no live turn exists for this session, so settle the desktop
-    /// entry and any SessionInbox item already bound to a running turn. Unbound
-    /// Received/Dispatched inbox work and queued messages stay recoverable.
-    pub fn settle_session_idle(&self, session_id: &str, now_ms: i64) -> usize {
+    /// Idle report: no live turn exists for this Sidecar instance, so settle
+    /// the desktop entry and any SessionInbox item already bound to a running
+    /// turn owned by the exact same `(boot_id, sidecar_generation)`.
+    ///
+    /// Pre-restart / legacy entries (`boot_id: None` or a different `boot_id`),
+    /// older Sidecar generations, `Queued` / `Resuming` items, and unbound
+    /// `Received` / `Dispatched` inbox items are NEVER settled by a cold-start
+    /// `Idle` report.
+    pub fn settle_session_idle(
+        &self,
+        session_id: &str,
+        boot_id: &str,
+        sidecar_generation: Option<u64>,
+        now_ms: i64,
+    ) -> usize {
+        fn idle_report_owns_item(
+            item_boot_id: Option<&str>,
+            item_generation: Option<u64>,
+            report_boot_id: &str,
+            report_generation: Option<u64>,
+        ) -> bool {
+            item_boot_id == Some(report_boot_id) && item_generation == report_generation
+        }
+
         let mut settled = 0usize;
         let desktop_id = format!("session:{session_id}");
-        if self.mark_settled(&desktop_id, now_ms).unwrap_or(false) {
+        let settle_desktop = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.items.get(&desktop_id).is_some_and(|entry| {
+                matches!(
+                    entry.state,
+                    WorkItemState::Running | WorkItemState::WaitingForUser
+                ) && matches!(
+                    &entry.item,
+                    WorkItemKind::DesktopTurn {
+                        boot_id: item_boot_id,
+                        sidecar_generation: item_generation,
+                        ..
+                    } if idle_report_owns_item(
+                        item_boot_id.as_deref(),
+                        *item_generation,
+                        boot_id,
+                        sidecar_generation,
+                    )
+                )
+            })
+        };
+        if settle_desktop && self.mark_settled(&desktop_id, now_ms).unwrap_or(false) {
             settled += 1;
         }
         let running_inbox_ids: Vec<String> = {
@@ -740,8 +805,18 @@ impl WorkLedger {
                 .filter(|entry| {
                     matches!(
                         &entry.item,
-                        WorkItemKind::SessionInbox { session_id: target, .. }
-                            if target == session_id
+                        WorkItemKind::SessionInbox {
+                            session_id: target,
+                            boot_id: item_boot_id,
+                            sidecar_generation: item_generation,
+                            ..
+                        } if target == session_id
+                            && idle_report_owns_item(
+                                item_boot_id.as_deref(),
+                                *item_generation,
+                                boot_id,
+                                sidecar_generation,
+                            )
                     ) && matches!(
                         entry.state,
                         WorkItemState::Running | WorkItemState::WaitingForUser
@@ -970,6 +1045,8 @@ impl WorkLedger {
                         session_id: session_id.clone(),
                         workspace: workspace.clone(),
                         turn_id: None,
+                        boot_id: None,
+                        sidecar_generation: None,
                     },
                     state: WorkItemState::Running,
                     created_at_ms: ts,
@@ -989,6 +1066,8 @@ impl WorkLedger {
                         session_id: session_id.clone(),
                         workspace: workspace.clone(),
                         turn_id: None,
+                        boot_id: None,
+                        sidecar_generation: None,
                     },
                     state: WorkItemState::Running,
                     created_at_ms: ts,
@@ -1254,6 +1333,8 @@ mod tests {
                 session_id: format!("sess-{id}"),
                 workspace: "/ws".to_string(),
                 turn_id: turn_id.map(str::to_string),
+                boot_id: None,
+                sidecar_generation: None,
             },
             state,
             created_at_ms: 1_000,
@@ -1453,6 +1534,8 @@ mod tests {
                         session_id: "s-live".to_string(),
                         workspace: "/ws".to_string(),
                         turn_id: Some("turn-live-1".to_string()),
+                        boot_id: Some("boot-1".to_string()),
+                        sidecar_generation: Some(1),
                     },
                     state: WorkItemState::Running,
                     created_at_ms: 10_000,
@@ -1469,6 +1552,8 @@ mod tests {
                         event_id: "evt-1".to_string(),
                         turn_id: None,
                         payload_json: None,
+                        boot_id: None,
+                        sidecar_generation: None,
                     },
                     state: WorkItemState::Received,
                     created_at_ms: 10_010,
@@ -1694,6 +1779,8 @@ mod tests {
                         event_id: evt.into(),
                         turn_id: None,
                         payload_json: Some(format!("{{\"text\":\"{evt}\"}}")),
+                        boot_id: None,
+                        sidecar_generation: None,
                     },
                     state: WorkItemState::Dispatched,
                     created_at_ms: 1_000,
@@ -1703,7 +1790,7 @@ mod tests {
         }
         assert_eq!(
             ledger
-                .bind_session_inbox_to_turn("s-inbox", "evt-a", 2_000)
+                .bind_session_inbox_to_turn("s-inbox", "evt-a", Some("boot-1"), Some(1), 2_000)
                 .unwrap(),
             1
         );
@@ -1812,5 +1899,108 @@ mod tests {
             other => panic!("unexpected queued item: {other:?}"),
         }
         assert!(ledger.get("queue:s-promoted:q-stale").is_none());
+    }
+
+    #[test]
+    fn cold_start_idle_never_settles_pre_restart_legacy_or_foreign_generation_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = WorkLedger::open(dir.path().join("ledger")).unwrap();
+
+        // 1. Legacy item deserialized without boot_id / sidecar_generation.
+        let legacy_json = r#"{"id":"session:s-legacy","origin":"desktop","item":{"kind":"desktop_turn","session_id":"s-legacy","workspace":"/ws","turn_id":"t-legacy"},"state":{"state":"running"},"createdAtMs":1000,"updatedAtMs":1000}"#;
+        let legacy_item: WorkLedgerItem = serde_json::from_str(legacy_json).unwrap();
+        ledger.record_item(legacy_item).unwrap();
+        assert_eq!(ledger.settle_session_idle("s-legacy", "boot-new", Some(1), 2_000), 0);
+        assert!(ledger.get("session:s-legacy").is_some());
+
+        // 2. Previous boot DesktopTurn + bound SessionInbox survive new boot Idle.
+        ledger
+            .record_item(WorkLedgerItem {
+                id: "session:s-restart".into(),
+                origin: WorkOrigin::Desktop,
+                item: WorkItemKind::DesktopTurn {
+                    session_id: "s-restart".into(),
+                    workspace: "/ws".into(),
+                    turn_id: Some("t-old".into()),
+                    boot_id: Some("boot-old".into()),
+                    sidecar_generation: Some(7),
+                },
+                state: WorkItemState::Running,
+                created_at_ms: 1_000,
+                updated_at_ms: 1_000,
+            })
+            .unwrap();
+        ledger
+            .record_item(WorkLedgerItem {
+                id: "inbox:evt-old".into(),
+                origin: WorkOrigin::SessionInbox,
+                item: WorkItemKind::SessionInbox {
+                    session_id: "s-restart".into(),
+                    workspace: "/ws".into(),
+                    event_id: "evt-old".into(),
+                    turn_id: Some("evt-old".into()),
+                    payload_json: None,
+                    boot_id: Some("boot-old".into()),
+                    sidecar_generation: Some(7),
+                },
+                state: WorkItemState::Running,
+                created_at_ms: 1_000,
+                updated_at_ms: 1_000,
+            })
+            .unwrap();
+        assert_eq!(ledger.settle_session_idle("s-restart", "boot-new", Some(1), 2_000), 0);
+        assert!(ledger.get("session:s-restart").is_some());
+        assert!(ledger.get("inbox:evt-old").is_some());
+
+        // 3. Same boot_id but newer sidecar_generation (e.g. sidecar respawn) also preserves old turn.
+        assert_eq!(ledger.settle_session_idle("s-restart", "boot-old", Some(8), 2_100), 0);
+        assert!(ledger.get("session:s-restart").is_some());
+        assert!(ledger.get("inbox:evt-old").is_some());
+
+        // 4. Resuming or Queued items are never settled by Idle even for matching boot/generation.
+        ledger
+            .record_item(WorkLedgerItem {
+                id: "session:s-resuming".into(),
+                origin: WorkOrigin::Desktop,
+                item: WorkItemKind::DesktopTurn {
+                    session_id: "s-resuming".into(),
+                    workspace: "/ws".into(),
+                    turn_id: Some("t-resuming".into()),
+                    boot_id: Some("boot-new".into()),
+                    sidecar_generation: Some(3),
+                },
+                state: WorkItemState::Resuming {
+                    attempt_no: 1,
+                    continuation_id: "cont-1".into(),
+                },
+                created_at_ms: 1_000,
+                updated_at_ms: 1_000,
+            })
+            .unwrap();
+        ledger
+            .record_item(WorkLedgerItem {
+                id: "session:s-queued".into(),
+                origin: WorkOrigin::Desktop,
+                item: WorkItemKind::DesktopTurn {
+                    session_id: "s-queued".into(),
+                    workspace: "/ws".into(),
+                    turn_id: Some("t-queued".into()),
+                    boot_id: Some("boot-new".into()),
+                    sidecar_generation: Some(3),
+                },
+                state: WorkItemState::Queued,
+                created_at_ms: 1_000,
+                updated_at_ms: 1_000,
+            })
+            .unwrap();
+        assert_eq!(ledger.settle_session_idle("s-resuming", "boot-new", Some(3), 2_200), 0);
+        assert_eq!(ledger.settle_session_idle("s-queued", "boot-new", Some(3), 2_200), 0);
+        assert!(ledger.get("session:s-resuming").is_some());
+        assert!(ledger.get("session:s-queued").is_some());
+
+        // 5. Same (boot_id, sidecar_generation) normal Running -> Idle settles both DesktopTurn & bound SessionInbox.
+        assert_eq!(ledger.settle_session_idle("s-restart", "boot-old", Some(7), 2_300), 2);
+        assert!(ledger.get("session:s-restart").is_none());
+        assert!(ledger.get("inbox:evt-old").is_none());
     }
 }
