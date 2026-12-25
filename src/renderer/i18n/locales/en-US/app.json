@@ -179,6 +179,7 @@
     "backgroundCompletion": "AI will continue in the background",
     "meetingOpenFailed": "Failed to open Agent Meeting",
     "codexSessionCreateFailed": "Failed to create Codex session",
+    "sessionCreateFailed": "Failed to create session: {{message}}",
     "launchFailed": "Launch failed: {{message}}",
     "recordingStartFailed": "Could not start recording: {{message}}",
     "recordCloseTitle": "Stop recording and close?",

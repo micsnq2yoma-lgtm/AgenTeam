@@ -2285,6 +2285,15 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               effectiveSessionId = prepared.id;
             } catch (err) {
               console.error(`[App] Failed to prepare ${targetCliBirthRuntime} session:`, err);
+              setTabErrors((prev) => ({
+                ...prev,
+                [targetTabId]: t('appChrome.sessionCreateFailed', {
+                  message: err instanceof Error && err.message ? err.message : String(err),
+                }),
+              }));
+              setLoadingTabs((prev) => ({ ...prev, [targetTabId]: false }));
+              launchingTabRef.current = null;
+              return false;
             }
           } else if (
             (initialMessage?.builtinSelection || sessionBirthHint?.builtinSelection) &&
@@ -2350,6 +2359,15 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               effectiveSessionId = prepared.id;
             } catch (err) {
               console.error('[App] Failed to prepare builtin session:', err);
+              setTabErrors((prev) => ({
+                ...prev,
+                [targetTabId]: t('appChrome.sessionCreateFailed', {
+                  message: err instanceof Error && err.message ? err.message : String(err),
+                }),
+              }));
+              setLoadingTabs((prev) => ({ ...prev, [targetTabId]: false }));
+              launchingTabRef.current = null;
+              return false;
             }
           }
         }
