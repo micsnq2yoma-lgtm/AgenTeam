@@ -94,17 +94,26 @@ const CHANNEL_PREFIX_ALIASES: Record<string, string> = {
     tg: 'telegram',
 };
 
+function lookupKnownChannelBrand(token: string): PlatformBrand | null {
+    const canonical = CHANNEL_PREFIX_ALIASES[token] ?? token;
+    const builtin = BUILTIN_PLATFORMS[canonical];
+    if (builtin?.icon) return builtin;
+    const promoted = findPromotedPlugin(canonical);
+    if (promoted?.icon) return { label: promoted.name, icon: promoted.icon };
+    return null;
+}
+
 function resolveKnownChannelBrand(rawToken: string): PlatformBrand | null {
     const normalized = rawToken.trim().toLowerCase();
     if (!normalized) return null;
     const stripped = normalized.startsWith('openclaw:')
         ? normalized.slice('openclaw:'.length).trim()
         : normalized;
-    const canonical = CHANNEL_PREFIX_ALIASES[stripped] ?? stripped;
-    const builtin = BUILTIN_PLATFORMS[canonical];
-    if (builtin?.icon) return builtin;
-    const promoted = findPromotedPlugin(canonical);
-    if (promoted?.icon) return { label: promoted.name, icon: promoted.icon };
+    const direct = lookupKnownChannelBrand(stripped);
+    if (direct) return direct;
+    if (stripped.startsWith('openclaw-')) {
+        return lookupKnownChannelBrand(stripped.slice('openclaw-'.length).trim());
+    }
     return null;
 }
 

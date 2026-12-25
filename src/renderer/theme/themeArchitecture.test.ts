@@ -270,4 +270,66 @@ describe('Theme architecture guardrails', () => {
     expect(registry).toContain('this.definitions.get(CANONICAL_THEME_ID)');
     expect(source('src/renderer/theme/bootstrap.ts')).toContain('THEME_BOOTSTRAP_VERSION = 2');
   });
+
+  it('prevents Warm global scheme fallbacks from leaking quote bar tokens into optional themes', () => {
+    const quoteTokens = [
+      '--composer-quote-author',
+      '--composer-quote-excerpt',
+      '--composer-quote-rule',
+      '--composer-quote-rule-hover',
+      '--user-quote-author',
+      '--user-quote-excerpt',
+      '--user-quote-rule',
+      '--user-quote-rule-hover',
+    ] as const;
+
+    const warmSheet = parseThemeStylesheet(source('src/renderer/theme/themes/agenteam-warm.css'));
+    const warmRuleColors = new Set<string>();
+    for (const scheme of ['light', 'dark'] as const) {
+      const warmSelector = `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}']`;
+      const warmFallback = `html[data-color-scheme='${scheme}']`;
+      const warmTokens = collectDeclaredTokens(collectContractBlocks(
+        warmSheet.topLevelBlocks,
+        warmSelector,
+        [[warmFallback, warmSelector]],
+        warmSelector,
+      ));
+      for (const ruleKey of [
+        '--composer-quote-rule',
+        '--composer-quote-rule-hover',
+        '--user-quote-rule',
+        '--user-quote-rule-hover',
+      ]) {
+        const value = warmTokens.get(ruleKey)?.toLowerCase();
+        if (value) warmRuleColors.add(value);
+      }
+
+      for (const themeId of ['agenteam-light', 'court'] as const) {
+        const sheet = parseThemeStylesheet(source(`src/renderer/theme/themes/${themeId}.css`));
+        const selector = `html[data-theme-id='${themeId}'][data-color-scheme='${scheme}']`;
+        const themeTokens = collectDeclaredTokens(collectContractBlocks(
+          sheet.topLevelBlocks,
+          selector,
+          [[selector]],
+          selector,
+        ));
+        // Effective cascade when agenteam-warm.css is bundled in main CSS + optional theme stylesheet is active
+        const cascaded = new Map([...warmTokens, ...themeTokens]);
+        for (const token of quoteTokens) {
+          expect(themeTokens.get(token), `${themeId}.${scheme} must explicitly declare ${token} to override Warm global fallback`).toBeDefined();
+        }
+        for (const ruleKey of [
+          '--composer-quote-rule',
+          '--composer-quote-rule-hover',
+          '--user-quote-rule',
+          '--user-quote-rule-hover',
+        ]) {
+          expect(
+            warmRuleColors.has(cascaded.get(ruleKey)!.toLowerCase()),
+            `${themeId}.${scheme} ${ruleKey} (${cascaded.get(ruleKey)}) must not inherit Warm terracotta token`,
+          ).toBe(false);
+        }
+      }
+    }
+  });
 });

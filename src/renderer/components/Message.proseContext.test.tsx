@@ -343,6 +343,10 @@ describe('Cross-session request system-reminder user bubble', () => {
     it.each([
         ['[feishu] 管家负责人', 'feishu', '飞书', '管家负责人'],
         ['[openclaw-weixin] 项目负责人', 'openclaw-weixin', '微信', '项目负责人'],
+        ['[openclaw-feishu] 管家负责人', 'openclaw-feishu', '飞书', '管家负责人'],
+        ['[openclaw-wecom] 运维组', 'openclaw-wecom', '企业微信', '运维组'],
+        ['[openclaw-dingtalk] 研发群', 'openclaw-dingtalk', '钉钉', '研发群'],
+        ['[openclaw-telegram] TG值班', 'openclaw-telegram', 'Telegram', 'TG值班'],
         ['[openclaw:feishu] 飞书助理', 'openclaw:feishu', '飞书', '飞书助理'],
         ['[lark] Lark助理', 'lark', '飞书', 'Lark助理'],
         ['[Feishu] 大小写助理', 'Feishu', '飞书', '大小写助理'],
