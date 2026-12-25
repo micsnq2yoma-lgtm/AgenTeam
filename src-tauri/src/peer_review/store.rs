@@ -475,8 +475,19 @@ impl PeerReviewStore {
             slot.last_activity_at_ms = ts;
             slot.started_at_ms = None;
             slot.completed_at_ms = None;
+            slot.draft_path = None;
+            slot.draft_sha256 = None;
+            slot.draft_bytes = None;
             slot.error_code = None;
             slot.error_message = None;
+            slot.blind_suspect = false;
+            slot.tool_audit_hits.clear();
+
+            if let Some(seat_id) = req.retry_seat_id.as_deref() {
+                if let Some(seat) = run.seats.iter_mut().find(|s| s.spec.seat_id == seat_id) {
+                    seat.ballots.clear();
+                }
+            }
 
             run.phase = match target {
                 PeerReviewSinkTarget::R1 => PeerReviewPhase::Round1Running,
@@ -625,6 +636,13 @@ impl PeerReviewStore {
             .cloned()
             .ok_or_else(|| PeerReviewError::not_found(format!("Run not found: {run_id}")))?;
 
+        if run.phase != PeerReviewPhase::Decided {
+            return Err(PeerReviewError::bad_request(
+                "invalid_phase",
+                "Outbox acknowledgement requires decided run",
+            ));
+        }
+
         let ts = now_ms();
 
         // Hard fence / terminal gate: reject stale or late receipts without mutating business state.
@@ -772,16 +790,15 @@ impl PeerReviewStore {
         if req.target == PeerReviewSinkTarget::Synthesis
             && req.terminal_status == SinkTerminalStatus::Succeeded
         {
-            let mut all_ballots = collect_all_ballots(&run.seats);
-            if !req.ballots.is_empty() {
-                all_ballots.extend(req.ballots);
-            }
-            let tally = compute_host_tally(&run.seats, &all_ballots);
+            // Synthesis has no voting rights: compute host tally strictly from
+            // seat-owned ballots only (blocks P1-1 synthesis ballot injection).
+            let tally = compute_host_tally(&run.seats, &collect_all_ballots(&run.seats));
             let draft_refs = collect_draft_refs(&run);
 
-            // Overwrite tally fields inside any LLM-supplied structured JSON with
-            // authoritative host-computed values.
-            let structured_data = req.card_payload.map(|mut val| {
+            // Only JSON objects are accepted as structured card payloads; non-object
+            // JSON falls back to `markdown_fallback = true`. Overwrite tally fields
+            // unconditionally with authoritative host-computed values.
+            let structured_data = req.card_payload.filter(Value::is_object).map(|mut val| {
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("consensusTier".to_owned(), json!(tally.consensus_tier));
                     obj.insert(
@@ -850,6 +867,13 @@ impl PeerReviewStore {
 
         let mut in_flight_sessions = BTreeSet::new();
         let ts = now_ms();
+
+        if matches!(run.phase, PeerReviewPhase::Decided | PeerReviewPhase::Failed) {
+            return Err(PeerReviewError::bad_request(
+                "invalid_phase",
+                "Terminal run cannot be cancelled",
+            ));
+        }
 
         if run.phase != PeerReviewPhase::Cancelled {
             for seat in &mut run.seats {
@@ -1081,6 +1105,13 @@ impl PeerReviewStore {
             .cloned()
             .ok_or_else(|| PeerReviewError::not_found(format!("Run not found: {run_id}")))?;
 
+        if run.phase != PeerReviewPhase::Decided {
+            return Err(PeerReviewError::bad_request(
+                "invalid_phase",
+                "Outbox acknowledgement requires decided run",
+            ));
+        }
+
         let ts = now_ms();
         let entry = run
             .outbox
@@ -1157,6 +1188,25 @@ fn recover_in_flight_run(run: &mut PeerReviewRun, now_ms: i64) -> bool {
     run.fence += 1;
     run.revision += 1;
     run.updated_at_ms = now_ms;
+    if run.host_tally.is_none() {
+        let tally = compute_host_tally(&run.seats, &collect_all_ballots(&run.seats));
+        if run.card_payload.is_none() {
+            let draft_refs = collect_draft_refs(run);
+            run.card_payload = Some(PeerReviewCardPayload {
+                run_id: run.run_id.clone(),
+                revision: run.revision,
+                consensus_tier: tally.consensus_tier,
+                participating_seats: tally.participating_seats.clone(),
+                absent_seats: tally.absent_seats.clone(),
+                dimensions: tally.dimensions.clone(),
+                summary_markdown: None,
+                markdown_fallback: true,
+                structured_data: None,
+                draft_refs,
+            });
+        }
+        run.host_tally = Some(tally);
+    }
     true
 }
 

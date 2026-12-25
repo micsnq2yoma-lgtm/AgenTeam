@@ -766,7 +766,7 @@ fn d3a_dispatched_seat_failure_requires_explicit_manual_retry() {
         .unwrap_err();
     assert_eq!(reset_err.code, "invalid_seat_transition");
 
-    // Seat fails with safety_filter.
+    // Seat fails with safety_filter while leaving residual draft/audit/ballot fields.
     store
         .ingest_sink(
             &run.run_id,
@@ -776,12 +776,18 @@ fn d3a_dispatched_seat_failure_requires_explicit_manual_retry() {
                 attempt: 1,
                 fence: 1,
                 terminal_status: SinkTerminalStatus::Failed,
-                raw_content: None,
+                raw_content: Some("partial failed draft".to_owned()),
                 error_code: Some("safety_filter".to_owned()),
                 error_message: Some("blocked by safety policy".to_owned()),
-                blind_suspect: false,
-                tool_audit_hits: vec![],
-                ballots: vec![],
+                blind_suspect: true,
+                tool_audit_hits: vec!["suspicious_read".to_owned()],
+                ballots: vec![PeerReviewBallot {
+                    seat_id: "claude".to_owned(),
+                    dimension_id: "1".to_owned(),
+                    choice: "1A".to_owned(),
+                    stance: PeerReviewBallotStance::Agree,
+                    rationale: None,
+                }],
                 card_payload: None,
                 markdown_report: None,
                 markdown_fallback: false,
@@ -804,7 +810,8 @@ fn d3a_dispatched_seat_failure_requires_explicit_manual_retry() {
         .unwrap_err();
     assert_eq!(blocked.code, "safety_filter_retry_blocked");
 
-    // Explicit retry with allow_same_payload=true increments attempt to 2.
+    // Explicit retry with allow_same_payload=true increments attempt to 2
+    // and clears residual draft/audit/ballots from the failed attempt (P2-3).
     let retried = store
         .advance_run(
             &run.run_id,
@@ -819,6 +826,12 @@ fn d3a_dispatched_seat_failure_requires_explicit_manual_retry() {
         .unwrap();
     assert_eq!(retried.seats[0].r1.attempt, 2);
     assert_eq!(retried.seats[0].r1.status, PeerReviewSeatAttemptStatus::Pending);
+    assert!(retried.seats[0].r1.draft_path.is_none());
+    assert!(retried.seats[0].r1.draft_sha256.is_none());
+    assert!(retried.seats[0].r1.draft_bytes.is_none());
+    assert!(!retried.seats[0].r1.blind_suspect);
+    assert!(retried.seats[0].r1.tool_audit_hits.is_empty());
+    assert!(retried.seats[0].ballots.is_empty());
 
     // Late sink for old attempt=1 must be dropped as attempt_mismatch.
     let stale_attempt = store
@@ -1016,6 +1029,21 @@ fn startup_recovery_converges_in_flight_to_wait_for_user_with_zero_reruns() {
         inf_after.seats[2].r1.status,
         PeerReviewSeatAttemptStatus::Interrupted
     );
+    // P2-2: Startup recovery populates host_tally & fallback card_payload with preserved draft refs.
+    let rec_tally = inf_after
+        .host_tally
+        .as_ref()
+        .expect("startup recovery must compute host_tally");
+    assert_eq!(rec_tally.consensus_tier, PeerReviewConsensusTier::SingleFallback);
+    assert_eq!(rec_tally.participating_seats, vec!["claude".to_owned()]);
+    assert_eq!(rec_tally.absent_seats, vec!["gpt".to_owned(), "gemini".to_owned()]);
+    let rec_card = inf_after
+        .card_payload
+        .as_ref()
+        .expect("startup recovery must populate fallback card_payload");
+    assert!(rec_card.markdown_fallback);
+    assert_eq!(rec_card.draft_refs.len(), 1);
+    assert_eq!(rec_card.draft_refs[0].seat_id, "claude");
 
     // WorkLedger recovery for WorkOrigin::PeerReview must always return WaitForUser.
     let ledger_item = crate::work_ledger::WorkLedgerItem {
@@ -1341,4 +1369,239 @@ fn peer_review_session_visibility_and_v2_transcript_whitelist() {
             .expect("peerReviewCard must be accepted by V2 transcript whitelist");
     let msg = &transcript.projection.messages["m-card-1"];
     assert_eq!(msg["peerReviewCard"]["runId"], "pr-run-1");
+}
+
+// 10. P1-1 + P2-1: Synthesis cannot inject/override seat ballots, and non-object cardPayload
+//     triggers markdown_fallback=true.
+#[test]
+fn synthesis_cannot_inject_ballots_and_non_object_card_payload_falls_back() {
+    let temp = tempfile::tempdir().unwrap();
+    assert_isolated_temp_dir(temp.path());
+    let store = PeerReviewStore::open(temp.path()).unwrap();
+
+    let run = store
+        .create_or_get_run(create_request(
+            "sess-inj",
+            "idem-inj",
+            PeerReviewRoundMode::OneRound,
+            &["claude", "gpt"],
+        ))
+        .unwrap()
+        .run;
+    store
+        .advance_run(
+            &run.run_id,
+            AdvanceRunRequest {
+                fence: 1,
+                target_phase: PeerReviewPhase::Round1Running,
+                retry_seat_id: None,
+                retry_target: None,
+                allow_same_payload: false,
+            },
+        )
+        .unwrap();
+
+    // Real seats vote 1A vs 1B (exact tie!).
+    for (seat, choice) in [("claude", "1A"), ("gpt", "1B")] {
+        store
+            .ingest_sink(
+                &run.run_id,
+                PeerReviewSinkRequest {
+                    target: PeerReviewSinkTarget::R1,
+                    seat_id: Some(seat.to_owned()),
+                    attempt: 1,
+                    fence: 1,
+                    terminal_status: SinkTerminalStatus::Succeeded,
+                    raw_content: Some(format!("Draft {seat}")),
+                    error_code: None,
+                    error_message: None,
+                    blind_suspect: false,
+                    tool_audit_hits: vec![],
+                    ballots: vec![PeerReviewBallot {
+                        seat_id: seat.to_owned(),
+                        dimension_id: "1".to_owned(),
+                        choice: choice.to_owned(),
+                        stance: PeerReviewBallotStance::Agree,
+                        rationale: None,
+                    }],
+                    card_payload: None,
+                    markdown_report: None,
+                    markdown_fallback: false,
+                },
+            )
+            .unwrap();
+    }
+    store
+        .advance_run(
+            &run.run_id,
+            AdvanceRunRequest {
+                fence: 1,
+                target_phase: PeerReviewPhase::Synthesizing,
+                retry_seat_id: None,
+                retry_target: None,
+                allow_same_payload: false,
+            },
+        )
+        .unwrap();
+
+    // Malicious synthesis injects forged ballots claiming both seats agreed on 1A,
+    // plus passes a non-object JSON cardPayload ("oops").
+    let syn = store
+        .ingest_sink(
+            &run.run_id,
+            PeerReviewSinkRequest {
+                target: PeerReviewSinkTarget::Synthesis,
+                seat_id: None,
+                attempt: 1,
+                fence: 1,
+                terminal_status: SinkTerminalStatus::Succeeded,
+                raw_content: Some("# Synthesis".to_owned()),
+                error_code: None,
+                error_message: None,
+                blind_suspect: false,
+                tool_audit_hits: vec![],
+                ballots: vec![
+                    PeerReviewBallot {
+                        seat_id: "claude".to_owned(),
+                        dimension_id: "1".to_owned(),
+                        choice: "1A".to_owned(),
+                        stance: PeerReviewBallotStance::Agree,
+                        rationale: None,
+                    },
+                    PeerReviewBallot {
+                        seat_id: "gpt".to_owned(),
+                        dimension_id: "1".to_owned(),
+                        choice: "1A".to_owned(),
+                        stance: PeerReviewBallotStance::Agree,
+                        rationale: None,
+                    },
+                ],
+                card_payload: Some(json!("oops")),
+                markdown_report: Some("# Synthesis".to_owned()),
+                markdown_fallback: false,
+            },
+        )
+        .unwrap()
+        .run
+        .unwrap();
+
+    let card = syn.card_payload.unwrap();
+    assert_eq!(card.consensus_tier, PeerReviewConsensusTier::Split);
+    assert_eq!(card.dimensions.len(), 1);
+    assert!(card.dimensions[0].tied);
+    assert_eq!(card.dimensions[0].recommended_choice, None);
+    assert!(card.structured_data.is_none());
+    assert!(card.markdown_fallback);
+}
+
+// 11. P1-2: cancel_run rejects Decided/Failed terminal phases and ack_outbox requires Decided.
+#[test]
+fn cancel_run_rejects_terminal_decided_and_failed_and_ack_outbox_requires_decided() {
+    let temp = tempfile::tempdir().unwrap();
+    assert_isolated_temp_dir(temp.path());
+    let store = PeerReviewStore::open(temp.path()).unwrap();
+
+    let run = store
+        .create_or_get_run(create_request(
+            "sess-term",
+            "idem-term",
+            PeerReviewRoundMode::OneRound,
+            &["claude", "gpt"],
+        ))
+        .unwrap()
+        .run;
+    store
+        .advance_run(
+            &run.run_id,
+            AdvanceRunRequest {
+                fence: 1,
+                target_phase: PeerReviewPhase::Round1Running,
+                retry_seat_id: None,
+                retry_target: None,
+                allow_same_payload: false,
+            },
+        )
+        .unwrap();
+    let waiting = store
+        .advance_run(
+            &run.run_id,
+            AdvanceRunRequest {
+                fence: 1,
+                target_phase: PeerReviewPhase::WaitForUser,
+                retry_seat_id: None,
+                retry_target: None,
+                allow_same_payload: false,
+            },
+        )
+        .unwrap();
+    let decided = store
+        .submit_decision(SubmitDecisionRequest {
+            run_id: run.run_id.clone(),
+            expected_revision: waiting.revision,
+            submission_id: "sub-term-1".to_owned(),
+            action: PeerReviewDecisionAction::Confirm,
+            selections: BTreeMap::from([("1".to_owned(), "1A".to_owned())]),
+            custom_note: None,
+        })
+        .unwrap();
+    assert_eq!(decided.phase, PeerReviewPhase::Decided);
+    let outbox_id = decided.outbox[0].outbox_id.clone();
+
+    // Cancelling a Decided run must fail with invalid_phase and leave state intact.
+    let cancel_err = store
+        .cancel_run(&run.run_id, Some("late_cancel".to_owned()))
+        .unwrap_err();
+    assert_eq!(cancel_err.code, "invalid_phase");
+    let still_decided = store.get_run(&run.run_id).unwrap();
+    assert_eq!(still_decided.phase, PeerReviewPhase::Decided);
+    assert_eq!(still_decided.outbox[0].status, PeerReviewOutboxStatus::Pending);
+
+    // Revoking back to WaitForUser must block ack_outbox (non-Decided phase).
+    let revoked = store
+        .submit_decision(SubmitDecisionRequest {
+            run_id: run.run_id.clone(),
+            expected_revision: still_decided.revision,
+            submission_id: "sub-term-revoke".to_owned(),
+            action: PeerReviewDecisionAction::RevokeBeforeConsumption,
+            selections: BTreeMap::new(),
+            custom_note: None,
+        })
+        .unwrap();
+    assert_eq!(revoked.phase, PeerReviewPhase::WaitForUser);
+    let ack_err = store
+        .ack_outbox(
+            &run.run_id,
+            OutboxAckRequest {
+                outbox_id,
+                dispatch_message_id: Some("msg-1".to_owned()),
+                mark_consumed: true,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(ack_err.code, "invalid_phase");
+
+    // Failed run must also reject cancel_run.
+    let failed_run = store
+        .create_or_get_run(create_request(
+            "sess-fail",
+            "idem-fail",
+            PeerReviewRoundMode::OneRound,
+            &["claude"],
+        ))
+        .unwrap()
+        .run;
+    store
+        .advance_run(
+            &failed_run.run_id,
+            AdvanceRunRequest {
+                fence: 1,
+                target_phase: PeerReviewPhase::Failed,
+                retry_seat_id: None,
+                retry_target: None,
+                allow_same_payload: false,
+            },
+        )
+        .unwrap();
+    let cancel_failed = store.cancel_run(&failed_run.run_id, None).unwrap_err();
+    assert_eq!(cancel_failed.code, "invalid_phase");
 }
