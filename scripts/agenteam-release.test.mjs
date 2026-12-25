@@ -236,23 +236,64 @@ test('ISS-017 macOS release workflows are decoupled from release.yml and uphold 
   assert.equal(macosWorkflow.concurrency.group, 'agenteam-release-macos-${{ inputs.ref_tag || github.ref_name }}');
   assert.equal(macosWorkflow.concurrency['cancel-in-progress'], false);
   assert.doesNotMatch(macosWorkflowText, /macos-26|self-hosted/i);
-  assert.deepEqual(Object.keys(macosWorkflow.jobs), ['prepare', 'macos_signed', 'macos_unsigned', 'publish_macos_r2']);
+  assert.deepEqual(Object.keys(macosWorkflow.jobs), ['macos_arm64_unsigned', 'macos_arm64_signed', 'publish_macos_r2']);
+  assert.equal(macosWorkflow.jobs.prepare, undefined, 'no shared prepare job may force agenteam-signing on unsigned runs');
+  assert.doesNotMatch(macosWorkflowText, /needs\.prepare/);
 
   // Both build tracks run on the free macos-15 public pool with queue headroom
-  for (const jobId of ['macos_signed', 'macos_unsigned']) {
+  for (const jobId of ['macos_arm64_unsigned', 'macos_arm64_signed']) {
     assert.equal(macosWorkflow.jobs[jobId]['runs-on'], 'macos-15');
     assert.equal(macosWorkflow.jobs[jobId]['timeout-minutes'], 360);
   }
 
-  // ref_tag is validated before checkout and never interpolated into run scripts
-  const prepareSteps = macosWorkflow.jobs.prepare.steps;
-  const validateRefStep = prepareSteps.find(step => step.id === 'ref');
-  assert.ok(validateRefStep, 'prepare job must validate ref_tag');
-  assert.match(validateRefStep.env.REF_TAG, /^\$\{\{\s*inputs\.ref_tag\s*\}\}$/);
-  assert.ok(
-    validateRefStep.run.includes('^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$'),
-    'ref_tag must be validated against the strict SemVer tag regex'
+  // Unsigned internal track is physically decoupled from agenteam-signing:
+  // no environment, no secrets, so `--ref main` dispatches never hit environment protection rules
+  const unsignedJob = macosWorkflow.jobs.macos_arm64_unsigned;
+  const unsignedJobText = extractWorkflowJob(macosWorkflowText, 'macos_arm64_unsigned');
+  assert.equal(unsignedJob.environment, undefined, 'macos_arm64_unsigned must never declare an environment');
+  assert.doesNotMatch(unsignedJobText, /^\s+environment:/m);
+  assert.doesNotMatch(unsignedJobText, /secrets\./);
+  assert.doesNotMatch(unsignedJobText, /agenteam-signing/);
+  assert.match(
+    unsignedJob.if,
+    /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && \(inputs\.mode == 'unsigned_internal' \|\| \(inputs\.mode == 'auto' && github\.ref_type != 'tag'\)\)/
   );
+  assert.doesNotMatch(unsignedJob.if, /signed_notarized/);
+  assert.equal(unsignedJob.concurrency?.['cancel-in-progress'], false);
+  assert.equal(
+    unsignedJob.concurrency?.group,
+    'agenteam-release-macos-unsigned-${{ inputs.ref_tag || github.ref_name }}'
+  );
+
+  // Signed notarized track stays pinned to the agenteam-signing environment and
+  // only runs for explicit signed_notarized or auto dispatched on a tag ref
+  const signedJob = macosWorkflow.jobs.macos_arm64_signed;
+  assert.equal(signedJob.environment, 'agenteam-signing');
+  assert.match(
+    signedJob.if,
+    /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && \(inputs\.mode == 'signed_notarized' \|\| \(inputs\.mode == 'auto' && github\.ref_type == 'tag'\)\)/
+  );
+  assert.doesNotMatch(signedJob.if, /unsigned_internal/);
+
+  // ref_tag is validated before checkout and never interpolated into run scripts
+  for (const jobId of ['macos_arm64_unsigned', 'macos_arm64_signed']) {
+    const steps = macosWorkflow.jobs[jobId].steps;
+    const validateRefStep = steps.find(step => step.id === 'ref');
+    assert.ok(validateRefStep, `${jobId} must validate ref_tag before checkout`);
+    assert.match(validateRefStep.env.REF_TAG, /^\$\{\{\s*inputs\.ref_tag\s*\}\}$/);
+    assert.ok(
+      validateRefStep.run.includes('^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$'),
+      `${jobId} ref_tag must be validated against the strict SemVer tag regex`
+    );
+    const checkoutIndex = steps.findIndex(
+      step => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@')
+    );
+    assert.ok(checkoutIndex !== -1, `${jobId} must checkout the target ref`);
+    assert.ok(
+      steps.indexOf(validateRefStep) < checkoutIndex,
+      `${jobId} must validate ref_tag before checking out`
+    );
+  }
   for (const job of Object.values(macosWorkflow.jobs)) {
     for (const step of job.steps ?? []) {
       assert.doesNotMatch(
@@ -262,17 +303,18 @@ test('ISS-017 macOS release workflows are decoupled from release.yml and uphold 
       );
     }
   }
-  for (const jobId of ['macos_signed', 'macos_unsigned', 'publish_macos_r2']) {
+  for (const jobId of ['macos_arm64_unsigned', 'macos_arm64_signed', 'publish_macos_r2']) {
     const checkout = macosWorkflow.jobs[jobId].steps.find(
       step => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@')
     );
-    assert.ok(checkout, `${jobId} must checkout the validated ref`);
-    assert.match(checkout.with.ref, /^\$\{\{\s*needs\.prepare\.outputs\.checkout_ref\s*\}\}$/);
+    assert.ok(checkout, `${jobId} must checkout the target ref`);
+    assert.equal(checkout.with.ref, '${{ inputs.ref_tag || github.ref_name }}');
   }
 
-  // Effective mode resolution: auto falls back to unsigned_internal when secrets are absent
-  const resolveStep = prepareSteps.find(step => step.id === 'resolve');
-  assert.ok(resolveStep, 'prepare job must resolve the effective mode');
+  // Signing gate lives only inside the protected signed track: all Apple + updater secrets required,
+  // signed_notarized fails loudly when any is missing, auto degrades to a safe skip
+  const signingGateStep = signedJob.steps.find(step => step.id === 'signing_gate');
+  assert.ok(signingGateStep, 'macos_arm64_signed must gate on Apple signing secrets');
   for (const secretName of [
     'APPLE_SIGNING_IDENTITY',
     'APPLE_CERTIFICATE_BASE64',
@@ -282,16 +324,16 @@ test('ISS-017 macOS release workflows are decoupled from release.yml and uphold 
     'APPLE_API_KEY_BASE64',
     'TAURI_SIGNING_PRIVATE_KEY',
   ]) {
-    assert.match(resolveStep.env[secretName], new RegExp(`^\\$\\{\\{\\s*secrets\\.${secretName}\\s*\\}\\}$`));
-    assert.ok(resolveStep.run.includes(`\${${secretName}:-}`), `${secretName} must be part of the signing gate`);
+    assert.match(signingGateStep.env[secretName], new RegExp(`^\\$\\{\\{\\s*secrets\\.${secretName}\\s*\\}\\}$`));
+    assert.ok(signingGateStep.run.includes(`\${${secretName}:-}`), `${secretName} must be part of the signing gate`);
   }
-  assert.match(resolveStep.run, /auto\)/);
-  assert.match(resolveStep.run, /EFFECTIVE_MODE=unsigned_internal/);
-  assert.match(resolveStep.run, /EFFECTIVE_MODE=signed_notarized/);
-  assert.match(resolveStep.run, /echo "effective_mode=\$\{EFFECTIVE_MODE\}" >> "\$GITHUB_OUTPUT"/);
+  assert.match(signingGateStep.run, /signed_notarized requested/);
+  assert.match(signingGateStep.run, /exit 1/);
+  assert.match(signingGateStep.run, /echo "signing_ready=\$\{SIGNING_READY\}" >> "\$GITHUB_OUTPUT"/);
+  assert.equal(signedJob.outputs.artifact_ready, '${{ steps.signing_gate.outputs.signing_ready }}');
 
   // Signed track preserves the original Developer ID / notarization / staple pipeline
-  const signedJobText = extractWorkflowJob(macosWorkflowText, 'macos_signed');
+  const signedJobText = extractWorkflowJob(macosWorkflowText, 'macos_arm64_signed');
   assert.doesNotMatch(signedJobText, /--unsigned/);
   const keychainStep = extractWorkflowStep(
     macosWorkflowText,
@@ -317,22 +359,45 @@ test('ISS-017 macOS release workflows are decoupled from release.yml and uphold 
   assert.match(macosWorkflowText, /xcrun stapler staple "\$DMG_PATH"/);
   assert.match(macosWorkflowText, /com\.apple\.security\.get-task-allow/);
   assert.ok(
-    macosWorkflow.jobs.macos_signed.steps.some(
+    signedJob.steps.some(
       step => step.uses === 'actions/upload-artifact@v4' && step.with.name === 'AgenTeam-macOS-arm64-${{ github.sha }}'
     )
   );
+  const signedGateIndex = signedJob.steps.indexOf(signingGateStep);
+  assert.equal(signedGateIndex, 0, 'signing gate must be the first signed-job step');
+  for (const step of signedJob.steps.slice(signedGateIndex + 1)) {
+    const stepIf = step.if ?? '';
+    const isCleanup = typeof step.name === 'string' && step.name.startsWith('Clean up ephemeral macOS signing keychain');
+    assert.ok(
+      stepIf.includes("steps.signing_gate.outputs.signing_ready == 'true'"),
+      `signed step must be gated by signing_ready: ${step.name ?? step.uses}`
+    );
+    if (isCleanup) assert.ok(stepIf.includes('always()'), 'keychain cleanup must still run after failures');
+  }
 
   // Unsigned track produces an unmistakably internal DMG artifact and never touches R2 / latest-macos.json
-  const unsignedJobText = extractWorkflowJob(macosWorkflowText, 'macos_unsigned');
   assert.match(unsignedJobText, /\.\/build_macos\.sh --ci --unsigned --target aarch64-apple-darwin/);
   assert.match(unsignedJobText, /AgenTeam_\$\{VERSION\}_aarch64-unsigned-internal\.dmg/);
   assert.match(unsignedJobText, /SHA256SUMS\.macos-unsigned/);
   assert.match(unsignedJobText, /README-UNSIGNED-INSTALL\.txt/);
   assert.match(unsignedJobText, /xattr -cr \/Applications\/AgenTeam\.app/);
   assert.doesNotMatch(unsignedJobText, /publish-r2-release|agenteam-release\.mjs|latest-macos\.json|publish_macos_r2/);
-  const unsignedUpload = macosWorkflow.jobs.macos_unsigned.steps.find(
-    step => step.uses === 'actions/upload-artifact@v4'
+  assert.doesNotMatch(unsignedJobText, /APPLE_|TAURI_SIGNING_PRIVATE_KEY|notarytool|stapler/);
+  const unsignedIdentityStep = unsignedJob.steps.find(step => step.id === 'identity');
+  assert.ok(unsignedIdentityStep, 'unsigned track must verify package.json version matches ref_tag');
+  assert.match(unsignedIdentityStep.run, /version=\$\{VERSION\}/);
+  const unsignedPackageStep = unsignedJob.steps.find(
+    step => step.name === 'Package unsigned internal DMG, checksums, and install notice'
   );
+  assert.ok(unsignedPackageStep, 'unsigned track must package the internal DMG');
+  const readmeHeredoc = unsignedPackageStep.run.match(/<<'EOF'\n([\s\S]*?)\nEOF\n/);
+  assert.ok(readmeHeredoc, 'unsigned packaging step must write README-UNSIGNED-INSTALL.txt via heredoc');
+  for (const line of readmeHeredoc[1].split('\n')) {
+    assert.equal(/^\s/.test(line), false, `README line must not carry YAML indentation: ${JSON.stringify(line)}`);
+  }
+  assert.ok(readmeHeredoc[1].startsWith('AgenTeam macOS (aarch64) unsigned internal test build'));
+  assert.ok(readmeHeredoc[1].includes('xattr -cr /Applications/AgenTeam.app'));
+  const unsignedUpload = unsignedJob.steps.find(step => step.uses === 'actions/upload-artifact@v4');
   assert.ok(unsignedUpload, 'unsigned track must upload a workflow artifact');
   assert.equal(
     unsignedUpload.with.name,
@@ -342,12 +407,25 @@ test('ISS-017 macOS release workflows are decoupled from release.yml and uphold 
   assert.equal(unsignedUpload.with['if-no-files-found'], 'error');
 
   // Hard safety lock: publish_macos_r2 only runs for signed_notarized + explicit publish + signed artifact
+  // and never gets triggered by the unsigned_internal track
   const publishJob = macosWorkflow.jobs.publish_macos_r2;
-  assert.deepEqual(publishJob.needs, ['prepare', 'macos_signed']);
-  assert.match(publishJob.if, /needs\.prepare\.outputs\.effective_mode == 'signed_notarized'/);
+  assert.deepEqual(publishJob.needs, ['macos_arm64_signed']);
+  assert.equal(publishJob.environment, 'agenteam-signing');
   assert.match(publishJob.if, /inputs\.publish_macos_r2 == true/);
-  assert.match(publishJob.if, /needs\.macos_signed\.outputs\.artifact_ready == 'true'/);
+  assert.match(publishJob.if, /needs\.macos_arm64_signed\.outputs\.artifact_ready == 'true'/);
+  assert.match(
+    publishJob.if,
+    /\(inputs\.mode == 'signed_notarized' \|\| \(inputs\.mode == 'auto' && github\.ref_type == 'tag'\)\)/
+  );
   assert.doesNotMatch(publishJob.if, /unsigned/);
+  assert.equal(unsignedJob.needs, undefined, 'unsigned track must run independently without needs');
+  for (const [jobId, job] of Object.entries(macosWorkflow.jobs)) {
+    const needs = Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : [];
+    assert.ok(
+      !needs.includes('macos_arm64_unsigned'),
+      `${jobId} must not depend on the unsigned track`
+    );
+  }
   const publishJobText = extractWorkflowJob(macosWorkflowText, 'publish_macos_r2');
   assert.match(
     publishJobText,
@@ -398,7 +476,7 @@ test('release-macos.yml ref_tag validation regex rejects shell-injection and non
   }
 });
 
-test('release-macos.yml mode resolution never lets unsigned_internal become signed_notarized', async t => {
+test('release-macos.yml signing gate never lets unsigned_internal become signed_notarized', async t => {
   const bash = resolvePosixBash();
   const bashProbe = bash ? spawnSync(bash, ['-c', 'true'], { encoding: 'utf8' }) : null;
   if (!bash || bashProbe.error || bashProbe.status !== 0) {
@@ -407,8 +485,8 @@ test('release-macos.yml mode resolution never lets unsigned_internal become sign
   }
   const workflowText = await readFile(resolve(import.meta.dirname, '../.github/workflows/release-macos.yml'), 'utf8');
   const workflow = parseYaml(workflowText);
-  const resolveStep = workflow.jobs.prepare.steps.find(step => step.id === 'resolve');
-  assert.ok(resolveStep, 'prepare job must resolve the effective mode');
+  const gateStep = workflow.jobs.macos_arm64_signed.steps.find(step => step.id === 'signing_gate');
+  assert.ok(gateStep, 'macos_arm64_signed must define the signing_gate step');
   const secretNames = [
     'APPLE_SIGNING_IDENTITY',
     'APPLE_CERTIFICATE_BASE64',
@@ -420,7 +498,7 @@ test('release-macos.yml mode resolution never lets unsigned_internal become sign
   ];
   const dir = await scratch(t);
   let sequence = 0;
-  const runMode = async (requestedMode, secretsPresent) => {
+  const runGate = async (requestedMode, secretsPresent) => {
     const outputName = `github-output-${++sequence}.txt`;
     const env = {
       ...process.env,
@@ -428,7 +506,7 @@ test('release-macos.yml mode resolution never lets unsigned_internal become sign
       GITHUB_OUTPUT: outputName,
     };
     for (const name of secretNames) env[name] = secretsPresent ? 'fixture-value' : '';
-    const result = spawnSync(bash, ['-c', `set -euo pipefail\n${resolveStep.run}`], {
+    const result = spawnSync(bash, ['-c', `set -euo pipefail\n${gateStep.run}`], {
       encoding: 'utf8',
       env,
       cwd: dir,
@@ -439,18 +517,21 @@ test('release-macos.yml mode resolution never lets unsigned_internal become sign
     } catch {
       output = '';
     }
-    return { status: result.status, output, stderr: result.stderr };
+    return { status: result.status, output, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
   };
 
-  assert.match((await runMode('auto', false)).output, /effective_mode=unsigned_internal/);
-  assert.match((await runMode('auto', true)).output, /effective_mode=signed_notarized/);
-  assert.match((await runMode('unsigned_internal', true)).output, /effective_mode=unsigned_internal/);
-  assert.match((await runMode('unsigned_internal', false)).output, /effective_mode=unsigned_internal/);
-  assert.match((await runMode('signed_notarized', true)).output, /effective_mode=signed_notarized/);
-  const refused = await runMode('signed_notarized', false);
+  assert.match((await runGate('auto', false)).output, /signing_ready=false/);
+  assert.match((await runGate('auto', true)).output, /signing_ready=true/);
+  assert.match((await runGate('unsigned_internal', true)).output, /signing_ready=false/);
+  assert.match((await runGate('unsigned_internal', false)).output, /signing_ready=false/);
+  assert.match((await runGate('signed_notarized', true)).output, /signing_ready=true/);
+  const refused = await runGate('signed_notarized', false);
   assert.notEqual(refused.status, 0, 'signed_notarized must fail loudly when secrets are missing');
   assert.match(refused.stderr, /signed_notarized requested/);
-  assert.doesNotMatch(refused.output, /effective_mode=/);
+  assert.doesNotMatch(refused.output, /signing_ready=true/);
+  const autoMissing = await runGate('auto', false);
+  assert.equal(autoMissing.status, 0, 'auto with missing secrets must safely skip instead of failing');
+  assert.match(autoMissing.stdout + autoMissing.stderr, /skipping signed & notarized/);
 });
 
 test('.github/workflows YAML files parse cleanly and declare jobs', async () => {
