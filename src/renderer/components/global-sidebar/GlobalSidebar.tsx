@@ -76,6 +76,16 @@ import SessionStatsModal from '@/components/SessionStatsModal';
 import SessionContextMenu from '@/components/SessionContextMenu';
 import SessionTagBadge from '@/components/SessionTagBadge';
 import { EmployeeCapsule, getSidebarTailMinWidthClass } from './EmployeeCapsule';
+import {
+  clampHoverPreviewPosition,
+  notifyHoverPreviewOpened,
+  SessionHoverPreviewCard,
+  SIDEBAR_HOVER_PREVIEW_DELAY_MS,
+  SIDEBAR_HOVER_PREVIEW_LEAVE_GRACE_MS,
+  subscribeHoverPreviewPeer,
+  type HoverPreviewPosition,
+  type HoverPreviewStatusTone,
+} from './SessionHoverPreviewCard';
 import { useEmployeeCapsules, type Capsule } from '@/api/employeeCapsules';
 import { requestMatterFocus } from '@/features/project-management/matterFocus';
 import TabActivityIndicator from '@/components/TabActivityIndicator';
@@ -3850,11 +3860,128 @@ function SessionRow({
   const menuRef = useRef<HTMLButtonElement | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const suppressNextClickRef = useRef(false);
+  const hoverShowTimerRef = useRef<number | null>(null);
+  const hoverHideTimerRef = useRef<number | null>(null);
+  const [hoverPreview, setHoverPreview] = useState<{
+    position: HoverPreviewPosition;
+    openedAt: Date;
+  } | null>(null);
+
+  const clearHoverTimers = useCallback(() => {
+    if (hoverShowTimerRef.current !== null) {
+      window.clearTimeout(hoverShowTimerRef.current);
+      hoverShowTimerRef.current = null;
+    }
+    if (hoverHideTimerRef.current !== null) {
+      window.clearTimeout(hoverHideTimerRef.current);
+      hoverHideTimerRef.current = null;
+    }
+  }, []);
+
+  const hideHoverPreviewNow = useCallback(() => {
+    clearHoverTimers();
+    setHoverPreview(null);
+  }, [clearHoverTimers]);
+
+  useCloseLayer(() => {
+    if (!hoverPreview) return false;
+    hideHoverPreviewNow();
+    return true;
+  }, 60);
+
+  useEffect(() => {
+    if (!hoverPreview) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposingEvent(event)) return;
+      if (event.key === 'Escape') {
+        hideHoverPreviewNow();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [hoverPreview, hideHoverPreviewNow]);
+
+  useEffect(() => {
+    return subscribeHoverPreviewPeer(session.id, hideHoverPreviewNow);
+  }, [session.id, hideHoverPreviewNow]);
+
+  useEffect(() => {
+    return clearHoverTimers;
+  }, [clearHoverTimers]);
+
+  const scheduleHoverPreview = useCallback(() => {
+    if (active || menuOpen || dragGhost) return;
+    if (hoverHideTimerRef.current !== null) {
+      window.clearTimeout(hoverHideTimerRef.current);
+      hoverHideTimerRef.current = null;
+    }
+    if (hoverPreview) return;
+    if (hoverShowTimerRef.current !== null) {
+      window.clearTimeout(hoverShowTimerRef.current);
+    }
+    hoverShowTimerRef.current = window.setTimeout(() => {
+      hoverShowTimerRef.current = null;
+      const rowEl = rowRef.current;
+      if (!rowEl) return;
+      const anchorRect = rowEl.getBoundingClientRect();
+      const sidebarEl = rowEl.closest('aside');
+      const sidebarRect = sidebarEl
+        ? sidebarEl.getBoundingClientRect()
+        : { left: anchorRect.left, right: anchorRect.right };
+      const position = clampHoverPreviewPosition({
+        anchorRect,
+        sidebarRect,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      });
+      notifyHoverPreviewOpened(session.id);
+      setHoverPreview({ position, openedAt: new Date() });
+    }, SIDEBAR_HOVER_PREVIEW_DELAY_MS);
+  }, [active, dragGhost, hoverPreview, menuOpen, session.id]);
+
+  const scheduleHoverPreviewHide = useCallback(() => {
+    if (hoverShowTimerRef.current !== null) {
+      window.clearTimeout(hoverShowTimerRef.current);
+      hoverShowTimerRef.current = null;
+    }
+    if (!hoverPreview) return;
+    if (hoverHideTimerRef.current !== null) {
+      window.clearTimeout(hoverHideTimerRef.current);
+    }
+    hoverHideTimerRef.current = window.setTimeout(() => {
+      hoverHideTimerRef.current = null;
+      setHoverPreview(null);
+    }, SIDEBAR_HOVER_PREVIEW_LEAVE_GRACE_MS);
+  }, [hoverPreview]);
+
+  const cancelHoverPreviewHide = useCallback(() => {
+    if (hoverHideTimerRef.current !== null) {
+      window.clearTimeout(hoverHideTimerRef.current);
+      hoverHideTimerRef.current = null;
+    }
+  }, []);
+
   const setMenu = useCallback((open: boolean) => {
+    if (open) hideHoverPreviewNow();
     setMenuOpen(open);
     onMenuOpenChange(open);
-  }, [onMenuOpenChange]);
+  }, [hideHoverPreviewNow, onMenuOpenChange]);
   useNestedInteractionCleanup(onMenuOpenChange);
+
+  const hoverStatusTone: HoverPreviewStatusTone = capsule?.status === 'error' || activity === 'error'
+    ? 'error'
+    : capsule?.status === 'needs_you' || waiting
+      ? 'waiting'
+      : capsule?.status === 'working' || activity === 'running'
+        ? 'running'
+        : completedUnread || activity === 'completed'
+          ? 'completed'
+          : 'idle';
+  const hoverStatusLabel = capsule
+    ? t(`globalSidebar.capsule.${capsule.status}`, { count: capsule.count })
+    : statusLabel;
+  const hoverPreviewText = (session.lastMessagePreview ?? '').trim() || undefined;
+  const visibleHoverPreview = !active && !menuOpen && !dragGhost ? hoverPreview : null;
 
   const triggerPopout = useCallback(
     (position?: { x: number; y: number }) => {
@@ -3963,7 +4090,12 @@ function SessionRow({
       data-global-sidebar-session-row
       data-global-sidebar-leader-row={isLeader || undefined}
       data-session-activity={activity ?? (unreadNotificationCount > 0 ? 'unread' : 'idle')}
-      onPointerDown={handleRowPointerDown}
+      onMouseEnter={scheduleHoverPreview}
+      onMouseLeave={scheduleHoverPreviewHide}
+      onPointerDown={(event) => {
+        hideHoverPreviewNow();
+        handleRowPointerDown(event);
+      }}
       onMouseDown={(event) => {
         if (event.button === 2) {
           event.preventDefault();
@@ -3979,10 +4111,18 @@ function SessionRow({
         type="button"
         onClick={() => {
           if (suppressNextClickRef.current) return;
+          hideHoverPreviewNow();
           onOpen();
         }}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(':focus-visible')) {
+            scheduleHoverPreview();
+          }
+        }}
+        onBlur={scheduleHoverPreviewHide}
         onDoubleClick={(event) => {
           event.preventDefault();
+          hideHoverPreviewNow();
           triggerPopout();
         }}
         aria-description={statusLabel}
@@ -4105,6 +4245,24 @@ function SessionRow({
         onSessionUpdated={onSessionUpdated}
         onGlobalTagChange={onGlobalTagChange}
       />
+      {visibleHoverPreview && (
+        <SessionHoverPreviewCard
+          title={displayTitle}
+          teamName={teamLabel}
+          statusLabel={hoverStatusLabel}
+          statusTone={hoverStatusTone}
+          previewText={hoverPreviewText}
+          relativeTime={formatTime(session.lastActiveAt, visibleHoverPreview.openedAt, locale)}
+          jumpLabel={t('globalSidebar.hoverPreview.jumpToSession')}
+          position={visibleHoverPreview.position}
+          onJump={() => {
+            hideHoverPreviewNow();
+            onOpen();
+          }}
+          onMouseEnter={cancelHoverPreviewHide}
+          onMouseLeave={scheduleHoverPreviewHide}
+        />
+      )}
       {dragGhost && typeof document !== 'undefined' && createPortal(
         <div
           data-global-sidebar-popout-drag-ghost

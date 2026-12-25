@@ -51,6 +51,8 @@ import {
   HistoryIcon,
   LoaderIcon,
   ComposeIcon,
+  ExpandIcon,
+  MinimizeIcon,
   PanelRightIcon,
   UndoIcon,
   TerminalIcon,
@@ -75,6 +77,11 @@ import { useTranslation } from 'react-i18next';
 import { track } from '@/analytics';
 import type { HistoryEntrySource } from '@/analytics';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
+import {
+  setFocusReadingMode,
+  toggleFocusReadingMode,
+  useFocusReadingMode,
+} from '@/utils/focusReadingMode';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import WorkspaceIcon from '@/components/launcher/WorkspaceIcon';
 import { useToast } from '@/components/Toast';
@@ -1441,6 +1448,32 @@ export default function Chat({
   }, [terminalPinned, terminalAlive, splitFile, cancelFilePreview]);
 
   const shouldUseWorkspaceOverlay = workspacePanelMode === 'overlay';
+  const focusReadingMode = useFocusReadingMode();
+
+  useCloseLayer(() => {
+    if (!focusReadingMode || !isActive) return false;
+    setFocusReadingMode(false);
+    return true;
+  }, 30);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const handleFocusReadingShortcut = (event: KeyboardEvent) => {
+      if (isImeComposingEvent(event)) return;
+      if (event.key === 'Escape' && focusReadingMode) {
+        event.preventDefault();
+        setFocusReadingMode(false);
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+        && (event.key === '\\' || event.code === 'Backslash')) {
+        event.preventDefault();
+        toggleFocusReadingMode();
+      }
+    };
+    window.addEventListener('keydown', handleFocusReadingShortcut);
+    return () => window.removeEventListener('keydown', handleFocusReadingShortcut);
+  }, [focusReadingMode, isActive]);
 
   // Cmd+W: split panel visible → always close the active view first (no focus detection).
   // Simpler mental model: Cmd+W closes from right to left, outside to inside.
@@ -7231,12 +7264,26 @@ export default function Chat({
         }
       >
         <div
-          className="flex min-w-0 flex-1 flex-col overflow-hidden"
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
           data-chat-conversation
         >
+          {focusReadingMode && isActive && (
+            <button
+              type="button"
+              data-focus-reading-exit
+              onClick={() => setFocusReadingMode(false)}
+              className="motion-control absolute right-5 top-3 z-30 inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 text-xs font-medium text-[var(--ink-muted)] shadow-sm hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <MinimizeIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>{t('shell.header.exitFocusReading')}</span>
+            </button>
+          )}
           {/* Compact header - single row */}
           {!hideHeader && (
-          <div className="relative z-10 flex h-12 flex-shrink-0 items-center justify-between bg-[var(--chat-surface)] px-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-gradient-to-b after:from-[var(--chat-surface)] after:to-[var(--chat-surface-a0)]">
+          <div
+            data-chat-header
+            className="relative z-10 flex h-12 flex-shrink-0 items-center justify-between bg-[var(--chat-surface)] px-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-gradient-to-b after:from-[var(--chat-surface)] after:to-[var(--chat-surface-a0)]"
+          >
             <div className="flex min-w-0 items-center gap-2">
               {/* Project name */}
               {currentTeamDisplayName && (
@@ -7414,6 +7461,20 @@ export default function Chat({
                   </button>
                 </>
               )}
+              {/* Focus reading mode toggle */}
+              <button
+                type="button"
+                data-focus-reading-toggle
+                aria-pressed={focusReadingMode}
+                onClick={() => toggleFocusReadingMode()}
+                title={`${t('shell.header.focusReading')} (Ctrl+\\)`}
+                className="motion-control flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+              >
+                <ExpandIcon className="h-3.5 w-3.5 flex-shrink-0" />
+                {!splitFile && (
+                  <span>{t('shell.header.focusReading')}</span>
+                )}
+              </button>
               {/* Workspace toggle button - always visible when workspace is hidden */}
               {!showWorkspace && (
                 <Tip
@@ -8040,7 +8101,7 @@ export default function Chat({
               className={`flex flex-col p-2 ${
                 shouldUseWorkspaceOverlay
                   ? 'absolute bottom-0 right-0 top-0 z-50 w-[340px] max-w-[85%] bg-transparent pointer-events-none'
-                  : `bg-[var(--chat-surface)] w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--breakpoint-mobile))] ${
+                  : `bg-[var(--chat-surface)] w-[var(--workspace-user-width,var(--chat-workspace-panel-width))] min-w-[var(--sidebar-min-width)] max-w-[calc(100%-var(--chat-workspace-inline-min-content-width))] ${
                       showWorkspace
                         ? 'relative z-10 shrink-0'
                         : 'pointer-events-none absolute inset-y-0 right-0 z-20'

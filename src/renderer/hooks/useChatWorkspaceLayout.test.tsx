@@ -31,7 +31,7 @@ function DisclosureFixture() {
 describe('Chat container layout', () => {
   beforeEach(() => {
     renders = 0;
-    containerWidth = 1000;
+    containerWidth = 1160;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: containerWidth } as DOMRect));
     vi.stubGlobal('ResizeObserver', class {
       constructor(callback: () => void) { notify = callback; }
@@ -41,18 +41,29 @@ describe('Chat container layout', () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+  it('uses 800px inline content threshold so 1280px desktop (1024px chat pane) opens overlay without reflowing chat', () => {
+    containerWidth = 1024; // 1280px viewport - 256px sidebar; 1024 - 320 = 704 < 800 -> overlay
+    render(<StrictMode><Fixture /></StrictMode>);
+    const chat = screen.getByTestId('chat');
+    expect(chat).toHaveAttribute('data-mode', 'overlay');
+    expect(chat).toHaveAttribute('data-narrow', 'false');
+
+    act(() => { containerWidth = 1184; notify(); }); // 1440px viewport - 256px sidebar; 1184 - 320 = 864 >= 800 -> inline
+    expect(chat).toHaveAttribute('data-mode', 'inline');
+  });
+
   it('responds to container changes without window resize and preserves hidden-tab geometry', () => {
     const windowWidth = window.innerWidth;
     const view = render(<StrictMode><Fixture /></StrictMode>);
     const chat = screen.getByTestId('chat');
     expect(chat).toHaveAttribute('data-mode', 'inline');
-    act(() => { containerWidth = 900; notify(); });
+    act(() => { containerWidth = 1024; notify(); });
     expect(chat).toHaveAttribute('data-mode', 'overlay');
     expect(window.innerWidth).toBe(windowWidth);
     act(() => { containerWidth = 0; notify(); });
     expect(chat).toHaveAttribute('data-mode', 'overlay');
     expect(chat).toHaveAttribute('data-narrow', 'false');
-    act(() => { containerWidth = 1000; notify(); });
+    act(() => { containerWidth = 1160; notify(); });
     expect(chat).toHaveAttribute('data-mode', 'inline');
     view.unmount();
     expect(disconnected).toHaveBeenCalled();
@@ -61,7 +72,7 @@ describe('Chat container layout', () => {
   it('does not rerender on every pixel while decisions are unchanged', () => {
     render(<Fixture />);
     // React can invoke the state owner once to settle a same-value update.
-    act(() => { containerWidth = 1001; notify(); });
+    act(() => { containerWidth = 1161; notify(); });
     const before = renders;
     for (let i = 0; i < 10; i++) act(() => { containerWidth += 1; notify(); });
     expect(renders).toBe(before);
@@ -72,7 +83,7 @@ describe('Chat container layout', () => {
     const view = render(<Fixture split />);
     const chat = screen.getByTestId('chat');
     expect(chat).toHaveAttribute('data-ready', 'false');
-    act(() => { containerWidth = 1920; notify(); });
+    act(() => { containerWidth = 2240; notify(); });
     expect(chat).toHaveAttribute('data-ready', 'true');
     expect(chat).toHaveAttribute('data-mode', 'inline');
     view.rerender(<Fixture split ratio={0.49} />);
@@ -80,7 +91,7 @@ describe('Chat container layout', () => {
     view.rerender(<Fixture split browser />);
     act(() => { containerWidth = 600; notify(); });
     expect(chat).toHaveAttribute('data-fullscreen', 'true');
-    act(() => { containerWidth = 1000; notify(); });
+    act(() => { containerWidth = 1160; notify(); });
     expect(chat).toHaveAttribute('data-fullscreen', 'false');
   });
 
@@ -89,15 +100,15 @@ describe('Chat container layout', () => {
     act(() => screen.getByText('Open').click());
     const pane = screen.getByTestId('disclosure');
     expect(pane).toHaveAttribute('data-motion', 'expand');
-    act(() => { containerWidth = 860; notify(); });
+    act(() => { containerWidth = 960; notify(); });
     expect(pane).toHaveAttribute('data-motion', '');
-    act(() => { containerWidth = 996; notify(); });
+    act(() => { containerWidth = 1160; notify(); });
     expect(pane).toHaveAttribute('data-motion', '');
     expect(pane).toHaveAttribute('data-visible', 'true');
     act(() => notify());
     expect(pane).toHaveAttribute('data-motion', '');
     act(() => screen.getByText('Close').click());
-    act(() => { containerWidth = 900; notify(); });
+    act(() => { containerWidth = 1024; notify(); });
     expect(pane).toHaveAttribute('data-visible', 'false');
   });
 

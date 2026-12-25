@@ -1076,6 +1076,8 @@
       "newChat": "新建对话",
       "newChatShort": "新对话",
       "history": "历史",
+      "focusReading": "专注阅读",
+      "exitFocusReading": "退出专注（Esc）",
       "expandWorkspace": "展开项目",
       "newTurn": "开启新轮次",
       "newTurnConfirmTitle": "开启新轮次",

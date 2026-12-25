@@ -1076,6 +1076,8 @@
       "newChat": "New chat",
       "newChatShort": "New chat",
       "history": "History",
+      "focusReading": "Focus",
+      "exitFocusReading": "Exit focus (Esc)",
       "expandWorkspace": "Expand project",
       "newTurn": "New turn",
       "newTurnConfirmTitle": "Start new turn",

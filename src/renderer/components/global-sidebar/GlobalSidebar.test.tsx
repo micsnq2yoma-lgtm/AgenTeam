@@ -4991,4 +4991,97 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       /\[data-global-sidebar-session-row\]:is\(:hover, :focus-within, \[data-menu-open='true'\]\)\s+\.global-sidebar-capsule\s*\{\s*min-width:\s*0;/,
     );
   });
+
+  it('shows 220ms silent hover preview card for non-active rows, cancels on early leave, closes on Escape, and coexists with #573 completed unread dot', () => {
+    vi.useFakeTimers();
+    try {
+      mocks.forcedRail = false;
+      const now = Date.now();
+      mocks.projects.push({
+        id: 'proj-hover-preview',
+        name: 'AgenTeam',
+        path: '/work/hover-preview',
+      });
+      mocks.taskData.sessions.push(
+        {
+          id: 'sess-active-leader',
+          agentDir: '/work/hover-preview',
+          title: '项目负责人',
+          lastMessagePreview: '当前活跃会话内容',
+          createdAt: new Date(now - 60_000).toISOString(),
+          lastActiveAt: new Date(now - 5_000).toISOString(),
+        },
+        {
+          id: 'sess-completed-worker',
+          agentDir: '/work/hover-preview',
+          title: 'GPT 员工一号',
+          lastMessagePreview: '记忆导入回归测试全部通过',
+          createdAt: new Date(now - 60_000).toISOString(),
+          lastActiveAt: new Date(now - 10_000).toISOString(),
+        },
+      );
+      mocks.activity = new Map([
+        ['sess-completed-worker', 'completed'],
+      ]);
+
+      const onOpenSession = vi.fn();
+      renderSidebar({
+        activeWorkspacePath: '/work/hover-preview',
+        activeTab: {
+          id: 'tab-hover-leader',
+          agentDir: '/work/hover-preview',
+          sessionId: 'sess-active-leader',
+          view: 'chat',
+          title: '项目负责人',
+          isGenerating: false,
+          hasUnread: false,
+          sidecarConfigDisposition: 'adopt',
+        },
+        onOpenSession,
+      });
+      expandAllTeamCards();
+
+      const activeRow = screen.getByRole('button', { name: /项目负责人/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
+      const workerRow = screen.getByRole('button', { name: /GPT 员工一号/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
+
+      // PR #573 completed unread green dot remains intact on the non-active completed session row.
+      expect(workerRow.querySelector('[data-session-status-dot="completed"]')).not.toBeNull();
+
+      // Active session row does not trigger hover preview even after 220ms.
+      fireEvent.mouseEnter(activeRow);
+      act(() => { vi.advanceTimersByTime(260); });
+      expect(screen.queryByTestId('session-hover-preview-card')).toBeNull();
+      fireEvent.mouseLeave(activeRow);
+
+      // Leaving before 220ms cancels the hover preview.
+      fireEvent.mouseEnter(workerRow);
+      act(() => { vi.advanceTimersByTime(150); });
+      fireEvent.mouseLeave(workerRow);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(screen.queryByTestId('session-hover-preview-card')).toBeNull();
+
+      // Staying 220ms on non-active row opens pure in-memory preview card.
+      fireEvent.mouseEnter(workerRow);
+      act(() => { vi.advanceTimersByTime(220); });
+      const card = screen.getByTestId('session-hover-preview-card');
+      expect(card).toBeInTheDocument();
+      expect(within(card).getByText('记忆导入回归测试全部通过')).toBeInTheDocument();
+
+      // Escape closes the card via useCloseLayer.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByTestId('session-hover-preview-card')).toBeNull();
+
+      // Re-open and click jump button navigates to the session and closes card.
+      fireEvent.mouseEnter(workerRow);
+      act(() => { vi.advanceTimersByTime(220); });
+      const jumpBtn = within(screen.getByTestId('session-hover-preview-card')).getByRole('button', {
+        name: String(i18n.t('app:globalSidebar.hoverPreview.jumpToSession')),
+      });
+      fireEvent.click(jumpBtn);
+      expect(onOpenSession).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('session-hover-preview-card')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

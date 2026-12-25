@@ -75,6 +75,9 @@
       "error": "上次运行出错",
       "idle": "空闲"
     },
+    "hoverPreview": {
+      "jumpToSession": "跳转该会话"
+    },
     "resize": "调整侧边栏宽度",
     "resizeHint": "拖动调整宽度，双击或按 Enter 恢复默认",
     "resizeSaveFailed": "宽度已调整，但未能保存，下次启动可能恢复原设置",

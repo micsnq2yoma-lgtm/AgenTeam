@@ -45,15 +45,20 @@ export function useChatWorkspaceLayout({
         const value = Number.parseFloat(style.getPropertyValue(name));
         return Number.isFinite(value) && value > 0 ? value : fallback;
       };
-      const contentMinWidthPx = token('--breakpoint-mobile', DEFAULT_WORKSPACE_LAYOUT_METRICS.contentMinWidthPx);
-      const isNarrowLayout = width < contentMinWidthPx;
+      const mobileBreakpointPx = token('--breakpoint-mobile', DEFAULT_WORKSPACE_LAYOUT_METRICS.contentMinWidthPx);
+      const inlineContentMinWidthPx = token(
+        '--chat-workspace-inline-min-content-width',
+        DEFAULT_WORKSPACE_LAYOUT_METRICS.inlineContentMinWidthPx,
+      );
+      const isNarrowLayout = width < mobileBreakpointPx;
       const browserUsesFullscreen = shouldPresentBrowserFullscreen({
         browserPresented, splitViewEnabled, narrowLayout: isNarrowLayout,
       });
       const workspacePanelMode = resolveWorkspacePanelMode({
         containerWidthPx: width,
         splitPanelVisible: splitViewEnabled && splitPanelVisible && !browserUsesFullscreen,
-        splitRatio, contentMinWidthPx,
+        splitRatio,
+        contentMinWidthPx: inlineContentMinWidthPx,
         sidebarMinWidthPx: token('--sidebar-min-width', DEFAULT_WORKSPACE_LAYOUT_METRICS.sidebarMinWidthPx),
         sidebarWidthRatio: token('--chat-workspace-panel-ratio', DEFAULT_WORKSPACE_LAYOUT_METRICS.sidebarWidthRatio),
       });

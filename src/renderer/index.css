@@ -9,8 +9,17 @@
   --radius-panel: 16px;
   --duration-instant: 150ms;
   --duration-switch: 120ms;
-  --ease-switch: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --ease-switch: cubic-bezier(0.2, 0, 0, 1);
   --ease-spatial: cubic-bezier(0.165, 0.84, 0.44, 1);
+  /* ISS-041 restrained motion constitution tokens (coexist with legacy --duration-*) */
+  --motion-ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --motion-control: 120ms;
+  --motion-hover-delay: 220ms;
+  --motion-hover-in: 160ms;
+  --motion-hover-shift: 4px;
+  --motion-panel-in: 200ms;
+  --motion-panel-out: 0ms;
+  --motion-disclosure: 0ms;
   --send-cta-bg: var(--button-primary-bg);
   --send-cta-hover: var(--button-primary-bg-hover);
   --brand-fill: var(--accent);
@@ -51,7 +60,46 @@ html[data-color-scheme='dark'] {
     --duration-switch: 0ms !important;
     --duration-fast: 0ms !important;
     --duration-normal: 0ms !important;
+    --motion-control: 0ms !important;
+    --motion-hover-in: 0ms !important;
+    --motion-panel-in: 0ms !important;
+    --motion-panel-out: 0ms !important;
   }
+  .motion-control {
+    transition: none;
+  }
+  .motion-popover,
+  .motion-panel {
+    animation: none;
+  }
+}
+
+.motion-control {
+  transition:
+    color var(--motion-control) ease-out,
+    background-color var(--motion-control) ease-out,
+    border-color var(--motion-control) ease-out;
+}
+.motion-control:active {
+  transform: none !important;
+}
+@keyframes motion-popover-in {
+  from {
+    opacity: 0;
+    translate: calc(-1 * var(--motion-hover-shift)) 0;
+  }
+}
+.motion-popover {
+  animation: motion-popover-in var(--motion-hover-in) var(--motion-ease-out);
+}
+@keyframes motion-panel-in {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+.motion-panel {
+  animation: motion-panel-in var(--motion-panel-in) var(--motion-ease-out);
 }
 
 /* @tailwindcss/typography 已于 v2.4 移除：其 prose 字阶（h1=2em/700 等）与产品
@@ -438,6 +486,7 @@ html[data-color-scheme='dark'] .composer-surface.launcher-composer {
 :root {
   /* Layout and spacing are product structure, not Theme identity. */
   --breakpoint-mobile: 640px;
+  --chat-workspace-inline-min-content-width: 800px;
   --global-sidebar-expanded-width: 256px;
   --global-sidebar-flyout-width: 320px;
   --global-sidebar-rail-width: 64px;
@@ -1727,21 +1776,32 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
    settles into the final one-shot flex layout. Overlay mode only moves the
    panel because it does not resize the conversation. */
 [data-chat-workspace-panel-motion='expand'] {
-  animation: chat-workspace-panel-expand var(--duration-normal) var(--ease-in-out) backwards;
+  animation: chat-workspace-panel-expand var(--motion-panel-in) var(--motion-ease-out) backwards;
 }
 
 [data-chat-workspace-panel-motion='collapse'] {
-  animation: chat-workspace-panel-collapse var(--duration-normal) var(--ease-in-out) forwards;
+  animation: none;
 }
 
 [data-chat-workspace-motion='expand'] > [data-chat-conversation] {
   --chat-workspace-follow-offset: max(16.6667%, var(--chat-workspace-min-center-shift));
-  animation: chat-workspace-conversation-follow var(--duration-normal) var(--ease-in-out) backwards;
+  animation: chat-workspace-conversation-follow var(--motion-panel-in) var(--motion-ease-out) backwards;
 }
 
 [data-chat-workspace-motion='collapse'] > [data-chat-conversation] {
-  --chat-workspace-follow-offset: min(-12.5%, var(--chat-workspace-min-center-shift-negative));
-  animation: chat-workspace-conversation-follow var(--duration-normal) var(--ease-in-out) backwards;
+  animation: none;
+}
+
+/* ISS-041 Focus Reading wide canvas: hides chrome without breaking scrollbarGutter centering. */
+html[data-focus-reading='true'] [data-app-shell] > .global-sidebar,
+html[data-focus-reading='true'] [data-app-shell] > .global-sidebar-resize-handle,
+html[data-focus-reading='true'] [data-chat-workspace-panel],
+html[data-focus-reading='true'] [data-chat-header] {
+  display: none !important;
+}
+
+html[data-focus-reading='true'] [data-chat-conversation] [data-focus-reading-canvas] {
+  padding-top: 2rem;
 }
 
 @keyframes chat-workspace-panel-expand {
