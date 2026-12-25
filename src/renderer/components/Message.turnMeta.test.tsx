@@ -147,10 +147,14 @@ describe('Message — assistant turn meta footer', () => {
     });
     const streaming = render(<Message message={message} isLoading />);
     expect(screen.queryByRole('button', { name: /本轮编辑 1 个文件/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('turn-artifacts')).not.toBeInTheDocument();
     streaming.unmount();
 
     render(<Message message={message} />);
     expect(screen.getByRole('button', { name: /本轮编辑 1 个文件/ })).toBeInTheDocument();
+    const cards = screen.getByTestId('turn-artifacts');
+    expect(cards).toHaveTextContent('a.ts');
+    expect(cards.previousElementSibling?.tagName).toBe('ARTICLE');
   });
 
   it('renders IM delivery receipts on user and assistant rows without noise on plain rows', () => {

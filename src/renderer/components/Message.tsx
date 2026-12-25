@@ -28,6 +28,7 @@ import { parseWidgetTags, hasWidgetTags } from '@/components/tools/widgetTagPars
 import Tip from '@/components/Tip';
 import { hasRunningSubagentCall } from '@/components/tools/subagentActivity';
 import ToolAttachmentGallery from '@/components/tools/ToolAttachmentGallery';
+import { TurnArtifactCards } from '@/components/TurnArtifactCards';
 import { TurnFileEditSummary } from '@/components/TurnFileEditSummary';
 import ImDeliveryReceiptBadge from '@/components/ImDeliveryReceiptBadge';
 import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
@@ -991,6 +992,14 @@ const Message = memo(function Message({
             })}
           </div>
         </article>
+        {!isLoading && !silent && (
+          <TurnArtifactCards
+            content={message.content}
+            onLayoutChange={(expanded) => {
+              notifyRowLayoutChanged(expanded ? 'process-row-expand' : 'process-row-collapse');
+            }}
+          />
+        )}
         {!isLoading && !silent ? (
           <AssistantActions
             citationSources={citationSources}

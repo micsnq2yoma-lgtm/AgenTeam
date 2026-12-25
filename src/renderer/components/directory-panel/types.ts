@@ -46,6 +46,10 @@ export interface DirectoryPanelProps {
   onOpenTerminal?: () => void;
   terminalAlive?: boolean;
   onOpenBrowser?: () => void;
+  /** Every live identity of the team this conversation belongs to. */
+  teamAgentIds?: readonly string[];
+  sessionId?: string | null;
+  onOpenSession?: (sessionId: string, title: string) => void;
 }
 
 export type FilePreview = {

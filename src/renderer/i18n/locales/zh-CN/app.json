@@ -397,6 +397,12 @@
       "imagePlaceholder": "[图片]",
       "jumpToSource": "跳转到原消息"
     },
+    "turnArtifacts": {
+      "title": "本轮产物",
+      "view": "直览",
+      "expand": "展开其余 {{count}} 个",
+      "collapse": "收起"
+    },
     "turnFileEdits": {
       "summary": "本轮编辑 {{count}} 个文件",
       "title": "本轮文件编辑",

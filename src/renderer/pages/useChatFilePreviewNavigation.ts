@@ -24,7 +24,7 @@ export function useChatFilePreviewNavigation({
     try {
       const resolved = await resolveFilePreview(service, {
         ...target, initialEditMode: options?.initialEditMode ?? target.initialEditMode,
-      }, browserEnabled);
+      }, browserEnabled, options?.inBrowser);
       if (!isCurrent() || !await prepareTransition(target.path) || !isCurrent()) return;
       present(resolved);
     } catch (error) {

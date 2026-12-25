@@ -400,6 +400,12 @@
       "imagePlaceholder": "[Image]",
       "jumpToSource": "Jump to quoted message"
     },
+    "turnArtifacts": {
+      "title": "Files from this turn",
+      "view": "View",
+      "expand": "Show {{count}} more",
+      "collapse": "Show less"
+    },
     "turnFileEdits": {
       "summary": "Edited {{count}} file(s) this turn",
       "title": "Files edited this turn",

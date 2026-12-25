@@ -6,6 +6,7 @@
  * - **Code files**: writable Monaco directly.
  * - **Workspace Markdown**: one CM source state supplies editable live rendering
  *   and temporary source mode; the document survives embedded/fullscreen changes.
+ * - **HTML**: sandboxed preview by default, with Monaco one toggle away.
  * - **Settings Markdown**: its existing preview/edit entry uses a CM source editor.
  *
  * Edit capability comes from two sources (either is sufficient):
@@ -17,11 +18,13 @@ import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
   AtIcon,
   CheckIcon,
+  CodeIcon,
   CopyIcon,
   EditIcon,
   ExpandIcon,
   EyeIcon,
   FolderOpenIcon,
+  GlobeIcon,
   LoaderIcon,
   LocateIcon,
   MoreIcon,
@@ -45,6 +48,7 @@ import { shortenPathForDisplay } from '@/utils/pathDetection';
 import { retainFocusOnMouseDown } from '@/utils/focusRetention';
 import { copyMarkdownAsRichText, copyPlainText } from '@/utils/markdownClipboard';
 import { filePathDirname } from '@/utils/workspaceFileLinks';
+import { buildHtmlPreviewSrcDoc, HTML_PREVIEW_SANDBOX, isHtmlFile } from '@/utils/htmlPreviewSandbox';
 
 import Markdown from './Markdown';
 import { useToast } from './Toast';
@@ -129,7 +133,7 @@ interface FilePreviewModalProps {
     /** Callback to open the fullscreen modal from embedded mode.
      *  Receives the current editor content so fullscreen opens with up-to-date text. */
     onFullscreen?: (currentContent?: string) => void;
-    /** Switch to browser preview (only for HTML files with an active browser panel) */
+    /** Open in the native browser panel, outside the preview sandbox */
     onSwitchToBrowser?: () => void;
     /** Initial line to scroll to */
     initialLineNumber?: number;
@@ -330,16 +334,18 @@ function FilenameSlot({
     );
 }
 
-/** "预览 / 编辑" segmented control — header thumb-style toggle, mirrors task-center/ModeSegment.tsx
+/** "预览 / 编辑" (Markdown) or "预览 / 源码" (HTML) segmented control — header thumb-style toggle, mirrors task-center/ModeSegment.tsx
  *  visual treatment so markdown view-mode switching reads as one affordance. */
 function MdViewSegment({
     value,
     onChange,
     compact = false,
+    source = false,
 }: {
     value: 'preview' | 'edit';
     onChange: (mode: 'preview' | 'edit') => void;
     compact?: boolean;
+    source?: boolean;
 }) {
     const { t } = useTranslation('chat');
     const baseBtn = compact
@@ -348,6 +354,7 @@ function MdViewSegment({
     const activeBtn = 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xs';
     const inactiveBtn = 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]';
     const iconCls = 'h-3.5 w-3.5';
+    const SecondIcon = source ? CodeIcon : EditIcon;
     return (
         <div className="inline-flex gap-0.5 rounded-[var(--radius-md)] bg-[var(--paper-inset)] p-0.5">
             <button
@@ -367,8 +374,8 @@ function MdViewSegment({
                 aria-pressed={value === 'edit'}
                 className={`${baseBtn} ${value === 'edit' ? activeBtn : inactiveBtn}`}
             >
-                <EditIcon className={iconCls} strokeWidth={1.75} />
-                {t('workspaceFiles.filePreview.editMode')}
+                <SecondIcon className={iconCls} strokeWidth={1.75} />
+                {t(source ? 'workspaceFiles.filePreview.sourceMode' : 'workspaceFiles.filePreview.editMode')}
             </button>
         </div>
     );
@@ -471,6 +478,7 @@ export default function FilePreviewModal({
         () => !richDocKind && (isMarkdownFile(localPath ?? path) || isMarkdownFile(name)),
         [richDocKind, localPath, path, name],
     );
+    const isHtml = !richDocKind && isHtmlFile(localPath ?? path);
     const isWorkspaceMarkdown = isMarkdown && canEdit && !!workspacePath && !onSave;
     const markdownEditorRef = useRef<MarkdownEditorHandle>(null);
     const [markdownSourceMode, setMarkdownSourceMode] = useState(false);
@@ -492,6 +500,8 @@ export default function FilePreviewModal({
     // Only onSave-owned Settings Markdown retains the preview/edit segment.
     // Workspace Markdown always opens the unified editable surface.
     const [mdViewMode, setMdViewMode] = useState<'preview' | 'edit'>(initialEditMode ? 'edit' : 'preview');
+    const hasSourceIntent = !!(initialEditMode || focusTarget || initialLineNumber);
+    const [htmlViewMode, setHtmlViewMode] = useState<'preview' | 'edit'>(hasSourceIntent ? 'edit' : 'preview');
     const [editContent, setEditContent] = useState(content);
     const [savedContent, setSavedContent] = useState(content); // Last saved baseline (for diff/dirty)
     const [lastExternalUpdateAt, setLastExternalUpdateAt] = useState<Date | null>(null);
@@ -572,6 +582,7 @@ export default function FilePreviewModal({
             return;
         }
         setMdViewMode(initialEditMode ? 'edit' : 'preview');
+        setHtmlViewMode(hasSourceIntent ? 'edit' : 'preview');
         setMarkdownSourceMode(false);
         setIsEditingName(false);
         externalUpdatePendingRef.current = false;
@@ -579,6 +590,12 @@ export default function FilePreviewModal({
         setExternalUpdatePending(false);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: only path drives this; initialEditMode is read but does not retrigger
     }, [path]);
+
+    // A source request for the file already open. Clearing the intent later
+    // (e.g. after a live reload) must not pull the user back to the preview.
+    useEffect(() => {
+        if (initialEditMode || focusTarget?.requestId !== undefined || initialLineNumber) setHtmlViewMode('edit');
+    }, [initialEditMode, focusTarget?.requestId, initialLineNumber]);
 
     useEffect(() => {
         if (focusTarget && isMarkdown && canEdit && !isWorkspaceMarkdown) {
@@ -655,6 +672,8 @@ export default function FilePreviewModal({
     savedContentRef.current = savedContent;
     // Markdown is in "edit" mode when user toggled the segment AND the file is editable.
     // Read-only markdown stays in preview regardless of toggle (the toggle is hidden anyway).
+    const isHtmlPreview = isHtml && htmlViewMode === 'preview';
+    const htmlSrcDoc = useMemo(() => isHtmlPreview ? buildHtmlPreviewSrcDoc(editContent) : '', [isHtmlPreview, editContent]);
     const isMdEditView = isMarkdown && canEdit && (isWorkspaceMarkdown || mdViewMode === 'edit');
 
     const liveReloadReqIdRef = useRef(0);
@@ -1424,6 +1443,20 @@ export default function FilePreviewModal({
             );
         }
 
+        // HTML always arrives through the locked shell, never as raw srcdoc.
+        if (isHtmlPreview) {
+            return (
+                <iframe
+                    title={name}
+                    sandbox={HTML_PREVIEW_SANDBOX}
+                    srcDoc={htmlSrcDoc}
+                    referrerPolicy="no-referrer"
+                    className="block h-full w-full border-0 bg-white"
+                    style={{ colorScheme: 'light' }}
+                />
+            );
+        }
+
         // Code files: direct writable Monaco with auto-save (or read-only if no edit capability)
         return (
             <Suspense fallback={monacoLoading}>
@@ -1445,6 +1478,11 @@ export default function FilePreviewModal({
     };
 
     const showMdSegment = isMarkdown && canEdit && !isWorkspaceMarkdown;
+    const showHtmlSegment = isHtml && !isLoading && !error;
+    const changeHtmlMode = (mode: 'preview' | 'edit') => {
+        setEditContent(readEditContent());
+        setHtmlViewMode(mode);
+    };
     const changeSettingsMode = (mode: 'preview' | 'edit') => {
         setEditContent(readEditContent());
         setMdViewMode(mode);
@@ -1557,7 +1595,7 @@ export default function FilePreviewModal({
         return <div ref={embeddedPlaceholderRef} className="h-full min-h-0">{createPortal(
             <div role={markdownFullscreen ? 'dialog' : 'region'} aria-modal={markdownFullscreen || undefined}
                 className={`@container relative flex h-full w-full flex-col overflow-hidden bg-[var(--paper-elevated)] text-[var(--ink)] ${markdownFullscreen ? 'max-w-7xl rounded-xl border border-[var(--line)] shadow-2xl' : ''}`}>
-                <div className="relative z-10 grid flex-shrink-0 grid-cols-[minmax(0,1fr)_auto] @[480px]:grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] min-h-12 items-center gap-2 px-4 py-1.5 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-gradient-to-b after:from-[var(--paper-elevated)] after:to-[var(--paper-elevated-a0)]">
+                <div className={`relative z-10 grid flex-shrink-0 grid-cols-[minmax(0,1fr)_auto] @[480px]:grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] min-h-12 items-center gap-2 px-4 py-1.5 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-gradient-to-b after:from-[var(--paper-elevated)] after:to-[var(--paper-elevated-a0)]${isHtmlPreview ? ' after:hidden' : ''}`}>
                     {/* Left: file info */}
                     <div className="flex min-w-0 items-center gap-2">
                         <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center">
@@ -1585,19 +1623,22 @@ export default function FilePreviewModal({
                         {showMdSegment && (
                             <MdViewSegment value={mdViewMode} onChange={changeSettingsMode} compact />
                         )}
+                        {showHtmlSegment && (
+                            <MdViewSegment value={htmlViewMode} onChange={changeHtmlMode} compact source />
+                        )}
                     </div>
 
                     {/* Right: actions */}
                     <div className="col-start-2 row-start-1 flex flex-shrink-0 items-center justify-end gap-1 @[480px]:col-start-3">
                         {renderMoreMenu(true)}
 
-                        {/* Switch to browser preview — only for HTML files with an active browser */}
+                        {/* The browser panel loads relative and remote resources the sandbox blocks */}
                         {onSwitchToBrowser && (
                             <Tip label={t('workspaceFiles.filePreview.browserPreview')} position="bottom">
                                 <button type="button" onClick={handleSwitchToBrowserClick}
                                     aria-label={t('workspaceFiles.filePreview.browserPreview')}
                                     className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]">
-                                    <EyeIcon className="h-3.5 w-3.5" />
+                                    <GlobeIcon className="h-3.5 w-3.5" />
                                 </button>
                             </Tip>
                         )}
@@ -1694,6 +1735,9 @@ export default function FilePreviewModal({
                     <div className="col-span-2 row-start-2 flex items-center justify-center empty:hidden @[480px]:col-span-1 @[480px]:col-start-2 @[480px]:row-start-1">
                         {showMdSegment && (
                             <MdViewSegment value={mdViewMode} onChange={changeSettingsMode} />
+                        )}
+                        {showHtmlSegment && (
+                            <MdViewSegment value={htmlViewMode} onChange={changeHtmlMode} source />
                         )}
                     </div>
 

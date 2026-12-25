@@ -401,6 +401,7 @@
       "doubleClickRename": "Double-click to rename",
       "previewMode": "Preview",
       "editMode": "Edit",
+      "sourceMode": "Source",
       "copyFullText": "Copy full text",
       "copyFullTextAfterLoad": "Copy after the file loads",
       "copyFullTextPreviewFailed": "Preview failed, so full text cannot be copied",
@@ -420,6 +421,26 @@
       }
     },
     "directory": {
+      "tabs": {
+        "label": "Project panel",
+        "workspace": "Workspace",
+        "team": "Team Board"
+      },
+      "teamBoard": {
+        "empty": "No team members yet",
+        "members": "Members {{count}}",
+        "working": "Working {{count}}",
+        "awaiting": "Needs you {{count}}",
+        "status": {
+          "needs_you": "Needs you",
+          "error": "Error",
+          "working": "Working",
+          "waiting_agents": "Waiting on {{count}}",
+          "waiting_external": "Waiting",
+          "completed": "Done",
+          "idle": "Idle"
+        }
+      },
       "title": "Project",
       "collapseWorkspace": "Collapse project",
       "expandWorkspace": "Expand project",

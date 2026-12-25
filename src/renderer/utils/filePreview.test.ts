@@ -11,10 +11,10 @@ function service() {
 }
 
 describe('file preview consumer selection', () => {
-  it.each(['report.html', 'report.htm', 'report.HTML'])('opens %s by validated path without reading source', async (name) => {
+  it.each(['report.html', 'report.htm', 'report.HTML'])('opens %s in the browser by validated path when explicitly requested', async (name) => {
     const files = service();
     files.readPreview.mockRejectedValue('File too large for source preview');
-    const resolved = await resolveFilePreview(files, { name, path: name }, true);
+    const resolved = await resolveFilePreview(files, { name, path: name }, true, true);
     expect(resolved.kind).toBe('browser');
     expect(files.resolvePreviewPath).toHaveBeenCalledWith({ path: name });
     expect(files.readPreview).not.toHaveBeenCalled();
@@ -24,10 +24,31 @@ describe('file preview consumer selection', () => {
     const files = service();
     expect(await resolveFilePreview(files, {
       name: 'report.html', path: '/external/report.html', sourceScope: 'local',
-    }, true)).toMatchObject({ kind: 'browser', url: '/external/report.html' });
+    }, true, true)).toMatchObject({ kind: 'browser', url: '/external/report.html' });
     expect(files.resolveLocalPreviewPath).toHaveBeenCalledWith({ fullPath: '/external/report.html' });
     expect(files.readLocalPreview).not.toHaveBeenCalled();
     expect(files.resolvePreviewPath).not.toHaveBeenCalled();
+  });
+
+  it('loads HTML source for the sandboxed preview by default', async () => {
+    const files = service();
+    expect(await resolveFilePreview(files, { name: 'report.html', path: 'report.html' }, true))
+      .toMatchObject({ kind: 'file', file: { content: 'fresh' } });
+    expect(files.resolvePreviewPath).not.toHaveBeenCalled();
+  });
+
+  it('reports oversized HTML instead of silently leaving the sandbox', async () => {
+    const files = service();
+    files.readPreview.mockRejectedValue('exceeds 2 MiB');
+    expect(await resolveFilePreview(files, { name: 'report.html', path: 'report.html' }, true))
+      .toMatchObject({ kind: 'file', file: { content: '', error: 'exceeds 2 MiB' } });
+  });
+
+  it('rejects HTML whose path is not valid either', async () => {
+    const files = service();
+    files.readPreview.mockRejectedValue('missing');
+    files.resolvePreviewPath.mockRejectedValue('outside workspace');
+    await expect(resolveFilePreview(files, { name: 'report.html', path: 'report.html' }, true)).rejects.toBe('outside workspace');
   });
 
   it.each([

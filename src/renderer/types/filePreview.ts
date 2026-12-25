@@ -23,6 +23,8 @@ export interface FilePreviewTarget {
 
 export interface FilePreviewOptions {
   initialEditMode?: boolean;
+  /** Open HTML in the native browser panel instead of the sandboxed preview. */
+  inBrowser?: boolean;
   /** The initiating surface retains authority over a superseded navigation. */
   isCurrent?: () => boolean;
 }
