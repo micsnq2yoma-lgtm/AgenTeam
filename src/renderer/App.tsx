@@ -63,6 +63,7 @@ import LinkContextMenuProvider from '@/components/LinkContextMenuProvider';
 import { SessionDeletionContext } from '@/context/SessionDeletionContext';
 import type { AdoptMigratedSessionOptions } from '@/context/TabContext';
 import { useToast } from '@/components/Toast';
+import { SessionCompletionToastHost } from '@/components/SessionCompletionToast';
 import type { HelperRequestDetail } from '@/utils/dispatchHelperRequest';
 import { useUpdater } from '@/hooks/useUpdater';
 import { useTrayEvents } from '@/hooks/useTrayEvents';
@@ -5512,6 +5513,12 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                   bindings={tabBindings}
                 />
               ))}
+              <SessionCompletionToastHost
+                activeTabId={activeTabId}
+                activeSessionId={activeChatSessionId}
+                projects={configProjects}
+                onOpenSession={handleOpenSidebarSession}
+              />
             </div>
           </div>
 

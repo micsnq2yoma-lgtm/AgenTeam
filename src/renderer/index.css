@@ -355,6 +355,55 @@ html[data-color-scheme='dark'] .composer-surface.launcher-composer {
   }
 }
 
+/* Session completion toast. Durations mirror SessionCompletionToast.tsx. */
+.session-completion-toast {
+  animation: sessionCompletionToastIn 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.session-completion-toast[data-leaving] {
+  opacity: 0;
+  transition: opacity 160ms ease-in;
+}
+
+.session-completion-toast-countdown {
+  position: absolute;
+  inset: auto 0 0;
+  height: 1.5px;
+  background: var(--toast-success);
+  opacity: 0.55;
+  transform-origin: left;
+  animation: sessionCompletionToastCountdown 4s linear forwards;
+}
+
+.session-completion-toast[data-paused] .session-completion-toast-countdown {
+  animation-play-state: paused;
+}
+
+@keyframes sessionCompletionToastIn {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+@keyframes sessionCompletionToastCountdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-completion-toast,
+  .session-completion-toast-countdown {
+    animation: none;
+    transition: none;
+  }
+
+  .session-completion-toast-countdown {
+    display: none;
+  }
+}
+
 /* Scroll anchoring for smoother streaming experience */
 .scroll-anchor-auto {
   overflow-anchor: auto;

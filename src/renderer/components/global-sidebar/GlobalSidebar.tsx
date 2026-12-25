@@ -297,7 +297,8 @@ export function isHistoricalSidebarSession(
   if (options?.hasActiveTabAttention) return false;
   if ((options?.unreadNotificationCount ?? 0) > 0) return false;
   const status = options?.activity?.get(session.id);
-  if (isLiveSidebarSession(status)) return false;
+  // An unread completion must stay reachable until the user opens it.
+  if (status === 'completed' || isLiveSidebarSession(status)) return false;
   const lastActiveMs = session.lastActiveAt ? Date.parse(session.lastActiveAt) : Number.NaN;
   if (!Number.isFinite(lastActiveMs)) return false;
   return nowMs - lastActiveMs > SIDEBAR_HISTORY_FOLD_AGE_MS;
@@ -839,7 +840,7 @@ export default memo(function GlobalSidebar({
       if (tab.view === 'chat' && tab.sessionId) known.add(tab.sessionId);
     }
     return [...activity].some(
-      ([id, status]) => (status === 'running' || status === 'waiting_for_user') && !known.has(id),
+      ([id, status]) => status !== 'error' && !known.has(id),
     );
   }, [activity, tabs, taskCenterData.sessions]);
 
@@ -2749,6 +2750,7 @@ function WorkspaceTree({
     return map;
   }, [activity, employeesByActiveSessionId, archivedEmployeeSessionIds, ownedSessions, sessionView, showAutomationSessions]);
 
+  const activeSessionId = activeTab?.view === 'chat' ? activeTab.sessionId : null;
   const activityByWorkspace = useMemo(() => {
     const workspaceBySession = new Map<string, string>();
     for (const tab of tabs) {
@@ -2757,10 +2759,15 @@ function WorkspaceTree({
     for (const session of ownedSessions) {
       workspaceBySession.set(session.id, session.agentDir);
     }
+    // A completion marker must lead to a row the user can find, so sessions
+    // filtered out of the list (hidden automation, archived turns) stay silent.
+    const listed = new Set([...sessionsByWorkspace.values()].flat().map((session) => session.id));
+    const filteredOut = new Set(ownedSessions.filter((session) => !listed.has(session.id)).map((session) => session.id));
     const summary = new Map<string, { running: boolean; waiting: number; completed: boolean }>();
     for (const [id, status] of activity) {
       const workspace = workspaceBySession.get(id);
       if (!workspace || (status !== 'running' && status !== 'waiting_for_user' && status !== 'completed')) continue;
+      if (status === 'completed' && (id === activeSessionId || filteredOut.has(id))) continue;
       const key = normalizeWorkspacePathIdentity(workspace);
       const current = summary.get(key) ?? { running: false, waiting: 0, completed: false };
       if (status === 'waiting_for_user') current.waiting += 1;
@@ -2769,17 +2776,17 @@ function WorkspaceTree({
       summary.set(key, current);
     }
     return summary;
-  }, [activity, ownedSessions, tabs]);
+  }, [activeSessionId, activity, ownedSessions, sessionsByWorkspace, tabs]);
 
   const activeWorkspaceKey = activeWorkspacePath
     ? normalizeWorkspacePathIdentity(activeWorkspacePath)
     : null;
   const capsules = useEmployeeCapsules(employees);
-  const activeSessionId = activeTab?.view === 'chat' ? activeTab.sessionId : null;
   const { attentionSessionIds, liveIds } = useMemo(() => {
     const liveIds = new Set<string>();
     for (const session of ownedSessions) {
-      if (isLiveSidebarSession(
+      const unreadCompletion = activity.get(session.id) === 'completed' && session.id !== activeSessionId;
+      if (unreadCompletion || isLiveSidebarSession(
         activity.get(session.id),
         taskCenterData.sessionTagsMap.get(session.id),
         employeesByActiveSessionId.has(session.id) ? capsules[session.id] : undefined,
@@ -2793,7 +2800,7 @@ function WorkspaceTree({
       }
     }
     return { attentionSessionIds: ids, liveIds };
-  }, [activity, capsules, employeesByActiveSessionId, ownedSessions, tabs, taskCenterData.sessionTagsMap]);
+  }, [activeSessionId, activity, capsules, employeesByActiveSessionId, ownedSessions, tabs, taskCenterData.sessionTagsMap]);
 
   useEffect(() => {
     if (!activeWorkspaceKey) return;
@@ -2953,6 +2960,7 @@ function WorkspaceTree({
                 active={isActiveWorkspaceContext && !activeSessionId}
                 isGenerating={teamActivity?.running ?? false}
                 waitingCount={teamActivity?.waiting ?? 0}
+                hasCompleted={teamActivity?.completed ?? false}
                 recentlyCreated={recentlyCreatedWorkspaceKey === key}
                 actionTipPosition={index === 0 ? 'bottom' : 'top'}
                 onToggle={() => onToggleWorkspace(project)}
@@ -3310,6 +3318,7 @@ interface ClassicWorkspaceRowProps {
   active: boolean;
   isGenerating: boolean;
   waitingCount: number;
+  hasCompleted: boolean;
   recentlyCreated: boolean;
   actionTipPosition: 'top' | 'bottom';
   onToggle: () => void;
@@ -3328,6 +3337,7 @@ function ClassicWorkspaceRow({
   active,
   isGenerating,
   waitingCount,
+  hasCompleted,
   recentlyCreated,
   actionTipPosition,
   onToggle,
@@ -3399,6 +3409,8 @@ function ClassicWorkspaceRow({
               <WaitingActivityDot />
               <span aria-hidden="true">{waitingCount}</span>
             </span>
+          ) : hasCompleted && !isGenerating ? (
+            <CompletedUnreadDot data-workspace-completed-dot="true" />
           ) : <TabActivityIndicator isGenerating={isGenerating} />)}
         </span>
       </button>
@@ -3740,6 +3752,24 @@ function WaitingActivityDot() {
   );
 }
 
+function CompletedUnreadDot({ className = '', ...props }: {
+  className?: string;
+  'data-workspace-completed-dot'?: 'true';
+  'data-session-status-dot'?: 'completed';
+}) {
+  const { t } = useTranslation('app');
+  const label = t('globalSidebar.activity.completedUnread');
+  return (
+    <span
+      {...props}
+      role="img"
+      aria-label={label}
+      title={label}
+      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success)] ${className}`}
+    />
+  );
+}
+
 interface SessionRowProps {
   capsule?: Capsule;
   onMatter: (id: string) => void;
@@ -3810,8 +3840,10 @@ function SessionRow({
     [tags, activity],
   );
   const waiting = activity === 'waiting_for_user';
+  const completedUnread = activity === 'completed' && !active
+    && capsule?.status !== 'needs_you' && capsule?.status !== 'error' && capsule?.status !== 'working';
   const statusLabel = activity
-    ? t(`globalSidebar.activity.${activity}`)
+    ? t(`globalSidebar.activity.${completedUnread ? 'completedUnread' : activity}`)
     : unreadNotificationCount > 0
       ? tLauncher('rightRail.unreadNotifications', { count: unreadNotificationCount })
       : t('globalSidebar.activity.idle');
@@ -3965,9 +3997,11 @@ function SessionRow({
           className={`global-sidebar-label min-w-[44px] flex-1 truncate text-sm ${
             active || waiting
               ? 'font-semibold'
-              : isLeader
-                ? 'font-medium'
-                : ''
+              : completedUnread
+                ? 'font-semibold text-[var(--ink)]'
+                : isLeader
+                  ? 'font-medium'
+                  : ''
           }`}
           data-global-sidebar-session-title
         />
@@ -3984,6 +4018,11 @@ function SessionRow({
             {resolvedTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
           </span>
         )}
+        {completedUnread && capsule && (
+          <span className="global-sidebar-session-idle-tail ml-auto inline-flex shrink-0">
+            <CompletedUnreadDot data-session-status-dot="completed" />
+          </span>
+        )}
         {!capsule && <span
           className={`ml-auto inline-flex items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] ${waiting ? 'min-w-0 max-w-[72px] shrink' : 'shrink-0 global-sidebar-session-idle-tail'}`}
           data-global-sidebar-session-date
@@ -3993,7 +4032,7 @@ function SessionRow({
             <span className="block truncate rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
               {t('globalSidebar.activity.waitingLabel')}
             </span>
-          ) : unreadNotificationCount > 0 ? (
+          ) : unreadNotificationCount > 0 && !completedUnread ? (
             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent-warm-subtle)] px-1 font-semibold text-[var(--accent-warm)]">
               {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
             </span>
@@ -4002,6 +4041,7 @@ function SessionRow({
               className={`inline-block whitespace-nowrap text-right ${getSidebarTailMinWidthClass(locale)}`}
               data-global-sidebar-session-date-text
             >
+              {completedUnread && <CompletedUnreadDot data-session-status-dot="completed" className="mr-1 align-middle" />}
               {formatTime(session.lastActiveAt, new Date(), locale)}
             </span>
           )}

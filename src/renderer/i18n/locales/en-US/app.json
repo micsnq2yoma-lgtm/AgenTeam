@@ -53,6 +53,10 @@
     "projectManagement": "Project Management",
     "bots": "Chat bots"
   },
+  "sessionCompletionToast": {
+    "done": "finished the task",
+    "view": "View"
+  },
   "globalSidebar": {
     "capsule": {
       "needs_you": "Needs you",
@@ -70,6 +74,7 @@
       "waitingWorkspace_other": "{{count}} sessions need input",
       "running": "Running",
       "completed": "Completed",
+      "completedUnread": "Completed, unread",
       "error": "Last run failed",
       "idle": "Idle"
     },
