@@ -25,6 +25,7 @@ const REQUIRED_PLAYWRIGHT_MCP_VERSION: &str = env!("AGENTEAM_BROWSER_PLAYWRIGHT_
 const REQUIRED_PLAYWRIGHT_CORE_VERSION: &str = env!("AGENTEAM_BROWSER_PLAYWRIGHT_CORE_VERSION");
 const REQUIRED_ARTIFACT_SOURCE_URL: &str = env!("AGENTEAM_BROWSER_ARTIFACT_SOURCE_URL");
 const REQUIRED_ARTIFACT_URL: &str = env!("AGENTEAM_BROWSER_ARTIFACT_URL");
+const REQUIRED_ARTIFACT_MIRROR_URL: &str = env!("AGENTEAM_BROWSER_ARTIFACT_MIRROR_URL");
 const REQUIRED_ARTIFACT_SHA256: &str = env!("AGENTEAM_BROWSER_ARTIFACT_SHA256");
 const REQUIRED_ARTIFACT_SIZE: &str = env!("AGENTEAM_BROWSER_ARTIFACT_SIZE");
 const REQUIRED_UNPACKED_SIZE: &str = env!("AGENTEAM_BROWSER_UNPACKED_SIZE");
@@ -37,6 +38,7 @@ const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 6000;
 const AUTOMATIC_RETRY_LIMIT: u8 = 2;
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const DOWNLOAD_REQUEST_TIMEOUT: Duration = crate::resource_download::RESOURCE_DOWNLOAD_TIMEOUT;
 const DOWNLOAD_READ_TIMEOUT: Duration = DOWNLOAD_REQUEST_TIMEOUT;
 
@@ -160,6 +162,7 @@ struct InstalledBrowserRuntime {
 struct OfficialBrowserArtifact {
     source_url: &'static str,
     url: &'static str,
+    mirror_url: &'static str,
     sha256: &'static str,
     archive_size_bytes: u64,
     unpacked_size_bytes: u64,
@@ -188,6 +191,7 @@ fn required_artifact() -> Option<OfficialBrowserArtifact> {
     let artifact = OfficialBrowserArtifact {
         source_url: REQUIRED_ARTIFACT_SOURCE_URL,
         url: REQUIRED_ARTIFACT_URL,
+        mirror_url: REQUIRED_ARTIFACT_MIRROR_URL,
         sha256: REQUIRED_ARTIFACT_SHA256,
         archive_size_bytes: REQUIRED_ARTIFACT_SIZE.parse().ok()?,
         unpacked_size_bytes: REQUIRED_UNPACKED_SIZE.parse().ok()?,
@@ -232,7 +236,8 @@ fn validate_official_artifact(artifact: &OfficialBrowserArtifact) -> Result<(), 
     }
     validate_relative_path(artifact.executable_relative_path)?;
     validate_official_source_url(artifact.source_url)?;
-    validate_download_url(artifact.url, artifact)
+    validate_download_url(artifact.url, artifact)?;
+    validate_download_url(artifact.mirror_url, artifact)
 }
 
 fn validate_official_source_url(raw: &str) -> Result<(), String> {
@@ -257,24 +262,34 @@ fn validate_official_source_url(raw: &str) -> Result<(), String> {
 }
 
 fn validate_download_url(raw: &str, artifact: &OfficialBrowserArtifact) -> Result<(), String> {
-    if raw != artifact.url {
+    let is_primary = raw == artifact.url;
+    let is_mirror = raw == artifact.mirror_url;
+    if !is_primary && !is_mirror {
         return Err(
             "[browser-resource] Download URL does not match the locked artifact".to_string(),
         );
     }
     let url = url::Url::parse(raw)
         .map_err(|error| format!("[browser-resource] Invalid download URL: {error}"))?;
-    let path_allowed = match url.host_str() {
-        Some("storage.googleapis.com") => url.path().starts_with(&format!(
-            "/chrome-for-testing-public/{REQUIRED_CHROMIUM_BROWSER_VERSION}/"
-        )),
-        Some("playwright.download.prss.microsoft.com") => url.path().starts_with(&format!(
-            "/dbazure/download/playwright/builds/chromium/{REQUIRED_CHROMIUM_REVISION}/"
-        )),
-        Some("cdn.playwright.dev") => url
-            .path()
-            .starts_with(&format!("/builds/chromium/{REQUIRED_CHROMIUM_REVISION}/")),
-        _ => false,
+    let path_allowed = if is_primary {
+        match url.host_str() {
+            Some("storage.googleapis.com") => url.path().starts_with(&format!(
+                "/chrome-for-testing-public/{REQUIRED_CHROMIUM_BROWSER_VERSION}/"
+            )),
+            Some("playwright.download.prss.microsoft.com") => url.path().starts_with(&format!(
+                "/dbazure/download/playwright/builds/chromium/{REQUIRED_CHROMIUM_REVISION}/"
+            )),
+            Some("cdn.playwright.dev") => url
+                .path()
+                .starts_with(&format!("/builds/chromium/{REQUIRED_CHROMIUM_REVISION}/")),
+            _ => false,
+        }
+    } else {
+        url.host_str() == Some("cdn.npmmirror.com")
+            && url.path().starts_with(&format!(
+                "/binaries/chrome-for-testing/{REQUIRED_CHROMIUM_BROWSER_VERSION}/"
+            ))
+            && !url.path().contains("..")
     };
     if url.scheme() != "https"
         || url.port().is_some()
@@ -468,7 +483,7 @@ fn http_client(timeout: Duration, use_proxy: bool) -> Result<reqwest::Client, St
     #[allow(clippy::disallowed_methods)]
     let builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(30))
+        .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
         .read_timeout(DOWNLOAD_READ_TIMEOUT)
         .timeout(timeout);
     if use_proxy {
@@ -491,29 +506,160 @@ fn should_retry_direct(error: &str) -> bool {
             || normalized.contains("timed out"))
 }
 
+fn should_fallback_to_mirror(error: &str) -> bool {
+    let normalized = error.to_ascii_lowercase();
+    !normalized.contains("insufficient disk space")
+        && (should_retry_direct(error)
+            || normalized.contains(": http ")
+            || normalized.contains("failed to build direct client"))
+}
+
 fn advanced_download_percent(downloaded: u64, total: u64, current: u8) -> Option<u8> {
     let percent = ((downloaded.saturating_mul(100)) / total) as u8;
     (percent > current).then_some(percent)
 }
 
-async fn download_artifact(
+#[allow(clippy::too_many_arguments)]
+async fn download_artifact_url<V, P>(
     client: &reqwest::Client,
+    url: &str,
+    archive_path: &Path,
+    archive_size_bytes: u64,
+    expected_sha256: &str,
+    timeout: Duration,
+    validate_url: &V,
+    on_progress: &mut P,
+) -> Result<(), String>
+where
+    V: Fn(&str) -> Result<(), String>,
+    P: FnMut(u64, Option<u64>),
+{
+    crate::resource_download::download_to_file_with_hash(
+        client,
+        crate::resource_download::Artifact {
+            url,
+            path: archive_path,
+            resume_dir: archive_path.parent().ok_or("Missing browser runtime root")?,
+            max_bytes: archive_size_bytes.min(MAX_ARCHIVE_BYTES),
+            size: Some(archive_size_bytes),
+            sha256: expected_sha256,
+        },
+        timeout,
+        validate_url,
+        on_progress,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::resource_download::DownloadError::Transport(reason) => {
+            format!("[browser-resource] Artifact download failed: {reason}")
+        }
+        crate::resource_download::DownloadError::Http(status) => {
+            format!("[browser-resource] Artifact download failed: HTTP {status}")
+        }
+        other => format!("[browser-resource] Artifact validation or storage failed: {other}"),
+    })?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn download_from_candidates<B, V, P>(
+    primary_url: &str,
+    mirror_url: &str,
+    archive_path: &Path,
+    archive_size_bytes: u64,
+    expected_sha256: &str,
+    timeout: Duration,
+    build_client: B,
+    validate_url: V,
+    mut on_progress: P,
+) -> Result<(), String>
+where
+    B: Fn(bool) -> Result<reqwest::Client, String>,
+    V: Fn(&str) -> Result<(), String>,
+    P: FnMut(u64, Option<u64>),
+{
+    let primary_result = async {
+        let client = build_client(true)?;
+        download_artifact_url(
+            &client,
+            primary_url,
+            archive_path,
+            archive_size_bytes,
+            expected_sha256,
+            timeout,
+            &validate_url,
+            &mut on_progress,
+        )
+        .await
+    }
+    .await;
+
+    let Err(primary_error) = primary_result else {
+        return Ok(());
+    };
+    if !should_fallback_to_mirror(&primary_error) {
+        return Err(primary_error);
+    }
+
+    ulog_warn!(
+        "[browser-resource] source=primary fallback=mirror transport=direct reason={}",
+        primary_error
+    );
+    let mirror_direct_result = async {
+        let client = build_client(false)?;
+        download_artifact_url(
+            &client,
+            mirror_url,
+            archive_path,
+            archive_size_bytes,
+            expected_sha256,
+            timeout,
+            &validate_url,
+            &mut on_progress,
+        )
+        .await
+    }
+    .await;
+
+    match mirror_direct_result {
+        Ok(()) => Ok(()),
+        Err(mirror_direct_error) if should_retry_direct(&mirror_direct_error) => {
+            ulog_warn!(
+                "[browser-resource] source=mirror transport=direct fallback=proxy reason={}",
+                mirror_direct_error
+            );
+            let client = build_client(true)?;
+            download_artifact_url(
+                &client,
+                mirror_url,
+                archive_path,
+                archive_size_bytes,
+                expected_sha256,
+                timeout,
+                &validate_url,
+                &mut on_progress,
+            )
+            .await
+        }
+        Err(mirror_direct_error) => Err(mirror_direct_error),
+    }
+}
+
+async fn download_artifact_with_fallback(
     artifact: &OfficialBrowserArtifact,
     archive_path: &Path,
     operation_id: &str,
     progress_state: &str,
-    progress_floor: u8,
 ) -> Result<(), String> {
-    let mut last_percent = progress_floor;
-    crate::resource_download::download_to_file_with_hash(
-        client,
-        crate::resource_download::Artifact {
-            url: artifact.url, path: archive_path,
-            resume_dir: archive_path.parent().ok_or("Missing browser runtime root")?,
-            max_bytes: artifact.archive_size_bytes.min(MAX_ARCHIVE_BYTES),
-            size: Some(artifact.archive_size_bytes), sha256: artifact.sha256,
-        },
+    let mut last_percent = current_status().progress_percent.unwrap_or(0);
+    download_from_candidates(
+        artifact.url,
+        artifact.mirror_url,
+        archive_path,
+        artifact.archive_size_bytes,
+        artifact.sha256,
         DOWNLOAD_REQUEST_TIMEOUT,
+        |use_proxy| http_client(DOWNLOAD_REQUEST_TIMEOUT, use_proxy),
         |url| validate_download_url(url, artifact),
         |downloaded, _| {
             if let Some(percent) =
@@ -532,53 +678,6 @@ async fn download_artifact(
         },
     )
     .await
-    .map_err(|error| match error {
-        crate::resource_download::DownloadError::Transport(reason) =>
-            format!("[browser-resource] Artifact download failed: {reason}"),
-        crate::resource_download::DownloadError::Http(status) =>
-            format!("[browser-resource] Artifact download failed: HTTP {status}"),
-        other => format!("[browser-resource] Artifact validation or storage failed: {other}"),
-    })?;
-    Ok(())
-}
-
-async fn download_artifact_with_fallback(
-    artifact: &OfficialBrowserArtifact,
-    archive_path: &Path,
-    operation_id: &str,
-    progress_state: &str,
-) -> Result<(), String> {
-    let proxied = async {
-        let client = http_client(DOWNLOAD_REQUEST_TIMEOUT, true)?;
-        download_artifact(
-            &client,
-            artifact,
-            archive_path,
-            operation_id,
-            progress_state,
-            0,
-        )
-        .await
-    }
-    .await;
-    match proxied {
-        Ok(()) => Ok(()),
-        Err(error) if should_retry_direct(&error) => {
-            ulog_warn!("[browser-resource] transport=proxy fallback=direct resource=artifact");
-            let client = http_client(DOWNLOAD_REQUEST_TIMEOUT, false)?;
-            let progress_floor = current_status().progress_percent.unwrap_or(0);
-            download_artifact(
-                &client,
-                artifact,
-                archive_path,
-                operation_id,
-                progress_state,
-                progress_floor,
-            )
-            .await
-        }
-        Err(error) => Err(error),
-    }
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -1305,6 +1404,7 @@ mod tests {
         OfficialBrowserArtifact {
             source_url: "https://cdn.playwright.dev/builds/cft/146.0.7680.0/linux64/chrome-linux64.zip",
             url: "https://storage.googleapis.com/chrome-for-testing-public/146.0.7680.0/linux64/chrome-linux64.zip",
+            mirror_url: "https://cdn.npmmirror.com/binaries/chrome-for-testing/146.0.7680.0/linux64/chrome-linux64.zip",
             sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             archive_size_bytes: 1024,
             unpacked_size_bytes,
@@ -1321,7 +1421,24 @@ mod tests {
         assert!(validate_relative_path("/absolute").is_err());
         assert!(validate_download_url("https://example.com/browser.zip", &artifact).is_err());
         assert!(validate_download_url(artifact.url, &artifact).is_ok());
+        assert!(validate_download_url(artifact.mirror_url, &artifact).is_ok());
         assert!(validate_official_source_url(artifact.source_url).is_ok());
+
+        for bad_mirror in [
+            "http://cdn.npmmirror.com/binaries/chrome-for-testing/159.0.8154.6/win64/chrome-win64.zip",
+            "https://evil.example.com/binaries/chrome-for-testing/159.0.8154.6/win64/chrome-win64.zip",
+            "https://cdn.npmmirror.com:8443/binaries/chrome-for-testing/159.0.8154.6/win64/chrome-win64.zip",
+            "https://cdn.npmmirror.com/binaries/chrome-for-testing/159.0.8154.6/win64/chrome-win64.zip?token=1",
+            "https://cdn.npmmirror.com/binaries/chrome-for-testing/159.0.8154.6/win64/chrome-win64.zip#frag",
+            "https://cdn.npmmirror.com/binaries/other/159.0.8154.6/win64/chrome-win64.zip",
+        ] {
+            let mut tampered = artifact.clone();
+            tampered.mirror_url = bad_mirror;
+            assert!(
+                validate_official_artifact(&tampered).is_err(),
+                "expected mirror URL to be rejected: {bad_mirror}"
+            );
+        }
     }
 
     #[test]
@@ -1333,6 +1450,7 @@ mod tests {
         assert!(!REQUIRED_PLAYWRIGHT_MCP_VERSION.is_empty());
         assert!(!REQUIRED_PLAYWRIGHT_CORE_VERSION.is_empty());
         assert!(required_artifact().is_some());
+        assert_eq!(DOWNLOAD_CONNECT_TIMEOUT, Duration::from_secs(8));
         assert_eq!(DOWNLOAD_REQUEST_TIMEOUT, Duration::from_secs(30 * 60));
         assert_eq!(DOWNLOAD_READ_TIMEOUT, DOWNLOAD_REQUEST_TIMEOUT);
     }
@@ -1578,6 +1696,233 @@ mod tests {
             &archive_artifact(2, 20),
         )
         .is_err());
+    }
+
+    #[tokio::test]
+    async fn download_candidates_fall_back_from_failed_primary_to_mirror_and_verify_sha256() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let payload = b"official-chromium-archive-bytes-for-mirror-fallback".to_vec();
+        let expected_sha256 = format!("{:x}", Sha256::digest(&payload));
+
+        let primary_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary_addr = primary_listener.local_addr().unwrap();
+        let primary_server = tauri::async_runtime::spawn(async move {
+            let (mut stream, _) = primary_listener.accept().await.unwrap();
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+
+        let mirror_payload = payload.clone();
+        let mirror_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mirror_addr = mirror_listener.local_addr().unwrap();
+        let mirror_server = tauri::async_runtime::spawn(async move {
+            let (mut stream, _) = mirror_listener.accept().await.unwrap();
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req).await;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                mirror_payload.len()
+            );
+            stream.write_all(header.as_bytes()).await.unwrap();
+            stream.write_all(&mirror_payload).await.unwrap();
+        });
+
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join(".download-fallback.zip");
+        let primary_url = format!("http://{primary_addr}/primary.zip");
+        let mirror_url = format!("http://{mirror_addr}/mirror.zip");
+        let modes = Arc::new(Mutex::new(Vec::new()));
+        let modes_capture = Arc::clone(&modes);
+
+        download_from_candidates(
+            &primary_url,
+            &mirror_url,
+            &archive_path,
+            payload.len() as u64,
+            &expected_sha256,
+            Duration::from_secs(5),
+            move |use_proxy| {
+                modes_capture.lock().unwrap().push(use_proxy);
+                crate::local_http::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(Duration::from_secs(2))
+                    .build()
+                    .map_err(|error| format!("[browser-resource] Failed to build test client: {error}"))
+            },
+            |_| Ok(()),
+            |_, _| {},
+        )
+        .await
+        .expect("mirror fallback should succeed");
+
+        primary_server.await.unwrap();
+        mirror_server.await.unwrap();
+        assert_eq!(fs::read(&archive_path).unwrap(), payload);
+        assert_eq!(*modes.lock().unwrap(), vec![true, false]);
+    }
+
+    #[tokio::test]
+    async fn download_candidates_recover_cleanly_after_primary_mid_stream_disconnect() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let payload = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec();
+        let expected_sha256 = format!("{:x}", Sha256::digest(&payload));
+
+        let primary_len = payload.len();
+        let primary_half = payload[..primary_len / 2].to_vec();
+        let primary_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary_addr = primary_listener.local_addr().unwrap();
+        let primary_server = tauri::async_runtime::spawn(async move {
+            let (mut stream, _) = primary_listener.accept().await.unwrap();
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req).await;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nETag: \"primary-v1\"\r\nContent-Length: {primary_len}\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(header.as_bytes()).await.unwrap();
+            stream.write_all(&primary_half).await.unwrap();
+            stream.shutdown().await.unwrap();
+        });
+
+        let mirror_payload = payload.clone();
+        let mirror_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mirror_addr = mirror_listener.local_addr().unwrap();
+        let mirror_server = tauri::async_runtime::spawn(async move {
+            let (mut stream, _) = mirror_listener.accept().await.unwrap();
+            let mut req = [0u8; 2048];
+            let read = stream.read(&mut req).await.unwrap();
+            let request_text = String::from_utf8_lossy(&req[..read]);
+            // Switching source URLs must not reuse the primary source's Range checkpoint.
+            assert!(!request_text.to_ascii_lowercase().contains("range:"));
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nETag: \"mirror-v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                mirror_payload.len()
+            );
+            stream.write_all(header.as_bytes()).await.unwrap();
+            stream.write_all(&mirror_payload).await.unwrap();
+        });
+
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join(".download-midstream.zip");
+        let primary_url = format!("http://{primary_addr}/primary.zip");
+        let mirror_url = format!("http://{mirror_addr}/mirror.zip");
+
+        download_from_candidates(
+            &primary_url,
+            &mirror_url,
+            &archive_path,
+            payload.len() as u64,
+            &expected_sha256,
+            Duration::from_secs(5),
+            |_| {
+                crate::local_http::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(Duration::from_secs(2))
+                    .build()
+                    .map_err(|error| format!("[browser-resource] Failed to build test client: {error}"))
+            },
+            |_| Ok(()),
+            |_, _| {},
+        )
+        .await
+        .expect("mirror should cleanly replace primary mid-stream partial");
+
+        primary_server.await.unwrap();
+        mirror_server.await.unwrap();
+        assert_eq!(fs::read(&archive_path).unwrap(), payload);
+        let leftover_parts: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().to_string();
+                name.ends_with(".part") || name.ends_with(".part.json")
+            })
+            .collect();
+        assert!(leftover_parts.is_empty(), "stale partial files left behind");
+    }
+
+    #[tokio::test]
+    async fn download_candidates_fail_closed_when_mirror_payload_fails_sha256() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let expected_payload = b"expected-official-chromium-bytes".to_vec();
+        let tampered_payload = b"tampered-official-chromium-bytes".to_vec();
+        assert_eq!(expected_payload.len(), tampered_payload.len());
+        let expected_sha256 = format!("{:x}", Sha256::digest(&expected_payload));
+
+        let primary_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let primary_addr = primary_listener.local_addr().unwrap();
+        let primary_server = tauri::async_runtime::spawn(async move {
+            let (mut stream, _) = primary_listener.accept().await.unwrap();
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+
+        let mirror_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mirror_addr = mirror_listener.local_addr().unwrap();
+        let mirror_server = tauri::async_runtime::spawn(async move {
+            let (mut stream, _) = mirror_listener.accept().await.unwrap();
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req).await;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                tampered_payload.len()
+            );
+            stream.write_all(header.as_bytes()).await.unwrap();
+            stream.write_all(&tampered_payload).await.unwrap();
+        });
+
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join(".download-tampered.zip");
+        let primary_url = format!("http://{primary_addr}/primary.zip");
+        let mirror_url = format!("http://{mirror_addr}/mirror.zip");
+        let client_calls = Arc::new(AtomicUsize::new(0));
+        let client_calls_capture = Arc::clone(&client_calls);
+
+        let err = download_from_candidates(
+            &primary_url,
+            &mirror_url,
+            &archive_path,
+            expected_payload.len() as u64,
+            &expected_sha256,
+            Duration::from_secs(5),
+            move |_| {
+                client_calls_capture.fetch_add(1, Ordering::Relaxed);
+                crate::local_http::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(Duration::from_secs(2))
+                    .build()
+                    .map_err(|error| format!("[browser-resource] Failed to build test client: {error}"))
+            },
+            |_| Ok(()),
+            |_, _| {},
+        )
+        .await
+        .expect_err("tampered mirror payload must fail closed");
+
+        primary_server.await.unwrap();
+        mirror_server.await.unwrap();
+        assert!(err.contains("SHA-256 mismatch"), "unexpected error: {err}");
+        assert_eq!(
+            failure_projection(&err, false),
+            ("BROWSER_RESOURCE_VERIFY_FAILED", false)
+        );
+        assert!(!archive_path.exists());
+        // Must stop immediately after mirror SHA-256 failure (no proxy retry on tampered mirror).
+        assert_eq!(client_calls.load(Ordering::Relaxed), 2);
     }
 
     #[test]

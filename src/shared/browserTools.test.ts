@@ -5,6 +5,7 @@ import {
   STANDARD_PLAYWRIGHT_MCP_ID,
   applyBuiltinBrowserExecutionToolToggle,
   browserResourceProgress,
+  extractBrowserResourceErrorCode,
   hasUserEditableMcpSettings,
   isBrowserResourceBusy,
   isBrowserResourceReady,
@@ -160,5 +161,24 @@ describe('Browser resource policy', () => {
     };
     expect(selectLatestBrowserResourceStatus(current, stale)).toBe(current);
     expect(selectLatestBrowserResourceStatus(stale, current)).toBe(current);
+  });
+
+  it('extracts known BROWSER_RESOURCE_* error codes from errors, strings, or status fallbacks', () => {
+    expect(extractBrowserResourceErrorCode('BROWSER_RESOURCE_DOWNLOAD_FAILED')).toBe(
+      'BROWSER_RESOURCE_DOWNLOAD_FAILED',
+    );
+    expect(
+      extractBrowserResourceErrorCode(
+        new Error('invoke failed: [browser-resource] BROWSER_RESOURCE_VERIFY_FAILED (sha256)'),
+      ),
+    ).toBe('BROWSER_RESOURCE_VERIFY_FAILED');
+    expect(
+      extractBrowserResourceErrorCode(
+        new Error('[browser-resource] Artifact download failed: timed out'),
+        'BROWSER_RESOURCE_DOWNLOAD_FAILED',
+      ),
+    ).toBe('BROWSER_RESOURCE_DOWNLOAD_FAILED');
+    expect(extractBrowserResourceErrorCode(new Error('unrelated error'))).toBeNull();
+    expect(extractBrowserResourceErrorCode('BROWSER_RESOURCE_UNKNOWN_CODE')).toBeNull();
   });
 });

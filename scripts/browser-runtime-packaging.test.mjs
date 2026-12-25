@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const repoRoot = new URL('..', import.meta.url).pathname;
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const lock = JSON.parse(readFileSync(join(repoRoot, 'src/shared/managed-browser-runtime.json'), 'utf8'));
 const rootPackage = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
 const mcpPackage = JSON.parse(readFileSync(join(repoRoot, 'node_modules/@playwright/mcp/package.json'), 'utf8'));
@@ -57,6 +58,19 @@ test('every supported target pins one official headed Chromium artifact', () => 
     assert.ok(artifact.sourceUrl.endsWith(expected[platform][0]));
     assert.match(artifact.url, /^https:\/\/(storage\.googleapis\.com\/chrome-for-testing-public\/|playwright\.download\.prss\.microsoft\.com\/|cdn\.playwright\.dev\/builds\/chromium\/)/);
     assert.ok(artifact.url.endsWith(expected[platform][0]));
+    assert.equal(typeof artifact.mirrorUrl, 'string');
+    const mirrorParsed = new URL(artifact.mirrorUrl);
+    assert.equal(mirrorParsed.protocol, 'https:');
+    assert.equal(mirrorParsed.hostname, 'cdn.npmmirror.com');
+    assert.equal(mirrorParsed.port, '');
+    assert.equal(mirrorParsed.username, '');
+    assert.equal(mirrorParsed.password, '');
+    assert.equal(mirrorParsed.search, '');
+    assert.equal(mirrorParsed.hash, '');
+    assert.equal(
+      mirrorParsed.pathname,
+      `/binaries/chrome-for-testing/${lock.chromiumBrowserVersion}/${expected[platform][0]}`,
+    );
     assert.match(artifact.sha256, /^[0-9a-f]{64}$/);
     assert.ok(artifact.archiveSizeBytes > 100 * 1024 * 1024);
     assert.ok(artifact.archiveSizeBytes < 512 * 1024 * 1024);
@@ -65,7 +79,7 @@ test('every supported target pins one official headed Chromium artifact', () => 
     assert.ok(artifact.entryCount > 0 && artifact.entryCount < 6000);
     assert.equal(artifact.executableRelativePath, expected[platform][1]);
     assert.ok(artifact.executableRelativePath.startsWith(`${artifact.archiveRoot}/`));
-    assert.doesNotMatch(`${artifact.sourceUrl}\n${artifact.url}\n${artifact.executableRelativePath}`, /firefox|webkit|headless-shell|ffmpeg|winldd/i);
+    assert.doesNotMatch(`${artifact.sourceUrl}\n${artifact.url}\n${artifact.mirrorUrl}\n${artifact.executableRelativePath}`, /firefox|webkit|headless-shell|ffmpeg|winldd/i);
   }
 });
 

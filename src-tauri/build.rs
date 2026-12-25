@@ -153,6 +153,10 @@ fn expose_managed_browser_runtime_lock() {
         artifact_string("url")
     );
     println!(
+        "cargo:rustc-env=AGENTEAM_BROWSER_ARTIFACT_MIRROR_URL={}",
+        artifact_string("mirrorUrl")
+    );
+    println!(
         "cargo:rustc-env=AGENTEAM_BROWSER_ARTIFACT_SHA256={}",
         artifact_string("sha256")
     );
@@ -190,6 +194,7 @@ fn validate_browser_official_artifact(
     };
     let source_url = field("sourceUrl");
     let url = field("url");
+    let mirror_url = field("mirrorUrl");
     let sha256 = field("sha256");
     let archive_root = field("archiveRoot");
     let executable = field("executableRelativePath");
@@ -240,11 +245,14 @@ fn validate_browser_official_artifact(
         || url.starts_with("https://playwright.download.prss.microsoft.com/")
         || url.starts_with("https://cdn.playwright.dev/builds/chromium/");
     let locked_download_version = url.contains(&format!("/{browser_version}/"));
+    let expected_mirror_url =
+        format!("https://cdn.npmmirror.com/binaries/chrome-for-testing/{browser_version}/{expected_suffix}");
     if !official_source
         || !official_download
         || !locked_download_version
         || !source_url.ends_with(expected_suffix)
         || !url.ends_with(expected_suffix)
+        || mirror_url != expected_mirror_url
         || sha256.len() != 64
         || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
         || archive_size == 0

@@ -28,6 +28,7 @@ import {
 } from '../../../shared/unifiedPlugin';
 import {
   browserResourceProgress,
+  extractBrowserResourceErrorCode,
   hasUserEditableMcpSettings,
   isBrowserResourceBusy,
   isBrowserResourceReady,
@@ -195,11 +196,26 @@ export function PluginDetailDrawer({
   const browserDownloading =
     browserResourceInstalling || isBrowserResourceBusy(browserResourceStatus);
   const browserReady = isBrowserResourceReady(browserResourceStatus);
+  const browserFailed =
+    !browserReady &&
+    !browserDownloading &&
+    (browserResourceStatus?.state === 'install_failed' ||
+      browserResourceStatus?.state === 'update_failed');
   const browserProgress = browserResourceProgress(browserResourceStatus);
   // The busy phase is what the user is actually waiting on; the click itself
   // has no state yet, so it falls back to the generic download label.
   const browserBusyState = isBrowserResourceBusy(browserResourceStatus)
     ? browserResourceStatus?.state
+    : null;
+  const browserErrorCode = browserFailed
+    ? extractBrowserResourceErrorCode(null, browserResourceStatus?.errorCode)
+    : null;
+  const browserErrorMessage = browserFailed
+    ? t(
+        browserErrorCode
+          ? `toolbox.browserResource.errors.${browserErrorCode}`
+          : 'toolbox.browserResource.errors.default',
+      )
     : null;
   const browserStatusLabel = browserReady
     ? t('plugins.hub.browser.ready')
@@ -207,7 +223,14 @@ export function PluginDetailDrawer({
       ? browserBusyState
         ? t(`toolbox.browserResource.states.${browserBusyState}`)
         : t('plugins.hub.browser.downloading')
-      : t('plugins.hub.browser.notInstalled');
+      : browserFailed && browserResourceStatus
+        ? t(`toolbox.browserResource.states.${browserResourceStatus.state}`)
+        : t('plugins.hub.browser.notInstalled');
+  const browserActionLabel = browserFailed
+    ? browserResourceStatus?.installAuthorized
+      ? t('toolbox.browserResource.retryUpdate')
+      : t('toolbox.browserResource.retry')
+    : t('plugins.hub.browser.install');
 
   return createPortal(
     <>
@@ -379,7 +402,9 @@ export function PluginDetailDrawer({
                             ? 'bg-[var(--success)]'
                             : browserDownloading
                               ? 'bg-[var(--status-running)]'
-                              : 'bg-[var(--warning)]'
+                              : browserFailed
+                                ? 'bg-[var(--error)]'
+                                : 'bg-[var(--warning)]'
                         }`}
                         aria-hidden="true"
                       />
@@ -396,11 +421,15 @@ export function PluginDetailDrawer({
                           type="button"
                           disabled={browserDownloading}
                           aria-busy={browserDownloading}
+                          aria-label={browserDownloading ? t('plugins.hub.browser.downloading') : undefined}
                           onClick={onInstallBrowserResource}
                           className="inline-flex items-center gap-1 rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
                         >
-                          {browserDownloading && <LoaderIcon className="h-3 w-3 animate-spin" />}
-                          {t('plugins.hub.browser.install')}
+                          {browserDownloading ? (
+                            <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            browserActionLabel
+                          )}
                         </button>
                       )}
                       {linkedMcpServer &&
@@ -417,6 +446,14 @@ export function PluginDetailDrawer({
                         )}
                     </div>
                   </div>
+                  {browserFailed && browserErrorMessage && (
+                    <p
+                      className="mt-1.5 text-xs leading-relaxed text-[var(--error)]"
+                      role="alert"
+                    >
+                      {browserErrorMessage}
+                    </p>
+                  )}
                   {browserDownloading && (
                     <div
                       className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--paper-inset)]"
