@@ -265,7 +265,13 @@ impl DownloadClaimMonitor {
             let Ok(modified) = meta.modified() else {
                 continue;
             };
-            if modified < started_at {
+            // Allow 2s slack for coarse filesystem mtime granularity (Linux ext4/tmpfs
+            // kernel tick quantization and FAT32 2s resolution); pre-existing files are
+            // already strictly excluded by `baseline_files`.
+            let mtime_cutoff = started_at
+                .checked_sub(Duration::from_secs(2))
+                .unwrap_or(UNIX_EPOCH);
+            if modified < mtime_cutoff {
                 continue;
             }
 
