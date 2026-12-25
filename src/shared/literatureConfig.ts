@@ -28,9 +28,29 @@ export interface LiteratureConfig {
   email?: string;
   defaultDiscipline?: LiteratureDiscipline;
   ncbiApiKey?: string;
+  openAlexApiKey?: string;
   institution?: LiteratureInstitutionConfig;
   tdm?: LiteratureTdmConfig;
 }
+
+/**
+ * Redacted secret summary returned over HTTP GET/PUT responses so plaintext
+ * API keys never leave the host process.
+ */
+export interface LiteratureSecretSummary {
+  configured: boolean;
+  last4?: string;
+}
+
+export interface LiteratureRedactedSecrets {
+  ncbiApiKey: LiteratureSecretSummary;
+  openAlexApiKey: LiteratureSecretSummary;
+  elsevierApiKey: LiteratureSecretSummary;
+  wileyTdmToken: LiteratureSecretSummary;
+  springerApiKey: LiteratureSecretSummary;
+}
+
+export type LiteratureSecretFieldName = keyof LiteratureRedactedSecrets;
 
 export interface LiteratureChannelSpec {
   id: string;
@@ -44,6 +64,12 @@ export interface LiteratureChannelGroupSpec {
   channels: readonly LiteratureChannelSpec[];
 }
 
+export type LiteratureChannelErrorKind =
+  | 'invalid_key'
+  | 'unreachable'
+  | 'rate_limited'
+  | 'unconfigured';
+
 export interface LiteratureChannelStatus {
   id: string;
   name: string;
@@ -51,11 +77,15 @@ export interface LiteratureChannelStatus {
   ok: boolean;
   configured: boolean;
   latencyMs?: number;
+  statusCode?: number;
+  errorKind?: LiteratureChannelErrorKind;
+  errorMessage?: string;
 }
 
 export interface LiteratureConfigResponse {
   success: boolean;
   config: LiteratureConfig;
+  secrets?: LiteratureRedactedSecrets;
   configPath: string;
   browserSessionReady: boolean;
   error?: string;
@@ -119,10 +149,27 @@ export const DEFAULT_LITERATURE_CONFIG: LiteratureConfig = {
   defaultDiscipline: 'all',
 };
 
+const PLACEHOLDER_EMAILS = new Set([
+  'user@agenteam.local',
+  'test@example.com',
+  'example@example.com',
+  'user@example.com',
+  'foo@bar.com',
+  'none@example.com',
+]);
+
 function cleanOptionalString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function isValidLiteratureContactEmail(email: string | undefined | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized || PLACEHOLDER_EMAILS.has(normalized)) return false;
+  if (normalized.endsWith('.local') || normalized.endsWith('.invalid')) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalized);
 }
 
 export function isLiteratureDiscipline(value: unknown): value is LiteratureDiscipline {
@@ -160,6 +207,7 @@ export function normalizeLiteratureConfig(raw: unknown): LiteratureConfig {
     ? input.defaultDiscipline
     : 'all';
   const ncbiApiKey = cleanOptionalString(input.ncbiApiKey);
+  const openAlexApiKey = cleanOptionalString(input.openAlexApiKey);
 
   const ezproxyPrefix = cleanOptionalString(rawInst.ezproxyPrefix);
   const openUrlResolver = cleanOptionalString(rawInst.openUrlResolver);
@@ -187,9 +235,52 @@ export function normalizeLiteratureConfig(raw: unknown): LiteratureConfig {
     ...(email ? { email } : {}),
     defaultDiscipline,
     ...(ncbiApiKey ? { ncbiApiKey } : {}),
+    ...(openAlexApiKey ? { openAlexApiKey } : {}),
     ...(institution ? { institution } : {}),
     ...(tdm ? { tdm } : {}),
   };
+}
+
+export function summarizeLiteratureSecret(secret: string | undefined): LiteratureSecretSummary {
+  const cleaned = cleanOptionalString(secret);
+  if (!cleaned) {
+    return { configured: false };
+  }
+  return {
+    configured: true,
+    last4: cleaned.length > 4 ? cleaned.slice(-4) : '****',
+  };
+}
+
+export function extractLiteratureSecretSummaries(
+  config: LiteratureConfig,
+): LiteratureRedactedSecrets {
+  return {
+    ncbiApiKey: summarizeLiteratureSecret(config.ncbiApiKey),
+    openAlexApiKey: summarizeLiteratureSecret(config.openAlexApiKey),
+    elsevierApiKey: summarizeLiteratureSecret(config.tdm?.elsevierApiKey),
+    wileyTdmToken: summarizeLiteratureSecret(config.tdm?.wileyTdmToken),
+    springerApiKey: summarizeLiteratureSecret(config.tdm?.springerApiKey),
+  };
+}
+
+/**
+ * Strip all plaintext API keys / tokens from `config` for safe transport over
+ * HTTP responses, logs, and task snapshots, while exposing `{ configured, last4 }`
+ * summaries via `secrets`.
+ */
+export function redactLiteratureConfigForTransport(config: LiteratureConfig): {
+  config: LiteratureConfig;
+  secrets: LiteratureRedactedSecrets;
+} {
+  const normalized = normalizeLiteratureConfig(config);
+  const secrets = extractLiteratureSecretSummaries(normalized);
+  const safeConfig: LiteratureConfig = {
+    ...(normalized.email ? { email: normalized.email } : {}),
+    defaultDiscipline: normalized.defaultDiscipline ?? 'all',
+    ...(normalized.institution ? { institution: { ...normalized.institution } } : {}),
+  };
+  return { config: safeConfig, secrets };
 }
 
 export function hasLiteratureInstitutionAccess(config: LiteratureConfig): boolean {

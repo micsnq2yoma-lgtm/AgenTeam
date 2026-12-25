@@ -184,11 +184,8 @@ import {
   resetSessionUnifiedPlugins,
   toggleSessionUnifiedPlugin,
 } from './plugins/session-plugin-selection';
-import {
-  readLiteratureConfig,
-  testLiteratureConnectivity,
-  writeLiteratureConfig,
-} from './plugins/literature-config';
+import { handleLiteratureRoutes } from './plugins/literature-routes';
+import { buildCorsPreflightResponse } from './plugins/literature-security';
 import { shouldLogHttpRequest } from './http-log-policy';
 
 /**
@@ -2759,16 +2756,10 @@ async function main() {
         console.debug(`[http] ${request.method} ${pathname}`);
       }
 
-      // Handle CORS preflight requests (for browser dev mode via Vite proxy)
+      // Handle CORS preflight requests (strictly scoped to trusted local/Tauri origins
+      // to prevent arbitrary web pages from issuing cross-origin PUT/POST/DELETE writes).
       if (request.method === 'OPTIONS') {
-        return new Response(null, {
-          status: 204,
-          headers: {
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-            'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-          },
-        });
+        return buildCorsPreflightResponse(request);
       }
 
       // 🩺 Health check endpoints - used by Rust sidecar manager and renderer.
@@ -8594,58 +8585,12 @@ async function main() {
         }
       }
 
-      // GET /api/plugins/literature/config - read shared ~/.agenteam/plugins/literature/config.json
-      if (pathname === '/api/plugins/literature/config' && request.method === 'GET') {
-        try {
-          const state = readLiteratureConfig();
-          return jsonResponse({ success: true, ...state });
-        } catch (error) {
-          console.error('[api/plugins/literature/config] GET error:', error);
-          return jsonResponse(
-            {
-              success: false,
-              error: error instanceof Error ? error.message : 'Failed to load literature config',
-            },
-            500,
-          );
-        }
-      }
-
-      // PUT /api/plugins/literature/config - persist shared ~/.agenteam/plugins/literature/config.json
-      if (pathname === '/api/plugins/literature/config' && request.method === 'PUT') {
-        try {
-          const body = (await request.json()) as unknown;
-          const state = writeLiteratureConfig(body);
-          broadcast('plugins:changed', { reason: 'literature-config', pluginId: 'literature' });
-          return jsonResponse({ success: true, ...state });
-        } catch (error) {
-          console.error('[api/plugins/literature/config] PUT error:', error);
-          return jsonResponse(
-            {
-              success: false,
-              error: error instanceof Error ? error.message : 'Failed to save literature config',
-            },
-            500,
-          );
-        }
-      }
-
-      // POST /api/plugins/literature/test - probe channel connectivity grouped by discipline
-      if (pathname === '/api/plugins/literature/test' && request.method === 'POST') {
-        try {
-          const body = (await request.json().catch(() => ({}))) as { config?: unknown };
-          const result = await testLiteratureConnectivity(body.config);
-          return jsonResponse({ success: true, ...result });
-        } catch (error) {
-          console.error('[api/plugins/literature/test] POST error:', error);
-          return jsonResponse(
-            {
-              success: false,
-              error: error instanceof Error ? error.message : 'Failed to test literature connectivity',
-            },
-            500,
-          );
-        }
+      // Literature v2.0 routes (/api/plugins/literature/*): origin-guarded, redacted secrets,
+      // strict connectivity probe, single-writer ledger, global publisher rate-limiter,
+      // official-domain proxy, and unified Sidecar job queue.
+      if (pathname.startsWith('/api/plugins/literature')) {
+        const literatureResponse = await handleLiteratureRoutes(request, url, { broadcast });
+        if (literatureResponse) return literatureResponse;
       }
 
       // GET /api/plugin/list - list installed plugins with status
