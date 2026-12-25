@@ -53,6 +53,10 @@
     "projectManagement": "项目管理",
     "bots": "聊天机器人"
   },
+  "sessionCompletionToast": {
+    "done": "已完成任务",
+    "view": "查看"
+  },
   "globalSidebar": {
     "capsule": {
       "needs_you": "等你",
@@ -67,6 +71,7 @@
       "waitingWorkspace": "{{count}} 个会话待确认",
       "running": "运行中",
       "completed": "已完成",
+      "completedUnread": "已完成未读",
       "error": "上次运行出错",
       "idle": "空闲"
     },

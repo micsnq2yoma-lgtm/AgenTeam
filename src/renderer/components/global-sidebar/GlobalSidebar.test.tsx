@@ -2663,7 +2663,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(mocks.refreshConfig).toHaveBeenCalled();
   });
 
-  it('exposes activity without a leading dot slot, and excludes completed from workspace running summary', () => {
+  it('exposes activity without a leading dot slot, marks only completed rows at the tail, and excludes completed from workspace running summary', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     mocks.taskData.sessions.push(
@@ -2685,7 +2685,10 @@ describe('GlobalSidebar rail flyout', () => {
     const rows = view.container.querySelectorAll('[data-global-sidebar-session-row]');
     expect(rows).toHaveLength(5);
     for (const row of rows) {
-      expect(row.querySelector('[data-global-sidebar-session-status-slot], [data-session-status-dot], [data-tab-activity-indicator]')).toBeNull();
+      expect(row.querySelector('[data-global-sidebar-session-status-slot], [data-tab-activity-indicator]')).toBeNull();
+      expect(row.querySelectorAll('[data-session-status-dot]')).toHaveLength(
+        row.getAttribute('data-session-activity') === 'completed' ? 1 : 0,
+      );
     }
 
     const rowByActivity = (name: string) =>
@@ -2713,6 +2716,113 @@ describe('GlobalSidebar rail flyout', () => {
     expect(workspaceRow.querySelector('[data-team-card-status="done"]')).not.toBeNull();
   });
 
+  describe('completed-unread markers', () => {
+    const stamp = '2026-07-20T00:05:00.000Z';
+    const label = () => String(i18n.t('app:globalSidebar.activity.completedUnread'));
+    const row = (title: string) =>
+      screen.getByText(title).closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    const dot = (title: string) => row(title).querySelector('[data-session-status-dot="completed"]');
+
+    function seed() {
+      mocks.forcedRail = false;
+      mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+      for (const id of ['done', 'other']) {
+        mocks.taskData.sessions.push({
+          id, title: id, agentDir: '/work/project-one', createdAt: stamp, lastActiveAt: stamp,
+        });
+      }
+    }
+    const chatTab = (sessionId: string) => ({
+      ...meetingTab, id: `tab-${sessionId}`, view: 'chat', agentDir: '/work/project-one', sessionId,
+    }) as unknown as Tab;
+
+    it('emphasizes the title and puts the dot beside the time until the row is read', () => {
+      seed();
+      mocks.activity = new Map([['done', 'completed']]);
+      const view = renderSidebar();
+      expandAllTeamCards();
+      expect(dot('done')).toHaveClass('h-1.5', 'w-1.5', 'rounded-full', 'bg-[var(--success)]');
+      expect(dot('done')).toHaveAttribute('aria-label', label());
+      expect(dot('done')).toHaveAttribute('title', label());
+      expect(dot('done')!.closest('[data-global-sidebar-session-date-text]')).not.toBeNull();
+      expect(dot('done')!.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
+      const title = () => row('done').querySelector('[data-global-sidebar-session-title]');
+      expect(title()).toHaveClass('font-semibold', 'text-[var(--ink)]');
+      expect(dot('other')).toBeNull();
+
+      mocks.activity = new Map();
+      view.rerender(sidebar());
+      expect(dot('done')).toBeNull();
+      expect(title()).not.toHaveClass('font-semibold');
+      expect(row('done')).toHaveClass('text-[var(--ink-secondary)]');
+    });
+
+    it('shows no marker on the session being viewed', () => {
+      seed();
+      mocks.activity = new Map([['done', 'completed']]);
+      const tab = chatTab('done');
+      renderSidebar({ tabs: [tab], activeTab: tab });
+      expandAllTeamCards();
+      expect(dot('done')).toBeNull();
+    });
+
+    it('merges the notification count into one marker and keeps the plain count otherwise', () => {
+      seed();
+      mocks.activity = new Map([['done', 'completed']]);
+      renderSidebar({ sessionNotificationBadgeCounts: new Map([['done', 3], ['other', 2]]) });
+      expandAllTeamCards();
+      const date = (title: string) => row(title).querySelector('[data-global-sidebar-session-date]')!;
+      expect(dot('done')).not.toBeNull();
+      expect(date('done').querySelector('[data-global-sidebar-session-date-text]')).not.toBeNull();
+      expect(dot('other')).toBeNull();
+      expect(date('other')).toHaveTextContent(/^2$/);
+    });
+
+    function renderCollapsed(props: Parameters<typeof renderSidebar>[0] = {}) {
+      window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+        version: 1, preferredMode: 'expanded', collapsedWorkspaceKeys: ['/work/project-one'],
+        showAutomationSessions: false, sessionView: 'all',
+      }));
+      const view = renderSidebar(props);
+      const headerDot = () => view.container.querySelector('[data-workspace-completed-dot="true"]');
+      return { view, headerDot };
+    }
+
+    it('marks a collapsed classic project, yielding to running and waiting', () => {
+      seed();
+      mocks.activity = new Map([['done', 'completed']]);
+      const { view, headerDot } = renderCollapsed();
+      expect(headerDot()).toHaveClass('h-1.5', 'w-1.5', 'rounded-full', 'bg-[var(--success)]');
+      expect(headerDot()!.closest('[data-global-sidebar-workspace-activity]')).not.toBeNull();
+      for (const status of ['running', 'waiting_for_user'] as const) {
+        mocks.activity = new Map<string, SessionActivity>([['done', 'completed'], ['other', status]]);
+        view.rerender(sidebar());
+        expect(headerDot()).toBeNull();
+      }
+    });
+
+    it('ignores the viewed session in the project marker', () => {
+      seed();
+      mocks.activity = new Map([['done', 'completed']]);
+      const tab = chatTab('done');
+      const { view, headerDot } = renderCollapsed({ tabs: [tab], activeTab: tab });
+      expect(headerDot()).toBeNull();
+      view.rerender(sidebar({ tabs: [tab], activeTab: meetingTab }));
+      expect(headerDot()).not.toBeNull();
+    });
+
+    it('ignores hidden automation sessions in the project marker', () => {
+      seed();
+      mocks.taskData.sessions[0].origin = { kind: 'automation', surface: 'cron' };
+      mocks.activity = new Map([['done', 'completed']]);
+      const { view, headerDot } = renderCollapsed();
+      expect(headerDot()).toBeNull();
+      mocks.activity = new Map([['done', 'completed'], ['other', 'completed']]);
+      view.rerender(sidebar());
+      expect(headerDot()).not.toBeNull();
+    });
+  });
+
   it('clears completion on an IM-bound team lead row once completed activity is acknowledged while keeping its IM tag badge', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'EENT', path: '/work/eent' });
@@ -2732,8 +2842,8 @@ describe('GlobalSidebar rail flyout', () => {
     expandAllTeamCards();
     const getLeadRow = () => screen.getByText('团队负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
 
-    // Completion remains accessible without a leading dot.
     expect(getLeadRow()).toHaveAttribute('data-session-activity', 'completed');
+    expect(getLeadRow().querySelector('[data-session-status-dot="completed"]')).not.toBeNull();
     expect(getLeadRow().querySelector('[data-session-status-dot="idle"]')).toBeNull();
 
     // Acknowledging completion restores the idle state without an IM dot.
@@ -2895,7 +3005,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(onOpenSession).not.toHaveBeenCalled();
   });
 
-  it('partitions sessions older than 3 days into earlier while keeping pinned, active, running, and unread sessions visible', () => {
+  it('partitions sessions older than 3 days into earlier while keeping pinned, active, running, completed, and unread sessions visible', () => {
     const nowMs = Date.parse('2026-12-05T12:00:00.000Z');
     const boundaryIso = new Date(nowMs - SIDEBAR_HISTORY_FOLD_AGE_MS).toISOString();
     const justOverIso = new Date(nowMs - SIDEBAR_HISTORY_FOLD_AGE_MS - 1).toISOString();
@@ -2935,9 +3045,10 @@ describe('GlobalSidebar rail flyout', () => {
       'waiting-old',
       'unread-old',
       'notified-old',
+      'completed-old',
       'invalid-time',
     ]);
-    expect(earlier.map((session) => session.id)).toEqual(['just-over', 'completed-old']);
+    expect(earlier.map((session) => session.id)).toEqual(['just-over']);
   });
 
   it('folds sessions older than 3 days by default, preserves toggle state across refreshes and mode switches, and supports pagination', () => {
@@ -3121,7 +3232,7 @@ describe('GlobalSidebar rail flyout', () => {
       String(i18n.t('app:globalSidebar.earlierCount', { count })),
     );
 
-    it('reserves space beyond pins and restores the page on completion', () => {
+    it('reserves space beyond pins and keeps an unread completion until it is acknowledged', () => {
       const refresh = setup();
       expect(screen.queryByText('Row 8')).toBeNull();
       mocks.activity = new Map([['row-8', 'running'], ['row-7', 'waiting_for_user']]);
@@ -3131,6 +3242,11 @@ describe('GlobalSidebar rail flyout', () => {
       expect(rows()).toHaveLength(5);
       remaining(3);
       mocks.activity = new Map([['row-8', 'completed']]);
+      refresh();
+      expect(screen.getByText('Row 8')).toBeVisible();
+      expect(rows()).toHaveLength(5);
+      remaining(3);
+      mocks.activity = new Map();
       refresh();
       expect(screen.queryByText('Row 8')).toBeNull();
       expect(rows()).toHaveLength(5);
@@ -3185,12 +3301,17 @@ describe('GlobalSidebar rail flyout', () => {
       expect(document.querySelectorAll('[data-global-sidebar-member-tree] [data-global-sidebar-session-row]')).toHaveLength(6);
     });
 
-    it('promotes old background work until completion', () => {
+    it('promotes old background work until its completion is acknowledged', () => {
       mocks.taskData.sessionTagsMap.set('row-8', [{ type: 'background' }]);
       const refresh = setup(8, true);
       expect(screen.getByText('Row 8')).toBeVisible();
       expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
       mocks.activity = new Map([['row-8', 'completed']]);
+      refresh();
+      expect(screen.getByText('Row 8')).toBeVisible();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
+      mocks.taskData.sessionTagsMap.delete('row-8');
+      mocks.activity = new Map();
       refresh();
       expect(screen.queryByText('Row 8')).toBeNull();
       expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();

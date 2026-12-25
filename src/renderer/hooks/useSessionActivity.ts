@@ -126,11 +126,15 @@ const projection = createSessionActivityProjection(
 
 const noopSubscribe = () => () => undefined;
 
+export const getSessionActivitySnapshot = projection.getSnapshot;
+
+/** For callers reacting to transitions rather than rendering the current state. */
+export function subscribeSessionActivity(notify: () => void): () => void {
+  return isTauriEnvironment() ? projection.subscribe(notify) : noopSubscribe();
+}
+
 export function useSessionActivity(): Snapshot {
-  return useSyncExternalStore(
-    isTauriEnvironment() ? projection.subscribe : noopSubscribe,
-    projection.getSnapshot,
-  );
+  return useSyncExternalStore(subscribeSessionActivity, getSessionActivitySnapshot);
 }
 
 /**
