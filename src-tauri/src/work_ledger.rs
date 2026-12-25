@@ -1907,7 +1907,7 @@ mod tests {
         let ledger = WorkLedger::open(dir.path().join("ledger")).unwrap();
 
         // 1. Legacy item deserialized without boot_id / sidecar_generation.
-        let legacy_json = r#"{"id":"session:s-legacy","origin":"desktop","item":{"kind":"desktop_turn","session_id":"s-legacy","workspace":"/ws","turn_id":"t-legacy"},"state":{"state":"running"},"created_at_ms":1000,"updated_at_ms":1000}"#;
+        let legacy_json = r#"{"id":"session:s-legacy","origin":"desktop","item":{"kind":"desktop_turn","session_id":"s-legacy","workspace":"/ws","turn_id":"t-legacy"},"state":{"state":"running"},"createdAtMs":1000,"updatedAtMs":1000}"#;
         let legacy_item: WorkLedgerItem = serde_json::from_str(legacy_json).unwrap();
         ledger.record_item(legacy_item).unwrap();
         assert_eq!(ledger.settle_session_idle("s-legacy", "boot-new", Some(1), 2_000), 0);
