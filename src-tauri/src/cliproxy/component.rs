@@ -585,6 +585,7 @@ impl ComponentStore {
                             return Err(Error::new("update_network", message));
                         }
                         crate::resource_download::DownloadError::SizeLimit => return Err(Error::new("artifact_integrity", "组件文件超出批准大小，已拒绝安装")),
+                        crate::resource_download::DownloadError::Integrity(_) => return Err(Error::new("artifact_integrity", "组件文件校验失败，已拒绝安装")),
                         crate::resource_download::DownloadError::Storage(_) => return Err(Error::storage()),
                     }
                 }
@@ -647,6 +648,7 @@ fn manifest_download_error(
         DownloadError::Http(status) => ("http", *status),
         DownloadError::Transport(_) => ("transport", 0),
         DownloadError::SizeLimit => ("size", 0),
+        DownloadError::Integrity(_) => ("integrity", 0),
         DownloadError::Storage(_) => ("storage", 0),
     };
     // The transport error may contain proxy credentials or URLs. Log only
@@ -662,7 +664,7 @@ fn manifest_download_error(
             "update_unpublished",
             "组件更新清单尚未发布，当前继续使用本机版本。",
         ),
-        DownloadError::SizeLimit => {
+        DownloadError::SizeLimit | DownloadError::Integrity(_) => {
             Error::new("update_invalid", "组件更新清单无效，当前继续使用本机版本。")
         }
         _ => Error::new("update_network", "暂时无法检查组件更新，继续使用本机版本"),
@@ -782,6 +784,10 @@ pub(super) mod tests {
         assert!(!transport.message.contains("private proxy details"));
         assert_eq!(
             super::manifest_download_error("manifest", DownloadError::SizeLimit).code,
+            "update_invalid"
+        );
+        assert_eq!(
+            super::manifest_download_error("manifest", DownloadError::Integrity("mismatch".into())).code,
             "update_invalid"
         );
     }
@@ -1243,5 +1249,25 @@ pub(super) mod tests {
         store.install(&installed, false, rx2).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 2);
         assert!(store.executable(&installed).is_ok());
+
+        // When a local current component already exists, network failure reports the keep-local message.
+        let (url_existing, _) = spawn_test_http_server(vec![(500, b"upstream error".to_vec())]).await;
+        let store_with_current = ComponentStore::new(
+            temp.path().join("with-current").as_path(),
+            temp.path().join("bundle"),
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .unwrap();
+        store_with_current.set_test_artifact_override(Some(TestArtifactOverride {
+            artifact: store.test_artifact_override.lock().unwrap().clone().unwrap().artifact,
+            download_url: url_existing,
+        }));
+        store_with_current.state.lock().await.current = Some(installed.clone());
+        let (_tx3, rx3) = tokio::sync::watch::channel(false);
+        let err_existing = store_with_current.install(&installed, false, rx3).await.unwrap_err();
+        assert_eq!(err_existing.code, "update_network");
+        assert_eq!(err_existing.message, "组件下载失败，继续使用本机版本");
+        assert!(!store_with_current.failed_attempt(&installed).await.unwrap());
     }
 }
