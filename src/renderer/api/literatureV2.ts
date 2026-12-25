@@ -31,6 +31,12 @@ export interface LiteratureJobActionResponse {
   error?: string;
 }
 
+export interface LiteratureResumeJobOptions {
+  publisher?: string;
+  includeLoginNeeded?: boolean;
+  includeRateLimited?: boolean;
+}
+
 export async function fetchLiteratureLedger(
   workspaceDir: string,
 ): Promise<LiteratureLedgerResponse> {
@@ -66,31 +72,41 @@ export async function createLiteratureJob(input: {
 
 export async function confirmLiteratureJob(
   jobId: string,
-  selectedItemIds?: string[],
+  selectedItemIds: string[] = [],
 ): Promise<LiteratureJobActionResponse> {
   return apiPostJson<LiteratureJobActionResponse>(
     `/api/plugins/literature/jobs/${encodeURIComponent(jobId)}/confirm`,
-    selectedItemIds ? { selectedItemIds } : {},
+    { selectedItemIds: Array.isArray(selectedItemIds) ? selectedItemIds : [] },
   );
 }
 
 export async function resolveLiteratureDisambiguation(
   jobId: string,
   itemId: string,
-  candidateId: string | 'none',
+  candidateId: string | 'none' | null,
 ): Promise<LiteratureJobActionResponse> {
+  const trimmed = typeof candidateId === 'string' ? candidateId.trim() : '';
+  const normalizedCandidateId = !trimmed || trimmed === 'none' ? null : trimmed;
   return apiPostJson<LiteratureJobActionResponse>(
     `/api/plugins/literature/jobs/${encodeURIComponent(jobId)}/disambiguate`,
-    { itemId, candidateId },
+    { itemId, candidateId: normalizedCandidateId },
   );
 }
 
 export async function resumeLiteratureJobLogin(
   jobId: string,
+  options?: LiteratureResumeJobOptions,
 ): Promise<LiteratureJobActionResponse> {
+  const body: LiteratureResumeJobOptions = {
+    ...(options?.publisher ? { publisher: options.publisher } : {}),
+    includeLoginNeeded: options?.includeLoginNeeded ?? true,
+    ...(options?.includeRateLimited !== undefined
+      ? { includeRateLimited: options.includeRateLimited }
+      : {}),
+  };
   return apiPostJson<LiteratureJobActionResponse>(
-    `/api/plugins/literature/jobs/${encodeURIComponent(jobId)}/resume-login`,
-    {},
+    `/api/plugins/literature/jobs/${encodeURIComponent(jobId)}/resume`,
+    body,
   );
 }
 

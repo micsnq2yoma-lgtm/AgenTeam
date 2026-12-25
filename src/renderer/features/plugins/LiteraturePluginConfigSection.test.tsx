@@ -30,7 +30,10 @@ vi.mock('@/components/Toast', () => ({
   }),
 }));
 
-import { LiteraturePluginConfigSection } from './LiteraturePluginConfigSection';
+import {
+  LiteraturePluginConfigSection,
+  resolveInstitutionLoginUrl,
+} from './LiteraturePluginConfigSection';
 
 const FORBIDDEN_TERMS = [
   'needs_confirm',
@@ -304,5 +307,46 @@ describe('LiteraturePluginConfigSection (Literature v2.0 minimalist drawer)', ()
         `https://ezproxy.fudan.edu.cn/login?url=${encodeURIComponent('https://scholar.google.com')}`,
       );
     });
+
+    // Reject unsafe non-HTTP(S) schemes cleanly without opening shell
+    expect(resolveInstitutionLoginUrl({ ezproxyPrefix: 'javascript:alert(1)' })).toBeNull();
+    expect(resolveInstitutionLoginUrl({ libraryUrl: 'file:///etc/passwd' })).toBeNull();
+  });
+
+  it('blocks clicking school login when persisted URL uses an unsafe javascript: or file: scheme', async () => {
+    mocks.tauri = true;
+    mocks.fetchLiteratureConfig.mockResolvedValueOnce({
+      success: true,
+      config: {
+        defaultDiscipline: 'all',
+        institution: {
+          schoolName: '复旦大学',
+          ezproxyPrefix: 'javascript:alert(1)',
+        },
+      },
+      secrets: {
+        ncbiApiKey: { configured: false },
+        openAlexApiKey: { configured: false },
+        elsevierApiKey: { configured: false },
+        wileyTdmToken: { configured: false },
+        springerApiKey: { configured: false },
+      },
+      configPath: '/home/user/.agenteam/plugins/literature/config.json',
+      browserSessionReady: false,
+    });
+
+    render(<LiteraturePluginConfigSection />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '登录学校' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '登录学校' }));
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        '学校链接格式无效，请检查以 https:// 开头的完整网址',
+      );
+    });
+    expect(mocks.shellOpen).not.toHaveBeenCalled();
   });
 });
