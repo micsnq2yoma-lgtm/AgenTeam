@@ -3911,6 +3911,8 @@ export default function Settings({
                           managedProviderRuntimeActive: codexModelEntity?.supportedReasoningEfforts === undefined,
                         })
                       : undefined;
+                    const shouldClampCodexEffort =
+                      clampedCodexEffort !== undefined && clampedCodexEffort !== codexDefaultEffort;
                     void updateConfig({
                       defaultProviderId: isDefault ? managedCodexProvider.id : undefined,
                       ...(isDefault && codexDefaultModel
@@ -3925,6 +3927,11 @@ export default function Settings({
                           }
                         : {}),
                     })
+                      .then(() =>
+                        shouldClampCodexEffort
+                          ? saveProviderDefaultReasoningEffort(managedCodexProvider.id, clampedCodexEffort).then(() => refreshConfig())
+                          : undefined,
+                      )
                       .then(() => toast.success(tSettings('providers.defaults.saved')))
                       .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
                   }}
@@ -8502,6 +8509,8 @@ export default function Settings({
                             model: providerDefaultModel,
                           })
                         : undefined;
+                      const shouldClampProviderEffort =
+                        clampedProviderEffort !== undefined && clampedProviderEffort !== providerDefaultEffort;
                       void updateConfig({
                         defaultProviderId: isDefault ? providerId : undefined,
                         ...(isDefault && providerDefaultModel
@@ -8516,6 +8525,11 @@ export default function Settings({
                             }
                           : {}),
                       })
+                        .then(() =>
+                          shouldClampProviderEffort
+                            ? saveProviderDefaultReasoningEffort(providerId, clampedProviderEffort).then(() => refreshConfig())
+                            : undefined,
+                        )
                         .then(() => toast.success(tSettings('providers.defaults.saved')))
                         .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
                     }}
