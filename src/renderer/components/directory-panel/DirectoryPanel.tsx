@@ -1238,8 +1238,18 @@ const DirectoryPanel = memo(
           await handleTauriFileDrop(paths, targetDir);
         },
         refresh,
+        openView: (view) => {
+          setIsCollapsed(false);
+          setPanelTab('workspace');
+          setIsSearchMode(view === 'search');
+          if (view === 'search') {
+            setTimeout(() => searchInputRef.current?.focus(), 50);
+          } else {
+            setSearchQuery('');
+          }
+        },
       }),
-      [selectedNodes, handleTauriFileDrop, refresh, nodeMetaByPath],
+      [selectedNodes, handleTauriFileDrop, refresh, nodeMetaByPath, setIsSearchMode, setSearchQuery, searchInputRef],
     );
 
     // Check if a drag event contains external files

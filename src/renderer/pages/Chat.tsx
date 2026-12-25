@@ -60,6 +60,9 @@ import {
   UndoIcon,
   TerminalIcon,
   CloseIcon,
+  FolderIcon,
+  SearchIcon,
+  SlidersIcon,
 } from '@/components/icons';
 import {
   forwardRef,
@@ -75,7 +78,9 @@ import {
   useState,
 } from 'react';
 import type { TFunction } from 'i18next';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { shortenPathForDisplay } from '@/utils/pathDetection';
 
 import { track } from '@/analytics';
 import type { HistoryEntrySource } from '@/analytics';
@@ -1316,6 +1321,15 @@ export default function Chat({
     browserPresented: browserUrl !== null && splitActiveView === 'browser',
     onResize: handleChatContainerResize,
   });
+  const openSplitViewCount = [
+    splitFile,
+    terminalPinned && terminalAlive,
+    browserUrl,
+  ].filter(Boolean).length;
+  const showSplitToolbar =
+    openSplitViewCount >= 2 || (splitPanelVisible && !browserUsesFullscreen);
+  const showTerminalTitle =
+    openSplitViewCount < 2 && terminalPinned && splitActiveView === 'terminal';
   const closeWorkspaceImmediately = useCallback(() => {
     defaultWorkspacePendingRef.current = false;
     clearWorkspacePanelUnmountTimer();
@@ -5713,6 +5727,15 @@ export default function Chat({
     }
   }, [cancelPendingGoalStart, disableCronMode, pauseGoal, stopResponse]);
 
+  // Opening the split usually collapses the workspace panel, so mount it first;
+  // its imperative handle exists only after that commit.
+  const handleOpenWorkspaceView = useCallback(
+    (view: 'files' | 'search') => {
+      flushSync(handleExpandWorkspace);
+      directoryPanelRef.current?.openView(view);
+    },
+    [handleExpandWorkspace],
+  );
   const handleOpenAgentSettings = useCallback(
     () => setShowWorkspaceConfig(true),
     [],
@@ -8354,22 +8377,31 @@ export default function Chat({
                 : `flex min-w-0 flex-1 flex-col overflow-hidden ${!splitPanelVisible ? 'hidden' : ''}`
             }
           >
-            {/* Tab switcher — only when 2+ views are active */}
-            {(() => {
-              const activeViews = [
-                splitFile,
-                terminalPinned && terminalAlive,
-                browserUrl,
-              ].filter(Boolean).length;
-              return activeViews >= 2;
-            })() && (
+            {/* Toolbar — stays with a single view: the workspace panel that
+                normally hosts these entries is collapsed while the split is open. */}
+            {showSplitToolbar && (
               <div className="flex h-9 flex-shrink-0 items-center gap-0.5 border-b border-[var(--line)] bg-[var(--workspace-panel-bg)] px-2">
+                {showTerminalTitle ? (
+                  <div className="flex min-w-0 items-center gap-1.5 px-1">
+                    <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink)]" />
+                    <span className="shrink-0 text-sm font-medium text-[var(--ink)]">
+                      {t('shell.split.terminal')}
+                    </span>
+                    <span
+                      className="truncate text-xs text-[var(--ink-muted)]"
+                      title={agentDir}
+                    >
+                      {shortenPathForDisplay(agentDir)}
+                    </span>
+                  </div>
+                ) : (
+                  <>
                 {/* File tab + its own × */}
                 {splitFile && (
                   <button
                     type="button"
                     onClick={() => selectSplitView('file')}
-                    className={`group relative flex items-center gap-1 rounded-md px-2.5 py-1 text-sm font-medium transition-colors ${
+                    className={`group relative flex min-w-0 items-center gap-1 rounded-md px-2.5 py-1 text-sm font-medium transition-colors ${
                       splitActiveView === 'file'
                         ? 'text-[var(--ink)]'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -8436,7 +8468,7 @@ export default function Chat({
                   <button
                     type="button"
                     onClick={() => selectSplitView('browser')}
-                    className={`group relative flex items-center gap-1 rounded-md px-2.5 py-1 text-sm font-medium transition-colors ${
+                    className={`group relative flex min-w-0 items-center gap-1 rounded-md px-2.5 py-1 text-sm font-medium transition-colors ${
                       splitActiveView === 'browser'
                         ? 'text-[var(--ink)]'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -8477,6 +8509,73 @@ export default function Chat({
                       <div className="absolute inset-x-1 -bottom-[5px] h-[2px] rounded-full bg-[var(--accent-warm)]" />
                     )}
                   </button>
+                )}
+                  </>
+                )}
+                {!browserUsesFullscreen && (
+                  <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-1">
+                    {[
+                      {
+                        label: t('workspaceFiles.directory.tabs.workspace'),
+                        Icon: FolderIcon,
+                        onClick: () => handleOpenWorkspaceView('files'),
+                      },
+                      {
+                        label: t('workspaceFiles.directory.fileSearch'),
+                        Icon: SearchIcon,
+                        onClick: () => handleOpenWorkspaceView('search'),
+                      },
+                      ...(terminalPinned
+                        ? []
+                        : [{
+                            label: t(terminalAlive
+                              ? 'workspaceFiles.directory.showTerminal'
+                              : 'workspaceFiles.directory.openTerminal'),
+                            Icon: TerminalIcon,
+                            onClick: handleOpenTerminal,
+                          }]),
+                      ...(browserUrl
+                        ? []
+                        : [{
+                            label: t('workspaceFiles.directory.browser'),
+                            Icon: GlobeIcon,
+                            onClick: handleOpenBrowser,
+                          }]),
+                      {
+                        label: t('workspaceFiles.directory.openAgentSettings'),
+                        Icon: SlidersIcon,
+                        onClick: handleOpenAgentSettings,
+                      },
+                    ].map(({ label, Icon, onClick }) => (
+                      <Tip key={label} label={label} position="bottom" align="end">
+                        <button
+                          type="button"
+                          onClick={onClick}
+                          aria-label={label}
+                          className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                        >
+                          <Icon className="h-4 w-4" />
+                        </button>
+                      </Tip>
+                    ))}
+                    {showTerminalTitle && (
+                      <Tip label={t('shell.split.hideTerminal')} position="bottom" align="end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            cancelFilePreview();
+                            setTerminalPinned(false);
+                            if (browserUrl) setSplitActiveView('browser');
+                            else if (splitFile) setSplitActiveView('file');
+                          }}
+                          aria-label={t('shell.split.hideTerminal')}
+                          className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                        >
+                          <CloseIcon className="h-4 w-4" />
+                        </button>
+                      </Tip>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -8575,43 +8674,6 @@ export default function Chat({
               <div
                 className={`flex min-w-0 flex-1 flex-col overflow-hidden ${splitActiveView !== 'terminal' ? 'hidden' : ''}`}
               >
-                {/* Terminal header — only when tab switcher is NOT showing (single view) */}
-                {[
-                  splitFile,
-                  terminalPinned && terminalAlive,
-                  browserUrl,
-                ].filter(Boolean).length < 2 && (
-                  <div className="flex h-9 flex-shrink-0 items-center justify-between bg-[var(--paper)] px-3">
-                    <div className="flex items-center gap-1.5">
-                      <TerminalIcon className="h-3.5 w-3.5 text-[var(--ink)]" />
-                      <span className="text-sm font-medium text-[var(--ink)]">
-                        {t('shell.split.terminal')}
-                      </span>
-                      <span className="text-xs text-[var(--ink-muted)]">
-                              {agentDir
-                                ? `~/${agentDir.split(/[/\\]/).pop()}`
-                                : ''}
-                      </span>
-                    </div>
-                    <Tip
-                      label={t('shell.split.hideTerminal')}
-                      position="bottom"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          cancelFilePreview();
-                        setTerminalPinned(false);
-                          if (browserUrl) setSplitActiveView('browser');
-                          else if (splitFile) setSplitActiveView('file');
-                        }}
-                        className="flex h-5 w-5 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                      >
-                        <CloseIcon className="h-3.5 w-3.5" />
-                      </button>
-                    </Tip>
-                  </div>
-                )}
                 <Suspense
                   fallback={
                     <div className="flex h-full items-center justify-center bg-[var(--paper)]">

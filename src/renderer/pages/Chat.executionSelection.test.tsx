@@ -9,6 +9,7 @@ import {
 import {
   forwardRef,
   useContext,
+  useImperativeHandle,
   useLayoutEffect,
   useState,
   type ComponentProps,
@@ -17,6 +18,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { UseConfigResult } from "@/hooks/useConfig";
+import type { DirectoryPanelHandle, DirectoryPanelProps } from "@/components/DirectoryPanel";
 import type SimpleChatInput from "@/components/SimpleChatInput";
 import type { SessionMetadata } from "@/api/sessionClient";
 import type { TabContextValue } from "@/context/TabContext";
@@ -151,9 +153,28 @@ const desktop = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => desktop }));
 
 vi.mock("@/components/DirectoryPanel", () => ({
-  default: ({ onCollapse, isOverlay }: { onCollapse: () => void; isOverlay: boolean }) => (
-    <button data-overlay={isOverlay} onClick={onCollapse}>Close workspace</button>
+  default: forwardRef<
+    Pick<DirectoryPanelHandle, "openView">,
+    Pick<DirectoryPanelProps, "onCollapse" | "isOverlay" | "onOpenTerminal" | "onOpenBrowser">
+  >(function MockDirectoryPanel({ onCollapse, isOverlay, onOpenTerminal, onOpenBrowser }, ref) {
+    const [view, setView] = useState("files");
+    useImperativeHandle(ref, () => ({ openView: setView }), []);
+    return (
+      <div data-testid="directory-panel" data-view={view}>
+        <button data-overlay={isOverlay} onClick={onCollapse}>Close workspace</button>
+        <button onClick={onOpenTerminal}>Panel terminal</button>
+        <button onClick={onOpenBrowser}>Panel browser</button>
+      </div>
+    );
+  }),
+}));
+vi.mock("@/components/TerminalPanel", () => ({
+  TerminalPanel: ({ onTerminalCreated }: { onTerminalCreated: (id: string) => void }) => (
+    <button data-testid="terminal-panel" onClick={() => onTerminalCreated("pty-1")}>Start pty</button>
   ),
+}));
+vi.mock("@/components/BrowserPanel", () => ({
+  default: () => <div data-testid="browser-panel" />,
 }));
 vi.mock("@/components/MessageList", () => ({
   default: ({ onRetry }: { onRetry?: (assistantMessageId: string) => void }) => {
@@ -182,7 +203,9 @@ vi.mock("@/components/RuntimeDiagnosticsBanner", () => ({
 vi.mock("@/components/UnifiedLogsPanel", () => ({
   UnifiedLogsPanel: () => null,
 }));
-vi.mock("@/components/WorkspaceConfigPanel", () => ({ default: () => null }));
+vi.mock("@/components/WorkspaceConfigPanel", () => ({
+  default: () => <div data-testid="team-settings" />,
+}));
 vi.mock("@/components/cron/CronTaskSettingsModal", () => ({
   default: () => null,
   GOAL_SLASH_PRESET: {},
@@ -2145,4 +2168,61 @@ it("clamps stale reasoningEffort on /chat/retry and re-runs clamping when dispos
   } finally {
     view.unmount();
   }
+});
+
+describe("split panel toolbar with a single view (BUG-015)", () => {
+  const teamDir = "C:\\Users\\tester\\.agenteam\\projects\\AgenTeam 测评团队";
+
+  // Opening the split leaves no inline room, so the real layout collapses the
+  // workspace panel together with its own toolbar.
+  async function openTerminalOnly() {
+    render(<Harness agentDir={teamDir} />);
+    reopenWorkspace();
+    fireEvent.click(screen.getByText("Panel terminal"));
+    fireEvent.click(await screen.findByTestId("terminal-panel"));
+    fireEvent.click(screen.getByText("Close workspace"));
+    await waitFor(() => expect(screen.queryByTestId("directory-panel")).toBeNull());
+  }
+
+  it("titles the terminal with the same shortened path as the file tree", async () => {
+    await openTerminalOnly();
+    expect(screen.getByText("~/.agenteam/projects/AgenTeam 测评团队")).toBeVisible();
+    expect(screen.queryByText("~/AgenTeam 测评团队")).toBeNull();
+  });
+
+  it.each([["工作区", "files"], ["文件搜索", "search"]])(
+    "opens %s while the terminal stays open",
+    async (label, view) => {
+      await openTerminalOnly();
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      expect(screen.getByTestId("directory-panel")).toHaveAttribute("data-view", view);
+      expect(screen.getByTestId("terminal-panel").parentElement).not.toHaveClass("hidden");
+    },
+  );
+
+  it("opens team settings while the terminal stays open", async () => {
+    await openTerminalOnly();
+    fireEvent.click(screen.getByRole("button", { name: "打开团队设置" }));
+    expect(screen.getByTestId("team-settings")).toBeVisible();
+    expect(screen.getByTestId("terminal-panel").parentElement).not.toHaveClass("hidden");
+  });
+
+  it("opens the browser beside the terminal and can switch back", async () => {
+    await openTerminalOnly();
+    fireEvent.click(screen.getByRole("button", { name: "浏览器" }));
+    expect(await screen.findByTestId("browser-panel")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^终端/ }));
+    expect(screen.getByTestId("browser-panel").parentElement).toHaveClass("hidden");
+    expect(screen.getByTestId("terminal-panel").parentElement).not.toHaveClass("hidden");
+  });
+
+  it("keeps the toolbar for a lone browser and reopens a hidden terminal from it", async () => {
+    render(<Harness agentDir={teamDir} />);
+    reopenWorkspace();
+    fireEvent.click(screen.getByText("Panel browser"));
+    expect(await screen.findByTestId("browser-panel")).toBeVisible();
+    expect(screen.getByRole("button", { name: "文件搜索" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "打开终端" }));
+    expect((await screen.findByTestId("terminal-panel")).parentElement).not.toHaveClass("hidden");
+  });
 });

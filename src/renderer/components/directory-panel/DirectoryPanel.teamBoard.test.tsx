@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
@@ -7,6 +8,7 @@ import type { SessionActivity } from '@/hooks/useSessionActivity';
 import type { EmployeeRecord } from '../../../shared/types/employee';
 import type { TreeListItem, VisibleTreeRow } from '../workspace-tree/treeTypes';
 import DirectoryPanel from './DirectoryPanel';
+import type { DirectoryPanelHandle } from './types';
 
 const mocks = vi.hoisted(() => ({
   files: {
@@ -132,6 +134,19 @@ describe('DirectoryPanel workspace / team board switch', () => {
     expect(screen.queryByTestId('team-board')).toBeNull();
     // Nothing subscribes to team state until the board is actually shown.
     expect(mocks.useEmployeeCapsules).not.toHaveBeenCalled();
+  });
+
+  it('lets the split toolbar land on search or files from any tab', async () => {
+    const ref = createRef<DirectoryPanelHandle>();
+    await renderPanel({ ref });
+    fireEvent.click(tab('团队看板'));
+    act(() => ref.current!.openView('search'));
+    expect(tab('工作区')).toHaveAttribute('aria-selected', 'true');
+    const input = screen.getByPlaceholderText('搜索文件及内容...');
+    await waitFor(() => expect(input).toHaveFocus());
+    act(() => ref.current!.openView('files'));
+    expect(screen.queryByPlaceholderText('搜索文件及内容...')).toBeNull();
+    expect(screen.getByText('report.html')).toBeInTheDocument();
   });
 
   it('keeps the file tree mounted, but inert, behind the board', async () => {
