@@ -4477,7 +4477,7 @@ export default function Settings({
         {/* Bot Platform Registry (formerly Agent / IM Bot) */}
         {/* Usage Stats section */}
         {mode === 'settings' && activeSection === 'usage-stats' && (
-          <div className="mx-auto max-w-4xl px-8 py-8">
+          <div className="mx-auto max-w-5xl px-8 py-8" data-settings-content-container>
             <UsageStatsPanel />
           </div>
         )}
@@ -4700,7 +4700,7 @@ export default function Settings({
           };
 
           return (
-            <div className="mx-auto max-w-5xl px-8 py-6">
+            <div className="mx-auto max-w-5xl px-8 py-8" data-settings-content-container>
               {/* Top compact bar: Global Default Model + Quick Actions */}
               <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-2.5">
                 <DefaultModelSetting
@@ -4832,9 +4832,10 @@ export default function Settings({
           );
         })()}
 
-        {/* Other sections use narrower layout */}
+        {/* General / Proxy / About share the same max-w-5xl horizontal alignment baseline */}
         <div
-          className={`mx-auto max-w-xl px-8 py-8 ${mode === 'capabilities' || ['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network'].includes(activeSection) ? 'hidden' : ''}`}
+          data-settings-content-container
+          className={`mx-auto max-w-5xl px-8 py-8 ${mode === 'capabilities' || ['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network'].includes(activeSection) ? 'hidden' : ''}`}
         >
           {activeSection === 'general' && (
             <div className="space-y-6">

@@ -829,4 +829,104 @@ describe('Launcher runtime display', () => {
     expect(onLaunchRestricted.mock.calls[0]?.[1]?.reasoningEffort).toBe('medium');
     restrictedView.unmount();
   });
+
+  it('BUG-005: inherits the selected team default Antigravity model instead of stale launcherLastUsed or legacy providerId', async () => {
+    setup(
+      {
+        runtime: 'antigravity',
+        runtimePreference: { family: 'external', id: 'antigravity' },
+        // Legacy/stale builtin providerId left over from an earlier team configuration
+        providerId: 'codex-sub',
+        runtimeConfig: {
+          model: 'gemini-4-neon',
+          reasoningEffort: 'high',
+        },
+      },
+      {
+        defaultProviderId: 'codex-sub',
+        launcherLastUsed: {
+          providerId: 'codex-sub',
+          model: 'gpt-6-astra',
+        },
+      },
+    );
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_detect_runtimes') {
+        return { ...detections, antigravity: { installed: true, version: '1.0.0' } };
+      }
+      if (command === 'cmd_kb_list') return [];
+      return null;
+    });
+
+    const onLaunch = vi.fn().mockResolvedValue(undefined);
+    const view = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunch} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+
+    const textarea = await screen.findByRole('textbox');
+    await vi.waitFor(() => {
+      // Model picker trigger must display the team's Antigravity model, never stale GPT-6-Astra
+      expect(screen.queryByText(/GPT-6-Astra/i)).toBeNull();
+      expect(screen.getByText('Gemini 4 Neon')).toBeInTheDocument();
+    });
+
+    fireEvent.change(textarea, { target: { value: 'hello team default' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+    await vi.waitFor(() => expect(onLaunch).toHaveBeenCalledTimes(1));
+    expect(onLaunch.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({
+        systemCliRuntime: 'antigravity',
+        runtimeModel: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      }),
+    );
+    view.unmount();
+  });
+
+  it('BUG-005 R1: external CLI with runtimeConfig.model=undefined falls back to CLI default instead of stale builtin agent.model', async () => {
+    setup(
+      {
+        runtime: 'antigravity',
+        runtimePreference: { family: 'external', id: 'antigravity' },
+        // Stale builtin model left over on the agent after switching to Antigravity default
+        model: 'claude-sonnet-4-5',
+        providerId: 'anthropic',
+        runtimeConfig: {
+          model: undefined,
+        },
+      },
+      {
+        defaultProviderId: 'anthropic',
+      },
+    );
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_detect_runtimes') {
+        return { ...detections, antigravity: { installed: true, version: '1.0.0' } };
+      }
+      if (command === 'cmd_kb_list') return [];
+      return null;
+    });
+
+    const onLaunch = vi.fn().mockResolvedValue(undefined);
+    const view = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunch} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+
+    const textarea = await screen.findByRole('textbox');
+    await vi.waitFor(() => {
+      expect(screen.queryByText(/claude-sonnet-4-5/i)).toBeNull();
+    });
+
+    fireEvent.change(textarea, { target: { value: 'hello antigravity cli default' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+    await vi.waitFor(() => expect(onLaunch).toHaveBeenCalledTimes(1));
+    const initialMessage = onLaunch.mock.calls[0]?.[1];
+    expect(initialMessage?.systemCliRuntime).toBe('antigravity');
+    expect(initialMessage?.runtimeModel).toBeUndefined();
+    view.unmount();
+  });
 });

@@ -164,7 +164,7 @@ export function ExternalCliSettingsSection() {
       : '';
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 px-8 py-8">
+    <div className="mx-auto max-w-5xl space-y-6 px-8 py-8" data-settings-content-container>
       <div className="flex items-center gap-2">
         <TerminalIcon className="h-5 w-5 text-[var(--ink-secondary)]" />
         <h2 className="text-lg font-semibold text-[var(--ink)]">

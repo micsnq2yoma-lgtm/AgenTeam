@@ -403,7 +403,11 @@ export default function Launcher({
   const defaultModelReasoningEffort = defaultModel
     ? inheritedDefaultSelection?.reasoningEffort
     : undefined;
-  const workspaceProviderId = selectedAgent?.providerId ?? selectedWorkspace?.providerId ?? config.defaultProviderId;
+  const workspaceProviderId = selectedRuntime === 'antigravity'
+    ? ANTIGRAVITY_CLI_PROVIDER_ID
+    : selectedRuntimeIsExternal
+      ? undefined
+      : (selectedAgent?.providerId ?? selectedWorkspace?.providerId ?? config.defaultProviderId);
   const providerId = launcherProviderId ?? defaultModelProviderId ?? workspaceProviderId;
   const launcherProviders = useMemo(
     () => projectProvidersForRuntime(providers, selectedRuntime, providerId),
@@ -736,7 +740,7 @@ export default function Launcher({
       workspaceModel: selectedWorkspace?.model,
       defaultProviderId: config.defaultProviderId,
     });
-    if (!defaultModel) {
+    if (!defaultModel && !selectedWorkspace) {
       if (resolved.providerId && !existingDraft?.hasProviderId) setLauncherProviderId(resolved.providerId);
       if (resolved.model && !existingDraft?.hasModel) setLauncherSelectedModel(resolved.model);
     }
@@ -788,8 +792,9 @@ export default function Launcher({
     // Seed only from committed workspace settings while a picker change is being saved.
     const workspaceRuntime = resolveEffectiveRuntime(selectedRuntime, undefined, undefined, workspaceProviderId);
     // For external runtimes, model and permission come from runtimeConfig.
-    // Branch on isExternalRuntime alone — empty runtimeConfig is valid (uses runtime defaults).
-    if (isExternalRuntime) {
+    // Branch on selectedRuntimeIsExternal so a stale builtin/subscription providerId
+    // on the agent cannot hijack an external-CLI team back into the builtin branch.
+    if (selectedRuntimeIsExternal) {
       if (selectionDraft?.hasModel) {
         setLauncherSelectedModel(selectionDraft.model);
       } else {
@@ -843,11 +848,11 @@ export default function Launcher({
       }
       const resolvedWorkspaceModel = selectionDraft?.hasModel
         ? selectionDraft.model
-        : (defaultModel ?? selectedAgent?.model ?? selectedWorkspace.model ?? undefined);
+        : (selectedAgent?.model ?? selectedWorkspace.model ?? defaultModel ?? undefined);
       setLauncherSelectedModel(resolvedWorkspaceModel);
       const resolvedWorkspaceProviderId = selectionDraft?.hasProviderId
         ? selectionDraft.providerId
-        : (defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId);
+        : (selectedAgent?.providerId ?? selectedWorkspace.providerId ?? defaultModelProviderId ?? config.defaultProviderId);
       const resolvedWorkspaceProvider = providers.find((p) => p.id === resolvedWorkspaceProviderId);
       const rawRestoredEffort = selectionDraft?.hasReasoningEffort && selectionDraft.reasoningEffort
         ? selectionDraft.reasoningEffort
@@ -882,7 +887,17 @@ export default function Launcher({
       // Values seeded from committed Agent/Project settings are preferences, not
       // picks; only CLI families and Managed Codex own the Runtime on their own.
       setLauncherModelPick(undefined);
-      setLauncherProviderId(defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? undefined);
+      if (selectedRuntimeIsExternal) {
+        // An external-runtime team owns its executor (e.g. Antigravity CLI); do not let a
+        // stale builtin/subscription providerId left on the agent hijack the Launcher picker.
+        setLauncherProviderId(
+          selectedRuntime === 'antigravity' ? ANTIGRAVITY_CLI_PROVIDER_ID : undefined,
+        );
+      } else {
+        setLauncherProviderId(
+          defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? undefined,
+        );
+      }
     }
     setLauncherWorkspaceMcpEnabled(
       selectedAgent?.mcpEnabledServers ??
