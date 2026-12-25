@@ -1268,4 +1268,69 @@ describe('NewAgentPanel AgenTeam templates', () => {
     expect(nameInput).not.toHaveAttribute('aria-invalid', 'true');
     expect(createButton()).toBeEnabled();
   });
+
+  it('strips stale reasoningEffort from defaultModelSelection when default org model hides reasoning effort', async () => {
+    const orgProvider: Provider = {
+      id: 'org:eentmzk',
+      name: 'EENT 麻醉科',
+      vendor: 'DeepSeek',
+      cloudProvider: '组织',
+      type: 'api',
+      isBuiltin: false,
+      apiProtocol: 'anthropic',
+      primaryModel: 'org-hidden',
+      config: { baseUrl: 'http://127.0.0.1:43123/api/hub/llm/eentmzk' },
+      models: [
+        {
+          model: 'org-hidden',
+          modelName: '内部推理模型',
+          modelSeries: 'deepseek',
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+      ],
+    };
+    mocks.providers = [orgProvider];
+    mocks.apiKeys = {};
+    mocks.config = {
+      agents: [],
+      defaultProviderId: 'org:eentmzk',
+      defaultModelSelection: {
+        providerId: 'org:eentmzk',
+        model: 'org-hidden',
+        reasoningEffort: 'high',
+      },
+    } as unknown as AppConfig;
+
+    mocks.addProject.mockResolvedValue({
+      id: 'proj-org-hidden',
+      name: '麻醉团队',
+      displayName: '麻醉团队',
+      path: '/Users/me/.agenteam/projects/anesthesia',
+      lastOpened: '',
+      providerId: 'org:eentmzk',
+      permissionMode: null,
+    });
+    mocks.createEmployee.mockResolvedValue({
+      id: 'emp-1',
+      name: '项目负责人',
+      role: 'lead',
+    });
+
+    const { onCreated } = renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+    await waitFor(() => {
+      const el = document.querySelector('[data-template-member-model-trigger="project-lead"]');
+      expect(el).toHaveTextContent(/内部推理模型/);
+    });
+    fireEvent.click(createButton());
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(mocks.createEmployee).toHaveBeenCalled();
+    for (const call of mocks.createEmployee.mock.calls) {
+      expect(call[0]?.defaultTarget?.reasoningEffort).toBeUndefined();
+    }
+  });
 });

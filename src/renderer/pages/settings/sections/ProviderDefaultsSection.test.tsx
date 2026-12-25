@@ -85,6 +85,56 @@ describe('ProviderDefaultsSection', () => {
     expect(screen.getByRole('switch', { name: '设为默认供应商' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('radio', { name: 'Medium' })).toHaveAttribute('aria-checked', 'true');
   });
+
+  it('completely hides the reasoning effort selector when the selected org model sets hideReasoningEffort', () => {
+    const orgProvider = {
+      ...provider,
+      id: 'org:eentmzk',
+      name: 'EENT 麻醉科',
+      isBuiltin: false,
+      models: [
+        {
+          model: 'org-hidden',
+          modelName: '内部推理模型',
+          modelSeries: 'deepseek',
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+      ],
+    } as Provider;
+    renderSection({ provider: orgProvider, defaultModel: 'org-hidden', defaultEffort: 'high' });
+    expect(screen.queryByRole('radiogroup', { name: '默认思考强度' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'High' })).not.toBeInTheDocument();
+  });
+
+  it('shows only Hub-allowlisted reasoning efforts for restricted org models', () => {
+    const orgProvider = {
+      ...provider,
+      id: 'org:eentmzk',
+      name: 'EENT 麻醉科',
+      isBuiltin: false,
+      models: [
+        {
+          model: 'org-restricted',
+          modelName: '临床推理模型',
+          modelSeries: 'claude',
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      ],
+    } as Provider;
+    renderSection({ provider: orgProvider, defaultModel: 'org-restricted', defaultEffort: 'medium' });
+    expect(screen.getByRole('radio', { name: 'Low' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Medium' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'High' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Max' })).not.toBeInTheDocument();
+  });
 });
 
 describe('resolveProviderDefaultReasoningEffort', () => {

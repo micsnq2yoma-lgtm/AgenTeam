@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   config: {} as UseConfigResult,
   realPicker: false,
   input: null as ComponentProps<typeof SimpleChatInput> | null,
+  onRetryMessage: null as ((assistantMessageId: string) => void) | null,
   publishMetadata: null as TabContextValue["setSessionMeta"] | null,
   send: vi.fn<TabContextValue["sendMessage"]>(async () => true),
   get: vi.fn(),
@@ -154,7 +155,12 @@ vi.mock("@/components/DirectoryPanel", () => ({
     <button data-overlay={isOverlay} onClick={onCollapse}>Close workspace</button>
   ),
 }));
-vi.mock("@/components/MessageList", () => ({ default: () => null }));
+vi.mock("@/components/MessageList", () => ({
+  default: ({ onRetry }: { onRetry?: (assistantMessageId: string) => void }) => {
+    mocks.onRetryMessage = onRetry ?? null;
+    return null;
+  },
+}));
 vi.mock("@/components/SessionHistoryDropdown", () => ({ default: () => null }));
 vi.mock("@/components/SessionSurfaceTags", () => ({ default: () => null }));
 vi.mock("@/components/SessionMenuButton", () => ({ default: () => null }));
@@ -259,6 +265,7 @@ function Harness({
   sessionState,
   isLoading,
   queuedMessages,
+  messages,
   ...props
 }: Partial<ComponentProps<typeof Chat>> & {
   active?: boolean;
@@ -272,6 +279,7 @@ function Harness({
   sessionState?: TabContextValue["sessionState"];
   isLoading?: boolean;
   queuedMessages?: TabContextValue["queuedMessages"];
+  messages?: TabContextValue["messages"];
 }) {
   const defaults = useContext(TabContext);
   const [sessionMeta, setSessionMeta] = useState(metadata);
@@ -294,6 +302,7 @@ function Harness({
           ...(sessionState !== undefined ? { sessionState } : {}),
           ...(isLoading !== undefined ? { isLoading } : {}),
           ...(queuedMessages !== undefined ? { queuedMessages } : {}),
+          ...(messages !== undefined ? { messages, getMessages: () => messages } : {}),
           isConnected: connected,
           sendMessage: mocks.send,
           apiGet: mocks.get,
@@ -322,6 +331,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.inlineWorkspace = false;
   mocks.input = null;
+  mocks.onRetryMessage = null;
   mocks.realPicker = false;
   mocks.publishMetadata = null;
   mocks.config = {
@@ -1738,6 +1748,169 @@ it("renders actionable localized guardrail guidance in the error banner for COOR
     expect(banner.textContent).toContain("只读护栏");
     expect(banner.textContent).toContain("agenteam employee send");
     expect(banner.textContent).not.toContain("select read-only mode");
+  } finally {
+    view.unmount();
+  }
+});
+
+it("clamps stale reasoningEffort on /chat/retry and re-runs clamping when disposition resolves pending to push", async () => {
+  const orgRestrictedProvider: Provider = {
+    id: "org:eentmzk",
+    name: "EENT 麻醉科",
+    vendor: "Anthropic",
+    cloudProvider: "组织",
+    type: "api",
+    isBuiltin: false,
+    apiProtocol: "anthropic",
+    primaryModel: "org-restricted",
+    config: { baseUrl: "http://127.0.0.1:43123/api/hub/llm/eentmzk" },
+    models: [
+      {
+        model: "org-restricted",
+        modelName: "临床推理模型",
+        modelSeries: "claude",
+        supportsThinking: true,
+        hideReasoningEffort: false,
+        supportedReasoningEfforts: [
+          { reasoningEffort: "low" },
+          { reasoningEffort: "medium" },
+        ],
+        defaultReasoningEffort: "medium",
+      },
+    ],
+  };
+
+  mocks.config = {
+    ...mocks.config,
+    config: {
+      ...DEFAULT_CONFIG,
+      defaultProviderId: "org:eentmzk",
+    },
+    apiKeys: { "org:eentmzk": "hub-proxy" },
+    providers: [orgRestrictedProvider, apiProvider, managedProvider],
+    projects: [
+      {
+        id: "workspace",
+        path: "/workspace",
+        name: "Workspace",
+        providerId: "org:eentmzk",
+        model: "org-restricted",
+        lastOpened: "2026-11-01T00:00:00Z",
+        permissionMode: "auto",
+      },
+    ],
+  };
+
+  const sessionMessages = [
+    {
+      id: "user-1",
+      role: "user" as const,
+      content: "hello",
+      timestamp: new Date("2026-12-25T00:00:00Z"),
+    },
+    {
+      id: "assistant-1",
+      role: "assistant" as const,
+      content: "hi",
+      timestamp: new Date("2026-12-25T00:00:01Z"),
+    },
+  ];
+
+  const orgSessionMeta = {
+    id: "session-selection",
+    agentDir: "/workspace",
+    title: "Org Restricted",
+    createdAt: "2026-12-25T00:00:00Z",
+    lastActiveAt: "2026-12-25T00:00:00Z",
+    configSnapshotAt: "2026-12-25T00:00:00Z",
+    runtime: "builtin" as const,
+    providerId: "org:eentmzk",
+    model: "org-restricted",
+    reasoningEffort: "high",
+  } as SessionMetadata;
+
+  mocks.get.mockImplementation(async (path: string) => {
+    if (path === "/api/session/config") {
+      return {
+        success: true,
+        runtime: "builtin",
+        providerId: "org:eentmzk",
+        model: "org-restricted",
+        permissionMode: "auto-edit",
+        reasoningEffort: "high",
+      };
+    }
+    return { success: true, models: [], agents: {} };
+  });
+  mocks.patchSession.mockImplementation(
+    async (_id: string, patch: Partial<SessionMetadata>) => ({
+      ...orgSessionMeta,
+      ...patch,
+    }),
+  );
+
+  const view = render(
+    <Harness
+      runtime="builtin"
+      source={null}
+      sidecarConfigDisposition="pending"
+      messages={sessionMessages}
+      metadata={orgSessionMeta}
+    />,
+  );
+
+  try {
+    await waitFor(() => {
+      expect(mocks.onRetryMessage).not.toBeNull();
+      expect(mocks.input?.onReasoningEffortChange).toBeDefined();
+    });
+    // Seed stale 'high' effort while disposition is still 'pending' (deferred push, clamping effect skipped)
+    await act(async () => {
+      await mocks.input!.onReasoningEffortChange!("high");
+    });
+    mocks.post.mockClear();
+
+    // While still 'pending', /chat/retry must still clamp stale 'high' to 'medium'
+    await act(async () => {
+      mocks.onRetryMessage!("assistant-1");
+    });
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        "/chat/retry",
+        expect.objectContaining({
+          userMessageId: "user-1",
+          model: "org-restricted",
+          reasoningEffort: "medium",
+        }),
+      ),
+    );
+
+    // Transition disposition from 'pending' -> 'push' and verify clamping effect re-runs and pushes 'medium'
+    mocks.post.mockClear();
+    view.rerender(
+      <Harness
+        runtime="builtin"
+        source={null}
+        sidecarConfigDisposition="push"
+        messages={sessionMessages}
+        metadata={{
+          id: "session-selection",
+          agentDir: "/workspace",
+          title: "Org Restricted",
+          createdAt: "2026-12-25T00:00:00Z",
+          lastActiveAt: "2026-12-25T00:00:00Z",
+          runtime: "builtin",
+          providerId: "org:eentmzk",
+          model: "org-restricted",
+          reasoningEffort: "high",
+        } as SessionMetadata}
+      />,
+    );
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith("/api/reasoning-effort/set", {
+        effort: "medium",
+      }),
+    );
   } finally {
     view.unmount();
   }

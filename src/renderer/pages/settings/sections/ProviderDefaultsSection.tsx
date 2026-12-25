@@ -13,6 +13,7 @@ import {
   reasoningEffortChoices,
 } from '@/../shared/reasoningEffort';
 import { isRuntimeBackedProvider } from '@/../shared/providerExecution';
+import { resolveProviderModelEffortConfig } from '@/utils/modelPickerEffort';
 
 interface ProviderDefaultsSectionProps {
   provider: Provider;
@@ -36,27 +37,29 @@ export function ProviderDefaultsSection({
   const { t } = useTranslation('settings');
   const models = provider.models ?? [];
   const effort = defaultEffort ?? REASONING_EFFORT_DEFAULT;
-  // Runtime-backed providers (Codex subscription) run on their Runtime, so the
-  // choices are what the selected model reports, else the Runtime's vocabulary.
+  const selectedModelEntity = models.find((model) => model.model === defaultModel);
   const runtimeBacked = isRuntimeBackedProvider(provider);
-  const catalogEfforts = runtimeBacked
-    ? models.find((model) => model.model === defaultModel)?.supportedReasoningEfforts
-        ?.map((option) => option.reasoningEffort)
-    : undefined;
-  const effortChoices = [
-    REASONING_EFFORT_DEFAULT,
-    ...(catalogEfforts
-      ?? (runtimeBacked
-        ? reasoningEffortChoices('codex')
-        : reasoningEffortChoices(
-            'builtin',
-            provider.apiProtocol,
-            provider.id,
-            defaultModel,
-            provider.config.baseUrl,
-          ))
-      ?? []),
-  ];
+  const resolvedEffort = selectedModelEntity
+    ? resolveProviderModelEffortConfig(provider, selectedModelEntity)
+    : null;
+  const hideEffortSelector =
+    selectedModelEntity?.hideReasoningEffort === true
+    || selectedModelEntity?.supportsThinking === false
+    || (resolvedEffort !== null && resolvedEffort.effortChoices === null);
+  const resolvedChoices = resolvedEffort
+    ? resolvedEffort.effortChoices
+    : runtimeBacked
+      ? reasoningEffortChoices('codex')
+      : reasoningEffortChoices(
+          'builtin',
+          provider.apiProtocol,
+          provider.id,
+          defaultModel,
+          provider.config.baseUrl,
+        );
+  const effortChoices = hideEffortSelector
+    ? []
+    : [REASONING_EFFORT_DEFAULT, ...(resolvedChoices ?? [])];
   const chip = (selected: boolean) =>
     `rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
       selected
@@ -102,24 +105,26 @@ export function ProviderDefaultsSection({
         </div>
       )}
 
-      <div className="mt-3">
-        <div className="mb-1.5 text-sm text-[var(--ink)]">{t('providers.defaults.defaultEffort')}</div>
-        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('providers.defaults.defaultEffort')}>
-          {effortChoices.map((level) => (
-            <button
-              key={level}
-              type="button"
-              role="radio"
-              aria-checked={level === effort}
-              title={REASONING_EFFORT_DESCRIPTIONS[level]}
-              onClick={() => onDefaultEffortChange(level)}
-              className={chip(level === effort)}
-            >
-              {level === REASONING_EFFORT_DEFAULT ? t('providers.defaults.effortFollowProvider') : (REASONING_EFFORT_DESCRIPTIONS[level] ?? level)}
-            </button>
-          ))}
+      {!hideEffortSelector && effortChoices.length > 0 && (
+        <div className="mt-3">
+          <div className="mb-1.5 text-sm text-[var(--ink)]">{t('providers.defaults.defaultEffort')}</div>
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('providers.defaults.defaultEffort')}>
+            {effortChoices.map((level) => (
+              <button
+                key={level}
+                type="button"
+                role="radio"
+                aria-checked={level === effort}
+                title={REASONING_EFFORT_DESCRIPTIONS[level]}
+                onClick={() => onDefaultEffortChange(level)}
+                className={chip(level === effort)}
+              >
+                {level === REASONING_EFFORT_DEFAULT ? t('providers.defaults.effortFollowProvider') : (REASONING_EFFORT_DESCRIPTIONS[level] ?? level)}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

@@ -131,6 +131,8 @@ export interface ModelEntity extends Pick<RuntimeModelInfo, 'supportedReasoningE
   releaseDate?: string;
   maxOutputTokens?: number; // 最大输出 token 数
   supportsThinking?: boolean;
+  /** Hub org-gateway policy: hide all reasoning-effort UI and let server enforce default. */
+  hideReasoningEffort?: boolean;
   inputModalities?: string[]; // 输入模态 ["text", "image", "video"]
   outputModalities?: string[]; // 输出模态 ["text"]
   /** Catalog-owned transport capabilities for managed aggregate providers. */

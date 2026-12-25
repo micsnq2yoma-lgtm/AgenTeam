@@ -211,6 +211,7 @@ import CustomProviderDialog from './components/CustomProviderDialog';
 import { useSettingsNavigation } from './hooks/useSettingsNavigation';
 import { SettingsSidebar } from './components/SettingsSidebar';
 import { ProviderDefaultsSection } from './sections/ProviderDefaultsSection';
+import { clampEffortForProviderModel } from '@/utils/reasoningEffortClamp';
 import { ExternalCliSettingsSection } from './sections/ExternalCliSettingsSection';
 import { PluginsHubPage } from '@/features/plugins/PluginsHubPage';
 import codexModelSelectorOnboarding from '@/assets/onboarding/codex-model-selector.png';
@@ -3900,6 +3901,18 @@ export default function Settings({
                     const codexDefaultModel =
                       config.providerPrimaryModels?.[managedCodexProvider.id] ?? managedCodexProvider.primaryModel;
                     const codexDefaultEffort = config.providerDefaultReasoningEfforts?.[managedCodexProvider.id];
+                    const codexModelEntity = managedCodexProvider.models.find((m) => m.model === codexDefaultModel);
+                    const clampedCodexEffort = codexDefaultModel && codexDefaultEffort
+                      ? clampEffortForProviderModel({
+                          effort: codexDefaultEffort,
+                          provider: managedCodexProvider,
+                          model: codexDefaultModel,
+                          runtime: 'codex',
+                          managedProviderRuntimeActive: codexModelEntity?.supportedReasoningEfforts === undefined,
+                        })
+                      : undefined;
+                    const shouldClampCodexEffort =
+                      clampedCodexEffort !== undefined && clampedCodexEffort !== codexDefaultEffort;
                     void updateConfig({
                       defaultProviderId: isDefault ? managedCodexProvider.id : undefined,
                       ...(isDefault && codexDefaultModel
@@ -3907,18 +3920,40 @@ export default function Settings({
                             defaultModelSelection: {
                               providerId: managedCodexProvider.id,
                               model: codexDefaultModel,
-                              ...(codexDefaultEffort && codexDefaultEffort !== 'default'
-                                ? { reasoningEffort: codexDefaultEffort }
+                              ...(clampedCodexEffort && clampedCodexEffort !== 'default'
+                                ? { reasoningEffort: clampedCodexEffort }
                                 : {}),
                             },
                           }
                         : {}),
                     })
+                      .then(() =>
+                        shouldClampCodexEffort
+                          ? saveProviderDefaultReasoningEffort(managedCodexProvider.id, clampedCodexEffort).then(() => refreshConfig())
+                          : undefined,
+                      )
                       .then(() => toast.success(tSettings('providers.defaults.saved')))
                       .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
                   }}
                   onDefaultModelChange={(model) => {
+                    const savedEffort = config.providerDefaultReasoningEfforts?.[managedCodexProvider.id];
+                    const nextModelEntity = managedCodexProvider.models.find((m) => m.model === model);
+                    const clampedEffort = savedEffort && savedEffort !== 'default'
+                      ? clampEffortForProviderModel({
+                          effort: savedEffort,
+                          provider: managedCodexProvider,
+                          model,
+                          runtime: 'codex',
+                          managedProviderRuntimeActive: nextModelEntity?.supportedReasoningEfforts === undefined,
+                        })
+                      : undefined;
+                    const shouldClampEffort = clampedEffort !== undefined && clampedEffort !== savedEffort;
                     void savePrimaryModel(managedCodexProvider.id, model)
+                      .then(() =>
+                        shouldClampEffort
+                          ? saveProviderDefaultReasoningEffort(managedCodexProvider.id, clampedEffort).then(() => refreshConfig())
+                          : undefined,
+                      )
                       .then(() => toast.success(tSettings('providers.defaults.saved')))
                       .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
                   }}
@@ -8467,6 +8502,15 @@ export default function Settings({
                         config.providerPrimaryModels?.[providerId] ?? liveProvider.primaryModel;
                       const providerDefaultEffort =
                         config.providerDefaultReasoningEfforts?.[providerId];
+                      const clampedProviderEffort = providerDefaultModel && providerDefaultEffort
+                        ? clampEffortForProviderModel({
+                            effort: providerDefaultEffort,
+                            provider: liveProvider,
+                            model: providerDefaultModel,
+                          })
+                        : undefined;
+                      const shouldClampProviderEffort =
+                        clampedProviderEffort !== undefined && clampedProviderEffort !== providerDefaultEffort;
                       void updateConfig({
                         defaultProviderId: isDefault ? providerId : undefined,
                         ...(isDefault && providerDefaultModel
@@ -8474,18 +8518,37 @@ export default function Settings({
                               defaultModelSelection: {
                                 providerId,
                                 model: providerDefaultModel,
-                                ...(providerDefaultEffort && providerDefaultEffort !== 'default'
-                                  ? { reasoningEffort: providerDefaultEffort }
+                                ...(clampedProviderEffort && clampedProviderEffort !== 'default'
+                                  ? { reasoningEffort: clampedProviderEffort }
                                   : {}),
                               },
                             }
                           : {}),
                       })
+                        .then(() =>
+                          shouldClampProviderEffort
+                            ? saveProviderDefaultReasoningEffort(providerId, clampedProviderEffort).then(() => refreshConfig())
+                            : undefined,
+                        )
                         .then(() => toast.success(tSettings('providers.defaults.saved')))
                         .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
                     }}
                     onDefaultModelChange={(model) => {
+                      const savedEffort = config.providerDefaultReasoningEfforts?.[providerId];
+                      const clampedEffort = savedEffort && savedEffort !== 'default'
+                        ? clampEffortForProviderModel({
+                            effort: savedEffort,
+                            provider: liveProvider,
+                            model,
+                          })
+                        : undefined;
+                      const shouldClampEffort = clampedEffort !== undefined && clampedEffort !== savedEffort;
                       void savePrimaryModel(providerId, model)
+                        .then(() =>
+                          shouldClampEffort
+                            ? saveProviderDefaultReasoningEffort(providerId, clampedEffort).then(() => refreshConfig())
+                            : undefined,
+                        )
                         .then(() => toast.success(tSettings('providers.defaults.saved')))
                         .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
                     }}

@@ -491,6 +491,166 @@ describe('SimpleChatInput send paths', () => {
     expect(onReasoningEffortChange).not.toHaveBeenCalled();
   });
 
+  it('hides reasoning effort badge and picker column completely for org models with hideReasoningEffort=true', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const orgProvider = {
+      id: 'org:eentmzk',
+      name: 'EENT 麻醉科',
+      vendor: 'DeepSeek',
+      cloudProvider: '组织',
+      type: 'api',
+      apiProtocol: 'anthropic',
+      primaryModel: 'org-deepseek-r1',
+      isBuiltin: false,
+      config: { baseUrl: 'http://127.0.0.1:43123/api/hub/llm/eentmzk' },
+      models: [
+        {
+          model: 'org-deepseek-r1',
+          modelName: '临床推理大模型',
+          modelSeries: 'deepseek',
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+      ],
+    } as Provider;
+
+    renderInput({
+      runtime: 'builtin',
+      provider: orgProvider,
+      providers: [orgProvider],
+      selectedModel: 'org-deepseek-r1',
+      reasoningEffort: 'high',
+      onReasoningEffortChange: vi.fn(),
+    });
+
+    const trigger = screen.getByTitle('切换模型');
+    expect(trigger).toHaveTextContent('临床推理大模型');
+    expect(trigger).not.toHaveTextContent('High');
+    expect(trigger).not.toHaveTextContent('Medium');
+
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
+    expect(screen.queryByText('High')).not.toBeInTheDocument();
+    expect(screen.queryByText('ZenMux')).not.toBeInTheDocument();
+    expect(screen.queryByText('OpenRouter')).not.toBeInTheDocument();
+  });
+
+  it('restricts org model picker choices to Hub supportedReasoningEfforts allowlist', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const onReasoningEffortChange = vi.fn();
+    const orgProvider = {
+      id: 'org:eentmzk',
+      name: 'EENT 麻醉科',
+      vendor: 'Anthropic',
+      cloudProvider: '组织',
+      type: 'api',
+      apiProtocol: 'anthropic',
+      primaryModel: 'org-claude-sonnet',
+      isBuiltin: false,
+      config: { baseUrl: 'http://127.0.0.1:43123/api/hub/llm/eentmzk' },
+      models: [
+        {
+          model: 'org-claude-sonnet',
+          modelName: '医院临床助手',
+          modelSeries: 'claude',
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      ],
+    } as Provider;
+
+    renderInput({
+      runtime: 'builtin',
+      provider: orgProvider,
+      providers: [orgProvider],
+      selectedModel: 'org-claude-sonnet',
+      reasoningEffort: 'medium',
+      onReasoningEffortChange,
+    });
+
+    fireEvent.click(screen.getByTitle('切换模型'));
+    const choices = screen.getByRole('group', { name: '推理强度' });
+    expect(within(choices).getByRole('button', { name: /默认.*Medium/ })).toBeInTheDocument();
+    expect(within(choices).getByRole('button', { name: 'Low' })).toBeInTheDocument();
+    expect(within(choices).getByRole('button', { name: 'Medium' })).toBeInTheDocument();
+    expect(within(choices).queryByRole('button', { name: 'High' })).not.toBeInTheDocument();
+    expect(within(choices).queryByRole('button', { name: 'Max' })).not.toBeInTheDocument();
+
+    fireEvent.click(within(choices).getByRole('button', { name: 'Low' }));
+    expect(onReasoningEffortChange).toHaveBeenCalledWith('low');
+  });
+
+  it('hides the right reasoning column for hideReasoningEffort org models even when mixed with regular reasoning-capable models', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const orgProvider = {
+      id: 'org:eentmzk',
+      name: 'EENT 麻醉科',
+      vendor: 'DeepSeek',
+      cloudProvider: '组织',
+      type: 'api',
+      apiProtocol: 'anthropic',
+      primaryModel: 'org-hidden',
+      isBuiltin: false,
+      config: { baseUrl: 'http://127.0.0.1:43123/api/hub/llm/eentmzk' },
+      models: [
+        {
+          model: 'org-hidden',
+          modelName: '临床推理大模型',
+          modelSeries: 'deepseek',
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+      ],
+    } as Provider;
+    const regularProvider = {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      vendor: 'DeepSeek',
+      cloudProvider: '模型官方',
+      type: 'api',
+      apiProtocol: 'anthropic',
+      primaryModel: 'deepseek-chat',
+      isBuiltin: true,
+      config: { baseUrl: 'https://api.deepseek.com/anthropic' },
+      models: [
+        {
+          model: 'deepseek-chat',
+          modelName: 'DeepSeek Chat',
+          modelSeries: 'deepseek',
+        },
+      ],
+    } as Provider;
+
+    renderInput({
+      runtime: 'builtin',
+      provider: orgProvider,
+      providers: [orgProvider, regularProvider],
+      apiKeys: { deepseek: 'sk-test' },
+      providerVerifyStatus: { deepseek: { status: 'valid', verifiedAt: '2026-12-25T00:00:00.000Z' } },
+      selectedModel: 'org-hidden',
+      reasoningEffort: 'high',
+      onReasoningEffortChange: vi.fn(),
+    });
+
+    fireEvent.click(screen.getByTitle('切换模型'));
+    expect(document.querySelector('[data-reasoning-column]')).toBeNull();
+    expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/不可调节/)).not.toBeInTheDocument();
+
+    // Switching provider rail to the regular provider and clicking its model restores the reasoning column.
+    fireEvent.click(screen.getByRole('button', { name: 'DeepSeek' }));
+    fireEvent.click(screen.getByText('DeepSeek Chat'));
+    expect(document.querySelector('[data-reasoning-column]')).not.toBeNull();
+    expect(screen.getByRole('group', { name: '推理强度' })).toBeInTheDocument();
+  });
+
   it('keeps keyboard and button send disabled while Session restore owns admission', async () => {
     const onSend = renderInput({ sendBlocked: true, providerAvailable: true });
     const textbox = screen.getByRole('textbox');

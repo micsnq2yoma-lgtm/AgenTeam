@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { shouldResetEffortForProtocol } from './reasoningEffortClamp';
+import {
+  clampEffortForProviderModel,
+  resolveClampedReasoningEffortForModel,
+  shouldResetEffortForProtocol,
+} from './reasoningEffortClamp';
 
 const base = {
   reasoningEffort: 'high',
@@ -36,5 +40,131 @@ describe('shouldResetEffortForProtocol', () => {
 
   it('leaves external CLI runtimes to their own controls', () => {
     expect(shouldResetEffortForProtocol({ ...base, runtime: 'claude-code', inputUsesExternalRuntimeControls: true, reasoningEffort: 'ultra' })).toBe(false);
+  });
+
+  it('strips stale reasoningEffort when org model sets hideReasoningEffort=true', () => {
+    expect(
+      resolveClampedReasoningEffortForModel({
+        ...base,
+        providerId: 'org:eentmzk',
+        model: 'org-hidden',
+        reasoningEffort: 'high',
+        modelEntity: {
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+      }),
+    ).toBe('default');
+  });
+
+  it('clamps disallowed reasoningEffort to defaultReasoningEffort or first allowlisted tier for org models', () => {
+    expect(
+      resolveClampedReasoningEffortForModel({
+        ...base,
+        providerId: 'org:eentmzk',
+        model: 'org-restricted',
+        reasoningEffort: 'high',
+        modelEntity: {
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      }),
+    ).toBe('medium');
+
+    expect(
+      resolveClampedReasoningEffortForModel({
+        ...base,
+        providerId: 'org:eentmzk',
+        model: 'org-restricted-no-default',
+        reasoningEffort: 'high',
+        modelEntity: {
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+        },
+      }),
+    ).toBe('low');
+
+    expect(
+      resolveClampedReasoningEffortForModel({
+        ...base,
+        providerId: 'org:eentmzk',
+        model: 'org-restricted',
+        reasoningEffort: 'low',
+        modelEntity: {
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('clampEffortForProviderModel strips stale effort on org hide models and clamps restricted org models', () => {
+    const orgProvider = {
+      id: 'org:eentmzk',
+      apiProtocol: 'anthropic' as const,
+      primaryModel: 'org-hidden',
+      config: { baseUrl: 'http://127.0.0.1:43123/api/hub/llm/eentmzk' },
+      models: [
+        {
+          model: 'org-hidden',
+          modelName: '临床推理大模型',
+          modelSeries: 'deepseek',
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+        {
+          model: 'org-restricted',
+          modelName: '医院临床助手',
+          modelSeries: 'claude',
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      ],
+    };
+
+    expect(
+      clampEffortForProviderModel({
+        effort: 'high',
+        provider: orgProvider,
+        model: 'org-hidden',
+      }),
+    ).toBe('default');
+
+    expect(
+      clampEffortForProviderModel({
+        effort: 'high',
+        provider: orgProvider,
+        model: 'org-restricted',
+      }),
+    ).toBe('medium');
+
+    expect(
+      clampEffortForProviderModel({
+        effort: 'low',
+        provider: orgProvider,
+        model: 'org-restricted',
+      }),
+    ).toBe('low');
   });
 });

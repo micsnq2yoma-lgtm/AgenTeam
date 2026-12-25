@@ -53,6 +53,8 @@ export interface ModelPickerItem {
   modalities?: readonly string[];
   /** Reasoning effort tiers supported by this model; null/empty collapses the right column. */
   effortChoices?: readonly string[] | null;
+  /** Org-gateway policy: completely suppress the reasoning column when inspecting this model. */
+  hideReasoningEffort?: boolean;
   defaultReasoningEffort?: string;
   effortDescriptions?: Readonly<Record<string, string>>;
   select: () => void;
@@ -382,6 +384,7 @@ function ChatModelPickerContent({
   const rightModelShortName = shortModelLabel(inspectedItem?.name ?? activeModelDisplayName ?? '');
   const showRightColumn = useMemo(() => {
     if (!onReasoningEffortChange) return false;
+    if (inspectedItem?.hideReasoningEffort === true) return false;
     if (allItems.some(item => (item.effortChoices?.length ?? 0) > 0)) return true;
     if (
       selectedItem
@@ -393,7 +396,7 @@ function ChatModelPickerContent({
     }
     if (activeEffortChoices && activeEffortChoices.length > 0) return true;
     return activeEffortChoices !== null && activeEffortChoices !== undefined && reasoningEffort !== REASONING_EFFORT_DEFAULT;
-  }, [activeEffortChoices, allItems, onReasoningEffortChange, reasoningEffort, selectedItem]);
+  }, [activeEffortChoices, allItems, inspectedItem, onReasoningEffortChange, reasoningEffort, selectedItem]);
 
   const handleRuntimeChange = useCallback((nextRuntime: RuntimeType) => {
     setActiveTabId('');

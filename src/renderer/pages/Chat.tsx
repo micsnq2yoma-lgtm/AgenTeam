@@ -14,7 +14,10 @@ import {
   resolveAntigravityEffortForSwitch,
 } from '@/utils/antigravityCatalog';
 import { perfMark } from '@/utils/perfMark';
-import { shouldResetEffortForProtocol } from '@/utils/reasoningEffortClamp';
+import {
+  clampEffortForProviderModel,
+  resolveClampedReasoningEffortForModel,
+} from '@/utils/reasoningEffortClamp';
 import { useChatWorkspaceLayout } from '@/hooks/useChatWorkspaceLayout';
 import { resolveDefaultMcpSelection } from '../../shared/mcpSelection';
 import { useChatDraftScope } from "@/hooks/useChatDraftScope";
@@ -2771,18 +2774,23 @@ export default function Chat({
         // Set BEFORE the sends below so the builtin send payload carries it;
         // for external runtimes push it explicitly (no payload channel).
         if (launchMessage.codexFastMode && currentRuntime === 'codex') await changeFastMode(true);
-        if (launchMessage.reasoningEffort) {
-          const launchReasoningEffort = inputUsesExternalRuntimeControls
-            ? (coerceReasoningEffortForUi(
-                launchMessage.reasoningEffort,
-                currentRuntime,
-              ) ?? 'default')
-            : launchMessage.reasoningEffort;
-          setReasoningEffort(launchReasoningEffort);
+        const rawLaunchEffort = launchMessage.reasoningEffort ?? reasoningEffort;
+        const clampedLaunchEffort = inputUsesExternalRuntimeControls
+          ? (coerceReasoningEffortForUi(rawLaunchEffort, currentRuntime) ?? 'default')
+          : clampEffortForProviderModel({
+              effort: rawLaunchEffort,
+              provider,
+              model: launchModel,
+              runtime: currentRuntime,
+              inputUsesExternalRuntimeControls,
+              managedProviderRuntimeActive,
+            });
+        if (launchMessage.reasoningEffort || clampedLaunchEffort !== reasoningEffort) {
+          setReasoningEffort(clampedLaunchEffort);
           if (configDispositionRef.current === 'pending') {
-            deferredEffortPushRef.current = launchReasoningEffort;
+            deferredEffortPushRef.current = clampedLaunchEffort;
           } else {
-            pushReasoningEffort(launchReasoningEffort);
+            pushReasoningEffort(clampedLaunchEffort);
           }
         }
 
@@ -2842,7 +2850,7 @@ export default function Chat({
                 ? undefined
                 : providerEnv,
               undefined,
-              inputUsesExternalRuntimeControls ? undefined : (launchMessage.reasoningEffort ?? reasoningEffort),
+              inputUsesExternalRuntimeControls ? undefined : clampedLaunchEffort,
               inputUsesExternalRuntimeControls ? undefined : providerRoute, undefined, undefined, launchMessage.agentMentions, launchMessage.primaryContext,
               undefined, startupClientRequestId,
             );
@@ -2864,8 +2872,8 @@ export default function Chat({
             undefined,
             // launch value directly — the setReasoningEffort above isn't
             // visible in this closure (same-render state), and the first
-            // message must already carry the launcher's choice.
-            inputUsesExternalRuntimeControls ? undefined : (launchMessage.reasoningEffort ?? reasoningEffort),
+            // message must already carry the clamped launcher choice.
+            inputUsesExternalRuntimeControls ? undefined : clampedLaunchEffort,
             inputUsesExternalRuntimeControls ? undefined : providerRoute,
             launchMessage.requiredSystemSkill, undefined, launchMessage.agentMentions, launchMessage.primaryContext,
             undefined, startupClientRequestId,
@@ -4913,13 +4921,26 @@ export default function Chat({
           }
           const providerRecord = providers.find((p) => p.id === providerId) ?? currentProviderForHistory;
           const nextIntent = buildProviderExecutionIntent(providerRecord, targetModel);
+          const nextEffort =
+            nextIntent?.kind === 'runtime-backed-provider'
+              ? reasoningEffortAfterModelChange(
+                  reasoningEffort,
+                  providerRecord?.models?.find((m) => m.model === targetModel),
+                )
+              : clampEffortForProviderModel({
+                  effort: reasoningEffort,
+                  provider: providerRecord,
+                  model: targetModel,
+                  runtime: currentRuntime,
+                });
           const nextTarget = buildExecutionTargetFromModelSelection({
             providerId,
             model: targetModel,
-            reasoningEffort,
+            reasoningEffort: nextEffort,
           });
           const persisted = await persistTabConfigChange({
             activeTarget: nextTarget,
+            ...(nextEffort !== reasoningEffort ? { reasoningEffort: nextEffort } : {}),
             ...(nextIntent?.kind === 'runtime-backed-provider'
               ? { runtimeBackedProviderSelection: nextIntent }
               : {
@@ -4929,6 +4950,14 @@ export default function Chat({
             permissionMode: effectivePermissionMode,
           });
           if (!persisted) return;
+          if (nextEffort !== reasoningEffort) {
+            setReasoningEffort(nextEffort);
+            if (isConnected && configDispositionRef.current !== 'pending') {
+              void apiPost('/api/reasoning-effort/set', { effort: nextEffort }).catch(() => undefined);
+            } else {
+              deferredEffortPushRef.current = nextEffort;
+            }
+          }
           setInPlaceActiveTarget(nextTarget);
           setSelectedProviderId(providerId);
           setSelectedModel(targetModel);
@@ -4953,14 +4982,27 @@ export default function Chat({
       const model = targetModel ?? newProvider?.primaryModel;
       if (!model) return;
       const nextIntent = buildProviderExecutionIntent(newProvider, model);
+      const nextEffort =
+        nextIntent?.kind === 'runtime-backed-provider'
+          ? reasoningEffortAfterModelChange(
+              reasoningEffort,
+              newProvider?.models?.find((m) => m.model === model),
+            )
+          : clampEffortForProviderModel({
+              effort: reasoningEffort,
+              provider: newProvider,
+              model,
+              runtime: currentRuntime,
+            });
       const nextTarget = buildExecutionTargetFromModelSelection({
         providerId,
         model,
-        reasoningEffort,
+        reasoningEffort: nextEffort,
       });
 
       const persisted = await persistTabConfigChange({
         activeTarget: nextTarget,
+        ...(nextEffort !== reasoningEffort ? { reasoningEffort: nextEffort } : {}),
         ...(nextIntent?.kind === 'runtime-backed-provider'
           ? { runtimeBackedProviderSelection: nextIntent }
           : {
@@ -4970,6 +5012,14 @@ export default function Chat({
         permissionMode: effectivePermissionMode,
       });
       if (!persisted) return;
+      if (nextEffort !== reasoningEffort) {
+        setReasoningEffort(nextEffort);
+        if (isConnected && configDispositionRef.current !== 'pending') {
+          void apiPost('/api/reasoning-effort/set', { effort: nextEffort }).catch(() => undefined);
+        } else {
+          deferredEffortPushRef.current = nextEffort;
+        }
+      }
 
       setInPlaceActiveTarget(nextTarget);
       setSelectedProviderId(providerId);
@@ -4991,6 +5041,8 @@ export default function Chat({
       inPlaceActiveTarget,
       antigravityCatalog.models,
       effectivePermissionMode,
+      isConnected,
+      apiPost,
       persistTabConfigChange,
       guardCronConfigMutation,
       onContinueSessionInTab,
@@ -5036,14 +5088,27 @@ export default function Chat({
         providers.find((p) => p.id === currentProviderId) ??
         currentProviderForHistory;
       const nextIntent = buildProviderExecutionIntent(providerRecord, model);
+      const nextEffort =
+        nextIntent?.kind === 'runtime-backed-provider'
+          ? reasoningEffortAfterModelChange(
+              reasoningEffort,
+              providerRecord?.models?.find((m) => m.model === model),
+            )
+          : clampEffortForProviderModel({
+              effort: reasoningEffort,
+              provider: providerRecord,
+              model,
+              runtime: currentRuntime,
+            });
       const nextTarget = buildExecutionTargetFromModelSelection({
         providerId: currentProviderId,
         model,
-        reasoningEffort,
+        reasoningEffort: nextEffort,
       });
 
       const persisted = await persistTabConfigChange({
         activeTarget: nextTarget,
+        ...(nextEffort !== reasoningEffort ? { reasoningEffort: nextEffort } : {}),
         ...(nextIntent?.kind === 'runtime-backed-provider'
           ? { runtimeBackedProviderSelection: nextIntent }
           : {
@@ -5053,6 +5118,14 @@ export default function Chat({
         permissionMode: effectivePermissionMode,
       });
       if (!persisted) return;
+      if (nextEffort !== reasoningEffort) {
+        setReasoningEffort(nextEffort);
+        if (isConnected && configDispositionRef.current !== 'pending') {
+          void apiPost('/api/reasoning-effort/set', { effort: nextEffort }).catch(() => undefined);
+        } else {
+          deferredEffortPushRef.current = nextEffort;
+        }
+      }
       setInPlaceActiveTarget(nextTarget);
       setSelectedModel(model);
       if (nextIntent?.kind === 'runtime-backed-provider') {
@@ -5071,6 +5144,8 @@ export default function Chat({
       effectiveSelectedProviderId,
       currentProvider?.id,
       effectivePermissionMode,
+      isConnected,
+      apiPost,
       handleProviderChange,
       persistTabConfigChange,
       guardCronConfigMutation,
@@ -5184,32 +5259,44 @@ export default function Chat({
   // 'default' (persisted + pushed via the handler) so UI and wire agree.
   useEffect(() => {
     if (!effectiveModelProvider) return;
-    if (configDispositionRef.current !== 'push') return;
-    if (
-      shouldResetEffortForProtocol({
-        reasoningEffort,
-        inputUsesExternalRuntimeControls,
-        managedProviderRuntimeActive,
-        runtime: currentRuntime,
-        apiProtocol: effectiveModelProvider.apiProtocol,
-        providerId: effectiveModelProvider.id,
-        model: selectedModel,
-        baseUrl: effectiveModelProvider.config.baseUrl,
-      })
-    ) {
-      void handleReasoningEffortChange('default');
+    const disposition = configDispositionRef.current;
+    if (disposition !== 'push' && disposition !== 'adopt') return;
+    const activeModelEntity = effectiveModelProvider.models.find(
+      (m) => m.model === (selectedModel ?? effectiveModelProvider.primaryModel),
+    );
+    const clamped = resolveClampedReasoningEffortForModel({
+      reasoningEffort,
+      inputUsesExternalRuntimeControls,
+      managedProviderRuntimeActive,
+      runtime: currentRuntime,
+      apiProtocol: effectiveModelProvider.apiProtocol,
+      providerId: effectiveModelProvider.id,
+      model: selectedModel,
+      baseUrl: effectiveModelProvider.config.baseUrl,
+      modelEntity: activeModelEntity,
+    });
+    if (clamped !== undefined && clamped !== reasoningEffort) {
+      if (disposition === 'push') {
+        void handleReasoningEffortChange(clamped);
+      } else {
+        setReasoningEffort(clamped);
+        void persistTabConfigChange({ reasoningEffort: clamped });
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- narrowed to protocol-relevant provider fields
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- narrowed to protocol-relevant provider fields; configPending intentionally re-triggers when pending→push/adopt resolves
   }, [
+    configPending,
     inputUsesExternalRuntimeControls,
     managedProviderRuntimeActive,
     effectiveModelProvider?.id,
     effectiveModelProvider?.apiProtocol,
     effectiveModelProvider?.config.baseUrl,
+    effectiveModelProvider?.models,
     currentRuntime,
     selectedModel,
     reasoningEffort,
     handleReasoningEffortChange,
+    persistTabConfigChange,
   ]);
 
   // Handle permission mode change — same dual-write policy as handleModelChange.
@@ -5434,6 +5521,16 @@ export default function Chat({
           ? buildQuotedMessageEnvelope(activeQuote, baseMessageText)
           : baseMessageText;
         if (currentRuntime === 'codex') await speedWrite.current;
+        const outgoingReasoningEffort = inputUsesExternalRuntimeControls
+          ? undefined
+          : clampEffortForProviderModel({
+              effort: reasoningEffort,
+              provider: effectiveModelProvider,
+              model: effectiveModel,
+              runtime: currentRuntime,
+              inputUsesExternalRuntimeControls,
+              managedProviderRuntimeActive,
+            });
         const admitted = await sendMessage(
           outgoingText,
           images,
@@ -5442,7 +5539,7 @@ export default function Chat({
           inputUsesExternalRuntimeControls ? undefined : providerEnv,
           undefined,
           // Product-configured runtimes carry provider effort through the Host path.
-          inputUsesExternalRuntimeControls ? undefined : reasoningEffort,
+          outgoingReasoningEffort,
           inputUsesExternalRuntimeControls ? undefined : providerRoute,
           context?.requiredSystemSkill,
           reply,
@@ -5849,7 +5946,12 @@ export default function Chat({
             reasoningEffort,
             newProvider.models?.find((model) => model.model === targetModel),
           )
-        : reasoningEffort;
+        : clampEffortForProviderModel({
+            effort: reasoningEffort,
+            provider: newProvider,
+            model: targetModel,
+            runtime: 'builtin',
+          });
     try {
       const sessionTitle = `${newProvider.name} 会话`;
       let openedSessionId: string;
@@ -6785,7 +6887,15 @@ export default function Chat({
     setIsLoading(true);
     setRewindStatus('rewinding');
     let queued = false;
-    apiPost('/chat/retry', { userMessageId: userMsg.id, model: effectiveModel, reasoningEffort })
+    const retryReasoningEffort = clampEffortForProviderModel({
+      effort: reasoningEffort,
+      provider: effectiveModelProvider,
+      model: effectiveModel ?? effectiveModelProvider?.primaryModel,
+      runtime: currentRuntime,
+      inputUsesExternalRuntimeControls,
+      managedProviderRuntimeActive,
+    });
+    apiPost('/chat/retry', { userMessageId: userMsg.id, model: effectiveModel, reasoningEffort: retryReasoningEffort })
       .then(async res => {
         if (sessionIdRef.current !== retrySessionId) return;
         const result = res as RewindResponse & { retryQueued?: boolean; conversationCommitted?: boolean };
@@ -6822,7 +6932,7 @@ export default function Chat({
           if (!queued) setIsLoading(false);
         }
       });
-  }, [apiPost, setIsLoading, pauseAutoScroll, t, warnRewindFileOutcome, retryCurrentSessionRestore, effectiveModel, reasoningEffort, currentRuntime, currentRuntimeSource, tabId]);
+  }, [apiPost, setIsLoading, pauseAutoScroll, t, warnRewindFileOutcome, retryCurrentSessionRestore, effectiveModel, effectiveModelProvider, reasoningEffort, currentRuntime, currentRuntimeSource, tabId, inputUsesExternalRuntimeControls, managedProviderRuntimeActive]);
 
   // Uses refs for messagesRef/toastRef/handleSendMessageRef — deps are all stable → reference stable
   const handleRetry = useCallback(

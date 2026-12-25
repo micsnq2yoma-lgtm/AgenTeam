@@ -1,5 +1,6 @@
 import { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceSelector';
 import { sessionRuntimePresentation } from '@/components/runtimePresentation';
+import { clampEffortForProviderModel } from '@/utils/reasoningEffortClamp';
 import { reasoningEffortAfterModelChange } from '../../shared/reasoningEffort';
 /**
  * Launcher - Main entry page for AgenTeam
@@ -840,28 +841,38 @@ export default function Launcher({
               ?? getDefaultNewSessionPermissionMode(workspaceRuntime, config.defaultPermissionMode)) as PermissionMode,
         );
       }
-      if (selectionDraft?.hasModel) {
-        setLauncherSelectedModel(selectionDraft.model);
-      } else {
-        setLauncherSelectedModel(
-          defaultModel ?? selectedAgent?.model ?? selectedWorkspace.model ?? undefined,
-        );
-      }
-      if (selectionDraft?.hasReasoningEffort && selectionDraft.reasoningEffort) {
-        setLauncherReasoningEffort(selectionDraft.reasoningEffort);
-      } else {
-        // A project without its own effort uses its provider's 自定义默认设置.
-        const providerDefaultEffort = resolveProviderDefaultReasoningEffort(
-          config.providerDefaultReasoningEfforts,
-          defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId,
-        );
-        setLauncherReasoningEffort(
-          defaultModelReasoningEffort
-            ?? (isRuntimeBackedProviderId(defaultModelProviderId ?? workspaceProviderId) ? agentRuntimeReasoningEffort : selectedAgent?.reasoningEffort)
-            ?? providerDefaultEffort
-            ?? 'default',
-        );
-      }
+      const resolvedWorkspaceModel = selectionDraft?.hasModel
+        ? selectionDraft.model
+        : (defaultModel ?? selectedAgent?.model ?? selectedWorkspace.model ?? undefined);
+      setLauncherSelectedModel(resolvedWorkspaceModel);
+      const resolvedWorkspaceProviderId = selectionDraft?.hasProviderId
+        ? selectionDraft.providerId
+        : (defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId);
+      const resolvedWorkspaceProvider = providers.find((p) => p.id === resolvedWorkspaceProviderId);
+      const rawRestoredEffort = selectionDraft?.hasReasoningEffort && selectionDraft.reasoningEffort
+        ? selectionDraft.reasoningEffort
+        : (() => {
+            // A project without its own effort uses its provider's 自定义默认设置.
+            const providerDefaultEffort = resolveProviderDefaultReasoningEffort(
+              config.providerDefaultReasoningEfforts,
+              defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId,
+            );
+            return (
+              defaultModelReasoningEffort
+              ?? (isRuntimeBackedProviderId(defaultModelProviderId ?? workspaceProviderId) ? agentRuntimeReasoningEffort : selectedAgent?.reasoningEffort)
+              ?? providerDefaultEffort
+              ?? 'default'
+            );
+          })();
+      setLauncherReasoningEffort(
+        resolvedWorkspaceProvider && !isRuntimeBackedProvider(resolvedWorkspaceProvider)
+          ? clampEffortForProviderModel({
+              effort: rawRestoredEffort,
+              provider: resolvedWorkspaceProvider,
+              model: resolvedWorkspaceModel,
+            })
+          : rawRestoredEffort,
+      );
     }
     if (selectionDraft?.hasProviderId) {
       // A saved draft is an explicit pick too: it owns the Runtime it belongs to.
@@ -1037,10 +1048,25 @@ export default function Launcher({
       if (pickedProviderId) setLauncherModelPick({ providerId: pickedProviderId });
       const identity = resolveModelPickerRuntimeIdentity(pickedProviderId, launcherProvider);
       setLauncherSelectedModel(model);
+      const targetModelEntity = launcherProvider?.models?.find(item => item.model === model);
       const nextEffort = launcherRuntime === 'antigravity'
         ? 'default'
+        : targetModelEntity?.hideReasoningEffort === true || targetModelEntity?.supportsThinking === false
+        ? 'default'
+        : targetModelEntity?.supportedReasoningEfforts !== undefined
+        ? (() => {
+            const allowed = targetModelEntity.supportedReasoningEfforts
+              .map(option => option.reasoningEffort.trim())
+              .filter(Boolean);
+            if (allowed.length === 0) return 'default';
+            if (launcherReasoningEffort === 'default' || allowed.includes(launcherReasoningEffort)) {
+              return launcherReasoningEffort;
+            }
+            const defaultTier = targetModelEntity.defaultReasoningEffort?.trim();
+            return defaultTier && allowed.includes(defaultTier) ? defaultTier : allowed[0];
+          })()
         : usesManagedCodexProvider
-        ? reasoningEffortAfterModelChange(launcherReasoningEffort, launcherProvider?.models?.find(item => item.model === model))
+        ? reasoningEffortAfterModelChange(launcherReasoningEffort, targetModelEntity)
         : launcherReasoningEffort;
       setLauncherReasoningEffort(nextEffort);
       saveLauncherSelectionDraft(selectedWorkspace?.id, {
@@ -1179,9 +1205,15 @@ export default function Launcher({
               resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId) ?? launcherReasoningEffort,
               newProvider.models?.find(item => item.model === model),
             )
-          : selectedAgentReasoningEffort
-            ?? resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId)
-            ?? (hasSelectedAgent ? 'default' : launcherReasoningEffort);
+          : clampEffortForProviderModel({
+              effort:
+                selectedAgentReasoningEffort
+                ?? resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId)
+                ?? (hasSelectedAgent ? 'default' : launcherReasoningEffort),
+              provider: newProvider,
+              model,
+              runtime: 'builtin',
+            });
       }
       if (model) setLauncherSelectedModel(model);
       setLauncherReasoningEffort(nextEffort);
@@ -1292,6 +1324,19 @@ export default function Launcher({
             imageUnderstandingConfiguredForInput),
       );
 
+      const effectiveInitialEffort = !effectiveLauncherIsExternal
+        && launcherProvider
+        && !isRuntimeBackedProvider(launcherProvider)
+        ? clampEffortForProviderModel({
+            effort: launcherReasoningEffort,
+            provider: launcherProvider,
+            model: builtinSelection?.model ?? launcherModelForProvider,
+            runtime: effectiveLauncherRuntime,
+            inputUsesExternalRuntimeControls: false,
+            managedProviderRuntimeActive: false,
+          })
+        : launcherReasoningEffort;
+
       const initialMessage: InitialMessage = {
         agentMentions:context?.agentMentions,
         text,
@@ -1313,8 +1358,8 @@ export default function Launcher({
         // #324 — hand-carry: don't bet the async agent-config write wins
         // the race against the new tab's mount/seed.
         ...(executionDisplay.runtime === 'codex' && codexFastMode ? { codexFastMode } : {}),
-        ...(launcherReasoningEffort !== 'default'
-          ? { reasoningEffort: launcherReasoningEffort }
+        ...(effectiveInitialEffort !== 'default'
+          ? { reasoningEffort: effectiveInitialEffort }
           : {}),
         ...(cron ? { cron } : {}),
       };

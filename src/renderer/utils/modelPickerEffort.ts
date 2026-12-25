@@ -58,15 +58,42 @@ export function toEffortDescriptionMap(
  */
 export function resolveProviderModelEffortConfig(
   provider: Provider,
-  model: Pick<ModelEntity, 'model' | 'supportsThinking' | 'supportedReasoningEfforts' | 'defaultReasoningEffort'>,
+  model: Pick<
+    ModelEntity,
+    'model' | 'supportsThinking' | 'hideReasoningEffort' | 'supportedReasoningEfforts' | 'defaultReasoningEffort'
+  >,
 ): ResolvedModelEffortConfig {
-  if (model.supportsThinking === false) {
-    return { effortChoices: null, effortDescriptions: REASONING_EFFORT_DESCRIPTIONS };
+  if (model.hideReasoningEffort === true || model.supportsThinking === false) {
+    return {
+      effortChoices: null,
+      defaultReasoningEffort: undefined,
+      effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+    };
   }
   if (isRuntimeBackedProvider(provider)) {
     return {
       effortChoices: model.supportedReasoningEfforts?.map((option) => option.reasoningEffort) ?? [],
       defaultReasoningEffort: model.defaultReasoningEffort,
+      effortDescriptions: toEffortDescriptionMap(model.supportedReasoningEfforts),
+    };
+  }
+
+  if (model.supportedReasoningEfforts !== undefined) {
+    const choices = model.supportedReasoningEfforts
+      .map((option) => option.reasoningEffort.trim())
+      .filter(Boolean);
+    const trimmedDefault = model.defaultReasoningEffort?.trim();
+    const validDefault =
+      choices.length === 0
+        ? undefined
+        : trimmedDefault && choices.includes(trimmedDefault)
+          ? trimmedDefault
+          : trimmedDefault
+            ? choices[0]
+            : undefined;
+    return {
+      effortChoices: choices.length > 0 ? choices : null,
+      defaultReasoningEffort: validDefault,
       effortDescriptions: toEffortDescriptionMap(model.supportedReasoningEfforts),
     };
   }
