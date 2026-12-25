@@ -55,6 +55,7 @@ export function reduceWorkspacePanelDisclosure(
 
 export const DEFAULT_WORKSPACE_LAYOUT_METRICS = {
   contentMinWidthPx: 640,
+  inlineContentMinWidthPx: 800,
   sidebarMinWidthPx: 320,
   sidebarWidthRatio: 0.25,
 } as const;

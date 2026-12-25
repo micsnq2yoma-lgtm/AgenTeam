@@ -254,6 +254,7 @@ import {
 } from '../shared/session-origin';
 import { buildRuntimeBackedInitialSessionBirth } from '@/utils/providerSwitchSessionBirth';
 import { resolveGlobalSidebarWorkspace } from '@/utils/globalSidebarProjection';
+import { setFocusReadingMode } from '@/utils/focusReadingMode';
 import {
   EVENT_FOCUS_MAIN_SESSION,
   type FocusMainSessionPayload,
@@ -5214,6 +5215,11 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   ]);
 
   useEffect(() => startAgentNetworkStore(), []);
+  useEffect(() => {
+    if (activeTab?.view !== 'chat') {
+      setFocusReadingMode(false);
+    }
+  }, [activeTab?.view]);
   const activeWorkspacePath = resolveGlobalSidebarWorkspace(activeTab);
   const launcherBinding = useMemo<BuiltinTabBindings['launcher']>(
     () => ({

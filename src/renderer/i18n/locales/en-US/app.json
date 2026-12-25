@@ -78,6 +78,9 @@
       "error": "Last run failed",
       "idle": "Idle"
     },
+    "hoverPreview": {
+      "jumpToSession": "Open session"
+    },
     "resize": "Resize sidebar",
     "resizeHint": "Drag to resize. Double-click or press Enter to reset.",
     "resizeSaveFailed": "Sidebar resized, but the width could not be saved. It may reset after restarting.",

@@ -102,7 +102,7 @@ describe('Theme architecture guardrails', () => {
     expect(Object.fromEntries(base)).toMatchObject({
       '--radius-control': '8px', '--radius-card': '12px', '--radius-popover': '14px', '--radius-panel': '16px',
       '--duration-instant': '60ms', '--duration-fast': '120ms', '--duration-normal': '200ms',
-      '--ease-switch': 'cubic-bezier(0.34, 1.3, 0.64, 1)',
+      '--ease-switch': 'cubic-bezier(0.2, 0, 0, 1)',
       '--ease-spatial': 'cubic-bezier(0.165, 0.84, 0.44, 1)',
     });
     for (const scheme of ['light', 'dark']) {
