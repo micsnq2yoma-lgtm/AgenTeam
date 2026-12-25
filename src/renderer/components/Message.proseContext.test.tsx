@@ -339,4 +339,83 @@ describe('Cross-session request system-reminder user bubble', () => {
         expect(container).not.toHaveTextContent('hidden delivery instructions');
         expect(container).not.toHaveTextContent('source_session_id');
     });
+
+    it.each([
+        ['[feishu] 管家负责人', 'feishu', '飞书', '管家负责人'],
+        ['[openclaw-weixin] 项目负责人', 'openclaw-weixin', '微信', '项目负责人'],
+        ['[openclaw:feishu] 飞书助理', 'openclaw:feishu', '飞书', '飞书助理'],
+        ['[lark] Lark助理', 'lark', '飞书', 'Lark助理'],
+        ['[Feishu] 大小写助理', 'Feishu', '飞书', '大小写助理'],
+        ['[wecom] 企微助理', 'wecom', '企业微信', '企微助理'],
+        ['[dingtalk] 钉钉助理', 'dingtalk', '钉钉', '钉钉助理'],
+        ['[qqbot] QQ助理', 'qqbot', 'QQ', 'QQ助理'],
+        ['[telegram] TG助理', 'telegram', 'Telegram', 'TG助理'],
+        ['[feishu]', 'feishu', '飞书', '飞书'],
+    ])('renders official platform icon instead of bracket prefix for %s', (sourceAttribute, expectedToken, expectedPlatformName, expectedCleanLabel) => {
+        const content = [
+            '<system-reminder>',
+            '<agenteam-session-event',
+            '  version="1"',
+            '  type="send.request"',
+            '  event_id="evt-channel-icon"',
+            '  source_session_id="session-im-source"',
+            `  source_label="${sourceAttribute}"`,
+            '  target_session_id="session-target"',
+            '  source_notification="auto">',
+            '<event-summary>',
+            'hidden delivery instructions',
+            '</event-summary>',
+            '<payload>',
+            '请处理该请求。',
+            '</payload>',
+            '</agenteam-session-event>',
+            '</system-reminder>',
+        ].join('\n');
+
+        const { container } = render(<Message message={userMessage(content)} />);
+        const badge = container.querySelector('[data-session-request-badge="true"]');
+        expect(badge).not.toBeNull();
+
+        const icon = badge?.querySelector('img');
+        expect(icon).not.toBeNull();
+        expect(icon?.getAttribute('alt')).toBe(expectedPlatformName);
+        expect(icon?.getAttribute('title')).toBe(expectedPlatformName);
+        expect(icon?.getAttribute('data-session-request-channel')).toBe(expectedToken);
+        expect(icon?.getAttribute('src')).toBeTruthy();
+
+        expect(badge).toHaveTextContent(expectedCleanLabel);
+        expect(badge).not.toHaveTextContent(`[${expectedToken}]`);
+    });
+
+    it.each([
+        '前端体验助理',
+        '[custom] Foo',
+        '[P0] 紧急修复',
+    ])('keeps plain or unknown bracketed source_label %s intact without channel icon', (sourceAttribute) => {
+        const content = [
+            '<system-reminder>',
+            '<agenteam-session-event',
+            '  version="1"',
+            '  type="send.request"',
+            '  event_id="evt-plain-source"',
+            '  source_session_id="session-plain-source"',
+            `  source_label="${sourceAttribute}"`,
+            '  target_session_id="session-target"',
+            '  source_notification="auto">',
+            '<event-summary>',
+            'hidden delivery instructions',
+            '</event-summary>',
+            '<payload>',
+            '请处理该请求。',
+            '</payload>',
+            '</agenteam-session-event>',
+            '</system-reminder>',
+        ].join('\n');
+
+        const { container } = render(<Message message={userMessage(content)} />);
+        const badge = container.querySelector('[data-session-request-badge="true"]');
+        expect(badge).not.toBeNull();
+        expect(badge?.querySelector('img')).toBeNull();
+        expect(badge).toHaveTextContent(sourceAttribute);
+    });
 });
