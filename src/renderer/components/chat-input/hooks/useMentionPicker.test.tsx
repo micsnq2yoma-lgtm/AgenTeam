@@ -164,6 +164,15 @@ describe("cascading mention picker (Plan A: Teams -> Agents)", () => {
     expect(within(listbox).getByText("暂无智能体")).toBeInTheDocument();
   });
 
+  it("splits the cascading panel 45/55 so ordinary team names fit", async () => {
+    mocks.sessions.mockResolvedValue([sessionItem("a", "智能体一号")]);
+    render(<PickerView query="" />);
+    const teams = await screen.findByRole("tablist");
+    const panel = teams.closest<HTMLElement>("[data-mention-picker-panel]")!;
+    expect(panel).toHaveClass("w-[480px]", "max-w-[calc(100vw-2rem)]");
+    expect(teams.parentElement).toHaveClass("w-[45%]", "shrink-0");
+  });
+
   it("localizes cascading headings and empty state in English", async () => {
     await i18n.changeLanguage("en-US");
     mocks.sessions.mockResolvedValue([]);

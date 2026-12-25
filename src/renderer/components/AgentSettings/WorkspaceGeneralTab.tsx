@@ -15,7 +15,8 @@ import AgentHeartbeatSection from './sections/AgentHeartbeatSection';
 import AgentMemoryUpdateSection from './sections/AgentMemoryUpdateSection';
 import AgentMemoryEvolutionSection from './sections/AgentMemoryEvolutionSection';
 import AgentTasksSection from './sections/AgentTasksSection';
-import { SlidersIcon, HeartPulseIcon } from '@/components/icons';
+import { SlidersIcon, HeartPulseIcon, MemoryBrainIcon } from '@/components/icons';
+import { MemoryAccess } from '@/features/knowledge/MemoryCenter';
 import type { ChannelType } from '../../../shared/types/agent';
 import AgentIdentityConflicts from './AgentIdentityConflicts';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
@@ -140,6 +141,17 @@ export default function WorkspaceGeneralTab({
           <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
             <AgentKnowledgeSection agent={agent} onAgentChanged={handleAgentChanged} />
           </div>
+        )}
+
+        {/* Card 2.6: User-level memory access — independent from Proactive Agent mode */}
+        {agent && (
+          <section className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
+            <h3 className="flex items-center gap-2 text-base font-medium text-[var(--ink)]">
+              <MemoryBrainIcon className="h-[18px] w-[18px] text-[var(--ink-muted)]" />
+              {t('agentSettings.general.memoryTitle')}
+            </h3>
+            <MemoryAccess key={agent.id} agent={agent.id} />
+          </section>
         )}
 
         {/* Card 3: Proactive Agent mode */}

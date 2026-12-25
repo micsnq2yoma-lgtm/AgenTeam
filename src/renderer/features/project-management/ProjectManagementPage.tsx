@@ -1,7 +1,7 @@
 import { normalizeWorkspacePathIdentity } from '../../../shared/workspacePath';
 import { AUTO_TITLE_MIN_ROUNDS } from '../../../shared/sessionTitle';
 import { getSessionGoal } from '@/api/sessionGoalClient';
-import { cleanTitle, desktopAnchor, desktopRows, projectTitle, type Draft } from './conversationRows';
+import { candidateSubtitle, cleanTitle, desktopAnchor, desktopRows, matterSubtitle, projectTitle, type Draft } from './conversationRows';
 import { useLivePlans } from './livePlans';
 import { useWaitingInbox, decisionKey, snooze } from './waitingInbox';
 import { subscribeMatterFocus } from './matterFocus';
@@ -78,6 +78,10 @@ interface UndoToastState {
 }
 
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+
+function CardSubtitle({ text }: { text: string }) {
+  return text ? <div className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">{text}</div> : null;
+}
 
 export default function ProjectManagementPage({
   isActive = true,
@@ -1213,9 +1217,7 @@ export default function ProjectManagementPage({
                             <div className="truncate text-sm font-medium text-[var(--ink)]">
                               {matter.title}
                             </div>
-                            <div className="truncate text-xs text-[var(--ink-muted)]">
-                              {matter.hostBlocked ? t('matter.blockedChat') : cleanTitle(matter.sourceAnchor.quote)}
-                            </div>
+                            <CardSubtitle text={matter.hostBlocked ? t('matter.blockedChat') : candidateSubtitle(matter)} />
                           </button>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <button type="button" className="text-xs text-[var(--ink-secondary)]"
@@ -1277,9 +1279,7 @@ export default function ProjectManagementPage({
                           <div className="truncate text-sm font-medium text-[var(--ink)]">
                             {matter.title}
                           </div>
-                          <div className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
-                            {matter.progressSummary.trim() || matter.sourceAnchor.quote}
-                          </div>
+                          <CardSubtitle text={matterSubtitle(matter)} />
                         </button>
                         <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--ink-muted)]">
                           <span>{teamNameById.get(matter.teamId) ?? matter.teamId}</span>
@@ -1397,9 +1397,7 @@ export default function ProjectManagementPage({
                                   <div className="truncate text-sm font-medium text-[var(--ink)]">
                                     {matter.title}
                                   </div>
-                                  <div className="truncate text-xs text-[var(--ink-muted)]">
-                                    {matter.hostBlocked ? t('matter.blockedChat') : cleanTitle(matter.sourceAnchor.quote)}
-                                  </div>
+                                  <CardSubtitle text={matter.hostBlocked ? t('matter.blockedChat') : candidateSubtitle(matter)} />
                                 </button>
                                 <div className="flex shrink-0 items-center gap-1.5">
                                   <button type="button" className="text-xs text-[var(--ink-secondary)]"

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { i18n } from '@/i18n';
 import type { Project, Provider } from '@/config/types';
 import type { AgentConfig } from '@/../shared/types/agent';
 import WorkspaceBasicsSection from './WorkspaceBasicsSection';
@@ -120,6 +121,17 @@ describe('Workspace basics menus', () => {
     await user.click(trigger);
     await user.keyboard('{Escape}');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it.each([['zh-CN', '工作目录'], ['en-US', 'Folder']])('labels the path as a directory in %s', async (language, label) => {
+    const previous = i18n.language;
+    await i18n.changeLanguage(language);
+    try {
+      render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
+      expect(screen.getByTitle(project.path).previousElementSibling).toHaveTextContent(label);
+    } finally {
+      await i18n.changeLanguage(previous);
+    }
   });
 
   it('writes the chosen workspace model through the Agent settings owner', async () => {

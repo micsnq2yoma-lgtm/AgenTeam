@@ -221,6 +221,32 @@ describe('ProjectManagementPage (Plan 1 · A+C MatterStore)', () => {
     expect(await screen.findByText('revision conflict')).toBeVisible();
   });
 
+  it('never repeats the title as the subtitle on in-progress and candidate cards', async () => {
+    const title = '你们是一支评测小队，请评测当前的 AgenTeam';
+    const anchor = (quote: string) => ({ ...makeRecord({}).sourceAnchor, quote });
+    mockMatterApi.matterList.mockResolvedValue([
+      makeRecord({ id: 'same-summary', title, progressSummary: ` ${title.replace(' ', '  ')}。`, sourceAnchor: anchor(title) }),
+      makeRecord({ id: 'no-summary', title, progressSummary: '', sourceAnchor: anchor(title) }),
+      makeRecord({ id: 'quote-fallback', title, progressSummary: title, sourceAnchor: anchor('原话补充信息') }),
+      makeRecord({ id: 'real-summary', title, progressSummary: '已完成单元测试' }),
+      makeRecord({ id: 'cand-same', title, confidenceTier: 'candidate', candidateActive: true, sourceAnchor: anchor(`${title}。其余内容`) }),
+      makeRecord({ id: 'cand-blocked', title, confidenceTier: 'candidate', candidateActive: true, hostBlocked: true, sourceAnchor: anchor(title) }),
+      makeRecord({ id: 'cand-stale', title, confidenceTier: 'candidate', candidateActive: false, sourceAnchor: anchor(title) }),
+    ]);
+    render(<ToastProvider><ProjectManagementPage /></ToastProvider>);
+    await screen.findByText('已完成单元测试');
+    await userEvent.click(screen.getByRole('button', { name: /待确认候选/ }));
+    const lines = (attr: string, id: string) => Array.from(
+      document.querySelector(`[${attr}="${id}"] button.min-w-0`)!.children, el => el.textContent?.trim());
+    expect(lines('data-matter-card', 'same-summary')).toEqual([title]);
+    expect(lines('data-matter-card', 'no-summary')).toEqual([title]);
+    expect(lines('data-matter-card', 'quote-fallback')).toEqual([title, '原话补充信息']);
+    expect(lines('data-matter-card', 'real-summary')).toEqual([title, '已完成单元测试']);
+    expect(lines('data-matter-candidate', 'cand-same')).toEqual([title]);
+    expect(lines('data-matter-candidate', 'cand-blocked')).toEqual([title, i18n.t('task:matter.blockedChat')]);
+    expect(lines('data-matter-candidate', 'cand-stale')).toEqual([title]);
+  });
+
   it('shows anchored history, reads a diff and submits an annotation and gate choice', async () => {
     const user = userEvent.setup();
     const sha256 = 'abcdef0123456789'.repeat(4);

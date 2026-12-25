@@ -32,6 +32,21 @@ export function cleanTitle(raw: string) {
   return /[\p{L}\p{N}]/u.test(clean) ? Array.from(clean).slice(0, 26).join('') : '';
 }
 
+const comparable = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const sameText = (a: string, b: string) => comparable(a) === comparable(b);
+
+/** Card subtitle: progress, then the original quote; empty when it would only repeat the title. */
+export function matterSubtitle({ title, progressSummary, sourceAnchor: { quote } }: MatterRecord) {
+  const progress = progressSummary.trim();
+  if (progress && !sameText(progress, title)) return progress;
+  return sameText(quote, title) || sameText(cleanTitle(quote), title) ? '' : quote.trim();
+}
+
+export function candidateSubtitle({ title, sourceAnchor }: MatterRecord) {
+  const quote = cleanTitle(sourceAnchor.quote);
+  return sameText(quote, title) ? '' : quote;
+}
+
 export function projectTitle(m: MatterRecord, roots: number, fallback = '') {
   if (m.confidenceTier !== 'candidate' || m.hostAutoTitle !== true || m.lockedFields.includes('title'))
     return m.title;

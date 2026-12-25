@@ -80,7 +80,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 // sections; unrelated cards are out of scope for this switch contract.
 vi.mock('./WorkspaceBasicsSection', () => ({ default: () => null }));
 vi.mock('./sections/AgentChannelsSection', () => ({ default: () => null }));
-vi.mock('./sections/AgentKnowledgeSection', () => ({ default: () => null }));
+vi.mock('./sections/AgentKnowledgeSection', () => ({ default: () => <section data-testid="agent-knowledge-section" /> }));
 vi.mock('./sections/AgentTasksSection', () => ({ default: () => null }));
 
 const projectPath = '/work/fresh-team';
@@ -138,6 +138,21 @@ describe('WorkspaceGeneralTab proactive defaults', () => {
     mocks.refresh.mockResolvedValue(undefined);
     mocks.refreshStatuses.mockResolvedValue(undefined);
     await i18n.changeLanguage('en-US');
+  });
+
+  it('keeps user-level memory access in its own card even while proactive mode is off', async () => {
+    seedFreshWorkspace();
+    publish(current => ({
+      ...current,
+      config: { agents: current.config.agents.map(agent => ({ ...agent, enabled: false })) },
+    }));
+    await i18n.changeLanguage('zh-CN');
+    render(<WorkspaceGeneralTab agentDir={projectPath} />);
+
+    const section = screen.getByRole('heading', { name: '记忆' }).closest('section')!;
+    const access = screen.getByRole('checkbox', { name: '读取用户级记忆' });
+    expect(section).toContainElement(access);
+    expect(screen.getByTestId('agent-knowledge-section').parentElement).not.toContainElement(access);
   });
 
   it('shows the master switch and all three proactive child switches on for a newly created default Agent', () => {
