@@ -4,7 +4,8 @@ vi.mock('@tauri-apps/api/path', async importOriginal => ({
   join: async (...parts: string[]) => parts.join('/'),
 }));
 import * as configStore from './configStore';
-import { DEFAULT_CONFIG } from '../types';
+import * as projectService from './projectService';
+import { DEFAULT_CONFIG, type Project } from '../types';
 import { emit } from '@tauri-apps/api/event';
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(async () => undefined) }));
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -280,5 +281,66 @@ describe('purgeRetiredProviderConfig', () => {
     await purgeRetiredProviderConfig();
 
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe('first-run theme onboarding startup race protection (P0)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('keeps fresh install in onboarding (agenteam-light + light) even after bundled default assistant workspace is added to projects.json', async () => {
+    vi.spyOn(configStore, 'isBrowserDevMode').mockReturnValue(false);
+    vi.spyOn(configStore, 'withConfigLock').mockImplementation(fn => fn());
+    vi.spyOn(configStore, 'ensureConfigDir').mockResolvedValue();
+    vi.spyOn(configStore, 'getConfigDir').mockResolvedValue('/test');
+
+    // Simulate disk before config.json exists, after ensureBundledWorkspace added projects/atmer
+    let diskConfig: Record<string, unknown> | null = null;
+    vi.spyOn(configStore, 'safeLoadJson').mockImplementation(async () => diskConfig as never);
+    vi.spyOn(configStore, 'safeWriteJson').mockImplementation(async (_p, data) => {
+      diskConfig = JSON.parse(JSON.stringify(data));
+    });
+    const bundledProject: Project = {
+      id: 'proj-atmer',
+      name: 'atmer',
+      path: '/Users/newuser/.agenteam/projects/atmer',
+      providerId: 'anthropic',
+      permissionMode: 'auto',
+      workspaceType: 'system-preset',
+      systemPresetId: 'atmer',
+    };
+    vi.spyOn(projectService, 'loadProjects').mockResolvedValue([bundledProject]);
+
+    const firstLoad = await loadAppConfig();
+    expect(firstLoad.themeOnboardingCompleted).toBe(false);
+    expect(firstLoad.themeId).toBe('agenteam-light');
+    expect(firstLoad.appearanceMode).toBe('light');
+
+    // Simulating ensureBundledWorkspace persisting defaultWorkspacePath via saveAppConfig
+    await saveAppConfig({ ...firstLoad, defaultWorkspacePath: bundledProject.path });
+
+    // Subsequent loadAppConfig must still keep onboarding active with Light + light
+    const secondLoad = await loadAppConfig();
+    expect(secondLoad.themeOnboardingCompleted).toBe(false);
+    expect(secondLoad.themeId).toBe('agenteam-light');
+    expect(secondLoad.appearanceMode).toBe('light');
+  });
+
+  it('skips onboarding when a real user project already exists even if config.json was absent', async () => {
+    vi.spyOn(configStore, 'isBrowserDevMode').mockReturnValue(false);
+    vi.spyOn(configStore, 'ensureConfigDir').mockResolvedValue();
+    vi.spyOn(configStore, 'getConfigDir').mockResolvedValue('/test');
+    vi.spyOn(configStore, 'safeLoadJson').mockResolvedValue(null);
+    const userProject: Project = {
+      id: 'proj-user',
+      name: 'my-app',
+      path: '/Users/existing/my-app',
+      providerId: 'anthropic',
+      permissionMode: 'auto',
+    };
+    vi.spyOn(projectService, 'loadProjects').mockResolvedValue([userProject]);
+
+    const loaded = await loadAppConfig();
+    expect(loaded.themeOnboardingCompleted).toBe(true);
+    expect(loaded.themeId).toBe('agenteam-warm');
   });
 });

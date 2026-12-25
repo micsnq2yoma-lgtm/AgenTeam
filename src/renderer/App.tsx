@@ -5628,6 +5628,9 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               onPreviewChange={(selection) => {
                 setThemePreviewOverride(selection);
               }}
+              onPreviewReset={() => {
+                setThemePreviewOverride(null);
+              }}
               onComplete={async (result) => {
                 setThemePreviewOverride({
                   themeId: result.themeId,

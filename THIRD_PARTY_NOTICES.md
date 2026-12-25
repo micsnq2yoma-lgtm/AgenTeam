@@ -35,6 +35,7 @@ license does not automatically license them.
 | [Tabler Icons](https://github.com/tabler/tabler-icons/blob/main/icons/outline/bolt.svg) `bolt` (`TablerBoltIcon`) | MIT License, Copyright (c) 2020-2026 Paweł Kuna |
 | [Phosphor Icons](https://github.com/phosphor-icons/core/blob/main/assets/regular/puzzle-piece.svg) `puzzle-piece` (Regular, `PluginIcon`) | MIT License, Copyright (c) 2023 Phosphor Icons |
 | [Lucide](https://lucide.dev/icons/infinity) `infinity` (`InfinityIcon`) | ISC License, Copyright Lucide Contributors |
+| [Lucide](https://lucide.dev) `sun` and `moon` (`SunIcon`, `MoonIcon` in `src/renderer/components/icons/AppIcons.tsx`) | ISC License; Copyright © Lucide Contributors |
 | Brand logos for Slack, Gmail, Google Drive, Google Calendar, Playwright, Figma, and GitHub (`src/renderer/plugin-marketplace/plugins/{slack,google-gmail,google-drive,google-calendar}/assets/logo.svg`, `src/renderer/assets/plugin-icons/`), and for X, Brave, YouTube and Product Hunt (`src/renderer/assets/brief-source-icons/`, Simple Icons 16.40.0), from [SVG Logos](https://github.com/gilbarbara/logos) and [Simple Icons](https://github.com/simple-icons/simple-icons) | CC0 1.0 Universal (Public Domain Dedication). The marks remain trademarks of their respective owners and identify the corresponding services only |
 | Tauri, React, and other npm or Cargo dependencies | Licenses declared by the respective packages |
 | User-installed Skills, plugins, MCP servers, and external runtimes | Licenses or service terms specified by their respective publishers |
@@ -93,6 +94,7 @@ MyAgents 包含、分发或集成第三方软件、SDK、运行时、Skills、�
 | [Tabler Icons](https://github.com/tabler/tabler-icons/blob/main/icons/outline/bolt.svg) `bolt` (`TablerBoltIcon`) | MIT License, Copyright (c) 2020-2026 Paweł Kuna |
 | [Phosphor Icons](https://github.com/phosphor-icons/core/blob/main/assets/regular/puzzle-piece.svg) `puzzle-piece` (Regular, `PluginIcon`) | MIT License, Copyright (c) 2023 Phosphor Icons |
 | [Lucide](https://lucide.dev/icons/infinity) `infinity` (`InfinityIcon`) | ISC License, Copyright Lucide Contributors |
+| [Lucide](https://lucide.dev) `sun`、`moon` 图标（`src/renderer/components/icons/AppIcons.tsx` 中的 `SunIcon`、`MoonIcon`） | ISC 许可证；Copyright © Lucide Contributors |
 | Slack、Gmail、Google Drive、Google Calendar、Playwright、Figma 与 GitHub 品牌图标（`src/renderer/plugin-marketplace/plugins/{slack,google-gmail,google-drive,google-calendar}/assets/logo.svg`、`src/renderer/assets/plugin-icons/`），以及 X、Brave、YouTube、Product Hunt 品牌图标（`src/renderer/assets/brief-source-icons/`，Simple Icons 16.40.0），来自 [SVG Logos](https://github.com/gilbarbara/logos) 与 [Simple Icons](https://github.com/simple-icons/simple-icons) | CC0 1.0 Universal（公有领域奉献）。图标商标仍归各自所有者，仅用于标识对应服务 |
 | Tauri、React 及其他 npm 或 Cargo 依赖 | 各软件包声明的许可 |
 | 用户安装的 Skills、插件、MCP servers 及外部运行时 | 各发布者声明的许可或服务条款 |

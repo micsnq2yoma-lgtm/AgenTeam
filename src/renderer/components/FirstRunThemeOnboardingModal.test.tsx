@@ -94,4 +94,64 @@ describe('FirstRunThemeOnboardingModal (Scheme A)', () => {
       themeOnboardingCompleted: true,
     });
   });
+
+  it('skips with default AgenTeam Light + light when pressing Escape', () => {
+    const onPreviewChange = vi.fn();
+    const onComplete = vi.fn();
+
+    render(
+      <FirstRunThemeOnboardingModal
+        onPreviewChange={onPreviewChange}
+        onComplete={onComplete}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('radio', { name: /AgenTeam Warm/i }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({
+      themeId: 'agenteam-light',
+      appearanceMode: 'light',
+      themeSelectionExplicit: true,
+      themeOnboardingCompleted: true,
+    });
+  });
+
+  it('clears preview override on unmount and resets saving state when onComplete rejects', async () => {
+    const onPreviewChange = vi.fn();
+    const onPreviewReset = vi.fn();
+    const onComplete = vi.fn()
+      .mockRejectedValueOnce(new Error('disk busy'))
+      .mockResolvedValueOnce(undefined);
+    const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const { unmount } = render(
+        <FirstRunThemeOnboardingModal
+          onPreviewChange={onPreviewChange}
+          onPreviewReset={onPreviewReset}
+          onComplete={onComplete}
+        />,
+      );
+
+      const startBtn = screen.getByRole('button', { name: /开始使用|Get started/i });
+      fireEvent.click(startBtn);
+      // Wait for rejected promise to settle and re-enable button
+      await vi.waitFor(() => {
+        expect(startBtn).not.toBeDisabled();
+      });
+
+      // Retry succeeds
+      fireEvent.click(startBtn);
+      await vi.waitFor(() => {
+        expect(onComplete).toHaveBeenCalledTimes(2);
+      });
+
+      unmount();
+      expect(onPreviewReset).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleErr.mockRestore();
+    }
+  });
 });

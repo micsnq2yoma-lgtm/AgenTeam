@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import agenteamMark from '@/assets/brand/agenteam-mark.svg';
@@ -19,6 +19,7 @@ export interface FirstRunThemeOnboardingModalProps {
   initialThemeId?: ThemeId;
   initialAppearanceMode?: 'light' | 'dark';
   onPreviewChange: (selection: ThemeSelection) => void;
+  onPreviewReset?: () => void;
   onComplete: (result: FirstRunThemeOnboardingResult) => void | Promise<void>;
 }
 
@@ -167,6 +168,7 @@ export default function FirstRunThemeOnboardingModal({
   initialThemeId = FIRST_RUN_THEME_ID,
   initialAppearanceMode = FIRST_RUN_APPEARANCE_MODE === 'dark' ? 'dark' : 'light',
   onPreviewChange,
+  onPreviewReset,
   onComplete,
 }: FirstRunThemeOnboardingModalProps) {
   const { t } = useTranslation('app');
@@ -174,6 +176,13 @@ export default function FirstRunThemeOnboardingModal({
   const [selectedScheme, setSelectedScheme] = useState<'light' | 'dark'>(initialAppearanceMode);
   const [otherExpanded, setOtherExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const onPreviewResetRef = useRef(onPreviewReset);
+  useEffect(() => {
+    onPreviewResetRef.current = onPreviewReset;
+  }, [onPreviewReset]);
+  useEffect(() => () => {
+    onPreviewResetRef.current?.();
+  }, []);
 
   const allThemes = useMemo(() => themeRegistry.getAcceptedDefinitions(), []);
   const primaryThemes = useMemo(
@@ -202,31 +211,40 @@ export default function FirstRunThemeOnboardingModal({
     onPreviewChange({ themeId: selectedThemeId, appearanceMode: scheme });
   }, [onPreviewChange, selectedThemeId]);
 
-  const handleConfirm = useCallback(() => {
+  const submitResult = useCallback((result: FirstRunThemeOnboardingResult, logContext: string) => {
     if (saving) return;
     setSaving(true);
-    void Promise.resolve(onComplete({
+    try {
+      void Promise.resolve(onComplete(result))
+        .catch((error) => {
+          console.error(`[FirstRunThemeOnboarding] Failed to ${logContext}:`, error);
+        })
+        .finally(() => {
+          setSaving(false);
+        });
+    } catch (error) {
+      console.error(`[FirstRunThemeOnboarding] Failed to ${logContext}:`, error);
+      setSaving(false);
+    }
+  }, [onComplete, saving]);
+
+  const handleConfirm = useCallback(() => {
+    submitResult({
       themeId: selectedThemeId,
       appearanceMode: selectedScheme,
       themeSelectionExplicit: true,
       themeOnboardingCompleted: true,
-    })).finally(() => {
-      setSaving(false);
-    });
-  }, [onComplete, saving, selectedScheme, selectedThemeId]);
+    }, 'save theme selection');
+  }, [selectedScheme, selectedThemeId, submitResult]);
 
   const handleSkip = useCallback(() => {
-    if (saving) return;
-    setSaving(true);
-    void Promise.resolve(onComplete({
+    submitResult({
       themeId: FIRST_RUN_THEME_ID,
       appearanceMode: FIRST_RUN_APPEARANCE_MODE,
       themeSelectionExplicit: true,
       themeOnboardingCompleted: true,
-    })).finally(() => {
-      setSaving(false);
-    });
-  }, [onComplete, saving]);
+    }, 'persist skipped theme default');
+  }, [submitResult]);
 
   useCloseLayer(() => {
     handleSkip();

@@ -7,6 +7,8 @@ import {
     type Project,
     DEFAULT_SYSTEM_PRESET_WORKSPACE_ID,
     getSystemPresetProjectMetadataPatch,
+    isDefaultAssistantWorkspacePath,
+    isSystemPresetProject,
     normalizeClaudeTranscriptCleanupPeriodDays,
     normalizeUiFontSize,
 } from '../types';
@@ -185,9 +187,16 @@ function normalizeLoadedConfig(config: AppConfig): AppConfig {
     normalizeStringifiedJsonFields(config);
     promoteAgentMcpJsonToGlobal(config);
     migratePlaywrightPresetToBundled(config);
-    return omitNativeConfig(normalizeDeveloperSettings(
+    const preserveFreshOnboardingTheme =
+        config.themeOnboardingCompleted === false && !config.themeSelectionExplicit;
+    const normalized = omitNativeConfig(normalizeDeveloperSettings(
         normalizeThemeConfigRecord(config as unknown as Record<string, unknown>) as unknown as AppConfig,
     ));
+    if (preserveFreshOnboardingTheme) {
+        normalized.themeId = FIRST_RUN_THEME_ID;
+        normalized.themeOnboardingCompleted = false;
+    }
+    return normalized;
 }
 
 /**
@@ -327,7 +336,10 @@ export async function loadAppConfig(): Promise<AppConfig> {
             return omitNativeConfig(migrateImBotConfig(merged));
         }
         const existingProjects = await loadProjects().catch(() => []);
-        const freshState = resolveLoadedThemeOnboardingState(null, existingProjects.length);
+        const userHistoryProjects = existingProjects.filter(
+            (project) => !isSystemPresetProject(project) && !isDefaultAssistantWorkspacePath(project.path),
+        );
+        const freshState = resolveLoadedThemeOnboardingState(null, userHistoryProjects.length);
         const normalizedFresh = normalizeLoadedConfig(dynamicDefault);
         return {
             ...normalizedFresh,

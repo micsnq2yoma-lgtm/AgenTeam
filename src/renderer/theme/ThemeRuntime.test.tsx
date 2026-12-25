@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeRegistry, themeRegistry } from './registry';
 import { agenTeamWarmTheme } from './themes/agenteam-warm';
 import {
+  ConfiguredThemeRuntime,
   primeThemeRuntimeFromBootstrap,
+  setThemePreviewOverride,
   THEME_SELECTION_CHANGED_EVENT,
   ThemeRuntimeProvider,
   useResolvedTheme,
@@ -17,6 +19,14 @@ const runtimeMocks = vi.hoisted(() => ({
   emit: vi.fn(() => Promise.resolve()),
   isTauri: false,
   setBackgroundColor: vi.fn(() => Promise.resolve()),
+  config: {
+    themeId: 'agenteam-light',
+    appearanceMode: 'light' as 'light' | 'dark' | 'system',
+    themeSelectionExplicit: false,
+    uiFontSize: 'standard' as const,
+  },
+  isLoading: false,
+  updateConfig: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('@tauri-apps/api/event', () => ({ emit: runtimeMocks.emit }));
@@ -27,6 +37,13 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 vi.mock('@/utils/browserMock', () => ({
   isTauriEnvironment: () => runtimeMocks.isTauri,
+}));
+vi.mock('@/hooks/useConfig', () => ({
+  useConfig: () => ({
+    config: runtimeMocks.config,
+    isLoading: runtimeMocks.isLoading,
+    updateConfig: runtimeMocks.updateConfig,
+  }),
 }));
 
 let mediaMatches = false;
@@ -378,5 +395,42 @@ describe('ThemeRuntimeProvider', () => {
       themeId: 'agenteam-warm',
       appearanceMode: 'light',
     });
+  });
+
+  it('applies setThemePreviewOverride live without writing config or bootstrap snapshot, and restores durable config when cleared', () => {
+    runtimeMocks.config = {
+      themeId: 'agenteam-light',
+      appearanceMode: 'light',
+      themeSelectionExplicit: false,
+      uiFontSize: 'standard',
+    };
+    runtimeMocks.isLoading = false;
+    runtimeMocks.updateConfig.mockClear();
+
+    render(
+      <ConfiguredThemeRuntime>
+        <Probe />
+      </ConfiguredThemeRuntime>,
+    );
+
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.colorScheme).toBe('light');
+    const bootstrapBeforePreview = localStorage.getItem(THEME_BOOTSTRAP_KEY);
+
+    act(() => {
+      setThemePreviewOverride({ themeId: 'court', appearanceMode: 'dark' });
+    });
+
+    expect(document.documentElement.dataset.themeId).toBe('court');
+    expect(document.documentElement.dataset.colorScheme).toBe('dark');
+    expect(runtimeMocks.updateConfig).not.toHaveBeenCalled();
+    expect(localStorage.getItem(THEME_BOOTSTRAP_KEY)).toBe(bootstrapBeforePreview);
+
+    act(() => {
+      setThemePreviewOverride(null);
+    });
+
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.colorScheme).toBe('light');
   });
 });
