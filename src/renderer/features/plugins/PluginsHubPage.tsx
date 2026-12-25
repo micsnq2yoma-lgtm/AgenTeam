@@ -49,6 +49,7 @@ import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_PLUGIN_SPECS,
+  resolveUnifiedPluginDisplayStatus,
   type PluginStatus,
   type UnifiedPluginFeature,
   type UnifiedPluginView,
@@ -247,7 +248,7 @@ function buildFallbackUnifiedPlugins(
       ...(spec.platforms ? { platforms: [...spec.platforms] } : {}),
       enabled,
       effectiveEnabled: enabled,
-      protected: spec.connectorOnly === true,
+      protected: false,
       capabilities: {
         skills: [...spec.skills],
         commands: [],
@@ -474,20 +475,18 @@ export function PluginsHubPage({
   }, [hubSkillsState]);
 
   // Synchronize official tool enabled state from config into the AgenTeam system plugin
-  // so toggling Vision / Speech / Knowledge reflects immediately. The managed
-  // browser is only truly usable once the Rust-owned Chromium resource is
-  // installed, so an enabled browser without its kernel reports `needs_config`
-  // instead of pretending to be ready.
+  // so toggling Vision / Speech / Knowledge reflects immediately. Every plugin
+  // derives its status from the same shared readiness policy the composer
+  // popover uses, so `needs_config` never differs across entry points.
   const enrichedPlugins = useMemo(() => {
     const enabledOfficial = new Set(officialEnabledIds);
     return plugins.map((plugin) => {
       let next = plugin;
-      if (plugin.id === OFFICIAL_BROWSER_PLUGIN_ID) {
-        const needsKernel =
-          plugin.enabled && browserResourceStatus !== undefined && browserResourceStatus !== null
-            ? !browserResourceReady
-            : false;
-        const nextStatus = needsKernel ? 'needs_config' : plugin.status;
+      if (plugin.id !== AGENTEAM_SYSTEM_PLUGIN_ID) {
+        const nextStatus = resolveUnifiedPluginDisplayStatus(plugin, {
+          enabled: plugin.effectiveEnabled,
+          browserResourceReady: browserResourceStatus != null ? browserResourceReady : null,
+        });
         if (nextStatus !== plugin.status) next = { ...plugin, status: nextStatus };
       } else if (plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID && plugin.features) {
         const features = plugin.features.map((feature) => {
@@ -672,15 +671,16 @@ export function PluginsHubPage({
     [installedMarketplaceMcpIds, marketplace.visiblePlugins],
   );
 
+  // Tab counts describe the whole catalog, independent of the search query.
   const totalCommunityCount = useMemo(() => {
     let uninstalledTotal = 0;
-    for (const plugin of marketplace.visiblePlugins) {
+    for (const plugin of marketplace.allPlugins) {
       if (!installedMarketplaceMcpIds.has(marketplaceMcpServerId(plugin.name))) {
         uninstalledTotal += 1;
       }
     }
-    return filteredInstalledCommunity.length + uninstalledTotal;
-  }, [filteredInstalledCommunity.length, installedMarketplaceMcpIds, marketplace.visiblePlugins]);
+    return extensionPlugins.length + uninstalledTotal;
+  }, [extensionPlugins.length, installedMarketplaceMcpIds, marketplace.allPlugins]);
 
   const matchingBuiltinBotsCount = useMemo(() => {
     if (!normalizedQuery) return BUILTIN_BOT_PLATFORM_COUNT;
@@ -730,7 +730,7 @@ export function PluginsHubPage({
 
   const handleToggleGlobal = useCallback(
     async (plugin: UnifiedPluginView, enabled: boolean) => {
-      if (plugin.protected) return;
+      if (plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID) return;
       // Enabling the managed browser before its Chromium kernel exists would
       // persist an unusable plugin. Route that click into the detail drawer and
       // kick off the Rust-owned install instead of silently flipping a switch.
@@ -749,6 +749,12 @@ export function PluginsHubPage({
         if (browserResourceStatus && onInstallBrowserResource) {
           onInstallBrowserResource();
         }
+        return;
+      }
+      // A needs_config plugin must be configured before it can be enabled;
+      // route the switch click to the drawer that owns configuration.
+      if (plugin.status === 'needs_config') {
+        setSelectedPluginId(plugin.id);
         return;
       }
       markBusy(plugin.id, true);
@@ -1069,9 +1075,9 @@ export function PluginsHubPage({
             <span className="shrink-0 px-1 text-xs font-medium text-[var(--ink-subtle)]">
               {t('plugins.hub.builtinBadge')}
             </span>
-          ) : plugin.protected ? null : (
+          ) : (
             <PluginSwitch
-              checked={plugin.enabled}
+              checked={plugin.enabled && plugin.status !== 'needs_config'}
               disabled={busyIds.has(plugin.id)}
               ariaLabel={t('plugins.hub.togglePluginAria', { name: displayName })}
               onChange={(next) => void handleToggleGlobal(plugin, next)}

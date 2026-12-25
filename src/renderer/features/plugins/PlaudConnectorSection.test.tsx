@@ -112,18 +112,19 @@ describe('Plaud recording connector', () => {
     mocks.openExternal.mockResolvedValue(undefined);
   });
 
-  it('is a connector card: no Agent capability, no switch, no per-Agent override', async () => {
-    expect(spec.connectorOnly).toBe(true);
+  it('is a switchable connector card: no Agent capability, shared enable switch and per-Agent override', async () => {
+    expect(spec).not.toHaveProperty('connectorOnly');
     expect(spec.skills).toEqual([]);
     expect(spec.mcpServerIds).toEqual([]);
 
     mocks.getPlaudStatus.mockResolvedValue(DISCONNECTED);
-    const { container } = renderDrawer();
+    renderDrawer();
     await screen.findByText('未连接');
-    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
-    expect(container.querySelector('[data-plugin-scope-section]')).not.toBeInTheDocument();
+    const toggle = screen.getByRole('switch', { name: /Plaud 录音连接器/ });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(document.body.querySelector('[data-plugin-scope-section]')).toBeInTheDocument();
     // Global region only unless the CN preview gate is on.
-    expect(container.querySelector('[data-plaud-region]')).not.toBeInTheDocument();
+    expect(document.body.querySelector('[data-plaud-region]')).not.toBeInTheDocument();
   });
 
   it('connects through Rust: begin → open browser → complete', async () => {
