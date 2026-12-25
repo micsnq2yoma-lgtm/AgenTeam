@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -227,6 +228,16 @@ export function writeLiteratureConfig(
   }
 
   const redacted = redactLiteratureConfigForTransport(merged);
+  const inputObj =
+    input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  if (inputObj.clearInstitutionSession === true) {
+    const profileDir = join(userDir, 'plugins', 'literature', 'browser-profile');
+    try {
+      rmSync(profileDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup of local institutional browser session folder.
+    }
+  }
   return {
     config: redacted.config,
     secrets: redacted.secrets,

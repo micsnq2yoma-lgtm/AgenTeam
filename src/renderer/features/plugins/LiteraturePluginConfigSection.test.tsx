@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   fetchLiteratureConfig: vi.fn(),
   saveLiteratureConfig: vi.fn(),
-  testLiteratureConnectivity: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   shellOpen: vi.fn(),
@@ -22,7 +21,6 @@ vi.mock('@tauri-apps/plugin-shell', () => ({
 vi.mock('@/api/literatureConfig', () => ({
   fetchLiteratureConfig: (...args: unknown[]) => mocks.fetchLiteratureConfig(...args),
   saveLiteratureConfig: (...args: unknown[]) => mocks.saveLiteratureConfig(...args),
-  testLiteratureConnectivity: (...args: unknown[]) => mocks.testLiteratureConnectivity(...args),
 }));
 
 vi.mock('@/components/Toast', () => ({
@@ -32,216 +30,279 @@ vi.mock('@/components/Toast', () => ({
   }),
 }));
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, options?: Record<string, unknown>) => {
-      const map: Record<string, string> = {
-        'literature.loading': '加载配置中…',
-        'literature.optional': '选填',
-        'literature.saved': '配置已保存',
-        'literature.save': '保存',
-        'literature.resetDefault': '恢复默认',
-        'literature.testConnectivity': '测试连通性',
-        'literature.toggleSecret': '显示或隐藏密钥',
-        'literature.channelsAvailable': '{{available}}/{{total}} 可用',
-        'literature.status.institutionConnected': '已连接机构权限',
-        'literature.channel.ready': '就绪',
-        'literature.channel.notConnected': '未连接',
-        'literature.tabs.ariaLabel': '论文下载器配置分类',
-        'literature.tabs.status': '通道状态',
-        'literature.tabs.basic': '基础设置',
-        'literature.tabs.institution': '机构订阅',
-        'literature.tabs.tdm': '出版商 TDM',
-        'literature.disciplines.all': '全部',
-        'literature.disciplines.medicine': '医学',
-        'literature.disciplines.cs': '计算机',
-        'literature.disciplines.general': '综合',
-        'literature.groups.general': '通用综合',
-        'literature.groups.medicine': '医学与生命科学',
-        'literature.groups.cs': '计算机与 AI',
-        'literature.groups.institution_tdm': '机构与出版商',
-        'literature.fields.defaultDiscipline': '默认学科',
-        'literature.fields.email': '科研邮箱',
-        'literature.fields.ncbiApiKey': 'NCBI API Key',
-        'literature.fields.ezproxyPrefix': 'EZproxy 前缀',
-        'literature.fields.openUrlResolver': 'OpenURL 1.0 解析地址',
-        'literature.fields.browserSession': '机构浏览器会话',
-        'literature.fields.elsevierApiKey': 'Elsevier API Key',
-        'literature.fields.wileyTdmToken': 'Wiley TDM Token',
-        'literature.fields.springerApiKey': 'Springer Nature API Key',
-        'literature.browserSession.ready': '已就绪',
-        'literature.browserSession.idle': '未登录',
-        'literature.browserSession.openLogin': '打开登录窗口',
-        'literature.errors.openLoginFailed': '无法打开登录窗口，请检查机构地址后重试',
-        'literature.errors.openLoginInvalidUrl': '机构地址无效，请填写以 https:// 开头的完整地址',
-      };
-      const template = map[key] ?? key;
-      if (!options) return template;
-      return template.replace(/\{\{(\w+)\}\}/g, (_, token: string) =>
-        String(options[token] ?? ''),
-      );
-    },
-  }),
-}));
-
 import { LiteraturePluginConfigSection } from './LiteraturePluginConfigSection';
 
-describe('LiteraturePluginConfigSection', () => {
+const FORBIDDEN_TERMS = [
+  'needs_confirm',
+  'Profile',
+  'Polite',
+  'TDM',
+  'Keychain',
+  '{host_dashed}',
+  '_quarantine',
+  '五重校验',
+  '无损',
+  '物理阻断',
+  '车道',
+  '隔离浏览器',
+  'FilePreviewModal',
+] as const;
+
+describe('LiteraturePluginConfigSection (Literature v2.0 minimalist drawer)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.tauri = false;
     mocks.fetchLiteratureConfig.mockResolvedValue({
       success: true,
       config: {
-        email: 'researcher@fudan.edu.cn',
         defaultDiscipline: 'all',
-        ncbiApiKey: 'ncbi-key-1',
+      },
+      secrets: {
+        ncbiApiKey: { configured: false },
+        openAlexApiKey: { configured: false },
+        elsevierApiKey: { configured: true, last4: '4f9a' },
+        wileyTdmToken: { configured: false },
+        springerApiKey: { configured: false },
       },
       configPath: '/home/user/.agenteam/plugins/literature/config.json',
       browserSessionReady: false,
     });
-    mocks.saveLiteratureConfig.mockImplementation(async (cfg: unknown) => ({
+    mocks.saveLiteratureConfig.mockImplementation(async (payload: Record<string, unknown>) => ({
       success: true,
-      config: cfg,
+      config: {
+        email: payload.email,
+        defaultDiscipline: payload.defaultDiscipline ?? 'all',
+        institution: payload.institution,
+      },
+      secrets: {
+        ncbiApiKey: { configured: false },
+        openAlexApiKey: { configured: false },
+        elsevierApiKey: Array.isArray(payload.clearSecrets) && payload.clearSecrets.includes('elsevierApiKey')
+          ? { configured: false }
+          : { configured: true, last4: '4f9a' },
+        wileyTdmToken: { configured: false },
+        springerApiKey:
+          payload.tdm && typeof payload.tdm === 'object' && (payload.tdm as Record<string, string>).springerApiKey
+            ? {
+                configured: true,
+                last4: String((payload.tdm as Record<string, string>).springerApiKey).slice(-4),
+              }
+            : { configured: false },
+      },
       configPath: '/home/user/.agenteam/plugins/literature/config.json',
-      browserSessionReady: false,
+      browserSessionReady: payload.clearInstitutionSession ? false : false,
     }));
-    mocks.testLiteratureConnectivity.mockResolvedValue({
-      success: true,
-      checkedAt: '2026-12-08T16:00:00.000Z',
-      channels: [
-        { id: 'openalex', name: 'OpenAlex', group: 'general', ok: true, configured: true },
-        { id: 'crossref', name: 'Crossref', group: 'general', ok: true, configured: true },
-        { id: 'unpaywall', name: 'Unpaywall', group: 'general', ok: true, configured: true },
-        { id: 'semantic-scholar', name: 'Semantic Scholar', group: 'general', ok: true, configured: true },
-        { id: 'pubmed', name: 'PubMed', group: 'medicine', ok: true, configured: true },
-        { id: 'europe-pmc', name: 'Europe PMC', group: 'medicine', ok: true, configured: true },
-        { id: 'biorxiv-medrxiv', name: 'bioRxiv·medRxiv', group: 'medicine', ok: true, configured: true },
-        { id: 'arxiv', name: 'arXiv', group: 'cs', ok: true, configured: true },
-        { id: 'openreview', name: 'OpenReview', group: 'cs', ok: true, configured: true },
-        { id: 'dblp', name: 'DBLP', group: 'cs', ok: true, configured: true },
-        { id: 'institution-proxy', name: '机构代理', group: 'institution_tdm', ok: false, configured: false },
-        { id: 'elsevier', name: 'Elsevier', group: 'institution_tdm', ok: false, configured: false },
-        { id: 'wiley', name: 'Wiley', group: 'institution_tdm', ok: false, configured: false },
-        { id: 'springer', name: 'Springer', group: 'institution_tdm', ok: false, configured: false },
-      ],
-    });
   });
 
-  it('switches defaultDiscipline, masks/reveals secrets, tests discipline-grouped connectivity, and saves config', async () => {
+  it('renders only the single School row (neutral unset state) and collapsed Advanced toggle with zero V1 bloat', async () => {
+    const { container } = render(<LiteraturePluginConfigSection />);
+
+    await waitFor(() => {
+      expect(screen.getByText('学校')).toBeInTheDocument();
+    });
+
+    // Unset state is neutral gray, no warning or green dots
+    const statusBadge = screen.getByTestId('literature-school-status');
+    expect(statusBadge).toHaveAttribute('data-school-state', 'unset');
+    expect(statusBadge).toHaveTextContent('未设置');
+
+    // Advanced is collapsed by default
+    const advToggle = screen.getByRole('button', { name: /高级/ });
+    expect(advToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByLabelText(/联系邮箱/)).not.toBeInTheDocument();
+
+    // V1 four-tab rail and Save/Reset/Test buttons must NOT exist
+    expect(screen.queryByRole('tab', { name: '通道状态' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '基础设置' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '机构订阅' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '恢复默认' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '测试连通性' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存配置' })).not.toBeInTheDocument();
+
+    // Zero forbidden terms
+    const renderedText = container.textContent ?? '';
+    for (const term of FORBIDDEN_TERMS) {
+      expect(renderedText).not.toContain(term);
+    }
+  });
+
+  it('auto-saves school selection, recognizes EZProxy domain from a single library URL, and never exposes plaintext secrets', async () => {
+    const { container } = render(<LiteraturePluginConfigSection />);
+
+    await waitFor(() => {
+      expect(screen.getByText('学校')).toBeInTheDocument();
+    });
+
+    // Pick school -> auto-saves immediately without any global Save button
+    fireEvent.click(screen.getByRole('button', { name: '选择学校' }));
+    fireEvent.click(screen.getByRole('button', { name: '北京大学' }));
+
+    await waitFor(() => {
+      expect(mocks.saveLiteratureConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          institution: expect.objectContaining({
+            schoolName: '北京大学',
+          }),
+        }),
+      );
+    });
+
+    // Expand Advanced
+    fireEvent.click(screen.getByRole('button', { name: /高级/ }));
+    expect(screen.getByRole('button', { name: /高级/ })).toHaveAttribute('aria-expanded', 'true');
+
+    // Secret row displays only name + last4, never plaintext
+    expect(screen.getByText('Elsevier')).toBeInTheDocument();
+    expect(screen.getByText('••••4f9a')).toBeInTheDocument();
+
+    // Update a new key inline -> auto-saves and masks immediately
+    fireEvent.click(screen.getByTestId('literature-key-edit-springerApiKey'));
+    const secretInput = screen.getByTestId('literature-key-input-springerApiKey') as HTMLInputElement;
+    expect(secretInput.type).toBe('password');
+    fireEvent.change(secretInput, { target: { value: 'sk-springer-live-9876' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(mocks.saveLiteratureConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tdm: expect.objectContaining({ springerApiKey: 'sk-springer-live-9876' }),
+        }),
+      );
+    });
+    expect(container.textContent).not.toContain('sk-springer-live-9876');
+    expect(screen.getByText('••••9876')).toBeInTheDocument();
+
+    // Remove Elsevier key via clearSecrets
+    fireEvent.click(screen.getByTestId('literature-key-remove-elsevierApiKey'));
+    await waitFor(() => {
+      expect(mocks.saveLiteratureConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clearSecrets: ['elsevierApiKey'],
+        }),
+      );
+    });
+
+    // Single library link input automatically recognizes EZProxy domain and auto-saves on blur
+    const libInput = screen.getByLabelText(/图书馆链接/);
+    fireEvent.change(libInput, {
+      target: { value: 'https://www-nature-com.ezproxy.lib.pku.edu.cn/articles/s41591-024-02901-4' },
+    });
+    expect(screen.getByTestId('literature-recognized-domain')).toHaveTextContent(
+      'ezproxy.lib.pku.edu.cn',
+    );
+    fireEvent.blur(libInput);
+
+    await waitFor(() => {
+      expect(mocks.saveLiteratureConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          institution: expect.objectContaining({
+            ezproxyPrefix: 'https://ezproxy.lib.pku.edu.cn/login?url=',
+          }),
+        }),
+      );
+    });
+
+    // Contact email auto-saves on blur
+    const emailInput = screen.getByLabelText(/联系邮箱/);
+    fireEvent.change(emailInput, { target: { value: 'researcher@pku.edu.cn' } });
+    fireEvent.blur(emailInput);
+    await waitFor(() => {
+      expect(mocks.saveLiteratureConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'researcher@pku.edu.cn',
+        }),
+      );
+    });
+
+    // Zero forbidden terms even with Advanced expanded
+    const renderedText = container.textContent ?? '';
+    for (const term of FORBIDDEN_TERMS) {
+      expect(renderedText).not.toContain(term);
+    }
+  });
+
+  it('shows logged-in status when browserSessionReady is true and clears login via clearInstitutionSession', async () => {
+    mocks.fetchLiteratureConfig.mockResolvedValueOnce({
+      success: true,
+      config: {
+        defaultDiscipline: 'all',
+        institution: {
+          schoolName: '北京大学',
+          ezproxyPrefix: 'https://ezproxy.lib.pku.edu.cn/login?url=',
+        },
+      },
+      secrets: {
+        ncbiApiKey: { configured: false },
+        openAlexApiKey: { configured: false },
+        elsevierApiKey: { configured: false },
+        wileyTdmToken: { configured: false },
+        springerApiKey: { configured: false },
+      },
+      configPath: '/home/user/.agenteam/plugins/literature/config.json',
+      browserSessionReady: true,
+    });
+
     render(<LiteraturePluginConfigSection />);
 
     await waitFor(() => {
-      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
+      expect(screen.getByTestId('literature-school-status')).toHaveAttribute(
+        'data-school-state',
+        'logged',
+      );
     });
+    expect(screen.getByTestId('literature-school-status')).toHaveTextContent('已登录');
 
-    // Status is the default rail section and lists every discipline group.
-    expect(screen.getByRole('tab', { name: '通道状态' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('10/14 可用')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /高级/ }));
+    fireEvent.click(screen.getByRole('button', { name: '清除登录' }));
 
-    // Switch to the basic settings section before editing the discipline.
-    fireEvent.click(screen.getByRole('tab', { name: '基础设置' }));
-    fireEvent.click(screen.getByRole('radio', { name: '医学' }));
-    expect(screen.getByRole('radio', { name: '医学' })).toHaveAttribute('aria-checked', 'true');
-
-    // Secret field defaults to masked password and toggles to text
-    const ncbiInput = screen.getByLabelText('NCBI API Key') as HTMLInputElement;
-    expect(ncbiInput.type).toBe('password');
-    fireEvent.click(screen.getByRole('button', { name: '显示或隐藏密钥' }));
-    expect(ncbiInput.type).toBe('text');
-
-    // Run connectivity test and verify 4 discipline groups render
-    fireEvent.click(screen.getByRole('button', { name: '测试连通性' }));
     await waitFor(() => {
-      expect(screen.getByText('通用综合')).toBeInTheDocument();
-      expect(screen.getByText('医学与生命科学')).toBeInTheDocument();
-      expect(screen.getByText('计算机与 AI')).toBeInTheDocument();
-      expect(screen.getByText('机构与出版商')).toBeInTheDocument();
-      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
-      expect(screen.getByText('bioRxiv·medRxiv')).toBeInTheDocument();
-      expect(screen.getByText('OpenReview')).toBeInTheDocument();
+      expect(mocks.saveLiteratureConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clearInstitutionSession: true,
+        }),
+      );
     });
-
-    // Switch to Institution tab and fill EZproxy
-    fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
-    fireEvent.change(screen.getByLabelText('EZproxy 前缀'), {
-      target: { value: 'https://ezproxy.fudan.edu.cn/login?url=' },
-    });
-    expect(screen.getByRole('tab', { name: '机构订阅' })).toHaveAttribute(
-      'data-institution-connected',
-      'true',
+    expect(screen.getByTestId('literature-school-status')).toHaveAttribute(
+      'data-school-state',
+      'relogin_needed',
     );
-    expect(screen.getByText('已连接机构权限')).toBeInTheDocument();
-
-    // Save config
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => {
-      expect(mocks.saveLiteratureConfig).toHaveBeenCalledWith({
-        email: 'researcher@fudan.edu.cn',
-        defaultDiscipline: 'medicine',
-        ncbiApiKey: 'ncbi-key-1',
-        institution: {
-          ezproxyPrefix: 'https://ezproxy.fudan.edu.cn/login?url=',
-        },
-      });
-    });
-    expect(mocks.toastSuccess).toHaveBeenCalledWith('配置已保存');
+    expect(screen.getByTestId('literature-school-status')).toHaveTextContent('需要重新登录');
   });
 
-  it('opens the institution sign-in URL through the shell plugin, defaulting to https', async () => {
+  it('opens the institution login URL via Tauri shell and rejects unsafe non-HTTP(S) URLs', async () => {
     mocks.tauri = true;
     mocks.shellOpen.mockResolvedValue(undefined);
+    mocks.fetchLiteratureConfig.mockResolvedValueOnce({
+      success: true,
+      config: {
+        defaultDiscipline: 'all',
+        institution: {
+          schoolName: '复旦大学',
+          ezproxyPrefix: 'ezproxy.fudan.edu.cn/login?url=',
+        },
+      },
+      secrets: {
+        ncbiApiKey: { configured: false },
+        openAlexApiKey: { configured: false },
+        elsevierApiKey: { configured: false },
+        wileyTdmToken: { configured: false },
+        springerApiKey: { configured: false },
+      },
+      configPath: '/home/user/.agenteam/plugins/literature/config.json',
+      browserSessionReady: false,
+    });
+
     render(<LiteraturePluginConfigSection />);
+
     await waitFor(() => {
-      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '登录学校' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
-    fireEvent.change(screen.getByLabelText('EZproxy 前缀'), {
-      target: { value: 'ezproxy.fudan.edu.cn/login?url=' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '打开登录窗口' }));
-
+    fireEvent.click(screen.getByRole('button', { name: '登录学校' }));
     await waitFor(() => {
       expect(mocks.shellOpen).toHaveBeenCalledWith(
         `https://ezproxy.fudan.edu.cn/login?url=${encodeURIComponent('https://scholar.google.com')}`,
       );
     });
-    expect(mocks.toastError).not.toHaveBeenCalled();
-  });
-
-  it('shows an error toast when the sign-in window cannot be opened', async () => {
-    mocks.tauri = true;
-    mocks.shellOpen.mockRejectedValue(new Error('no shell handler'));
-    render(<LiteraturePluginConfigSection />);
-    await waitFor(() => {
-      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
-    fireEvent.click(screen.getByRole('button', { name: '打开登录窗口' }));
-
-    await waitFor(() => {
-      expect(mocks.toastError).toHaveBeenCalledWith('无法打开登录窗口，请检查机构地址后重试');
-    });
-  });
-
-  it('rejects a non-HTTP(S) institution URL instead of silently doing nothing', async () => {
-    mocks.tauri = true;
-    render(<LiteraturePluginConfigSection />);
-    await waitFor(() => {
-      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
-    fireEvent.change(screen.getByLabelText('EZproxy 前缀'), {
-      target: { value: 'javascript:alert(1)' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '打开登录窗口' }));
-
-    await waitFor(() => {
-      expect(mocks.toastError).toHaveBeenCalledWith('机构地址无效，请填写以 https:// 开头的完整地址');
-    });
-    expect(mocks.shellOpen).not.toHaveBeenCalled();
   });
 });

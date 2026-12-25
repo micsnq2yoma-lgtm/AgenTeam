@@ -7,6 +7,7 @@ import {
   LITERATURE_CHANNEL_GROUPS,
   isLiteraturePluginId,
   normalizeLiteratureConfig,
+  recognizeLiteratureLibraryDomain,
 } from '../../shared/literatureConfig';
 import {
   getLiteratureConfigPath,
@@ -182,5 +183,42 @@ describe('literature plugin config & connectivity', () => {
     // A14: OpenAlex probe uses free DOI single-work lookup, not quota-burning search
     const openAlexUrl = requestedUrls.find((u) => u.includes('api.openalex.org')) ?? '';
     expect(openAlexUrl).toContain('/works/https://doi.org/');
+  });
+
+  it('recognizes EZProxy domains from a single library URL and clears browser-profile on clearInstitutionSession', () => {
+    expect(
+      recognizeLiteratureLibraryDomain(
+        'https://www-nature-com.ezproxy.lib.pku.edu.cn/articles/s41591-024-02901-4',
+      ),
+    ).toEqual({
+      domain: 'ezproxy.lib.pku.edu.cn',
+      ezproxyPrefix: 'https://ezproxy.lib.pku.edu.cn/login?url=',
+    });
+    expect(recognizeLiteratureLibraryDomain('javascript:alert(1)')).toBeNull();
+
+    const tmpUserDir = mkdtempSync(join(tmpdir(), 'agenteam-lit-clear-'));
+    try {
+      const profileDir = join(tmpUserDir, 'plugins', 'literature', 'browser-profile');
+      mkdirSync(profileDir, { recursive: true });
+      writeFileSync(join(profileDir, 'Cookies'), 'session-data', 'utf8');
+
+      const before = readLiteratureConfig(tmpUserDir);
+      expect(before.browserSessionReady).toBe(true);
+
+      const after = writeLiteratureConfig(
+        {
+          institution: {
+            schoolName: '北京大学',
+            ezproxyPrefix: 'https://ezproxy.lib.pku.edu.cn/login?url=',
+          },
+          clearInstitutionSession: true,
+        },
+        tmpUserDir,
+      );
+      expect(after.browserSessionReady).toBe(false);
+      expect(after.config.institution?.schoolName).toBe('北京大学');
+    } finally {
+      rmSync(tmpUserDir, { recursive: true, force: true });
+    }
   });
 });

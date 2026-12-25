@@ -353,3 +353,14 @@ export function requiresAgentCandidateConfirmation(
   if (origin === 'user_specified') return false;
   return itemCount > 3;
 }
+
+/**
+ * Returns true if a file path belongs to internal literature bookkeeping or
+ * quarantine storage that must stay hidden from user-facing file/library views.
+ */
+export function isHiddenLiteratureInternalPath(filePath: string | undefined | null): boolean {
+  if (!filePath) return false;
+  return /(?:^|[\\/])(?:_quarantine|jobs\.json|index\.json|library\.json)(?:[\\/]|$)/i.test(
+    filePath,
+  );
+}

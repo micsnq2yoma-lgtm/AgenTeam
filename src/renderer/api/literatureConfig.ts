@@ -2,6 +2,7 @@ import { apiFetch, apiGetJson, apiPostJson } from '@/api/apiFetch';
 import type {
   LiteratureConfig,
   LiteratureConfigResponse,
+  LiteratureConfigUpdatePayload,
   LiteratureConnectivityResponse,
 } from '../../shared/literatureConfig';
 
@@ -10,7 +11,7 @@ export async function fetchLiteratureConfig(): Promise<LiteratureConfigResponse>
 }
 
 export async function saveLiteratureConfig(
-  config: LiteratureConfig,
+  config: LiteratureConfigUpdatePayload,
 ): Promise<LiteratureConfigResponse> {
   const resp = await apiFetch('/api/plugins/literature/config', {
     method: 'PUT',
