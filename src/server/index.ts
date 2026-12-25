@@ -562,6 +562,7 @@ import {
   managedCodexNotReadyMessage,
 } from './utils/managed-codex-readiness';
 import { handlePatchSessionRoute } from './routes/session-patch';
+import { validatePreparedSessionBirth } from './routes/session-birth';
 import { validateKnowledgeBindings } from './utils/knowledge-bindings';
 import {
   resolveLastVisibleTurnPreview,
@@ -4285,24 +4286,21 @@ async function main() {
         if (payload.enabledOfficialToolIds !== undefined)
           baseSnapshot.enabledOfficialToolIds = payload.enabledOfficialToolIds;
         if (payload.prepareForFirstUserMessage === true) {
-          if (baseSnapshot.origin?.kind !== 'desktop') {
+          const preparedBirthCheck = validatePreparedSessionBirth({
+            origin: baseSnapshot.origin,
+            runtime: snapshotRuntime,
+            runtimeSource: baseSnapshot.runtimeSource ?? runtimeSourceValue,
+            providerExecutionIdentity: baseSnapshot.providerExecutionIdentity,
+            providerId: baseSnapshot.providerId,
+            model: baseSnapshot.model,
+          });
+          if (!preparedBirthCheck.ok) {
             return jsonResponse(
               {
                 success: false,
-                error:
-                  'Prepared session birth is only supported for desktop sessions.',
+                error: preparedBirthCheck.error,
               },
-              400,
-            );
-          }
-          if (!baseSnapshot.providerExecutionIdentity) {
-            return jsonResponse(
-              {
-                success: false,
-                error:
-                  'Prepared session birth requires providerExecutionIdentity.',
-              },
-              400,
+              preparedBirthCheck.status,
             );
           }
           baseSnapshot.materializationState = 'prepared';

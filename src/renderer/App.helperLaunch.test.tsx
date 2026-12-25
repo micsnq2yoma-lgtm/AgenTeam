@@ -645,6 +645,7 @@ describe('App helper launch', () => {
         analyticsContext?: unknown,
         sessionBirthHint?: unknown,
       ) => Promise<boolean>;
+      startError?: string | null;
     };
   }
 
@@ -913,6 +914,127 @@ describe('App helper launch', () => {
       'tab',
       expect.stringMatching(/^tab-/),
     );
+  });
+
+  it('fails closed on Launcher without flipping to Chat or downgrading to builtin when prepared antigravity birth fails (#68a)', async () => {
+    mocks.agent.runtime = 'builtin';
+    mocks.createSession.mockRejectedValueOnce(
+      new Error('Prepared session birth requires providerExecutionIdentity.'),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(mocks.launcherProps.length).toBeGreaterThan(0);
+    });
+
+    let launched: boolean | undefined;
+    await act(async () => {
+      launched = await latestLauncherProps().onLaunchProject(mocks.project, {
+        text: '测试 Gemini 4 Neon 首条消息',
+        systemCliRuntime: 'antigravity',
+        runtimeModel: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      });
+    });
+
+    expect(launched).toBe(false);
+    expect(mocks.createSession).toHaveBeenCalledWith(
+      mocks.project.path,
+      'antigravity',
+      expect.objectContaining({
+        runtimeSource: 'system-cli',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+        prepareForFirstUserMessage: true,
+        materializationSourceSessionId: expect.stringMatching(/^pending-/),
+      }),
+      expect.objectContaining({ type: 'tab', id: expect.any(String), pendingSessionId: expect.stringMatching(/^pending-/) }),
+    );
+    expect(mocks.ensureSessionSidecar).not.toHaveBeenCalled();
+    expect(mocks.chatProps).toHaveLength(0);
+    const activeTab = latestTabbarProps().tabs.find(
+      (tab) => tab.id === latestTabbarProps().activeTabId,
+    );
+    expect(activeTab?.view).toBe('launcher');
+    expect(latestLauncherProps().startError).toContain(
+      'Prepared session birth requires providerExecutionIdentity.',
+    );
+  });
+
+  it('fails closed on Launcher when prepared builtin override birth fails on an external runtime agent (#68a)', async () => {
+    mocks.agent.runtime = 'antigravity';
+    mocks.createSession.mockRejectedValueOnce(
+      new Error('Prepared session birth failed.'),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(mocks.launcherProps.length).toBeGreaterThan(0);
+    });
+
+    let launched: boolean | undefined;
+    await act(async () => {
+      launched = await latestLauncherProps().onLaunchProject(mocks.project, {
+        text: '测试内置模型覆写',
+        builtinSelection: { providerId: 'deepseek', model: 'deepseek-chat' },
+      });
+    });
+
+    expect(launched).toBe(false);
+    expect(mocks.createSession).toHaveBeenCalledWith(
+      mocks.project.path,
+      'builtin',
+      expect.objectContaining({
+        providerId: 'deepseek',
+        model: 'deepseek-chat',
+        prepareForFirstUserMessage: true,
+        materializationSourceSessionId: expect.stringMatching(/^pending-/),
+      }),
+      expect.objectContaining({ type: 'tab', id: expect.any(String), pendingSessionId: expect.stringMatching(/^pending-/) }),
+    );
+    expect(mocks.ensureSessionSidecar).not.toHaveBeenCalled();
+    expect(mocks.chatProps).toHaveLength(0);
+    const activeTab = latestTabbarProps().tabs.find(
+      (tab) => tab.id === latestTabbarProps().activeTabId,
+    );
+    expect(activeTab?.view).toBe('launcher');
+    expect(latestLauncherProps().startError).toContain('Prepared session birth failed.');
+  });
+
+  it('uses the prepared antigravity session id and preserves gemini-4-neon when prepared birth succeeds (#68a)', async () => {
+    mocks.agent.runtime = 'builtin';
+    mocks.createSession.mockResolvedValueOnce({
+      id: 'prepared-antigravity-session',
+      agentDir: mocks.project.path,
+      title: 'New Chat',
+      createdAt: '2026-12-24T22:26:36.000Z',
+      lastActiveAt: '2026-12-24T22:26:36.000Z',
+    });
+
+    render(<App />);
+
+    await act(async () => {
+      await latestLauncherProps().onLaunchProject(mocks.project, {
+        text: '你好 Gemini',
+        systemCliRuntime: 'antigravity',
+        runtimeModel: 'gemini-4-neon',
+        reasoningEffort: 'high',
+      });
+    });
+
+    await waitFor(() => {
+      expect(mocks.ensureSessionSidecar).toHaveBeenCalledWith(
+        'prepared-antigravity-session',
+        mocks.project.path,
+        'tab',
+        expect.stringMatching(/^tab-/),
+      );
+    });
+    const activeTab = latestTabbarProps().tabs.find(
+      (tab) => tab.id === latestTabbarProps().activeTabId,
+    );
+    expect(activeTab?.view).toBe('chat');
+    expect(activeTab?.sessionId).toBe('prepared-antigravity-session');
   });
 
   it('keeps the readable legacy codex/managed-provider Agent identity on empty launch', async () => {
