@@ -759,14 +759,32 @@ describe('production Theme contrast', () => {
   it('maps court chat-surface and workspace-panel-bg to --paper instead of --paper-elevated', () => {
     const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
     const decls = new Map<string, string>();
+    const lightDecls = new Map<string, string>();
+    const darkDecls = new Map<string, string>();
+    let composerBorder: string | undefined;
     css.walkRules(rule => {
       if (rule.selector === "html[data-theme-id='court']") {
         rule.walkDecls(decl => { decls.set(decl.prop, decl.value.trim()); });
+      }
+      if (rule.selector === "html[data-theme-id='court'][data-color-scheme='light']") {
+        rule.walkDecls(decl => { lightDecls.set(decl.prop, decl.value.trim()); });
+      }
+      if (rule.selector === "html[data-theme-id='court'][data-color-scheme='dark']") {
+        rule.walkDecls(decl => { darkDecls.set(decl.prop, decl.value.trim()); });
+      }
+      if (rule.selector === "html[data-theme-id='court'] .composer-surface:not(.launcher-composer)") {
+        rule.walkDecls('border-color', decl => { composerBorder = decl.value.trim(); });
       }
     });
     expect(decls.get('--chat-surface')).toBe('var(--paper)');
     expect(decls.get('--chat-surface-a0')).toBe('var(--paper-a0)');
     expect(decls.get('--workspace-panel-bg')).toBe('var(--paper)');
+    expect(decls.get('--brand-mark-lead')).toBe('var(--accent)');
+    expect(decls.get('--agent-avatar-lead')).toBe('var(--accent)');
+    expect(composerBorder).toBe('var(--line)');
+    expect(lightDecls.get('--file-icon-git')).toBe('#122b68');
+    expect(lightDecls.get('--file-icon-folder')).toBe('#355084');
+    expect(darkDecls.get('--file-icon-git')).toBe('#6a8dd8');
   });
 });
 

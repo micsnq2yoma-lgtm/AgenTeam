@@ -176,10 +176,14 @@ describe('FloatingAssistant (ATM Assistant)', () => {
     expect(trigger).toHaveAttribute('aria-label', 'ATM 助理');
     expect(trigger.className).toContain('h-14');
     expect(trigger.className).toContain('w-14');
-    const logo = trigger.querySelector('img') as HTMLImageElement;
+    const logo = trigger.querySelector('svg');
     expect(logo).not.toBeNull();
-    expect(logo.className).toContain('h-9');
-    expect(logo.className).toContain('w-9');
+    expect(logo?.getAttribute('class')).toContain('h-9');
+    expect(logo?.getAttribute('class')).toContain('w-9');
+    const statusDot = trigger.querySelector('[data-floating-assistant-status-dot]');
+    expect(statusDot).not.toBeNull();
+    expect(statusDot?.className).toContain('bg-[var(--success)]');
+    expect(statusDot?.className).not.toContain('bg-[var(--accent)]');
 
     await i18n.changeLanguage('en-US');
     expect(trigger).toHaveAttribute('aria-label', 'ATM Assistant');

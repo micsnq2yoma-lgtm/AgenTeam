@@ -4432,6 +4432,44 @@ html[data-theme-id='court'] {
   --chat-surface: var(--paper);
   --chat-surface-a0: var(--paper-a0);
   --workspace-panel-bg: var(--paper);
+  --brand-mark-lead: var(--accent);
+  --agent-avatar-lead: var(--accent);
+}
+
+html[data-theme-id='court'] .agenteam-wordmark-accent {
+  color: var(--accent);
+}
+
+html[data-theme-id='court'] .composer-surface:not(.launcher-composer) {
+  border-color: var(--line);
+}
+
+html[data-theme-id='court'] .composer-surface:not(.launcher-composer):focus-within {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+
+html[data-theme-id='court'][data-color-scheme='light'] {
+  --file-icon-folder: #355084;
+  --file-icon-git: #122b68;
+  --file-icon-html: #1d3c7c;
+  --file-icon-rust: #1a356e;
+  --file-icon-slides: #2b4a86;
+  --file-icon-audio: #32548f;
+  --file-icon-json: #3a5a94;
+  --file-icon-archive: #456092;
+  --file-icon-secure: #122b68;
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] {
+  --file-icon-folder: #85a4e0;
+  --file-icon-git: #6a8dd8;
+  --file-icon-html: #7c9ce0;
+  --file-icon-rust: #7696dc;
+  --file-icon-slides: #88a6e2;
+  --file-icon-audio: #8ea9e4;
+  --file-icon-json: #96b0e6;
+  --file-icon-archive: #9bb2e2;
+  --file-icon-secure: #6a8dd8;
 }
 
 html[data-theme-id='court'][data-color-scheme='light'] .user-message-bubble {

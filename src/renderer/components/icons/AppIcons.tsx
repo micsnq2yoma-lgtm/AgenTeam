@@ -1325,7 +1325,7 @@ export const AgenTeamBrandMarkIcon = createBrandedGlyph('agenteam-brand-mark', 3
       <line x1="16" y1="9" x2="24.5" y2="23.5" />
       <line x1="7.5" y1="23.5" x2="24.5" y2="23.5" />
     </g>
-    <rect x="11" y="3.5" width="10" height="10" rx="3" fill="#E3876A" />
+    <rect x="11" y="3.5" width="10" height="10" rx="3" style={{ fill: 'var(--brand-mark-lead, #E3876A)' }} />
     <rect x="2.5" y="18.5" width="10" height="10" rx="3" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
     <rect x="19.5" y="18.5" width="10" height="10" rx="3" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
     <rect x="13.6" y="7" width="1.6" height="3" rx="0.5" fill="#FFFFFF" />

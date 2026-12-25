@@ -9,9 +9,9 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import agenteamMark from '@/assets/brand/agenteam-mark.svg';
 import { track } from '@/analytics';
 import {
+  AgenTeamBrandMarkIcon,
   AlertIcon,
   AttachIcon,
   ChevronDownIcon,
@@ -765,12 +765,9 @@ function FloatingAssistantChatBody({
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-[var(--line)] px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <img
-            src={agenteamMark}
-            alt=""
+          <AgenTeamBrandMarkIcon
             aria-hidden="true"
-            draggable={false}
-            className="h-5 w-5 object-contain"
+            className="h-5 w-5 shrink-0"
           />
           <span className="text-sm font-semibold text-[var(--ink)]">
             {t('helper.title')}
@@ -836,12 +833,9 @@ function FloatingAssistantChatBody({
           </div>
         ) : messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2.5 text-center">
-            <img
-              src={agenteamMark}
-              alt=""
+            <AgenTeamBrandMarkIcon
               aria-hidden="true"
-              draggable={false}
-              className="h-9 w-9 object-contain opacity-85"
+              className="h-9 w-9 opacity-85"
             />
             <p className="text-sm font-medium text-[var(--ink-muted)]">
               {t('helper.emptyHint')}
@@ -1466,14 +1460,12 @@ export function FloatingAssistant({
       >
         <span
           aria-hidden="true"
-          className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--paper-elevated)]"
+          data-floating-assistant-status-dot
+          className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--success)] ring-2 ring-[var(--paper-elevated)]"
         />
-        <img
-          src={agenteamMark}
-          alt=""
+        <AgenTeamBrandMarkIcon
           aria-hidden="true"
-          draggable={false}
-          className="h-9 w-9 object-contain"
+          className="h-9 w-9"
         />
       </button>
 

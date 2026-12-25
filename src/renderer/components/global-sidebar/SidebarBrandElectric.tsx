@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { productName } from '@/assets/brand/brand';
+import { AgenTeamBrandMarkIcon } from '@/components/icons';
 import {
   computeElectricArcGapPx,
   computeElectricIntensity,
@@ -290,10 +291,8 @@ export function SidebarBrandElectric({
       data-electric-active={isElectricActive ? 'true' : 'false'}
       data-electric-intensity={intensity.toFixed(2)}
     >
-      <span className="global-sidebar-brand-icon-slot relative shrink-0">
-        <img
-          src={brandMarkSrc}
-          alt=""
+      <span className="global-sidebar-brand-icon-slot relative shrink-0" data-brand-mark-src={brandMarkSrc}>
+        <AgenTeamBrandMarkIcon
           aria-hidden="true"
           className={`global-sidebar-brand-icon shrink-0${isElectricActive ? ' opacity-0' : ''}`}
           data-global-sidebar-brand-icon

@@ -959,8 +959,8 @@ describe('MeetingView', () => {
     );
 
     const view = screen.getByTestId('meeting-view');
-    expect(view).toHaveClass('relative', 'bg-[var(--paper-elevated)]');
-    expect(view.querySelector('header')).toHaveClass('bg-[var(--paper-elevated)]');
+    expect(view).toHaveClass('relative', 'bg-[var(--chat-surface)]');
+    expect(view.querySelector('header')).toHaveClass('bg-[var(--chat-surface)]');
     expect(view.querySelector('header svg')).toHaveClass('app-icon-team', 'h-4', 'w-4', 'text-[var(--accent)]');
     expect(view.querySelector('header svg')).not.toHaveClass('app-icon-message-circle');
     expect(screen.getByTestId('meeting-split')).toHaveClass('meeting-split', 'relative');
@@ -988,7 +988,7 @@ describe('MeetingView', () => {
 
     const fade = screen.getByTestId('meeting-composer-fade');
     expect(fade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-32');
-    expect(fade.getAttribute('style') ?? '').toContain('var(--paper-elevated-a0)');
+    expect(fade.getAttribute('style') ?? '').toContain('var(--chat-surface-a0)');
     expect(fade.getAttribute('style') ?? '').not.toContain('transparent');
 
     const composerInner = screen.getByTestId('meeting-composer-inner');
