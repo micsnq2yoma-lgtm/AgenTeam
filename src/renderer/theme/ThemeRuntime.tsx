@@ -25,6 +25,27 @@ import type { ResolvedTheme } from './types';
 
 export const THEME_SELECTION_CHANGED_EVENT = 'theme:selection-changed';
 
+let themePreviewOverride: ThemeSelection | null = null;
+const themePreviewListeners = new Set<() => void>();
+
+/**
+ * Temporarily override the active Theme selection in memory (e.g. during
+ * first-run onboarding live preview) without writing config.json on every click.
+ */
+export function setThemePreviewOverride(selection: ThemeSelection | null): void {
+  themePreviewOverride = selection ? normalizeSelection(selection) : null;
+  for (const listener of themePreviewListeners) listener();
+}
+
+function subscribeThemePreviewOverride(listener: () => void): () => void {
+  themePreviewListeners.add(listener);
+  return () => { themePreviewListeners.delete(listener); };
+}
+
+function getThemePreviewOverride(): ThemeSelection | null {
+  return themePreviewOverride;
+}
+
 function getSystemPrefersDark(): boolean {
   return typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
@@ -218,15 +239,24 @@ export function ThemeRuntimeProvider({
 
 export function ConfiguredThemeRuntime({ children }: { children: React.ReactNode }) {
   const { config, isLoading } = useConfig();
-  const selection = useMemo<ThemeSelection | null>(() => isLoading ? null : ({
-    themeId: config.themeId,
-    appearanceMode: config.appearanceMode,
-  }), [config.appearanceMode, config.themeId, isLoading]);
+  const previewOverride = useSyncExternalStore(
+    subscribeThemePreviewOverride,
+    getThemePreviewOverride,
+    () => null,
+  );
+  const selection = useMemo<ThemeSelection | null>(() => {
+    if (previewOverride) return previewOverride;
+    return isLoading ? null : ({
+      themeId: config.themeId,
+      appearanceMode: config.appearanceMode,
+    });
+  }, [config.appearanceMode, config.themeId, isLoading, previewOverride]);
   return (
     <ThemeRuntimeProvider
       selection={selection}
       uiFontSize={isLoading ? null : normalizeUiFontSize(config.uiFontSize)}
-      selectionExplicit={config.themeSelectionExplicit === true}
+      selectionExplicit={previewOverride !== null || config.themeSelectionExplicit === true}
+      persistBootstrapSnapshot={previewOverride === null}
       broadcastSelection
       syncNativeWindowBackground
     >

@@ -1242,6 +1242,16 @@ export const PaletteIcon = createAppIcon('palette', (
     <circle cx="12" cy="6.4" r="1" fill="currentColor" stroke="none" />
   </>
 ));
+/** Sun & Moon appearance icons (adapted from Lucide, ISC/MIT license, 20x20 grid). */
+export const SunIcon = createAppIcon('sun', (
+  <>
+    <circle cx="10" cy="10" r="3.25" />
+    <path d="M10 2.75v1.5M10 15.75v1.5M4.87 4.87l1.06 1.06M14.07 14.07l1.06 1.06M2.75 10h1.5M15.75 10h1.5M4.87 15.13l1.06-1.06M14.07 5.93l1.06-1.06" />
+  </>
+));
+export const MoonIcon = createAppIcon('moon', (
+  <path d="M15.85 11.4A6.25 6.25 0 0 1 8.6 4.15a6.25 6.25 0 1 0 7.25 7.25z" />
+));
 export const KeyIcon = createAppIcon('key', (
   <>
     <circle cx="6.75" cy="13.25" r="3" />

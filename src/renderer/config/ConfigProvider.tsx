@@ -477,6 +477,17 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     // Startup maintenance may write config, but it must never own the
     // availability of an already-readable disk snapshot.
     const runStartupConfigMaintenance = useCallback(async () => {
+        // Seed initial config (including fresh-install onboarding defaults) BEFORE
+        // ensureBundledWorkspace() writes the default assistant project, preventing
+        // a brand-new install from being misclassified as an upgrading user.
+        try {
+            await ensureManagedCodexProviderDevGateDefault();
+            await purgeRetiredProviderConfig();
+        } catch (e) {
+            if (isLockBusyError(e)) throw e;
+            console.warn('[ConfigProvider] Provider config migration failed:', e);
+        }
+
         await ensureBundledWorkspace();
         try {
             const { invoke } = await import('@tauri-apps/api/core');
@@ -495,14 +506,6 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
             }
         } catch (e) {
             console.warn('[ConfigProvider] Agent/system-skills sync failed:', e);
-        }
-
-        try {
-            await ensureManagedCodexProviderDevGateDefault();
-            await purgeRetiredProviderConfig();
-        } catch (e) {
-            if (isLockBusyError(e)) throw e;
-            console.warn('[ConfigProvider] Provider config migration failed:', e);
         }
 
         let loadedConfig!: AppConfig;
