@@ -2756,9 +2756,11 @@ code {
   animation: agenteam-logo-breathe 2.2s ease-in-out infinite;
 }
 
-/* Plan A3 coaxial turn process flow (--cx: 10px aligns 24px logo center, 1px line, and 16px step icons) */
+/* Plan A3 coaxial turn process flow: --cx: 12px is the center of the 24px brand mark and
+   aligns the 1px axis line and 16px step icons (4px + 16px / 2). Header, status, and step
+   labels share the 32px text rail (24px mark + gap-2 8px = 4px + 16px + 12px). */
 .turn-process-section {
-  --turn-process-cx: 10px;
+  --turn-process-cx: 12px;
 }
 
 .turn-process-flow {
@@ -2787,11 +2789,11 @@ code {
 
 .turn-process-step {
   position: relative;
-  padding-left: 2px;
+  padding-left: 4px;
 }
 
 .turn-process-step-icon {
-  margin-right: 14px;
+  margin-right: 12px;
   background: var(--paper);
   box-shadow: 0 0 0 2px var(--paper);
 }

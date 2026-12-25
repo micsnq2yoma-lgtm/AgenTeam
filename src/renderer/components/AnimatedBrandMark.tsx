@@ -37,7 +37,10 @@ const AnimatedBrandMark = memo(function AnimatedBrandMark({
       width={svgSize}
       height={svgSize}
       focusable="false"
-      className={isInline ? 'block -ml-0.5 overflow-visible' : undefined}
+      // Keep the inline 24px mark fully inside its own box: the bottom-left square
+      // sits at x=2.5 (1.875px at 24px), so any negative margin clips it inside
+      // overflow-hidden rows such as TurnProcessHeader.
+      className={isInline ? 'block overflow-visible' : undefined}
     >
       <g
         className="stroke-[var(--ink)]"

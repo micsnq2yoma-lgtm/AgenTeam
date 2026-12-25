@@ -2,6 +2,8 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { i18n } from '@/i18n';
 import { ChatRowLayoutProvider } from '@/context/ChatRowLayoutContext';
@@ -49,6 +51,24 @@ function makeToolBlock(
 }
 
 const TEST_THEME_SELECTION = { themeId: 'agenteam-warm' as const, appearanceMode: 'light' as const };
+
+const INDEX_CSS = readFileSync(resolve(__dirname, '../index.css'), 'utf8');
+
+/** Return the declaration block for one exact selector from index.css. */
+function cssRuleBlock(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = INDEX_CSS.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+  if (!match) throw new Error(`index.css is missing rule ${selector}`);
+  return match[1];
+}
+
+/** Read a px declaration value (declaration names with regex metacharacters are escaped). */
+function pxDeclaration(block: string, declaration: string): number {
+  const escaped = declaration.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = block.match(new RegExp(`${escaped}\\s*:\\s*(-?\\d+(?:\\.\\d+)?)px`));
+  if (!match) throw new Error(`Missing ${declaration} px declaration in block: ${block.trim()}`);
+  return Number(match[1]);
+}
 
 describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
   beforeEach(async () => {
@@ -119,6 +139,65 @@ describe('UI-9 Plan A3 turn process collapse & 24px AnimatedBrandMark', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(notify).toHaveBeenCalledWith(message.id, 'process-row-collapse');
     expect(container.querySelector('.turn-process-flow')).toBeNull();
+  });
+
+  it('keeps the 24px inline AnimatedBrandMark free of negative offsets so the bottom-left square stays inside the overflow-hidden trigger', () => {
+    const message = makeMessage(
+      [
+        { type: 'thinking', thinking: '正在定位原因', isComplete: false },
+        makeToolBlock('t-1', 'Read', { file_path: 'src/server/reconnect.ts' }, { isLoading: true, result: undefined }),
+      ],
+      { durationMs: 12_000 },
+    );
+    const { container } = render(
+      <ThemeRuntimeProvider selection={TEST_THEME_SELECTION}>
+        <Message message={message} isLoading={true} getQueryElapsedSeconds={() => 12} />
+      </ThemeRuntimeProvider>,
+    );
+
+    const trigger = screen.getByTestId('turn-process-trigger');
+    expect(trigger.textContent).toContain('工作中');
+    const mark = container.querySelector('[data-testid="animated-brand-mark"]');
+    expect(mark).not.toBeNull();
+    const svg = mark!.querySelector('svg');
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveAttribute('width', '24');
+    expect(svg).toHaveAttribute('height', '24');
+
+    // -ml-0.5 (-2px) shifted the 24px mark so the bottom-left square (x=2.5 -> 1.875px)
+    // landed at -0.125px, outside the overflow-hidden header boundary, clipping its corner.
+    expect(svg!.getAttribute('class') ?? '').not.toMatch(/(?:^|\s)-m[lrx]?-/);
+    expect(mark!.getAttribute('class') ?? '').not.toMatch(/(?:^|\s)-m[lrx]?-/);
+    expect(trigger.querySelector('[class*="-ml-"]')).toBeNull();
+    expect(trigger).toHaveClass('overflow-hidden');
+    expect(trigger).toHaveClass('gap-2');
+    // mr-0.5 used to compensate for the -2px negative margin; with the full 24px box it
+    // would push the header text off the shared 32px text rail (24 + gap-2 8).
+    expect(mark).not.toHaveClass('mr-0.5');
+  });
+
+  it('keeps Plan A3 coaxial geometry centered on the 12px brand-mark axis and the shared 32px text rail', () => {
+    const section = cssRuleBlock('.turn-process-section');
+    const line = cssRuleBlock('.turn-process-step-item::before');
+    const step = cssRuleBlock('.turn-process-step');
+    const icon = cssRuleBlock('.turn-process-step-icon');
+
+    const MARK_SIZE_PX = 24;
+    const STEP_ICON_SIZE_PX = 16;
+    const TEXT_GAP_PX = 8; // gap-2 between the mark and the header/status text
+
+    const axisPx = pxDeclaration(section, '--turn-process-cx');
+    const stepPaddingLeftPx = pxDeclaration(step, 'padding-left');
+    const iconMarginRightPx = pxDeclaration(icon, 'margin-right');
+    const lineWidthPx = pxDeclaration(line, 'width');
+
+    // 24px brand mark center = 12px; the 1px axis line and 16px step icons must share it.
+    expect(axisPx).toBe(MARK_SIZE_PX / 2);
+    expect(line).toContain('left: calc(var(--turn-process-cx) - 0.5px)');
+    expect(lineWidthPx).toBe(1);
+    expect(stepPaddingLeftPx + STEP_ICON_SIZE_PX / 2).toBe(axisPx);
+    // Header/status text and step labels both start on the 32px rail.
+    expect(stepPaddingLeftPx + STEP_ICON_SIZE_PX + iconMarginRightPx).toBe(MARK_SIZE_PX + TEXT_GAP_PX);
   });
 
   it('never renders AnimatedBrandMark or an empty process row for plain text-only replies', () => {

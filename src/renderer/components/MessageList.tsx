@@ -272,7 +272,7 @@ const StatusTimer = memo(function StatusTimer({
           class/style removal inside content-visibility:hidden, retaining the
           old CSS animation until the subtree becomes renderable again. */}
       <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center" aria-hidden="true">
-        {canPresent && <AnimatedBrandMark size="sm" animated={true} className="mr-0.5" />}
+        {canPresent && <AnimatedBrandMark size="sm" animated={true} />}
       </span>
       <span className="min-w-0 truncate tabular-nums">{displayText}</span>
     </div>
