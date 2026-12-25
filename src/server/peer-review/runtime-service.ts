@@ -31,6 +31,7 @@ import {
   type SeatTurnRunner,
 } from './orchestrator';
 import { createManagementPeerReviewClient, type PeerReviewRustClient } from './rust-client';
+import { registerPeerReviewImDecisionHandler } from './decision-bridge';
 import { appendPeerReviewCardMessage } from './session-sync';
 import {
   resolvePeerReviewStagingPath,
@@ -478,10 +479,14 @@ export function getPeerReviewRouteDeps(): PeerReviewRouteDeps {
         },
       },
     );
+    const decisionDispatcher = createPeerReviewDecisionDispatcher();
+    registerPeerReviewImDecisionHandler((req) =>
+      orchestrator.submitDecisionAndDispatch(req, decisionDispatcher),
+    );
     cachedDeps = {
       rustClient,
       orchestrator,
-      decisionDispatcher: createPeerReviewDecisionDispatcher(),
+      decisionDispatcher,
     };
   }
   return cachedDeps;

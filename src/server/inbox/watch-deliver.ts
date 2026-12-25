@@ -13,6 +13,7 @@ import {
 } from './watch-registry';
 import type { PendingInboxMessage, DeliverOutcome, InboxTurnMeta } from './types';
 import { deliverNetworkReturn } from '../agent-network/return';
+import { getSessionMetadata } from '../SessionStore';
 
 const ACCEPTED_WATCH_OUTCOMES = new Set(['delivered', 'accepted', 'queued', 'persisted']);
 
@@ -58,11 +59,17 @@ export async function deliverSessionWatchEvents(
   payload: ReplyPayload,
   inboxMetas: readonly InboxTurnMeta[] = [],
 ): Promise<void> {
-  try {
-    const { deliverPeerReviewTurnSink } = await import('../peer-review/turn-sink');
-    await deliverPeerReviewTurnSink(currentSessionId, payload);
-  } catch (err) {
-    console.error('[peer-review] turn-end sink delivery failed:', err);
+  const peerReviewMeta = getSessionMetadata(currentSessionId);
+  if (
+    peerReviewMeta?.origin?.surface === 'peer_review' &&
+    peerReviewMeta.peerReviewRunContext
+  ) {
+    try {
+      const { deliverPeerReviewTurnSink } = await import('../peer-review/turn-sink');
+      await deliverPeerReviewTurnSink(currentSessionId, payload);
+    } catch (err) {
+      console.error('[peer-review] turn-end sink delivery failed:', err);
+    }
   }
 
   const watches = listPendingSessionWatches();

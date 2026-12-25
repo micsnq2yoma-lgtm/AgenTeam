@@ -36,6 +36,7 @@ import {
   prepareUserTurnWithPeerReviewReminder,
 } from '../peer-review/session-sync';
 import { parseStrictImPeerReviewDecision } from '../peer-review/im-adapter';
+import { getPeerReviewImDecisionHandler } from '../peer-review/decision-bridge';
 import { mirrorIfChannelBound } from '../utils/im-mirror';
 import type { SessionMetadata } from '../types/session';
 import {
@@ -146,19 +147,26 @@ function queryFacade(engine:SessionEngine):SessionEngine {
           return { success: true };
         }
         if (parsed.kind === 'parsed') {
-          const { getPeerReviewRouteDeps } = await import('../peer-review/runtime-service');
-          const { orchestrator, decisionDispatcher } = getPeerReviewRouteDeps();
-          await orchestrator.submitDecisionAndDispatch(
-            {
+          const submitDecision = getPeerReviewImDecisionHandler();
+          if (submitDecision) {
+            await submitDecision({
               runId: parsed.runId,
               submissionId: randomUUID(),
               action: 'confirm',
               selections: parsed.selections,
               customNote: parsed.customNote,
               expectedRevision: pendingRun.revision,
-            },
-            decisionDispatcher,
-          );
+            });
+          } else {
+            await rustClient.submitDecision(parsed.runId, {
+              runId: parsed.runId,
+              submissionId: randomUUID(),
+              action: 'confirm',
+              selections: parsed.selections,
+              customNote: parsed.customNote,
+              expectedRevision: pendingRun.revision,
+            });
+          }
           return { success: true };
         }
       }

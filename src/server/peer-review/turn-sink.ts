@@ -1,11 +1,11 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { homedir } from 'node:os';
 import {
   getActiveSessionTranscript,
   getSessionMetadata,
   loadSessionTranscript,
 } from '../SessionStore';
+import { resolveAgenteamDataDir } from '../utils/data-root';
 import type { ReplyPayload } from '../inbox/reply-deliver';
 import { createManagementPeerReviewClient, type PeerReviewRustClient } from './rust-client';
 import { extractSeatBallots } from './prompts-and-parser';
@@ -36,7 +36,7 @@ export function resolvePeerReviewStagingPath(
   attempt: number,
   dataDir?: string,
 ): string {
-  const baseDir = dataDir || process.env.AGENTEAM_DATA_DIR || join(homedir(), '.agenteam');
+  const baseDir = dataDir || resolveAgenteamDataDir();
   return join(
     baseDir,
     'peer-reviews',
