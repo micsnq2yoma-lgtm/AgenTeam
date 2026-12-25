@@ -13,6 +13,7 @@ pub mod brief_sources;
 pub mod cli;
 pub mod companion_overlay;
 pub mod desktop_control_runtime;
+pub mod literature_host;
 pub mod qa_sandbox;
 pub mod cliproxy;
 mod commands;
@@ -978,6 +979,20 @@ pub fn run() {
             desktop_control_runtime::cmd_desktop_control_status,
             desktop_control_runtime::cmd_desktop_control_emergency_stop,
             desktop_control_runtime::cmd_desktop_control_resume,
+            // ISS-042 Wave 2: Literature v2.0 Rust host capabilities (keychain, isolated login window, consent-gated download claim)
+            literature_host::keychain::cmd_literature_secrets_status,
+            literature_host::keychain::cmd_literature_secret_set,
+            literature_host::keychain::cmd_literature_secret_delete,
+            literature_host::keychain::cmd_literature_secrets_migrate,
+            literature_host::login_window::cmd_literature_open_login_window,
+            literature_host::login_window::cmd_literature_close_login_window,
+            literature_host::login_window::cmd_literature_login_session_status,
+            literature_host::login_window::cmd_literature_clear_login_session,
+            literature_host::download_claim::cmd_literature_claim_status,
+            literature_host::download_claim::cmd_literature_claim_set_consent,
+            literature_host::download_claim::cmd_literature_claim_start_wait,
+            literature_host::download_claim::cmd_literature_claim_stop_wait,
+            literature_host::download_claim::cmd_literature_claim_poll_once,
             // File utility commands
             commands::cmd_read_workspace_file,
             commands::cmd_write_workspace_file,
