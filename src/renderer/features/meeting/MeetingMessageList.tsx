@@ -26,7 +26,7 @@ import type {
 } from '../../../shared/types/meeting';
 import emperorHeadAvatar from './assets/emperor-head.png';
 import eunuchHeadAvatar from './assets/eunuch-head.png';
-import ministerHeadAvatar from '@/assets/brand/minister-head.png';
+import ministerHeadAvatar from './assets/minister-head-right.png';
 
 export interface MeetingTimelineMessage {
   attachments?: AttachmentPreviewItem[];

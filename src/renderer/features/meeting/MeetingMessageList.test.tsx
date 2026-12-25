@@ -69,7 +69,7 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
     expect(speakerAvatars[0]?.querySelector('img')?.getAttribute('src')).toContain('eunuch-head.png');
     expect(speakerAvatars[0]).toHaveAttribute('title', '点击 @ 公公（会议助理）');
     expect(speakerAvatars[1]).toHaveClass('meeting-avatar', pickSpeakerAvatarTone('核心研发'));
-    expect(speakerAvatars[1]?.querySelector('img')?.getAttribute('src')).toContain('minister-head.png');
+    expect(speakerAvatars[1]?.querySelector('img')?.getAttribute('src')).toContain('minister-head-right.png');
     expect(speakerAvatars[1]).toHaveAttribute('title', '点击 @ 研发负责人');
 
     fireEvent.click(speakerAvatars[0]!);
@@ -116,8 +116,8 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
     expect(css).not.toContain('--team-card-morandi-0: #f3d8c7;');
     expect(css).not.toContain('--team-card-morandi-4: #efe4c6;');
 
-    // Face-to-face meeting avatars: ministers mirror horizontally to face right toward the Emperor
-    expect(css).toContain('.meeting-avatar--tone-0 img,\n.meeting-avatar--tone-1 img,\n.meeting-avatar--tone-2 img,\n.meeting-avatar--tone-3 img,\n.meeting-avatar--tone-4 img,\n.meeting-avatar--tone-5 img {\n  left: -6.5px;\n  transform: scaleX(-1);\n}');
+    // Face-to-face meeting avatars: all three 14x10 sprites are face-centered at x=4..9 (left: -3.5px in 35px inner circle)
+    expect(css).toContain('.meeting-avatar img {\n  position: absolute;\n  left: -3.5px;\n  top: 3px;\n  width: 42px;\n  height: 30px;');
   });
 
   it('inserts centered time dividers on first message, >= 5 min gap, and cross-day boundaries', () => {
