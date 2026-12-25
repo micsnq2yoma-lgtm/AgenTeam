@@ -121,14 +121,7 @@ rm -rf "${PROJECT_DIR}/src-tauri/resources/sharp-runtime"
 mkdir -p "${PROJECT_DIR}/src-tauri/resources/sharp-runtime"
 echo "dev mode: sharp loads from top-level node_modules/sharp; this dir is prod-only" \
     > "${PROJECT_DIR}/src-tauri/resources/sharp-runtime/.dev-placeholder"
-
-# 填充 tsx-runtime（dev 模式 bridge.rs::find_tsx_runtime_loader 优先 fallback
-# 到项目根 node_modules/tsx，但 Tauri bundler 仍要求资源目录存在；填一个最小
-# 占位避免 cargo bundle 警告，prod build 才需要完整安装）。
-rm -rf "${PROJECT_DIR}/src-tauri/resources/tsx-runtime"
-mkdir -p "${PROJECT_DIR}/src-tauri/resources/tsx-runtime"
-echo "dev mode: tsx loads from top-level node_modules/tsx via find_tsx_runtime_loader fallback" \
-    > "${PROJECT_DIR}/src-tauri/resources/tsx-runtime/.dev-placeholder"
+mkdir -p "${PROJECT_DIR}/src-tauri/resources/shared-runtime"
 
 # 确保 Node.js 运行时已下载且架构匹配当前主机。download_nodejs.sh 使用
 # per-arch cache，resources/nodejs 只是当前 build 的 staging 目录。

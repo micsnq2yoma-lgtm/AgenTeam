@@ -11,6 +11,9 @@ ManifestDPIAwareness PerMonitorV2
 !else
   ; Set the compression algorithm. We default to LZMA.
   SetCompressor /SOLID "{{compression}}"
+  !if "{{compression}}" == "lzma"
+    SetCompressorDictSize 64
+  !endif
 !endif
 
 !include MUI2.nsh

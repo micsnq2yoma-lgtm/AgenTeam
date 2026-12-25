@@ -94,7 +94,6 @@ if [ "$MODE" != "prepare" ]; then npm run typecheck; fi
 
 # Setup and both builds use real resources, never placeholders or another
 # target's staging. The native preparation owner retains its verified cache.
-npm run build:tsx-runtime -- linux x64
 "${PROJECT_DIR}/scripts/download_nodejs.sh"
 node "${PROJECT_DIR}/scripts/stage-claude-sdk-linux.mjs"
 

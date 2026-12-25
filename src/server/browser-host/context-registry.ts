@@ -3,7 +3,7 @@ import type {
   BrowserContext,
   BrowserType,
   Page,
-} from 'playwright';
+} from 'playwright-core';
 
 import type { VerifiedBrowserCapability } from './capability-client';
 import {
@@ -215,7 +215,7 @@ export interface BrowserContextRegistryDependencies {
 const DEFAULT_DEPENDENCIES: BrowserContextRegistryDependencies = {
   readIdentity: readBrowserIdentity,
   checkpointIdentity: checkpointBrowserIdentity,
-  loadBrowserType: async () => (await import('playwright')).chromium,
+  loadBrowserType: async () => (await import('playwright-core')).chromium,
   resolveResource: waitForBrowserResource,
   onContextClosed: () => {},
 };

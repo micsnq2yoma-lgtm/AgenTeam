@@ -23,6 +23,7 @@ import { readFile, mkdir, readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { preparePlaywrightControlRuntime } from './prepare-playwright-control-runtime.mjs';
+import { prepareSharedRuntime } from './prepare-shared-runtime.mjs';
 import { verifyAgentNetworkProtocol } from './verify-agent-network-protocol.mjs';
 
 await verifyAgentNetworkProtocol();
@@ -79,8 +80,6 @@ const TARGETS = {
     external: [
       '@playwright/mcp',
       '@playwright/mcp/*',
-      'playwright',
-      'playwright/*',
       'playwright-core',
       'playwright-core/*',
       'fsevents',
@@ -99,7 +98,7 @@ const TARGETS = {
       // (`C:\...` or forward-slash form `C:/...`, both upper- and lower-
       // case drives) — esbuild has been observed to emit either slash
       // style on Windows depending on path-normalize internals.
-      const m = code.match(/var __dirname = "((?:\/Users|\/home|[A-Za-z]:[\\/])[^"]+)"/);
+      const m = code.match(/var __dirname\s*=\s*"((?:\/Users|\/home|[A-Za-z]:[\\/])[^"]+)"/);
       if (m) {
         console.error(
           `✘ ${outfile}: hardcoded __dirname → ${m[1]}\n` +
@@ -160,6 +159,7 @@ await mkdir(outputDir, { recursive: true });
 
 if (targetName === 'server') {
   preparePlaywrightControlRuntime();
+  prepareSharedRuntime();
 }
 
 // The package must contain exactly one CLI business payload. Remove artifacts
@@ -175,6 +175,8 @@ if (targetName === 'cli') {
 
 await build({
   bundle: true,
+  minify: true,
+  keepNames: true,
   platform: 'node',
   target: 'node22',
   define: {

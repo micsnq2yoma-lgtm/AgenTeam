@@ -97,7 +97,6 @@ test('Browser release resources contain pinned control code but no Chromium arti
     ),
     {
       '../src-tauri/resources/playwright-control/@playwright/mcp': 'node_modules/@playwright/mcp',
-      '../src-tauri/resources/playwright-control/playwright': 'node_modules/playwright',
       '../src-tauri/resources/playwright-control/playwright-core': 'node_modules/playwright-core',
     },
   );

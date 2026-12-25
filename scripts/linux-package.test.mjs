@@ -113,7 +113,7 @@ test('Linux setup installs system dependencies then prepares complete developmen
   assert.equal(result.status, 0, result.stderr);
   assert.match(f.calls(), /npm install/);
   assert.match(f.calls(), /cargo fetch --manifest-path src-tauri\/Cargo.toml --locked/);
-  assert.match(f.calls(), /npm run build:tsx-runtime -- linux x64/);
+  assert.doesNotMatch(f.calls(), /build:tsx-runtime/);
   assert.match(f.calls(), /npm run build:cli/);
   assert.ok(f.calls().indexOf('apt-get') < f.calls().indexOf('ensure_rust_toolchain.sh'));
   assert.match(result.stdout, /build_dev_linux.sh --build-only/);
@@ -132,7 +132,7 @@ test('release uses the same resources and produces only the current amd64 deb', 
   const f = fixture(t);
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);
-  assert.match(f.calls(), /build:tsx-runtime -- linux x64/);
+  assert.doesNotMatch(f.calls(), /build:tsx-runtime/);
   assert.match(f.calls(), /tauri:build:prepared -- --target x86_64-unknown-linux-gnu --bundles deb/);
   assert.match(result.stdout, /AgenTeam_0.4.17_amd64.deb/);
   assert.doesNotMatch(f.calls(), /appimage|codesign/);

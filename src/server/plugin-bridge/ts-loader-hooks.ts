@@ -8,8 +8,33 @@ const TS_INDEX_CANDIDATES = ['index.ts', 'index.mts', 'index.cts'] as const;
 const TS_URL_RE = /\.[cm]?ts$/i;
 const CTS_URL_RE = /\.cts$/i;
 const MTS_URL_RE = /\.mts$/i;
+const LEGACY_PLUGIN_NODE_MODULES_RE = /[/\\]openclaw-plugins[/\\][^/\\]+[/\\]node_modules[/\\]/;
 const ESM_SYNTAX_RE = /(?:^|\n)\s*(?:import\s+[\s\S]*?\s+from\s|import\s+['"]|export\s+(?:default|const|let|var|function|async\s+function|class|type|interface|\{|\*))/;
 const CJS_SYNTAX_RE = /\b(?:module\.exports\s*=|exports\.[\w$]+\s*=|require\s*\()/;
+
+function normalizePathForPrefix(filePath: string): string {
+  const normalized = pathResolve(filePath).replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+/**
+ * Return true when `url` belongs to an OpenClaw plugin directory that needs
+ * native Node 24 TypeScript stripping / channel load hooks — covering both
+ * standard `openclaw-plugins/<id>/node_modules/` installs and arbitrary local
+ * `--plugin-dir` roots after retiring `tsx-runtime`.
+ */
+export function isPluginHookTargetUrl(url: string, pluginDir?: string): boolean {
+  const cleanUrl = stripUrlSearchAndHash(url);
+  if (LEGACY_PLUGIN_NODE_MODULES_RE.test(cleanUrl)) return true;
+  if (!pluginDir || !cleanUrl.startsWith('file://')) return false;
+  try {
+    const targetPath = normalizePathForPrefix(fileURLToPath(cleanUrl));
+    const rootPath = normalizePathForPrefix(pluginDir);
+    return targetPath === rootPath || targetPath.startsWith(`${rootPath}/`);
+  } catch {
+    return false;
+  }
+}
 
 /** Strip `?query` and `#hash` suffixes from a module URL or specifier. */
 export function stripUrlSearchAndHash(urlOrSpecifier: string): string {

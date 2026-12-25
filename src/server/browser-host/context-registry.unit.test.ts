@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import type { Browser, BrowserContext, BrowserType, Page } from 'playwright';
+import type { Browser, BrowserContext, BrowserType, Page } from 'playwright-core';
 
 import type { VerifiedBrowserCapability } from './capability-client';
 import {

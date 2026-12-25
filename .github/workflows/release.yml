@@ -36,6 +36,8 @@ jobs:
     timeout-minutes: 240
     env:
       CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'fat'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
       NODE_OPTIONS: '--max-old-space-size=4096'
     steps:

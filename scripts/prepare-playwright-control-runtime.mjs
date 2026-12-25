@@ -12,7 +12,6 @@ export const playwrightControlRoot = join(
 
 const PACKAGES = [
   { source: ['@playwright', 'mcp'], destination: ['@playwright', 'mcp'] },
-  { source: ['playwright'], destination: ['playwright'] },
   { source: ['playwright-core'], destination: ['playwright-core'] },
 ];
 const NATIVE_LIBRARY = /\.(?:node|dylib|dll|so(?:\.\d+)*)$/i;
@@ -46,6 +45,10 @@ export function validatePlaywrightControlRuntime(root = playwrightControlRoot) {
     }
   }
 
+  if (existsSync(join(root, 'playwright'))) {
+    throw new Error('Playwright control runtime must not stage full playwright package');
+  }
+
   const forbidden = walkFiles(root).filter(path => NATIVE_LIBRARY.test(basename(path)));
   if (forbidden.length > 0) {
     throw new Error(
@@ -54,8 +57,7 @@ export function validatePlaywrightControlRuntime(root = playwrightControlRoot) {
         .join('\n')}`,
     );
   }
-  if (existsSync(join(root, 'playwright', '.local-browsers'))
-    || existsSync(join(root, 'playwright-core', '.local-browsers'))) {
+  if (existsSync(join(root, 'playwright-core', '.local-browsers'))) {
     throw new Error('Playwright control runtime must not contain browser artifacts');
   }
 }
@@ -71,12 +73,15 @@ export function preparePlaywrightControlRuntime(root = playwrightControlRoot) {
     );
   }
 
-  // Optional native file watchers are irrelevant to Browser Host and would
-  // otherwise introduce an unsigned, host-architecture Mach-O into the App.
-  rmSync(join(root, 'playwright', 'node_modules', 'fsevents'), {
-    recursive: true,
-    force: true,
-  });
+  // Prune non-runtime TraceViewer/UI assets and TypeScript declarations from
+  // playwright-core while preserving coreBundle, utilsBundle, lib/{tools,server,entry},
+  // browsers.json, and LICENSE.
+  for (const relPath of [
+    join('playwright-core', 'lib', 'vite'),
+    join('playwright-core', 'types'),
+  ]) {
+    rmSync(join(root, relPath), { recursive: true, force: true });
+  }
   validatePlaywrightControlRuntime(root);
   return root;
 }
