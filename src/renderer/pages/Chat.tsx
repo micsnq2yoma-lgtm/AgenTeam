@@ -1025,7 +1025,10 @@ export default function Chat({
         }))
     : undefined;
   const effectiveSelectedProviderId = sessionSnapshotUsesProviderPicker
-    ? sessionSnapshotProviderId
+    ? (sessionSnapshotProviderId ??
+        (sessionMeta?.model === 'default' && !sessionMeta?.providerId
+          ? selectedProviderId
+          : undefined))
     : selectedProviderId;
   const selectedProviderExact = effectiveSelectedProviderId
     ? providers.find((p) => p.id === effectiveSelectedProviderId)
@@ -1076,6 +1079,7 @@ export default function Chat({
     sessionSnapshotOwnsConfig &&
     sessionSnapshotRuntime === 'builtin' &&
     !!sessionMeta?.model &&
+    sessionMeta.model !== 'default' &&
     !effectiveSelectedProviderId;
   const currentProviderAvailableForInput =
     builtinSnapshotProviderSelectionIncomplete ||
@@ -3576,34 +3580,52 @@ export default function Chat({
    * don't rubber-band back to the old value on the next render. Safe no-op if there
    * is no current sessionId (new-tab pre-create race).
    */
+  const pendingMaterializationRef = useRef<Promise<string | null> | null>(null);
+  const crossRuntimeSwitchInFlightRef = useRef(false);
+  const pendingCrossRuntimeEffortRef = useRef<string | null>(null);
+
   const patchSnapshot = useCallback(
     async (patch: Parameters<typeof patchSessionMetadata>[1]) => {
       if (!sessionId) return;
       if (isPendingSessionId(sessionId)) {
+        if (crossRuntimeSwitchInFlightRef.current) {
+          return;
+        }
         if (!agentDir) {
           throw new Error(
             'Cannot materialize pending session without workspace path.',
           );
         }
 
-        const result = await materializePendingSessionConfig({
-          pendingSessionId: sessionId,
-          tabId,
-          workspacePath: agentDir,
-          snapshotPatch: patch,
-          transport: {
-            postCurrent: (body) => apiPost('/api/session/materialize', body),
-          },
-        });
-        const adopted = await adoptMigratedSession(result.sessionId, {
-          sidecarAlreadyMigrated: true,
-        });
-        if (!adopted) {
-          throw new Error(
-            `Failed to adopt materialized session ${result.sessionId}.`,
-          );
+        const materializePromise = (async (): Promise<string | null> => {
+          const result = await materializePendingSessionConfig({
+            pendingSessionId: sessionId,
+            tabId,
+            workspacePath: agentDir,
+            snapshotPatch: patch,
+            transport: {
+              postCurrent: (body) => apiPost('/api/session/materialize', body),
+            },
+          });
+          const adopted = await adoptMigratedSession(result.sessionId, {
+            sidecarAlreadyMigrated: true,
+          });
+          if (!adopted) {
+            throw new Error(
+              `Failed to adopt materialized session ${result.sessionId}.`,
+            );
+          }
+          setSessionMeta(result.metadata);
+          return result.sessionId;
+        })();
+        pendingMaterializationRef.current = materializePromise;
+        try {
+          await materializePromise;
+        } finally {
+          if (pendingMaterializationRef.current === materializePromise) {
+            pendingMaterializationRef.current = null;
+          }
         }
-        setSessionMeta(result.metadata);
         return;
       }
       const updated = await patchSessionMetadata(
@@ -4218,7 +4240,8 @@ export default function Chat({
     }
     if (
       snapshotUsesProviderPicker &&
-      (snapshotOwnsConfig || providerModelValue)
+      (snapshotOwnsConfig || providerModelValue) &&
+      !(providerModelValue === 'default' && !providerId)
     ) {
       setSelectedModel(providerModelValue);
     }
@@ -4247,7 +4270,8 @@ export default function Chat({
     } else if (
       snapshotUsesProviderPicker &&
       snapshotOwnsConfig &&
-      providers.length > 0
+      providers.length > 0 &&
+      sessionMeta.model !== 'default'
     ) {
       setSelectedProviderId(undefined);
     }
@@ -4828,6 +4852,7 @@ export default function Chat({
           && messagesRef.current.length === 0
           && !channelSurfaceRef.current;
         if (emptySessionInPlace) {
+          crossRuntimeSwitchInFlightRef.current = true;
           void confirmProviderSwitchRef.current?.(false, {
             pending: { providerId, model: resolvedModel },
             inPlace: true,
@@ -5216,6 +5241,10 @@ export default function Chat({
     async (effort: string) => {
       if (guardCronConfigMutation()) return;
       effortSelectionSeqRef.current += 1;
+      if (crossRuntimeSwitchInFlightRef.current) {
+        pendingCrossRuntimeEffortRef.current = effort;
+        return;
+      }
       if (reasoningEffort === effort && modelSwitchInFlightRef.current === 0) return;
       track('reasoning_effort_switch', {
         source: 'desktop',
@@ -5791,13 +5820,28 @@ export default function Chat({
       inPlace?: boolean;
     } = {},
   ) => {
+    const resetSwitchLock = () => {
+      crossRuntimeSwitchInFlightRef.current = false;
+      pendingCrossRuntimeEffortRef.current = null;
+    };
     if (guardCronConfigMutation()) {
       setPendingProviderSwitch(null);
+      resetSwitchLock();
       return;
     }
     const pending = options.pending ?? pendingProviderSwitch;
     setPendingProviderSwitch(null);
-    if (!pending || !agentDir) return;
+    if (!pending || !agentDir) {
+      resetSwitchLock();
+      return;
+    }
+    if (options.inPlace || keepContext) {
+      crossRuntimeSwitchInFlightRef.current = true;
+    }
+    try {
+    if (pendingMaterializationRef.current) {
+      await pendingMaterializationRef.current.catch(() => null);
+    }
     const previousSessionId = sessionIdRef.current;
     // Keep-context births a continuation of this Session and rebinds this Tab
     // to it; the handoff rides on the user's next message (no synthetic turn).
@@ -5859,7 +5903,15 @@ export default function Chat({
         return session.id;
       }
       if (rebindSessionId) {
-        if (!onContinueSessionInTab || !(await onContinueSessionInTab(rebindSessionId, session.id, agentDir, fallbackTitle))) {
+        const liveSessionId = sessionIdRef.current;
+        const effectiveRebindSourceId =
+          isPendingSessionId(rebindSessionId) &&
+          liveSessionId &&
+          liveSessionId !== rebindSessionId &&
+          messagesRef.current.length === 0
+            ? liveSessionId
+            : rebindSessionId;
+        if (!onContinueSessionInTab || !(await onContinueSessionInTab(effectiveRebindSourceId, session.id, agentDir, fallbackTitle))) {
           // Never leave a half-open Session behind for an empty Tab.
           const { deleteSession } = await import('@/api/sessionClient');
           await deleteSession(session.id);
@@ -5885,11 +5937,12 @@ export default function Chat({
         toastRef.current.error(t('shell.toasts.providerSwitchTargetUnavailable'));
         return;
       }
+      const requestedEffort = pendingCrossRuntimeEffortRef.current ?? reasoningEffort;
       const cliEffort =
         pending.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
           ? resolveAntigravityEffortForSwitch({
               model: cliModel,
-              currentEffort: reasoningEffort,
+              currentEffort: requestedEffort,
               models: antigravityCatalog.models,
             })
           : 'default';
@@ -5940,14 +5993,15 @@ export default function Chat({
     }
 
     // A new Session uses the target installed catalog, not this old Session's process.
+    const requestedEffort = pendingCrossRuntimeEffortRef.current ?? reasoningEffort;
     const targetEffort =
       targetIntent.kind === 'runtime-backed-provider'
         ? reasoningEffortAfterModelChange(
-            reasoningEffort,
+            requestedEffort,
             newProvider.models?.find((model) => model.model === targetModel),
           )
         : clampEffortForProviderModel({
-            effort: reasoningEffort,
+            effort: requestedEffort,
             provider: newProvider,
             model: targetModel,
             runtime: 'builtin',
@@ -6076,6 +6130,9 @@ export default function Chat({
           }),
         ),
       );
+    }
+    } finally {
+      resetSwitchLock();
     }
   }, [
     pendingProviderSwitch,

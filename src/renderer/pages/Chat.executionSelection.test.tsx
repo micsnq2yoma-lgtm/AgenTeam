@@ -603,6 +603,237 @@ describe("Chat execution selection (#685)", () => {
     },
   );
 
+  it("does not race POST /api/session/materialize when pending-tab cross-runtime switch fires alongside effort change (#68b)", async () => {
+    let resolveCreate!: (val: { id: string; title: string; runtime: string }) => void;
+    mocks.createSession.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveCreate = resolve; }),
+    );
+    const onContinueSessionInTab = vi.fn(async () => true);
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path === "/api/session/config") {
+        return {
+          success: true,
+          runtime: "builtin",
+          runtimeSource: null,
+          permissionMode: "auto",
+          reasoningEffort: "medium",
+        };
+      }
+      return { success: true, models: [], agents: {} };
+    });
+
+    render(
+      <Harness
+        runtime="builtin"
+        source={null}
+        sessionId="pending-tab-race-1"
+        metadata={null}
+        onContinueSessionInTab={onContinueSessionInTab}
+      />,
+    );
+    await waitFor(() => expect(mocks.input?.onProviderChange).toBeTypeOf("function"));
+    mocks.post.mockClear();
+    mocks.deleteSession.mockClear();
+    mocks.toast.error.mockClear();
+
+    await act(async () => {
+      // Simulate two-column model+effort selection firing provider switch + effort change together
+      void mocks.input?.onProviderChange?.("antigravity-cli", "gemini-4-neon");
+      await mocks.input?.onReasoningEffortChange?.("high");
+    });
+
+    // Must NOT materialize the doomed outgoing pending-tab session
+    expect(mocks.post).not.toHaveBeenCalledWith(
+      "/api/session/materialize",
+      expect.anything(),
+    );
+
+    await act(async () => {
+      resolveCreate({ id: "session-agy-born", title: "Antigravity 会话", runtime: "antigravity" });
+    });
+
+    await waitFor(() =>
+      expect(onContinueSessionInTab).toHaveBeenCalledWith(
+        "pending-tab-race-1",
+        "session-agy-born",
+        "/workspace",
+        expect.any(String),
+      ),
+    );
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+  });
+
+  it("serializes pending-tab cross-runtime rebind behind an already in-flight materialization so CAS matches the upgraded sessionId (#68b)", async () => {
+    let liveSessionId = "pending-tab-race-2";
+    let resolveMaterialize!: (val: unknown) => void;
+    mocks.post.mockImplementation(async (path: string, body?: unknown) => {
+      if (path === "/api/session/materialize") {
+        const phase = (body as { phase?: string } | undefined)?.phase;
+        if (phase === "prepare") {
+          return new Promise((resolve) => { resolveMaterialize = resolve; });
+        }
+        return {
+          success: true,
+          session: {
+            id: "materialized-14775688",
+            agentDir: "/workspace",
+            title: "New Chat",
+            runtime: "builtin",
+            model: "default",
+            reasoningEffort: "high",
+            createdAt: "2026-12-24T22:27:20.000Z",
+            lastActiveAt: "2026-12-24T22:27:20.000Z",
+          },
+        };
+      }
+      return { success: true };
+    });
+
+    // Enforce real App.tsx CAS: rebind only succeeds when sourceSessionId matches liveSessionId
+    const onContinueSessionInTab = vi.fn(async (sourceId: string) => sourceId === liveSessionId);
+
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path === "/api/session/config") {
+        return {
+          success: true,
+          runtime: "builtin",
+          runtimeSource: null,
+          permissionMode: "auto",
+          reasoningEffort: "medium",
+        };
+      }
+      return { success: true, models: [], agents: {} };
+    });
+
+    const view = render(
+      <Harness
+        runtime="builtin"
+        source={null}
+        sessionId={liveSessionId}
+        metadata={null}
+        onContinueSessionInTab={onContinueSessionInTab}
+      />,
+    );
+    await waitFor(() => expect(mocks.input?.onProviderChange).toBeTypeOf("function"));
+    mocks.deleteSession.mockClear();
+    mocks.toast.error.mockClear();
+
+    // 1. Start an in-flight materialization on pending-tab-race-2
+    let effortPromise!: Promise<void>;
+    await act(async () => {
+      effortPromise = Promise.resolve(mocks.input?.onReasoningEffortChange?.("high"));
+    });
+
+    // 2. While materialization is still in-flight, trigger cross-runtime switch
+    let switchPromise!: Promise<void>;
+    await act(async () => {
+      switchPromise = Promise.resolve(
+        mocks.input?.onProviderChange?.("antigravity-cli", "gemini-4-neon"),
+      );
+    });
+
+    // 3. Materialization finishes and upgrades liveSessionId to materialized-14775688
+    await act(async () => {
+      liveSessionId = "materialized-14775688";
+      view.rerender(
+        <Harness
+          runtime="builtin"
+          source={null}
+          sessionId={liveSessionId}
+          metadata={{
+            id: "materialized-14775688",
+            agentDir: "/workspace",
+            title: "New Chat",
+            runtime: "builtin",
+            model: "default",
+            reasoningEffort: "high",
+            createdAt: "2026-12-24T22:27:20.000Z",
+            lastActiveAt: "2026-12-24T22:27:20.000Z",
+          }}
+          onContinueSessionInTab={onContinueSessionInTab}
+        />,
+      );
+      resolveMaterialize({
+        success: true,
+        session: {
+          id: "materialized-14775688",
+          agentDir: "/workspace",
+          title: "New Chat",
+          runtime: "builtin",
+          model: "default",
+          reasoningEffort: "high",
+          createdAt: "2026-12-24T22:27:20.000Z",
+          lastActiveAt: "2026-12-24T22:27:20.000Z",
+        },
+      });
+      await Promise.all([effortPromise, switchPromise]);
+    });
+
+    await waitFor(() =>
+      expect(onContinueSessionInTab).toHaveBeenCalledWith(
+        "materialized-14775688",
+        "session-born",
+        "/workspace",
+        expect.any(String),
+      ),
+    );
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+  });
+
+  it("keeps a valid model display instead of getting stuck on placeholder when materialized default metadata has no providerId or rebind fails (#68b)", async () => {
+    const onContinueSessionInTab = vi.fn(async () => false);
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path === "/api/session/config") {
+        return {
+          success: true,
+          runtime: "builtin",
+          runtimeSource: null,
+          permissionMode: "auto",
+          reasoningEffort: "medium",
+        };
+      }
+      return { success: true, models: [], agents: {} };
+    });
+
+    render(
+      <Harness
+        runtime="builtin"
+        source={null}
+        sessionId="materialized-default-model"
+        metadata={{
+          id: "materialized-default-model",
+          agentDir: "/workspace",
+          title: "New Chat",
+          runtime: "builtin",
+          model: "default",
+          configSnapshotAt: "2026-12-24T22:27:20.000Z",
+          reasoningEffort: "medium",
+          createdAt: "2026-12-24T22:27:20.000Z",
+          lastActiveAt: "2026-12-24T22:27:20.000Z",
+        }}
+        onContinueSessionInTab={onContinueSessionInTab}
+      />,
+    );
+
+    await waitFor(() => expect(mocks.input?.onProviderChange).toBeTypeOf("function"));
+    // Even with model='default' & no providerId on a materialized builtin snapshot,
+    // the picker must resolve the workspace provider instead of forcing "选择模型".
+    expect(mocks.input?.provider?.id).toBe("old-api");
+    expect(mocks.input?.providerUnavailableMessage).toBeUndefined();
+    expect(mocks.input?.selectedModel).toBeTruthy();
+
+    await act(async () => {
+      await mocks.input?.onProviderChange?.("antigravity-cli", "gemini-4-neon");
+    });
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled());
+    expect(mocks.input?.provider?.id).toBe("old-api");
+    expect(mocks.input?.providerUnavailableMessage).toBeUndefined();
+    expect(mocks.input?.selectedModel).toBeTruthy();
+  });
+
   it("switches in place between Antigravity families and clears effort for 0-tier Orchestrator models", async () => {
     mocks.realPicker = true;
     const get = mocks.get.getMockImplementation()!;
