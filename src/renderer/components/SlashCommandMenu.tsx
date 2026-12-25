@@ -47,7 +47,7 @@ export default function SlashCommandMenu({
     // Empty state: show the localized no-results copy when no matches exist.
     if (isEmpty || commands.length === 0) {
         return (
-            <div className="w-80 max-h-64 overflow-auto">
+            <div className="w-[440px] max-w-[calc(100vw-2rem)] max-h-80 overflow-auto">
                 <div className="px-3 py-2 text-sm text-[var(--ink-muted)]">
                     {t('input.slashCommands.noResults')}
                 </div>
@@ -56,36 +56,36 @@ export default function SlashCommandMenu({
     }
 
     return (
-        <div className="w-80 max-h-64 overflow-auto">
-            {commands.map((cmd, index) => (
-                <div
-                    key={`${cmd.source}-${commandIdentity(cmd)}`}
-                    ref={index === selectedIndex ? selectedItemRef : null}
-                    className={`flex items-center gap-3 px-3 py-2 cursor-pointer text-sm ${index === selectedIndex
-                        ? 'bg-[var(--accent)]/10 text-[var(--ink)]'
-                        : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]'
-                        }`}
-                    onClick={() => onSelect(cmd)}
-                >
-                    <span className="font-medium text-[var(--ink)] whitespace-nowrap">/{cmd.name}</span>
-                    {cmd.source === 'skill' && (
-                        <span className="text-xs text-[var(--ink-muted)]/60 bg-[var(--paper-inset)] px-1.5 py-0.5 rounded shrink-0">
-                            skill
-                        </span>
-                    )}
-                    {cmd.source === 'sdk' && (
-                        <span className="text-xs text-[var(--ink-muted)]/60 bg-[var(--paper-inset)] px-1.5 py-0.5 rounded shrink-0">
-                            {sdkSourceLabel}
-                        </span>
-                    )}
-                    <span
-                        className="text-[var(--ink-muted)] text-xs truncate flex-1"
-                        title={[cmd.description, cmd.argumentHint].filter(Boolean).join(' · ')}
+        <div className="w-[440px] max-w-[calc(100vw-2rem)] max-h-80 overflow-auto">
+            {commands.map((cmd, index) => {
+                const detail = [cmd.description, cmd.argumentHint].filter(Boolean).join(' · ');
+                const tag = cmd.source === 'skill' ? 'skill' : cmd.source === 'sdk' ? sdkSourceLabel : null;
+                return (
+                    <div
+                        key={`${cmd.source}-${commandIdentity(cmd)}`}
+                        ref={index === selectedIndex ? selectedItemRef : null}
+                        className={`px-3 py-2 cursor-pointer text-sm ${index === selectedIndex
+                            ? 'bg-[var(--accent)]/10 text-[var(--ink)]'
+                            : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]'
+                            }`}
+                        onClick={() => onSelect(cmd)}
                     >
-                        {[cmd.description, cmd.argumentHint].filter(Boolean).join(' · ')}
-                    </span>
-                </div>
-            ))}
+                        <div className="flex items-center gap-2">
+                            <span className="min-w-0 truncate font-medium text-[var(--ink)]" title={`/${cmd.name}`}>/{cmd.name}</span>
+                            {tag && (
+                                <span className="shrink-0 rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-muted)]/60">
+                                    {tag}
+                                </span>
+                            )}
+                        </div>
+                        {detail && (
+                            <div className="mt-0.5 line-clamp-2 break-words text-xs text-[var(--ink-muted)]" title={detail}>
+                                {detail}
+                            </div>
+                        )}
+                    </div>
+                );
+            })}
         </div>
     );
 }

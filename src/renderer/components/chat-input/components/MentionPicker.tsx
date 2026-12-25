@@ -221,10 +221,10 @@ export function MentionPicker({
       data-active-pane={picker.activePane}
       onKeyDown={onKeyDown}
       style={{ boxShadow: "var(--shadow-md)" }}
-      className={`${PANEL_CHROME} flex h-[280px] max-h-[min(280px,60vh)] w-[440px] max-w-[calc(100vw-2rem)]`}
+      className={`${PANEL_CHROME} flex h-[280px] max-h-[min(280px,60vh)] w-[480px] max-w-[calc(100vw-2rem)]`}
     >
       {/* Left Column: Teams navigation */}
-      <div className="flex w-[168px] shrink-0 flex-col border-r border-[var(--line)] bg-[var(--paper-inset)]/45">
+      <div className="flex w-[45%] shrink-0 flex-col border-r border-[var(--line)] bg-[var(--paper-inset)]/45">
         <div className="flex h-9 shrink-0 items-center border-b border-[var(--line)] px-3">
           <span className="text-xs font-semibold text-[var(--ink-muted)]">
             {t("input.mention.teams")}

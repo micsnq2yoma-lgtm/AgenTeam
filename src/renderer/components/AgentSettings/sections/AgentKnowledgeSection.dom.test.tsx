@@ -64,6 +64,16 @@ describe('AgentKnowledgeSection', () => {
     expect(onAgentChanged).toHaveBeenCalled();
   });
 
+  it('leaves the user-level memory switch out of the knowledge card', async () => {
+    render(
+      <ToastProvider>
+        <AgentKnowledgeSection agent={makeAgent([])} onAgentChanged={vi.fn()} />
+      </ToastProvider>,
+    );
+    await screen.findByRole('switch', { name: '产品资料' });
+    expect(screen.queryByRole('checkbox', { name: '读取用户级记忆' })).not.toBeInTheDocument();
+  });
+
   it('handles non-array invoke responses without throwing', async () => {
     mocks.invoke.mockImplementation(async (cmd) =>
       cmd === 'memory_center' ? { enabled: true, shared: false } : undefined,
