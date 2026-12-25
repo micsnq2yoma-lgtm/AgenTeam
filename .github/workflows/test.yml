@@ -126,19 +126,17 @@ jobs:
           # are intentionally not committed.
           mkdir -p src-tauri/resources/claude-agent-sdk
           mkdir -p src-tauri/resources/sharp-runtime
-          mkdir -p src-tauri/resources/tsx-runtime
+          mkdir -p src-tauri/resources/shared-runtime
           mkdir -p src-tauri/resources/nodejs
           mkdir -p src-tauri/resources/playwright-control/@playwright/mcp
-          mkdir -p src-tauri/resources/playwright-control/playwright
           mkdir -p src-tauri/resources/playwright-control/playwright-core
           printf 'console.log("ci server-dist placeholder");\n' > src-tauri/resources/server-dist.js
           printf 'console.log("ci plugin-bridge placeholder");\n' > src-tauri/resources/plugin-bridge-dist.mjs
           printf 'ci placeholder\n' > src-tauri/resources/claude-agent-sdk/.ci-placeholder
           printf 'ci placeholder\n' > src-tauri/resources/sharp-runtime/.ci-placeholder
-          printf 'ci placeholder\n' > src-tauri/resources/tsx-runtime/.ci-placeholder
+          printf 'ci placeholder\n' > src-tauri/resources/shared-runtime/.ci-placeholder
           printf 'ci placeholder\n' > src-tauri/resources/nodejs/.ci-placeholder
           printf 'ci placeholder\n' > src-tauri/resources/playwright-control/@playwright/mcp/.ci-placeholder
-          printf 'ci placeholder\n' > src-tauri/resources/playwright-control/playwright/.ci-placeholder
           printf 'ci placeholder\n' > src-tauri/resources/playwright-control/playwright-core/.ci-placeholder
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Verify updater release-mode transport & manifest build (not(debug_assertions))
@@ -336,11 +334,10 @@ jobs:
           $resourceDirs = @(
             'src-tauri/resources/claude-agent-sdk',
             'src-tauri/resources/sharp-runtime',
-            'src-tauri/resources/tsx-runtime',
+            'src-tauri/resources/shared-runtime',
             'src-tauri/resources/nodejs',
             'src-tauri/resources/cli',
             'src-tauri/resources/playwright-control/@playwright/mcp',
-            'src-tauri/resources/playwright-control/playwright',
             'src-tauri/resources/playwright-control/playwright-core'
           )
           foreach ($directory in $resourceDirs) {
@@ -350,11 +347,10 @@ jobs:
           Set-Content src-tauri/resources/plugin-bridge-dist.mjs 'console.log("ci plugin-bridge placeholder");'
           Set-Content src-tauri/resources/claude-agent-sdk/.ci-placeholder 'ci placeholder'
           Set-Content src-tauri/resources/sharp-runtime/.ci-placeholder 'ci placeholder'
-          Set-Content src-tauri/resources/tsx-runtime/.ci-placeholder 'ci placeholder'
+          Set-Content src-tauri/resources/shared-runtime/.ci-placeholder 'ci placeholder'
           Set-Content src-tauri/resources/nodejs/.ci-placeholder 'ci placeholder'
           Set-Content src-tauri/resources/cli/.ci-placeholder 'ci placeholder'
           Set-Content src-tauri/resources/playwright-control/@playwright/mcp/.ci-placeholder 'ci placeholder'
-          Set-Content src-tauri/resources/playwright-control/playwright/.ci-placeholder 'ci placeholder'
           Set-Content src-tauri/resources/playwright-control/playwright-core/.ci-placeholder 'ci placeholder'
           # Tauri copies these beside the native binary: execution needs real
           # VC runtimes, matching the existing Windows build preparation.
@@ -524,9 +520,9 @@ jobs:
           node scripts/prepare-cliproxy.mjs
       - name: Prepare non-executed Tauri resource paths
         run: |
-          mkdir -p src-tauri/resources/{claude-agent-sdk,sharp-runtime,tsx-runtime,nodejs,cli,document-processing}
-          mkdir -p src-tauri/resources/playwright-control/{@playwright/mcp,playwright,playwright-core}
-          for directory in claude-agent-sdk sharp-runtime tsx-runtime nodejs cli document-processing playwright-control/@playwright/mcp playwright-control/playwright playwright-control/playwright-core; do
+          mkdir -p src-tauri/resources/{claude-agent-sdk,sharp-runtime,shared-runtime,nodejs,cli,document-processing}
+          mkdir -p src-tauri/resources/playwright-control/{@playwright/mcp,playwright-core}
+          for directory in claude-agent-sdk sharp-runtime shared-runtime nodejs cli document-processing playwright-control/@playwright/mcp playwright-control/playwright-core; do
             touch "src-tauri/resources/$directory/.ci-placeholder"
           done
           touch src-tauri/resources/server-dist.js src-tauri/resources/plugin-bridge-dist.mjs

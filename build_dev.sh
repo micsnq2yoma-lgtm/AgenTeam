@@ -121,6 +121,7 @@ rm -rf "${PROJECT_DIR}/src-tauri/resources/sharp-runtime"
 mkdir -p "${PROJECT_DIR}/src-tauri/resources/sharp-runtime"
 echo "dev mode: sharp loads from top-level node_modules/sharp; this dir is prod-only" \
     > "${PROJECT_DIR}/src-tauri/resources/sharp-runtime/.dev-placeholder"
+mkdir -p "${PROJECT_DIR}/src-tauri/resources/shared-runtime"
 
 # 确保 Node.js 运行时已下载且架构匹配当前主机。download_nodejs.sh 使用
 # per-arch cache，resources/nodejs 只是当前 build 的 staging 目录。

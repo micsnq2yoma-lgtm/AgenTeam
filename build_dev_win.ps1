@@ -165,7 +165,7 @@ Use-BundledNodeBuildTools -ProjectDir $PROJECT_DIR
 #   - claude-agent-sdk/ : SDK native binary 占位目录
 #   - sharp-runtime/ : sharp 在 dev 走 walk-up 加载，目录只是 bundler 的资源指针
 #   - cli/ : 仅占位，CLI bundle 由 esbuild-bundle.mjs 的 post-build hook 写入
-foreach ($subdir in @("claude-agent-sdk", "sharp-runtime", "cli")) {
+foreach ($subdir in @("claude-agent-sdk", "sharp-runtime", "shared-runtime", "cli")) {
     $d = Join-Path $PROJECT_DIR "src-tauri/resources/$subdir"
     if (-not (Test-Path $d)) {
         New-Item -ItemType Directory -Path $d -Force | Out-Null
