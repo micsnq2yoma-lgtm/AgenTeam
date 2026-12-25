@@ -226,13 +226,11 @@ export function PluginDetailDrawer({
       : browserFailed && browserResourceStatus
         ? t(`toolbox.browserResource.states.${browserResourceStatus.state}`)
         : t('plugins.hub.browser.notInstalled');
-  const browserActionLabel = browserDownloading
-    ? t('plugins.hub.browser.downloading')
-    : browserFailed
-      ? browserResourceStatus?.installAuthorized
-        ? t('toolbox.browserResource.retryUpdate')
-        : t('toolbox.browserResource.retry')
-      : t('plugins.hub.browser.install');
+  const browserActionLabel = browserFailed
+    ? browserResourceStatus?.installAuthorized
+      ? t('toolbox.browserResource.retryUpdate')
+      : t('toolbox.browserResource.retry')
+    : t('plugins.hub.browser.install');
 
   return createPortal(
     <>
@@ -423,11 +421,15 @@ export function PluginDetailDrawer({
                           type="button"
                           disabled={browserDownloading}
                           aria-busy={browserDownloading}
+                          aria-label={browserDownloading ? t('plugins.hub.browser.downloading') : undefined}
                           onClick={onInstallBrowserResource}
                           className="inline-flex items-center gap-1 rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
                         >
-                          {browserDownloading && <LoaderIcon className="h-3 w-3 animate-spin" />}
-                          {browserActionLabel}
+                          {browserDownloading ? (
+                            <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            browserActionLabel
+                          )}
                         </button>
                       )}
                       {linkedMcpServer &&

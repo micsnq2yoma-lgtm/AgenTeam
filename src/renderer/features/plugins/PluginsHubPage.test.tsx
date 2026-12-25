@@ -1308,7 +1308,8 @@ describe('PluginsHubPage (Scheme B)', () => {
     const drawer = screen.getByRole('dialog');
     expect(within(drawer).getByText(/正在下载浏览器/)).toBeInTheDocument();
     expect(within(drawer).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
-    expect(within(drawer).getByRole('button', { name: /一键安装/ })).toBeDisabled();
+    expect(within(drawer).getByRole('button', { name: /正在下载浏览器/ })).toBeDisabled();
+    expect(within(drawer).queryByRole('button', { name: /一键安装/ })).toBeNull();
   });
 
   it('renders the live download percentage and keeps the install action disabled', async () => {
@@ -1344,7 +1345,8 @@ describe('PluginsHubPage (Scheme B)', () => {
     const drawer = screen.getByRole('dialog');
     expect(within(drawer).getByText('42%')).toBeInTheDocument();
     expect(within(drawer).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42');
-    expect(within(drawer).getByRole('button', { name: /一键安装/ })).toBeDisabled();
+    expect(within(drawer).getByRole('button', { name: /正在下载浏览器/ })).toBeDisabled();
+    expect(within(drawer).queryByRole('button', { name: /一键安装/ })).toBeNull();
   });
 
   it('toggles the managed browser directly once its Chromium resource is ready', async () => {
