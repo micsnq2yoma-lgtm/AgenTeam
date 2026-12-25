@@ -438,6 +438,11 @@ pub trait NativeOverlaySink: Send + 'static {
     fn move_no_activate(&mut self, rect: PhysicalRect) -> Result<(), String>;
     fn hide_window(&mut self) -> Result<(), String>;
     fn verify_clickthrough_styles(&self) -> bool;
+    /// Query whether the underlying native window is currently visible so an
+    /// externally hidden HWND can be detected and re-shown on the next heartbeat.
+    fn is_window_visible(&self) -> bool {
+        true
+    }
 }
 
 /// No-op native sink used when the pilot overlay window has not been spawned yet
@@ -462,6 +467,10 @@ impl NativeOverlaySink for HeadlessOverlaySink {
 
     fn verify_clickthrough_styles(&self) -> bool {
         true
+    }
+
+    fn is_window_visible(&self) -> bool {
+        !self.hidden
     }
 }
 
@@ -524,13 +533,17 @@ impl NativeOverlaySink for Win32OverlaySink {
     fn move_no_activate(&mut self, rect: PhysicalRect) -> Result<(), String> {
         use windows_sys::Win32::Foundation::HWND;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+            IsWindow, IsWindowVisible, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
         };
         if !rect.is_valid() {
             return Err("refusing to move overlay to invalid rect".to_string());
         }
-        self.enforce_styles()?;
         let hwnd = self.hwnd_raw as HWND;
+        // SAFETY: read-only HWND liveness check before styling/moving.
+        if unsafe { IsWindow(hwnd) == 0 } {
+            return Err("companion overlay HWND is no longer valid".to_string());
+        }
+        self.enforce_styles()?;
         // SAFETY: `hwnd` is non-null; `SWP_NOACTIVATE` guarantees focus is never stolen.
         let ok = unsafe {
             SetWindowPos(
@@ -545,6 +558,11 @@ impl NativeOverlaySink for Win32OverlaySink {
         };
         if ok == 0 {
             return Err("SetWindowPos failed while moving companion overlay".to_string());
+        }
+        reveal_child_hwnds_no_activate(self.hwnd_raw);
+        // SAFETY: read-only Win32 visibility verification after SWP_SHOWWINDOW.
+        if unsafe { IsWindowVisible(hwnd) == 0 } {
+            return Err("companion overlay remained hidden after SWP_SHOWWINDOW".to_string());
         }
         Ok(())
     }
@@ -588,6 +606,14 @@ impl NativeOverlaySink for Win32OverlaySink {
         // SAFETY: read-only Win32 style inspection on a valid process HWND.
         let actual = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 };
         verify_required_ex_styles(actual)
+    }
+
+    fn is_window_visible(&self) -> bool {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible};
+        let hwnd = self.hwnd_raw as HWND;
+        // SAFETY: read-only Win32 visibility inspection on a valid process HWND.
+        unsafe { IsWindow(hwnd) != 0 && IsWindowVisible(hwnd) != 0 }
     }
 }
 
@@ -771,7 +797,8 @@ impl CompanionOverlayController {
 
                             let ack = match plan {
                                 AvoidancePlan::Clear { rect } => {
-                                    if is_hidden {
+                                    let externally_hidden = !is_hidden && !sink.is_window_visible();
+                                    if is_hidden || externally_hidden {
                                         let recheck_stopped =
                                             thread_stopped.load(Ordering::Acquire);
                                         let recheck_gen = thread_gen.load(Ordering::Acquire);
@@ -793,6 +820,13 @@ impl CompanionOverlayController {
                                         } else {
                                             let show_ok = sink.move_no_activate(rect).is_ok()
                                                 && sink.verify_clickthrough_styles();
+                                            if show_ok && externally_hidden {
+                                                crate::ulog_info!(
+                                                    "[companion_overlay] recovered externally hidden companion overlay window at ({},{})",
+                                                    rect.x,
+                                                    rect.y
+                                                );
+                                            }
                                             if !show_ok {
                                                 is_hidden = sink.hide_window().is_ok();
                                                 if let Ok(mut m) = thread_mode.lock() {
@@ -2743,6 +2777,85 @@ mod tests {
         assert_ne!(ctrl.current_mode(), CompanionOverlayMode::Hidden);
         assert_eq!(ctrl.current_mode(), CompanionOverlayMode::Paused);
         assert_ne!(ctrl.visual_snapshot(1).mode, CompanionOverlayMode::Hidden);
+    }
+
+    struct ExternallyHideableSink {
+        visible: Arc<AtomicBool>,
+        show_calls: Arc<AtomicU64>,
+    }
+
+    impl NativeOverlaySink for ExternallyHideableSink {
+        fn move_no_activate(&mut self, _rect: PhysicalRect) -> Result<(), String> {
+            self.show_calls.fetch_add(1, Ordering::AcqRel);
+            self.visible.store(true, Ordering::Release);
+            Ok(())
+        }
+
+        fn hide_window(&mut self) -> Result<(), String> {
+            self.visible.store(false, Ordering::Release);
+            Ok(())
+        }
+
+        fn verify_clickthrough_styles(&self) -> bool {
+            true
+        }
+
+        fn is_window_visible(&self) -> bool {
+            self.visible.load(Ordering::Acquire)
+        }
+    }
+
+    #[test]
+    fn externally_hidden_window_is_automatically_revealed_on_next_activity_heartbeat() {
+        let (monitors, bounds) = dual_monitors_with_negative_left_and_top();
+        let initial = PhysicalRect::new(1684, 836, 220, 188);
+        let visible = Arc::new(AtomicBool::new(false));
+        let show_calls = Arc::new(AtomicU64::new(0));
+
+        let ctrl = CompanionOverlayController::spawn(
+            CompanionOverlayConfig { enabled: true },
+            initial,
+            ExternallyHideableSink {
+                visible: Arc::clone(&visible),
+                show_calls: Arc::clone(&show_calls),
+            },
+        )
+        .expect("spawn controller");
+
+        // 1. Initial activity reveals the window.
+        let ack1 = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 1,
+            layout_version: 1,
+            target_rect: None,
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors: monitors.clone(),
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(ack1.outcome, OverlayActionOutcome::Clear);
+        assert!(visible.load(Ordering::Acquire));
+        assert_eq!(show_calls.load(Ordering::Acquire), 1);
+
+        // 2. Simulate OS/Tauri hiding the native HWND externally (BUG-001: Vis=False).
+        visible.store(false, Ordering::Release);
+
+        // 3. Next heartbeat/activity MUST detect !is_window_visible() and re-call move_no_activate.
+        let ack2 = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: 1,
+            step_seq: 2,
+            layout_version: 1,
+            target_rect: None,
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors,
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen: false,
+            timeout: Duration::from_millis(250),
+        });
+        assert_eq!(ack2.outcome, OverlayActionOutcome::Clear);
+        assert!(visible.load(Ordering::Acquire));
+        assert_eq!(show_calls.load(Ordering::Acquire), 2);
     }
 }
 

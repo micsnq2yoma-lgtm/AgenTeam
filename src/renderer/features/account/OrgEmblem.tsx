@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { CheckIcon, ORG_PRESET_GLYPHS, type AppIconComponent } from '@/components/icons';
+import { AgenTeamBrandMarkIcon, CheckIcon, ORG_PRESET_GLYPHS, type AppIconComponent } from '@/components/icons';
 import type { HubOrgIconMode, HubOrgIconPreset } from '@/config/services/hubAccountService';
 
 import { useAccount } from './useAccount';
@@ -24,8 +24,9 @@ const PINNED_PALETTE: Record<string, number> = {
   eentmzk: 0,
 };
 
-/** Fixed whitelist of 10 official Lucide preset keys (ISS-029 7A contract). */
+/** Fixed whitelist of official preset keys (`agenteam` frameless brand mark + 10 Lucide glyphs). */
 export const ORG_ICON_PRESETS: readonly HubOrgIconPreset[] = [
+  'agenteam',
   'building',
   'hospital',
   'flask',
@@ -38,7 +39,10 @@ export const ORG_ICON_PRESETS: readonly HubOrgIconPreset[] = [
   'sparkles',
 ] as const;
 
-const PRESET_ICON_MAP: Record<HubOrgIconPreset, AppIconComponent> = ORG_PRESET_GLYPHS;
+const PRESET_ICON_MAP: Record<HubOrgIconPreset, AppIconComponent> = {
+  agenteam: AgenTeamBrandMarkIcon,
+  ...ORG_PRESET_GLYPHS,
+};
 const DefaultBuildingGlyph = ORG_PRESET_GLYPHS.building;
 
 const SAFE_RASTER_DATA_URL_PREFIXES = [
@@ -195,30 +199,36 @@ export function OrgEmblem({
   const showVerifiedDot = verified && px >= 32;
 
   const mode = showUploaded ? 'uploaded' : PresetIcon ? 'preset' : 'fallback';
+  const isFramelessPreset = mode === 'preset' && presetKey === 'agenteam';
   const showDefaultBuilding = mode === 'fallback' && !name.trim() && !slug?.trim();
 
-  const surfaceStyle = showUploaded
+  const surfaceStyle = isFramelessPreset
     ? {
         width: px,
         height: px,
-        borderRadius,
       }
-    : muted
+    : showUploaded
       ? {
           width: px,
           height: px,
           borderRadius,
-          fontSize,
-          lineHeight: 1,
         }
-      : {
-          width: px,
-          height: px,
-          borderRadius,
-          fontSize,
-          lineHeight: 1,
-          backgroundImage: `linear-gradient(145deg, ${palette.from}, ${palette.to})`,
-        };
+      : muted
+        ? {
+            width: px,
+            height: px,
+            borderRadius,
+            fontSize,
+            lineHeight: 1,
+          }
+        : {
+            width: px,
+            height: px,
+            borderRadius,
+            fontSize,
+            lineHeight: 1,
+            backgroundImage: `linear-gradient(145deg, ${palette.from}, ${palette.to})`,
+          };
 
   return (
     <span
@@ -226,14 +236,21 @@ export function OrgEmblem({
       data-org-emblem
       data-org-emblem-mode={mode}
       data-org-icon-preset={mode === 'preset' ? (presetKey ?? undefined) : undefined}
+      data-org-emblem-frameless={isFramelessPreset ? 'true' : undefined}
       data-org-emblem-muted={muted ? 'true' : undefined}
       data-org-palette={palette.id}
-      className={`relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden font-semibold tracking-tight shadow-xs ${
-        showUploaded
-          ? 'bg-[var(--paper-elevated)] ring-1 ring-[var(--line)]'
-          : muted
-            ? 'bg-[var(--paper-inset)] text-[var(--ink-muted)] ring-1 ring-[var(--line)]'
-            : 'text-white'
+      className={`relative inline-flex shrink-0 select-none items-center justify-center ${
+        isFramelessPreset
+          ? muted
+            ? 'opacity-50 grayscale'
+            : ''
+          : `overflow-hidden font-semibold tracking-tight shadow-xs ${
+              showUploaded
+                ? 'bg-[var(--paper-elevated)] ring-1 ring-[var(--line)]'
+                : muted
+                  ? 'bg-[var(--paper-inset)] text-[var(--ink-muted)] ring-1 ring-[var(--line)]'
+                  : 'text-white'
+            }`
       }${className ? ` ${className}` : ''}`}
       style={surfaceStyle}
     >
@@ -246,7 +263,11 @@ export function OrgEmblem({
           onError={() => setFailedUrl(safeUploadedUrl)}
         />
       ) : PresetIcon ? (
-        <PresetIcon size={iconGlyphPx} strokeWidth={2} />
+        isFramelessPreset ? (
+          <PresetIcon size={px} />
+        ) : (
+          <PresetIcon size={iconGlyphPx} strokeWidth={2} />
+        )
       ) : showDefaultBuilding ? (
         <DefaultBuildingGlyph size={iconGlyphPx} strokeWidth={2} />
       ) : (

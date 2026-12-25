@@ -21,8 +21,9 @@ use sha2::{Digest, Sha256};
 /// Maximum accepted size for a downloaded organization icon (128 KiB).
 pub const MAX_ORG_ICON_BYTES: usize = 128 * 1024;
 
-/// Allowed official Lucide preset keys for organization icons.
+/// Allowed official organization icon preset keys (`agenteam` frameless brand mark + 10 Lucide glyphs).
 pub const ORG_ICON_PRESETS: &[&str] = &[
+    "agenteam",
     "building",
     "hospital",
     "flask",
@@ -384,5 +385,12 @@ mod tests {
         // Logout clears the whole issuer cache
         clear_issuer_cache(root, "agenteam-production-v1");
         assert_eq!(load_cached(root, "agenteam-production-v1", "user-1", "team-1", &sha_b), None);
+    }
+
+    #[test]
+    fn normalizes_agenteam_official_org_icon_preset() {
+        assert_eq!(normalize_icon_preset(Some("agenteam")), Some("agenteam".to_string()));
+        assert_eq!(normalize_icon_preset(Some(" AgenTeam ")), Some("agenteam".to_string()));
+        assert_eq!(normalize_icon_preset(Some("unknown-preset")), None);
     }
 }

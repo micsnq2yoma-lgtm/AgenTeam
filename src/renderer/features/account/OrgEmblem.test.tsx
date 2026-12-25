@@ -18,7 +18,7 @@ import {
   ORG_ICON_REVALIDATE_MIN_INTERVAL_MS,
 } from './accountStore';
 import { ExpiredOrganizations } from './ExpiredOrganization';
-import { ORG_ICON_PRESETS, OrgEmblem } from './OrgEmblem';
+import { hasExplicitOrgIcon, ORG_ICON_PRESETS, OrgEmblem } from './OrgEmblem';
 
 const mocks = vi.hoisted(() => ({
   accountStatus: null as HubAccountStatus | null,
@@ -184,8 +184,9 @@ describe('OrgEmblem & 4-slot integration (ISS-029 7A)', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 
-  it('renders all 10 official preset icons and falls back for unknown presets', () => {
+  it('renders all 11 official preset icons and falls back for unknown presets', () => {
     expect(ORG_ICON_PRESETS).toEqual([
+      'agenteam',
       'building',
       'hospital',
       'flask',
@@ -216,6 +217,34 @@ describe('OrgEmblem & 4-slot integration (ISS-029 7A)', () => {
       'data-org-emblem-mode',
       'fallback',
     );
+  });
+
+  it('renders agenteam official preset as a transparent frameless brand mark without background fill', () => {
+    expect(hasExplicitOrgIcon('preset', 'agenteam')).toBe(true);
+    expect(hasExplicitOrgIcon('preset', ' AgenTeam ')).toBe(true);
+
+    const { container, rerender } = render(
+      <OrgEmblem name="AgenTeam" slug="agenteam" iconMode="preset" iconPreset="agenteam" size="sm" />,
+    );
+    const root = container.querySelector('[data-org-emblem]') as HTMLElement;
+    expect(root).not.toBeNull();
+    expect(root).toHaveAttribute('data-org-emblem-mode', 'preset');
+    expect(root).toHaveAttribute('data-org-icon-preset', 'agenteam');
+    expect(root).toHaveAttribute('data-org-emblem-frameless', 'true');
+    expect(root.style.backgroundImage).toBe('');
+    expect(root.className).not.toContain('bg-[var(--paper-inset)]');
+    expect(root.className).not.toContain('shadow-xs');
+    expect(root.querySelector('svg.app-icon-agenteam-brand-mark')).not.toBeNull();
+    expect(root.textContent).not.toContain('AG');
+
+    rerender(
+      <OrgEmblem name="AgenTeam" slug="agenteam" iconMode="preset" iconPreset="agenteam" size="sm" muted />,
+    );
+    const mutedRoot = container.querySelector('[data-org-emblem]') as HTMLElement;
+    expect(mutedRoot).toHaveAttribute('data-org-emblem-frameless', 'true');
+    expect(mutedRoot).toHaveAttribute('data-org-emblem-muted', 'true');
+    expect(mutedRoot.style.backgroundImage).toBe('');
+    expect(mutedRoot.className).toContain('grayscale');
   });
 
   it('renders OrgEmblem in Plugins Hub organization filter pills (slot 2)', async () => {
