@@ -327,31 +327,34 @@ impl DesktopControlCoordinator {
         }
     }
 
-    fn send_avoid_or_hide(inner: &mut CoordinatorInner, force_hide_for_fullscreen: bool) {
-        if let Some(ctrl) = inner.controller.as_ref() {
-            let (_, monitors, bounds) = companion_overlay::primary_monitor_dock_layout();
-            inner.step_seq = inner.step_seq.saturating_add(1);
-            let gen = ctrl.current_generation();
-            inner.generation = gen;
-            let ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
-                generation: gen,
-                step_seq: inner.step_seq,
-                layout_version: 1,
-                target_rect: None,
-                margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
-                monitors,
-                virtual_bounds: bounds,
-                force_hide_for_fullscreen,
-                timeout: Duration::from_millis(120),
-            });
-            if ack.outcome == OverlayActionOutcome::Failed {
-                crate::ulog_warn!(
-                    "[desktop_control_runtime] companion overlay avoid_or_hide failed: hide_reason={:?} force_hide={}",
-                    ack.hide_reason,
-                    force_hide_for_fullscreen
-                );
-            }
+    fn send_avoid_or_hide(
+        inner: &mut CoordinatorInner,
+        force_hide_for_fullscreen: bool,
+    ) -> Option<companion_overlay::OverlayActionAck> {
+        let ctrl = inner.controller.as_ref()?;
+        let (_, monitors, bounds) = companion_overlay::primary_monitor_dock_layout();
+        inner.step_seq = inner.step_seq.saturating_add(1);
+        let gen = ctrl.current_generation();
+        inner.generation = gen;
+        let ack = ctrl.request_avoid_or_hide(AvoidanceRequest {
+            generation: gen,
+            step_seq: inner.step_seq,
+            layout_version: 1,
+            target_rect: None,
+            margin_px: DEFAULT_AVOIDANCE_MARGIN_PX,
+            monitors,
+            virtual_bounds: bounds,
+            force_hide_for_fullscreen,
+            timeout: Duration::from_millis(120),
+        });
+        if ack.outcome == OverlayActionOutcome::Failed {
+            crate::ulog_warn!(
+                "[desktop_control_runtime] companion overlay avoid_or_hide failed: hide_reason={:?} force_hide={}",
+                ack.hide_reason,
+                force_hide_for_fullscreen
+            );
         }
+        Some(ack)
     }
 
     /// Report a desktop control activity transition from Sidecar (`cuse`) or
@@ -361,7 +364,8 @@ impl DesktopControlCoordinator {
         app: Option<&AppHandle<R>>,
         req: DesktopControlActivityRequest,
     ) -> DesktopControlActivityResponse {
-        // P0-1: For active phases that may lazily construct the overlay window,
+        // P0-1: For active phases that may lazily construct the overlay window
+        // (including CaptureEnd when a session opens with a capture step),
         // check initialization need under a short lock and run main-thread window
         // creation strictly OUTSIDE `self.inner.lock()` to eliminate AB-BA deadlocks.
         if matches!(
@@ -369,6 +373,7 @@ impl DesktopControlCoordinator {
             DesktopControlActivityPhase::Observing
                 | DesktopControlActivityPhase::Acting
                 | DesktopControlActivityPhase::Handover
+                | DesktopControlActivityPhase::CaptureEnd
         ) {
             let initial_phase = match req.phase {
                 DesktopControlActivityPhase::Observing => DesktopControlPhase::Observing,
@@ -457,6 +462,9 @@ impl DesktopControlCoordinator {
                 };
             }
 
+            let prev_phase = inner.phase;
+            let mut action_ack: Option<companion_overlay::OverlayActionAck> = None;
+
             match req.phase {
                 DesktopControlActivityPhase::Observing
                 | DesktopControlActivityPhase::Acting
@@ -469,7 +477,7 @@ impl DesktopControlCoordinator {
                         _ => DesktopControlPhase::Observing,
                     };
 
-                    Self::send_avoid_or_hide(&mut inner, false);
+                    action_ack = Self::send_avoid_or_hide(&mut inner, false);
 
                     inner.phase = target_phase;
                     if !inner.hotkey_active {
@@ -482,7 +490,7 @@ impl DesktopControlCoordinator {
                 }
                 DesktopControlActivityPhase::CaptureStart => {
                     inner.idle_hide_seq = inner.idle_hide_seq.saturating_add(1);
-                    Self::send_avoid_or_hide(&mut inner, true);
+                    action_ack = Self::send_avoid_or_hide(&mut inner, true);
                     inner.phase = DesktopControlPhase::Hidden;
                     let snap = Self::build_snapshot(inner.phase, inner.generation, 1);
                     inner.last_snapshot = Some(snap.clone());
@@ -490,8 +498,12 @@ impl DesktopControlCoordinator {
                 }
                 DesktopControlActivityPhase::CaptureEnd => {
                     inner.idle_hide_seq = inner.idle_hide_seq.saturating_add(1);
-                    Self::send_avoid_or_hide(&mut inner, false);
+                    action_ack = Self::send_avoid_or_hide(&mut inner, false);
                     inner.phase = DesktopControlPhase::Observing;
+                    if !inner.hotkey_active {
+                        inner.hotkey_active = true;
+                        register_hotkey = true;
+                    }
                     let snap = Self::build_snapshot(inner.phase, inner.generation, 1);
                     inner.last_snapshot = Some(snap.clone());
                     snapshot_to_emit = Some(snap);
@@ -508,6 +520,19 @@ impl DesktopControlCoordinator {
                 }
             }
 
+            let overlay_active = Self::is_overlay_active(&inner);
+            if prev_phase != inner.phase || register_hotkey {
+                crate::ulog_info!(
+                    "[desktop_control_runtime] companion transition ({} -> {}, subcommand={}, outcome={:?}, overlay_active={}, hotkey_rearmed={})",
+                    prev_phase.as_str(),
+                    inner.phase.as_str(),
+                    req.subcommand.as_deref().unwrap_or("unknown"),
+                    action_ack.map(|a| a.outcome),
+                    overlay_active,
+                    register_hotkey
+                );
+            }
+
             DesktopControlActivityResponse {
                 ok: true,
                 allowed: true,
@@ -515,7 +540,7 @@ impl DesktopControlCoordinator {
                 generation: inner.generation,
                 mode: inner.phase.to_overlay_mode(),
                 phase: inner.phase,
-                overlay_active: Self::is_overlay_active(&inner),
+                overlay_active,
             }
         };
 
@@ -561,12 +586,17 @@ impl DesktopControlCoordinator {
             {
                 return false;
             }
-            Self::send_avoid_or_hide(&mut inner, true);
+            let _ = Self::send_avoid_or_hide(&mut inner, true);
             inner.phase = DesktopControlPhase::Hidden;
             if inner.hotkey_active {
                 inner.hotkey_active = false;
                 unregister_hotkey = true;
             }
+            crate::ulog_info!(
+                "[desktop_control_runtime] companion hidden after idle (seq={}, hotkey_unregistered={})",
+                expected_seq,
+                unregister_hotkey
+            );
             let snap = Self::build_snapshot(inner.phase, inner.generation, 1);
             inner.last_snapshot = Some(snap.clone());
             snap
@@ -622,6 +652,12 @@ impl DesktopControlCoordinator {
                 inner.hotkey_active = false;
                 unregister_hotkey = true;
             }
+            crate::ulog_info!(
+                "[desktop_control_runtime] emergency stop latched (source={:?}, generation={}, hotkey_unregistered={})",
+                source,
+                inner.generation,
+                unregister_hotkey
+            );
 
             let snap = Self::build_snapshot(inner.phase, inner.generation, 1);
             inner.last_snapshot = Some(snap.clone());
@@ -675,6 +711,10 @@ impl DesktopControlCoordinator {
                 }
             }
             inner.phase = DesktopControlPhase::Hidden;
+            crate::ulog_info!(
+                "[desktop_control_runtime] emergency stop cleared (generation={})",
+                inner.generation
+            );
             let snap = Self::build_snapshot(inner.phase, inner.generation, 1);
             inner.last_snapshot = Some(snap.clone());
 
@@ -969,5 +1009,56 @@ mod tests {
         );
         assert!(!raw.contains("allow-emit"));
         assert!(!raw.contains("desktop_control"));
+    }
+
+    #[test]
+    fn companion_activates_independent_of_floating_ball_and_reopens_on_second_cuse_session() {
+        // BUG-001: Even when resident floatingBallEnabled=false in config, active cuse
+        // control must activate the companion overlay, wind down cleanly after idle,
+        // and reliably reopen + re-arm the emergency-stop hotkey on subsequent sessions
+        // (including a session that begins with CaptureStart -> CaptureEnd).
+        let coord = DesktopControlCoordinator::new(Duration::from_millis(30));
+
+        // Round 1: Acting -> Idle -> Hidden
+        let r1 = coord.report_activity::<tauri::Wry>(None, req(DesktopControlActivityPhase::Acting));
+        assert!(r1.ok && r1.allowed && r1.overlay_active);
+        assert!(coord.inner.lock().expect("lock").hotkey_active);
+
+        let _ = coord.report_activity::<tauri::Wry>(None, req(DesktopControlActivityPhase::Idle));
+        std::thread::sleep(Duration::from_millis(90));
+        assert_eq!(coord.status().phase, DesktopControlPhase::Hidden);
+        assert!(!coord.status().overlay_active);
+        assert!(!coord.inner.lock().expect("lock").hotkey_active);
+
+        // Round 2: starts with CaptureStart -> CaptureEnd (screenshot first)
+        let cap_start = coord.report_activity::<tauri::Wry>(
+            None,
+            DesktopControlActivityRequest {
+                phase: DesktopControlActivityPhase::CaptureStart,
+                session_id: Some("sess-2".to_string()),
+                tool_name: Some("Bash".to_string()),
+                subcommand: Some("screenshot".to_string()),
+            },
+        );
+        assert!(cap_start.ok && cap_start.allowed);
+        assert_eq!(cap_start.phase, DesktopControlPhase::Hidden);
+
+        let cap_end = coord.report_activity::<tauri::Wry>(
+            None,
+            DesktopControlActivityRequest {
+                phase: DesktopControlActivityPhase::CaptureEnd,
+                session_id: Some("sess-2".to_string()),
+                tool_name: Some("Bash".to_string()),
+                subcommand: Some("screenshot".to_string()),
+            },
+        );
+        assert!(cap_end.ok && cap_end.allowed && cap_end.overlay_active);
+        assert_eq!(cap_end.phase, DesktopControlPhase::Observing);
+        assert!(
+            coord.inner.lock().expect("lock").hotkey_active,
+            "CaptureEnd must re-arm emergency-stop hotkey after idle hide"
+        );
+
+        coord.shutdown::<tauri::Wry>(None);
     }
 }

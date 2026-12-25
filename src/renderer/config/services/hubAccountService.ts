@@ -17,6 +17,7 @@ export interface HubIdentity {
 export type HubOrgIconMode = 'none' | 'preset' | 'uploaded';
 export type HubOrgIconContentType = 'image/png' | 'image/webp';
 export type HubOrgIconPreset =
+  | 'agenteam'
   | 'building'
   | 'hospital'
   | 'flask'
