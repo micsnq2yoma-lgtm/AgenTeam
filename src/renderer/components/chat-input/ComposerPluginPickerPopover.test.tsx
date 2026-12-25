@@ -256,4 +256,109 @@ describe('ComposerPluginPickerPopover', () => {
     await user.click(within(panel).getByRole('button', { name: '恢复团队配置' }));
     await waitFor(() => expect(onReset).toHaveBeenCalledOnce());
   });
+
+  it('shares readiness status across entries, excludes needs_config from the enabled count, and keeps its switch off', async () => {
+    const officialBase = {
+      category: 'official' as const,
+      origin: 'official' as const,
+      protected: false,
+    };
+    const crossEntryPlugins: UnifiedPluginView[] = [
+      plugin({
+        ...officialBase,
+        id: 'browser',
+        name: '浏览器自动化',
+        status: 'ready',
+        setup: { authKind: 'binary_download' },
+        capabilities: {
+          skills: [],
+          commands: [],
+          mcpServers: ['agenteam-browser', 'playwright'],
+          cliTools: [],
+          hooks: [],
+        },
+        developerMeta: { wrapperKind: 'mcp-service' },
+      }),
+      plugin({
+        ...officialBase,
+        id: 'mail',
+        name: '邮箱连接器',
+        status: 'needs_config',
+        setup: { authKind: 'mail_accounts' },
+        capabilities: { skills: ['agenteam-mail'], commands: [], mcpServers: [], cliTools: [], hooks: [] },
+        developerMeta: { wrapperKind: 'bundle' },
+      }),
+      plugin({
+        ...officialBase,
+        id: 'office',
+        name: 'Office 文档生成',
+        status: 'ready',
+        capabilities: { skills: ['officecli'], commands: [], mcpServers: [], cliTools: ['officecli'], hooks: [] },
+        developerMeta: { wrapperKind: 'bundle' },
+      }),
+      plugin({
+        ...officialBase,
+        id: 'plaud',
+        name: 'Plaud 录音连接器',
+        status: 'ready',
+        capabilities: { skills: [], commands: [], mcpServers: [], cliTools: [], hooks: [] },
+        developerMeta: { wrapperKind: 'bundle' },
+      }),
+      plugin({
+        id: 'mcp:github',
+        name: 'GitHub',
+        origin: 'marketplace',
+        enabled: false,
+        effectiveEnabled: false,
+        status: 'disabled',
+        capabilities: { skills: [], commands: [], mcpServers: ['github'], cliTools: [], hooks: [] },
+        developerMeta: { wrapperKind: 'mcp-service' },
+      }),
+    ];
+    mocks.fetchUnifiedPlugins.mockResolvedValue({
+      success: true,
+      plugins: crossEntryPlugins,
+    });
+
+    renderPicker({
+      config: {
+        mode: 'session',
+        agentId: 'agent-1',
+        workspacePath: '/work',
+        sessionSelections: {
+          enabledPluginIds: [],
+          mcpEnabledServers: [],
+          enabledOfficialToolIds: [],
+        },
+        onToggle: vi.fn(async () => ({ ok: true })),
+        onReset: vi.fn(async () => ({ ok: true })),
+      },
+    });
+
+    const panel = await waitFor(() => {
+      const node = document.querySelector('[data-plugin-picker-panel]');
+      expect(node).toBeTruthy();
+      return node as HTMLElement;
+    });
+    await waitFor(() => expect(within(panel).getByText('浏览器自动化')).toBeVisible());
+
+    // Browser is ready on the server and has no local contradicting resource status.
+    const browser = panel.querySelector('[data-plugin-row="browser"]') as HTMLElement;
+    expect(within(browser).getByText('已启用')).toBeVisible();
+    expect(within(browser).queryByText('需配置')).not.toBeInTheDocument();
+    expect(within(browser).getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+
+    const mail = panel.querySelector('[data-plugin-row="mail"]') as HTMLElement;
+    expect(within(mail).getByText('需配置')).toBeVisible();
+    const mailSwitch = within(mail).getByRole('switch');
+    expect(mailSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(mailSwitch).toBeDisabled();
+
+    const plaud = panel.querySelector('[data-plugin-row="plaud"]') as HTMLElement;
+    expect(within(plaud).getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+
+    // 5 listed (all categories visible), 3 actually ready and enabled: browser, office, plaud.
+    expect(within(panel).getByText('5 个')).toBeVisible();
+    expect(within(panel).getByText('3 已启用')).toBeVisible();
+  });
 });

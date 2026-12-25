@@ -1,5 +1,6 @@
 import { useAccount } from '@/features/account/useAccount';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -22,11 +23,14 @@ import {
 import { Popover } from '@/components/ui/Popover';
 import { useToast } from '@/components/Toast';
 import { fetchUnifiedPlugins } from '@/api/unifiedPlugins';
+import { useBrowserResourceStatus } from '@/hooks/useBrowserResourceStatus';
+import { isBrowserResourceReady } from '../../../shared/browserTools';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isLiteraturePluginId } from '../../../shared/literatureConfig';
 import {
   OFFICIAL_PLUGIN_SPECS,
   resolvePluginOverrideState,
+  resolveUnifiedPluginDisplayStatus,
   type AgentPluginOverrides,
   type UnifiedPluginView,
 } from '../../../shared/unifiedPlugin';
@@ -55,8 +59,8 @@ const CATEGORIES: readonly CategoryDefinition[] = [
 const EMPTY_OVERRIDES: AgentPluginOverrides = {};
 
 function categoryOf(plugin: UnifiedPluginView): Exclude<CategoryId, 'all'> | null {
-  // Protected cards (system core, connector-only) have no per-session switch.
-  if (plugin.category === 'system' || plugin.origin === 'system-core' || plugin.protected) return null;
+  // System core has no per-session switch.
+  if (plugin.category === 'system' || plugin.origin === 'system-core') return null;
   if (
     plugin.category === 'official'
     || plugin.origin === 'official'
@@ -78,18 +82,6 @@ function categoryOf(plugin: UnifiedPluginView): Exclude<CategoryId, 'all'> | nul
     return 'mcp';
   }
   return 'community';
-}
-
-function pluginNeedsConfig(plugin: UnifiedPluginView): boolean {
-  if (plugin.status === 'needs_config') return true;
-  if (plugin.setup?.envFields?.some((field) => !field.configured)) return true;
-  if (plugin.setup?.authKind === 'binary_download' && plugin.setup.resourceStatus !== 'installed') {
-    return true;
-  }
-  if (plugin.setup?.authKind === 'mail_accounts' && plugin.setup.oauthConnected === false) {
-    return true;
-  }
-  return false;
 }
 
 function overrideKeySet(overrides: AgentPluginOverrides | null | undefined): Set<string> {
@@ -289,16 +281,33 @@ export function ComposerPluginPickerPopover({
     ));
   }, [activeCategory, grouped, search, visiblePlugins]);
 
-  const enabledCount = useMemo(
-    () => visiblePlugins.filter((plugin) => {
-      const explicit = resolvePluginOverrideState(plugin.id, overrides);
-      if (explicit === 'enabled') return true;
-      if (explicit === 'disabled') return false;
+  const browserResourceStatus = useBrowserResourceStatus(open);
+  const browserResourceReady = browserResourceStatus
+    ? isBrowserResourceReady(browserResourceStatus)
+    : null;
+
+  const isEnabled = useCallback((plugin: UnifiedPluginView): boolean => {
+    const explicit = resolvePluginOverrideState(plugin.id, overrides);
+    if (explicit === 'enabled') return true;
+    if (explicit === 'disabled') return false;
+    if (mode === 'session') {
       const legacy = legacySessionState(plugin, config ?? { mode });
       if (legacy !== undefined) return legacy;
-      return plugin.effectiveEnabled;
-    }).length,
-    [config, mode, overrides, visiblePlugins],
+    }
+    return plugin.effectiveEnabled;
+  }, [config, mode, overrides]);
+
+  const displayStatusFor = useCallback((plugin: UnifiedPluginView) => (
+    resolveUnifiedPluginDisplayStatus(plugin, {
+      enabled: isEnabled(plugin),
+      browserResourceReady,
+    })
+  ), [browserResourceReady, isEnabled]);
+
+  // Count only plugins that are actually ready; needs_config is not enabled.
+  const enabledCount = useMemo(
+    () => visiblePlugins.filter((plugin) => displayStatusFor(plugin) === 'ready').length,
+    [displayStatusFor, visiblePlugins],
   );
 
   const overriddenIds = useMemo(() => overrideKeySet(overrides), [overrides]);
@@ -356,8 +365,8 @@ export function ComposerPluginPickerPopover({
     }));
   };
 
-  const statusFor = (plugin: UnifiedPluginView, enabled: boolean) => {
-    if (pluginNeedsConfig(plugin)) {
+  const statusFor = (plugin: UnifiedPluginView, enabled: boolean, displayStatus: string) => {
+    if (displayStatus === 'needs_config') {
       return {
         label: t('input.pluginPicker.statusNeedsConfig'),
         dotClass: 'bg-[var(--warning)]',
@@ -389,17 +398,6 @@ export function ComposerPluginPickerPopover({
           dotClass: 'bg-[var(--ink-faint)]',
           textClass: 'text-[var(--ink-muted)]',
         };
-  };
-
-  const isEnabled = (plugin: UnifiedPluginView): boolean => {
-    const explicit = resolvePluginOverrideState(plugin.id, overrides);
-    if (explicit === 'enabled') return true;
-    if (explicit === 'disabled') return false;
-    if (mode === 'session') {
-      const legacy = legacySessionState(plugin, config ?? { mode });
-      if (legacy !== undefined) return legacy;
-    }
-    return plugin.effectiveEnabled;
   };
 
   const categoryLabel = (category: CategoryId): string => (
@@ -537,7 +535,9 @@ export function ComposerPluginPickerPopover({
               <div className="flex flex-col gap-px">
                 {activePlugins.map((plugin) => {
                   const enabled = isEnabled(plugin);
-                  const status = statusFor(plugin, enabled);
+                  const displayStatus = displayStatusFor(plugin);
+                  const needsConfig = displayStatus === 'needs_config';
+                  const status = statusFor(plugin, enabled, displayStatus);
                   const readOnly = isReadOnlyForRuntime(plugin, canManageExtensions);
                   const pending = pendingId === plugin.id;
                   return (
@@ -557,8 +557,8 @@ export function ComposerPluginPickerPopover({
                         {status.label}
                       </span>
                       <PluginSwitch
-                        checked={enabled}
-                        disabled={readOnly || pending}
+                        checked={enabled && !needsConfig}
+                        disabled={readOnly || pending || needsConfig}
                         ariaLabel={plugin.name}
                         title={readOnly ? t('input.pluginPicker.readOnly') : plugin.description}
                         onChange={(next) => {

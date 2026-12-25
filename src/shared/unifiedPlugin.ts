@@ -246,13 +246,6 @@ export interface OfficialPluginSpec {
    * once at first launch (see `seedBundledSkillsAt`).
    */
   seedSkillsDisabled?: boolean;
-  /**
-   * The card hosts a connector that gives the Agent no capability of its own
-   * (it imports data elsewhere, e.g. Plaud → Records). Its lifecycle is
-   * connect / disconnect inside the drawer, so the card has no enable switch
-   * and no per-Agent override; the registry projects it as `protected`.
-   */
-  connectorOnly?: boolean;
 }
 
 export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
@@ -325,7 +318,6 @@ export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
     skills: [],
     mcpServerIds: [],
     cliTools: [],
-    connectorOnly: true,
   },
 ] as const;
 
@@ -440,6 +432,42 @@ export function resolveSessionPluginEnabled(
   if (state === 'enabled') return true;
   if (state === 'disabled') return false;
   return plugin.effectiveEnabled;
+}
+
+export interface UnifiedPluginDisplayStatusOptions {
+  /** Effective enabled state for the viewing scope (global or session). Defaults to `plugin.effectiveEnabled`. */
+  enabled?: boolean;
+  /**
+   * Authoritative local managed-browser Chromium readiness. `null`/`undefined`
+   * means unknown (non-Tauri or not loaded yet): trust the server status rather
+   * than forcing `needs_config`.
+   */
+  browserResourceReady?: boolean | null;
+}
+
+/**
+ * Single readiness/status machine shared by the Plugins Hub and the composer
+ * plugin picker so the same plugin never shows contradictory states across
+ * entry points. A disabled plugin is always `disabled`; an enabled plugin is
+ * `needs_config` when it still lacks required setup, `error` when broken, and
+ * `ready` otherwise.
+ */
+export function resolveUnifiedPluginDisplayStatus(
+  plugin: Pick<UnifiedPluginView, 'status' | 'setup' | 'effectiveEnabled'>,
+  options: UnifiedPluginDisplayStatusOptions = {},
+): PluginStatus {
+  const enabled = options.enabled ?? plugin.effectiveEnabled;
+  if (!enabled) return 'disabled';
+  if (plugin.status === 'error') return 'error';
+  if (plugin.setup?.envFields?.some((field) => !field.configured)) return 'needs_config';
+  if (plugin.setup?.authKind === 'mail_accounts' && plugin.setup.oauthConnected === false) {
+    return 'needs_config';
+  }
+  if (plugin.setup?.authKind === 'binary_download' && options.browserResourceReady != null) {
+    return options.browserResourceReady ? 'ready' : 'needs_config';
+  }
+  if (plugin.status === 'needs_config') return 'needs_config';
+  return 'ready';
 }
 
 export function resolveFeatureOverride(

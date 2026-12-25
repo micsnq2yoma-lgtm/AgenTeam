@@ -81,6 +81,7 @@ export interface UnifiedPluginRegistryInput {
   enabledMcpServerIds?: readonly string[];
   enabledOfficialToolIds?: readonly string[];
   configuredOfficialFeatures?: Partial<Record<'vision' | 'speech' | 'knowledge' | 'mail', boolean>>;
+  disabledOfficialPlugins?: readonly string[];
   installedPlugins?: readonly InstalledPluginItem[];
   skills?: readonly RegistrySkillRecord[];
   mcpServers?: readonly McpServerDefinition[];
@@ -250,6 +251,7 @@ export class UnifiedPluginRegistry {
     const disabledSkillSet = new Set(input.disabledGlobalSkills ?? []);
     const enabledMcpSet = new Set(input.enabledMcpServerIds ?? []);
     const enabledOfficialToolSet = new Set(input.enabledOfficialToolIds ?? []);
+    const disabledOfficialPluginSet = new Set(input.disabledOfficialPlugins ?? []);
     const configuredFeatures = input.configuredOfficialFeatures ?? {};
 
     const views: UnifiedPluginView[] = [];
@@ -339,13 +341,14 @@ export class UnifiedPluginRegistry {
         globalEnabled = spec.mcpServerIds.some((id) => enabledMcpSet.has(id));
       } else if (spec.skills.length > 0) {
         globalEnabled = spec.skills.every((skill) => !disabledSkillSet.has(skill));
+      } else {
+        globalEnabled = spec.defaultEnabled && !disabledOfficialPluginSet.has(spec.id);
       }
 
       const overrideState = resolvePluginOverrideState(spec.id, overrides);
-      const isProtected = spec.connectorOnly === true;
       const effectiveEnabled = resolveEffectivePluginEnabled({
         pluginId: spec.id,
-        protected: isProtected,
+        protected: false,
         globalEnabled,
         overrides,
       });
@@ -365,7 +368,7 @@ export class UnifiedPluginRegistry {
         ...(platforms ? { platforms } : {}),
         enabled: globalEnabled,
         effectiveEnabled,
-        protected: isProtected,
+        protected: false,
         projectOverrides: {
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
           state: overrideState,
@@ -710,6 +713,9 @@ export function listLiveUnifiedPlugins(options?: {
     disabledGlobalSkills,
     enabledMcpServerIds,
     enabledOfficialToolIds: adminConfig.enabledOfficialToolIds,
+    disabledOfficialPlugins: Array.isArray(adminConfig.disabledOfficialPlugins)
+      ? adminConfig.disabledOfficialPlugins.filter((id): id is string => typeof id === 'string')
+      : [],
     configuredOfficialFeatures: {
       mail: hasEnabledMailAccount,
     },
@@ -855,18 +861,6 @@ export async function mutateLiveUnifiedPlugin(
       pluginId,
       scope,
       enabled: req.enabled,
-    };
-  }
-
-  // Connector-only cards carry no Agent capability to switch; connect /
-  // disconnect is their lifecycle.
-  if (OFFICIAL_PLUGIN_SPECS.some((spec) => spec.id === pluginId && spec.connectorOnly === true)) {
-    return {
-      success: false,
-      error: `'${pluginId}' is a connector without an enable switch`,
-      pluginId,
-      scope,
-      enabled: true,
     };
   }
 
@@ -1116,6 +1110,19 @@ export async function mutateLiveUnifiedPlugin(
       writeDisabledGlobalSkills(agenteamDir, [...disabled]);
       return { success: true, pluginId, scope, enabled: req.enabled };
     }
+    // Official plugins without a backing tool / MCP / skill switch (e.g. the
+    // Plaud connector) persist their global switch in config.json.
+    await atomicModifyConfig((cfg) => {
+      const next = new Set(
+        Array.isArray(cfg.disabledOfficialPlugins)
+          ? cfg.disabledOfficialPlugins.filter((id): id is string => typeof id === 'string')
+          : [],
+      );
+      if (req.enabled) next.delete(pluginId);
+      else next.add(pluginId);
+      return { ...cfg, disabledOfficialPlugins: [...next] };
+    });
+    return { success: true, pluginId, scope, enabled: req.enabled };
   }
 
   if (pluginId.startsWith('plugin:')) {

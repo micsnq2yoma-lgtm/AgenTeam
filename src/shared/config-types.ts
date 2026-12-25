@@ -1202,6 +1202,8 @@ export interface AppConfig {
   cliToolRegistryEnabled?: boolean;
   /** 内测开关：Plaud 录音连接器可选择中国大陆区（mcp.plaud.cn）。默认关闭。 */
   enablePlaudCnPreview?: boolean;
+  /** 被用户全局关闭的官方插件 ID（无独立工具开关的官方插件，如 Plaud）。 */
+  disabledOfficialPlugins?: string[];
   /** 开发者：AgentNet 多网络/自部署。默认关闭；关闭保留配置与凭据并暂停自部署连接。 */
   agentNetworkSelfhostDevGate?: boolean;
   /** 启动页「团队」像素办公室的皮肤（设置 → 团队形象）。缺省视同 'office'；

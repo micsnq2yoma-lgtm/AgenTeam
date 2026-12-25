@@ -55,10 +55,10 @@ Renderer 拿不到令牌，只拿 `PlaudStatus`（无账号标识、无令牌字
 
 ## 接入面
 
-插件市场官方卡片「Plaud 录音连接器」（`OFFICIAL_PLAUD_PLUGIN_ID = 'plaud'`）。规格带 `connectorOnly: true`：
+插件市场官方卡片「Plaud 录音连接器」（`OFFICIAL_PLAUD_PLUGIN_ID = 'plaud'`），与其它官方插件一致：
 
-- 没有技能、MCP、CLI，注册表投影为 `protected`。卡片和抽屉不显示启用开关，抽屉不显示「按 Agent 覆盖」，输入框插件选择器不列出它。
-- `mutateLiveUnifiedPlugin` 拒绝切换这类卡片。
+- 没有技能、MCP、CLI，注册表投影为普通官方插件（`protected: false`）。市场卡片、抽屉头部和输入框插件选择器都带启用开关；抽屉显示「按 Agent 覆盖」。
+- 全局开关持久化在 `config.json` 的 `disabledOfficialPlugins`（无独立工具开关的官方插件共用该字段）；`mutateLiveUnifiedPlugin` 支持 global 与 project 两种作用域。当前 Rust 后台同步不读取该开关，关闭只影响统一插件投影与 UI。
 - 抽屉内嵌 `PlaudConnectorSection`，经 `plaudConnectorService.ts` 调用 Tauri 命令 `cmd_plaud_status / connect_begin / connect_complete / connect_cancel / sync_now / disconnect`，并监听 Tauri 事件 `plaud-connector:changed`（不是 SSE）刷新状态。
 
 断开只删除本地凭据和区域，保留录音映射与已导入的 Record；重新连接后不会重复导入。

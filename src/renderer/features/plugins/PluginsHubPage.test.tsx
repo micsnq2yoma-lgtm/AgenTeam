@@ -196,6 +196,7 @@ vi.mock('@/components/PluginMarketplaceSection', async (importOriginal) => {
         ownAppDialog: null,
         setOwnAppDialog: vi.fn(),
         visiblePlugins,
+        allPlugins: BUILTIN_MARKETPLACE_PLUGINS,
         stateOf: () => 'not-installed' as const,
         startOAuth: vi.fn(),
         connect: vi.fn(),
@@ -299,6 +300,7 @@ function buildSamplePlugins(): UnifiedPluginView[] {
       effectiveEnabled: true,
       protected: false,
       status: 'ready',
+      setup: { authKind: 'binary_download' },
       capabilities: {
         skills: ['browser-use'],
         commands: [],
@@ -1385,5 +1387,126 @@ describe('PluginsHubPage (Scheme B)', () => {
       enabled: false,
       scope: 'global',
     });
+  });
+
+  it('keeps the Team Plugins tab total invariant when a search has no matches', async () => {
+    const user = userEvent.setup();
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="browser"]')).toBeInTheDocument();
+    });
+    const teamTab = screen.getByRole('tab', { name: /团队插件/ });
+    const baselineCount = teamTab.textContent?.match(/\d+/)?.[0];
+    expect(baselineCount).toBeTruthy();
+
+    await user.type(screen.getByRole('searchbox', { name: '搜索团队插件...' }), 'zzz_no_match_999');
+
+    expect(screen.getByText('没有匹配的插件')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugin-card="browser"]')).not.toBeInTheDocument();
+    expect(teamTab.textContent?.match(/\d+/)?.[0]).toBe(baselineCount);
+  });
+
+  it('renders browser as enabled from the shared status and keeps needs_config switches off in the hub', async () => {
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="browser"]')).toBeInTheDocument();
+    });
+
+    const browserCard = document.querySelector('[data-plugin-card="browser"]') as HTMLElement;
+    expect(within(browserCard).getByText('已启用')).toBeInTheDocument();
+    expect(within(browserCard).queryByText('需配置')).not.toBeInTheDocument();
+
+    const mailCard = document.querySelector('[data-plugin-card="mail"]') as HTMLElement;
+    expect(within(mailCard).getByText('需配置')).toBeInTheDocument();
+    expect(within(mailCard).getByRole('switch', { name: /邮箱连接器/ })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+  });
+
+  it('routes a needs_config card switch click into configuration instead of persisting an enable toggle', async () => {
+    const user = userEvent.setup();
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="feishu"]')).toBeInTheDocument();
+    });
+    const feishuCard = document.querySelector('[data-plugin-card="feishu"]') as HTMLElement;
+    const toggle = within(feishuCard).getByRole('switch', { name: /飞书/ });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    await user.click(toggle);
+
+    expect(mocks.toggleUnifiedPlugin).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-plugin-detail-drawer', 'feishu');
+  });
+
+  it('renders a Toggle switch for the Plaud recording connector and toggles it globally', async () => {
+    const user = userEvent.setup();
+    const plaud: UnifiedPluginView = {
+      id: 'plaud',
+      name: 'Plaud 录音连接器',
+      description: '同步 Plaud 录音的摘要与转写到记录',
+      category: 'official',
+      origin: 'official',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: true,
+      status: 'ready',
+      capabilities: { skills: [], commands: [], mcpServers: [], cliTools: [], hooks: [] },
+      developerMeta: { wrapperKind: 'bundle' },
+    };
+    mocks.fetchUnifiedPlugins.mockResolvedValue({
+      success: true,
+      plugins: [...buildSamplePlugins(), plaud],
+    });
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="plaud"]')).toBeInTheDocument();
+    });
+    const plaudCard = document.querySelector('[data-plugin-card="plaud"]') as HTMLElement;
+    const toggle = within(plaudCard).getByRole('switch', { name: /Plaud 录音连接器/ });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    await user.click(toggle);
+
+    await waitFor(() =>
+      expect(mocks.toggleUnifiedPlugin).toHaveBeenCalledWith({
+        pluginId: 'plaud',
+        enabled: false,
+        scope: 'global',
+      }),
+    );
   });
 });

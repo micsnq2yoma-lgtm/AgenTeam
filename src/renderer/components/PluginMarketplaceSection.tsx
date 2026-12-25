@@ -278,6 +278,8 @@ export function useMarketplaceCatalog({
     ownAppDialog,
     setOwnAppDialog,
     visiblePlugins,
+    /** Unfiltered built-in catalog: counts must not change with search. */
+    allPlugins: BUILTIN_MARKETPLACE_PLUGINS,
     stateOf,
     startOAuth,
     connect,

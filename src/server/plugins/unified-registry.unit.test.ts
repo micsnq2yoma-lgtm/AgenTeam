@@ -10,6 +10,7 @@ import {
   OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_CUSE_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
+  OFFICIAL_PLAUD_PLUGIN_ID,
 } from '../../shared/unifiedPlugin';
 import {
   UnifiedPluginRegistry,
@@ -423,4 +424,58 @@ it('reflects global creator choices and project overrides without locking author
   expect(view(skills)?.enabled).toBe(false);
   expect(view(skills, true)?.enabled).toBe(true);
   expect(view([], false)?.enabled).toBe(false);
+});
+
+it('exposes the Plaud connector as a switchable official plugin and persists its global toggle', async () => {
+  const registry = new UnifiedPluginRegistry();
+  const disabledViews = registry.build({
+    platform: 'win32',
+    disabledOfficialPlugins: [OFFICIAL_PLAUD_PLUGIN_ID],
+  });
+  const disabled = disabledViews.find((v) => v.id === OFFICIAL_PLAUD_PLUGIN_ID)!;
+  expect(disabled).toBeDefined();
+  expect(disabled.protected).toBe(false);
+  expect(disabled.enabled).toBe(false);
+  expect(disabled.effectiveEnabled).toBe(false);
+  expect(disabled.status).toBe('disabled');
+
+  const home = mkdtempSync(join(tmpdir(), 'agenteam-plaud-plugin-'));
+  const dir = join(home, '.agenteam');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ agents: [] }), 'utf8');
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+
+  const disableRes = await mutateLiveUnifiedPlugin({
+    pluginId: OFFICIAL_PLAUD_PLUGIN_ID,
+    enabled: false,
+    scope: 'global',
+  });
+  expect(disableRes.success).toBe(true);
+
+  const savedAfterDisable = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+  expect(savedAfterDisable.disabledOfficialPlugins).toContain(OFFICIAL_PLAUD_PLUGIN_ID);
+  const liveDisabled = listLiveUnifiedPlugins({ platform: 'win32' })
+    .find((v) => v.id === OFFICIAL_PLAUD_PLUGIN_ID)!;
+  expect(liveDisabled.protected).toBe(false);
+  expect(liveDisabled.enabled).toBe(false);
+  expect(liveDisabled.effectiveEnabled).toBe(false);
+  expect(liveDisabled.status).toBe('disabled');
+
+  const enableRes = await mutateLiveUnifiedPlugin({
+    pluginId: OFFICIAL_PLAUD_PLUGIN_ID,
+    enabled: true,
+    scope: 'global',
+  });
+  expect(enableRes.success).toBe(true);
+
+  const savedAfterEnable = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+  expect(savedAfterEnable.disabledOfficialPlugins).not.toContain(OFFICIAL_PLAUD_PLUGIN_ID);
+  const liveEnabled = listLiveUnifiedPlugins({ platform: 'win32' })
+    .find((v) => v.id === OFFICIAL_PLAUD_PLUGIN_ID)!;
+  expect(liveEnabled.enabled).toBe(true);
+  expect(liveEnabled.status).toBe('ready');
+
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
 });

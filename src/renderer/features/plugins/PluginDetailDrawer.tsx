@@ -115,7 +115,7 @@ export function PluginDetailDrawer({
     return true;
   }, Z_LAYER.pluginDrawer);
 
-  const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID || plugin.protected;
+  const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID;
   const isBrowser = plugin.id === OFFICIAL_BROWSER_PLUGIN_ID;
   const isMail = plugin.id === OFFICIAL_MAIL_PLUGIN_ID;
   const isPlaud = plugin.id === OFFICIAL_PLAUD_PLUGIN_ID;
@@ -280,8 +280,8 @@ export function PluginDetailDrawer({
               </span>
               {!isSystemCore && (
                 <PluginSwitch
-                  checked={plugin.enabled}
-                  disabled={busy}
+                  checked={plugin.enabled && plugin.status !== 'needs_config'}
+                  disabled={busy || plugin.status === 'needs_config'}
                   ariaLabel={t('plugins.hub.togglePluginAria', { name: plugin.name })}
                   onChange={(next) => void onToggleGlobal(plugin, next)}
                 />
