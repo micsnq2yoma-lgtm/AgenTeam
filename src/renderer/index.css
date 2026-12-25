@@ -1224,7 +1224,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   border: 1px solid transparent;
   box-shadow: var(--theme-shadow-xs);
   transition:
-    transform 230ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    transform 230ms var(--motion-ease-out),
     background-color var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
     box-shadow var(--duration-normal) var(--ease-default);
@@ -1266,7 +1266,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 .global-sidebar-meeting-badge {
   background-color: var(--sidebar-meeting-badge-bg);
   color: var(--sidebar-meeting-badge-ink);
-  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 240ms var(--motion-ease-out);
 }
 
 .global-sidebar-meeting-btn:hover:not(:disabled) .global-sidebar-meeting-badge {
@@ -1794,7 +1794,6 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
 
 /* ISS-041 Focus Reading wide canvas: hides chrome without breaking scrollbarGutter centering. */
 html[data-focus-reading='true'] [data-app-shell] > .global-sidebar,
-html[data-focus-reading='true'] [data-app-shell] > .global-sidebar-resize-handle,
 html[data-focus-reading='true'] [data-chat-workspace-panel],
 html[data-focus-reading='true'] [data-chat-header] {
   display: none !important;

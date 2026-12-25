@@ -80,7 +80,7 @@ import { useCloseLayer } from '@/hooks/useCloseLayer';
 import {
   setFocusReadingMode,
   toggleFocusReadingMode,
-  useFocusReadingMode,
+  useFocusReadingController,
 } from '@/utils/focusReadingMode';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import WorkspaceIcon from '@/components/launcher/WorkspaceIcon';
@@ -1448,32 +1448,7 @@ export default function Chat({
   }, [terminalPinned, terminalAlive, splitFile, cancelFilePreview]);
 
   const shouldUseWorkspaceOverlay = workspacePanelMode === 'overlay';
-  const focusReadingMode = useFocusReadingMode();
-
-  useCloseLayer(() => {
-    if (!focusReadingMode || !isActive) return false;
-    setFocusReadingMode(false);
-    return true;
-  }, 30);
-
-  useEffect(() => {
-    if (!isActive) return;
-    const handleFocusReadingShortcut = (event: KeyboardEvent) => {
-      if (isImeComposingEvent(event)) return;
-      if (event.key === 'Escape' && focusReadingMode) {
-        event.preventDefault();
-        setFocusReadingMode(false);
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
-        && (event.key === '\\' || event.code === 'Backslash')) {
-        event.preventDefault();
-        toggleFocusReadingMode();
-      }
-    };
-    window.addEventListener('keydown', handleFocusReadingShortcut);
-    return () => window.removeEventListener('keydown', handleFocusReadingShortcut);
-  }, [focusReadingMode, isActive]);
+  const focusReadingMode = useFocusReadingController({ isActive });
 
   // Cmd+W: split panel visible → always close the active view first (no focus detection).
   // Simpler mental model: Cmd+W closes from right to left, outside to inside.
@@ -7499,6 +7474,7 @@ export default function Chat({
           {/* Content area with relative positioning for floating input */}
           <div
             ref={chatContentRef}
+            data-focus-reading-canvas
             className="relative flex flex-1 flex-col overflow-hidden"
             {...dragHandlers}
           >

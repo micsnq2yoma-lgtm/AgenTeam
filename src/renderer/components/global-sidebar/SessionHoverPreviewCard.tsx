@@ -1,10 +1,11 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRightIcon } from '@/components/icons';
 
 export const SIDEBAR_HOVER_PREVIEW_DELAY_MS = 220;
 export const SIDEBAR_HOVER_PREVIEW_LEAVE_GRACE_MS = 140;
 export const SIDEBAR_HOVER_PREVIEW_CARD_WIDTH = 292;
-export const SIDEBAR_HOVER_PREVIEW_DEFAULT_HEIGHT = 92;
+export const SIDEBAR_HOVER_PREVIEW_DEFAULT_HEIGHT = 124;
 
 const peerCloseListeners = new Set<(openedSessionId: string) => void>();
 
@@ -93,6 +94,8 @@ export interface SessionHoverPreviewCardProps {
   relativeTime: string;
   jumpLabel: string;
   position: HoverPreviewPosition;
+  anchorRect?: HoverPreviewRect;
+  sidebarRect?: { left: number; right: number };
   onJump: () => void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -135,20 +138,63 @@ export function SessionHoverPreviewCard({
   relativeTime,
   jumpLabel,
   position,
+  anchorRect,
+  sidebarRect,
   onJump,
   onMouseEnter,
   onMouseLeave,
 }: SessionHoverPreviewCardProps) {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [measuredPosition, setMeasuredPosition] = useState<HoverPreviewPosition | null>(null);
+
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el || typeof window === 'undefined') return;
+
+    const recompute = () => {
+      const measuredHeight = el.offsetHeight > 0 ? el.offsetHeight : SIDEBAR_HOVER_PREVIEW_DEFAULT_HEIGHT;
+      const measuredWidth = el.offsetWidth > 0 ? el.offsetWidth : SIDEBAR_HOVER_PREVIEW_CARD_WIDTH;
+      const next = anchorRect && sidebarRect
+        ? clampHoverPreviewPosition({
+            anchorRect,
+            sidebarRect,
+            cardWidth: measuredWidth,
+            cardHeight: measuredHeight,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+          })
+        : {
+            left: Math.max(12, Math.min(position.left, Math.max(12, window.innerWidth - measuredWidth - 12))),
+            top: Math.max(40, Math.min(position.top, Math.max(40, window.innerHeight - measuredHeight - 12))),
+          };
+      setMeasuredPosition((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
+    };
+
+    recompute();
+    window.addEventListener('resize', recompute);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(recompute);
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', recompute);
+      observer?.disconnect();
+    };
+  }, [anchorRect, position.left, position.top, previewText, sidebarRect, statusLabel, title]);
+
+  const effectivePosition = measuredPosition ?? position;
   const metaLine = [teamName?.trim(), relativeTime.trim()].filter(Boolean).join(' · ');
 
   const card = (
     <div
+      ref={cardRef}
       role="tooltip"
       data-testid="session-hover-preview-card"
       data-session-hover-preview-card
       style={{
-        left: `${position.left}px`,
-        top: `${position.top}px`,
+        left: `${effectivePosition.left}px`,
+        top: `${effectivePosition.top}px`,
         width: `${SIDEBAR_HOVER_PREVIEW_CARD_WIDTH}px`,
       }}
       onMouseEnter={onMouseEnter}

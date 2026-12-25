@@ -1,4 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { useCloseLayer } from '@/hooks/useCloseLayer';
+import { isImeComposingEvent } from '@/utils/imeKeyboard';
 
 type Listener = () => void;
 
@@ -40,4 +42,45 @@ function subscribe(listener: Listener): () => void {
 
 export function useFocusReadingMode(): boolean {
   return useSyncExternalStore(subscribe, isFocusReadingMode, () => false);
+}
+
+/**
+ * Shared controller for Chat views: handles Cmd+W via `useCloseLayer`,
+ * `Ctrl+\` / `Cmd+\` toggling with IME guard, and `Escape` exit only when
+ * upper layers have not already consumed the event (`defaultPrevented`).
+ */
+export function useFocusReadingController({ isActive }: { isActive: boolean }): boolean {
+  const focusReadingMode = useFocusReadingMode();
+
+  useCloseLayer(() => {
+    if (!focusReadingMode || !isActive) return false;
+    setFocusReadingMode(false);
+    return true;
+  }, 30);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposingEvent(event)) return;
+      if (event.key === 'Escape' && focusReadingMode) {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        setFocusReadingMode(false);
+        return;
+      }
+      if (
+        (event.ctrlKey || event.metaKey)
+        && !event.altKey
+        && !event.shiftKey
+        && (event.key === '\\' || event.code === 'Backslash')
+      ) {
+        event.preventDefault();
+        toggleFocusReadingMode();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [focusReadingMode, isActive]);
+
+  return focusReadingMode;
 }

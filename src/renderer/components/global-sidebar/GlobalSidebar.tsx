@@ -84,6 +84,7 @@ import {
   SIDEBAR_HOVER_PREVIEW_LEAVE_GRACE_MS,
   subscribeHoverPreviewPeer,
   type HoverPreviewPosition,
+  type HoverPreviewRect,
   type HoverPreviewStatusTone,
 } from './SessionHoverPreviewCard';
 import { useEmployeeCapsules, type Capsule } from '@/api/employeeCapsules';
@@ -3864,6 +3865,8 @@ function SessionRow({
   const hoverHideTimerRef = useRef<number | null>(null);
   const [hoverPreview, setHoverPreview] = useState<{
     position: HoverPreviewPosition;
+    anchorRect: HoverPreviewRect;
+    sidebarRect: { left: number; right: number };
     openedAt: Date;
   } | null>(null);
 
@@ -3894,11 +3897,21 @@ function SessionRow({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isImeComposingEvent(event)) return;
       if (event.key === 'Escape') {
+        event.preventDefault();
         hideHoverPreviewNow();
       }
     };
+    const handleDismissOnScrollOrResize = () => {
+      hideHoverPreviewNow();
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleDismissOnScrollOrResize, true);
+    window.addEventListener('resize', handleDismissOnScrollOrResize);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleDismissOnScrollOrResize, true);
+      window.removeEventListener('resize', handleDismissOnScrollOrResize);
+    };
   }, [hoverPreview, hideHoverPreviewNow]);
 
   useEffect(() => {
@@ -3923,10 +3936,19 @@ function SessionRow({
       hoverShowTimerRef.current = null;
       const rowEl = rowRef.current;
       if (!rowEl) return;
-      const anchorRect = rowEl.getBoundingClientRect();
+      const rawAnchorRect = rowEl.getBoundingClientRect();
+      const anchorRect: HoverPreviewRect = {
+        top: rawAnchorRect.top,
+        bottom: rawAnchorRect.bottom,
+        left: rawAnchorRect.left,
+        right: rawAnchorRect.right,
+        width: rawAnchorRect.width,
+        height: rawAnchorRect.height,
+      };
       const sidebarEl = rowEl.closest('aside');
-      const sidebarRect = sidebarEl
-        ? sidebarEl.getBoundingClientRect()
+      const rawSidebarRect = sidebarEl?.getBoundingClientRect();
+      const sidebarRect = rawSidebarRect
+        ? { left: rawSidebarRect.left, right: rawSidebarRect.right }
         : { left: anchorRect.left, right: anchorRect.right };
       const position = clampHoverPreviewPosition({
         anchorRect,
@@ -3935,7 +3957,7 @@ function SessionRow({
         viewportHeight: window.innerHeight,
       });
       notifyHoverPreviewOpened(session.id);
-      setHoverPreview({ position, openedAt: new Date() });
+      setHoverPreview({ position, anchorRect, sidebarRect, openedAt: new Date() });
     }, SIDEBAR_HOVER_PREVIEW_DELAY_MS);
   }, [active, dragGhost, hoverPreview, menuOpen, session.id]);
 
@@ -4255,6 +4277,8 @@ function SessionRow({
           relativeTime={formatTime(session.lastActiveAt, visibleHoverPreview.openedAt, locale)}
           jumpLabel={t('globalSidebar.hoverPreview.jumpToSession')}
           position={visibleHoverPreview.position}
+          anchorRect={visibleHoverPreview.anchorRect}
+          sidebarRect={visibleHoverPreview.sidebarRect}
           onJump={() => {
             hideHoverPreviewNow();
             onOpen();
