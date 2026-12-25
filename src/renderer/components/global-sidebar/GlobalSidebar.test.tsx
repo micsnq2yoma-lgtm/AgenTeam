@@ -3559,6 +3559,73 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.queryByText('自动调度')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /自动调度|进行中|排队中/ })).not.toBeInTheDocument();
   });
+
+  it('opens the workspace filter menu on primary-button press even when no click event follows', () => {
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-a', name: 'Project A', path: '/work/a' });
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1, preferredMode: 'expanded', collapsedWorkspaceKeys: [], showAutomationSessions: true, sessionView: 'all',
+    }));
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
+
+    const trigger = document.querySelector<HTMLButtonElement>('[data-global-sidebar-filter-trigger]')!;
+    expect(trigger).toBe(screen.getByRole('button', { name: '筛选' }));
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).not.toHaveAttribute('aria-controls');
+
+    // Hovering shows the hint (tooltip), so a press that lands on the button
+    // proves the pointer reached it. Activation must not depend on a trailing
+    // click event: WebView2 automation / UIA can deliver the press alone.
+    fireEvent.mouseEnter(trigger.parentElement!);
+    expect(screen.getByRole('tooltip', { name: '筛选' })).toBeInTheDocument();
+    fireEvent.mouseDown(trigger, { button: 0 });
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    const menu = screen.getByRole('menu', { name: '筛选' });
+    expect(trigger).toHaveAttribute('aria-controls', menu.id);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(within(menu).getByRole('button', {
+      name: String(i18n.t('app:globalSidebar.favoriteSessions')),
+    })).toBeInTheDocument();
+
+    // The click trailing the same press must not toggle the menu back shut.
+    fireEvent.click(trigger, { detail: 1 });
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('menu', { name: '筛选' })).toBeInTheDocument();
+
+    // A second primary-button press closes it again.
+    fireEvent.mouseDown(trigger, { button: 0 });
+    fireEvent.click(trigger, { detail: 1 });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('menu', { name: '筛选' })).not.toBeInTheDocument();
+  });
+
+  it('opens the workspace filter menu from keyboard activation and dismisses it with Escape or an outside press', () => {
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-a', name: 'Project A', path: '/work/a' });
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1, preferredMode: 'expanded', collapsedWorkspaceKeys: [], showAutomationSessions: true, sessionView: 'all',
+    }));
+    renderSidebar({ tabs: [meetingTab], activeTab: meetingTab });
+
+    const trigger = document.querySelector<HTMLButtonElement>('[data-global-sidebar-filter-trigger]')!;
+    // Keyboard Enter/Space and programmatic activation arrive as a click
+    // without detail; they must still toggle the menu.
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('menu', { name: '筛选' })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('menu', { name: '筛选' })).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu', { name: '筛选' })).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('menu', { name: '筛选' })).not.toBeInTheDocument();
+  });
 });
 
 describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries (req #44)', () => {
@@ -4461,6 +4528,30 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
     expect(css).toMatch(/\.global-sidebar-nav-meta\[data-global-sidebar-create-target\]\s*\{\s*color: var\(--accent-text\);\s*\}/);
     expect(css).toMatch(/\.global-sidebar-nav-meta\s*\{[^}]*color: var\(--ink-secondary\);/);
+  });
+
+  it('truncates the create-session team name inside its badge so long names end with an ellipsis instead of a hard clip', () => {
+    mocks.forcedRail = false;
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+    mocks.projects.push({ id: 'team-long', name: 'AgenTeam 测评团队', path: '/work/qa' });
+    renderSidebar({ activeWorkspacePath: '/work/qa', tabs: [meetingTab], activeTab: meetingTab });
+
+    const target = document.querySelector<HTMLElement>('[data-global-sidebar-create-target]')!;
+    expect(target.textContent).toBe('AgenTeam 测评团队');
+    expect(target).toHaveClass('min-w-0');
+    // `.global-sidebar-nav-meta` is an inline-flex box, so `text-overflow:
+    // ellipsis` on it has no effect on an anonymous text child; the name must
+    // live in its own shrinkable, truncating box.
+    const label = target.querySelector<HTMLElement>('span');
+    expect(label).not.toBeNull();
+    expect(label).toHaveTextContent('AgenTeam 测评团队');
+    expect(label).toHaveClass('min-w-0', 'truncate');
   });
 
   it('defines A3 lightweight segmented mode switch and 1B soft-inset nav rows in index.css', () => {

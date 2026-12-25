@@ -90,12 +90,12 @@ function taskCenterData(overrides: Partial<TaskCenterData> = {}): TaskCenterData
     } as TaskCenterData;
 }
 
-function renderOverlay() {
+function renderOverlay(onClose: () => void = vi.fn()) {
     return render(
         <HistorySearchOverlayContent
             projects={[project]}
             taskCenterData={taskCenterData()}
-            onClose={vi.fn()}
+            onClose={onClose}
             onOpenSession={vi.fn()}
             onRenameSession={vi.fn(async () => null)}
         />,
@@ -103,10 +103,6 @@ function renderOverlay() {
 }
 
 function enterSearchMode() {
-    const trigger = screen.getByRole('button', {
-        name: i18n.t('app:historyOverlay.searchPlaceholder'),
-    });
-    fireEvent.click(trigger);
     return screen.getByPlaceholderText(i18n.t('app:historyOverlay.searchPlaceholder'));
 }
 
@@ -173,24 +169,13 @@ describe('HistorySearchOverlayContent', () => {
         expect(mocks.searchSessions).toHaveBeenCalledOnce();
     });
 
-    it('opens with a compact right-side search field and expands it on activation', async () => {
+    it('opens with the search field expanded and focused so typing filters immediately', async () => {
         renderOverlay();
 
         const searchBar = document.querySelector<HTMLElement>('[data-history-search-bar]')!;
         const browseControls = document.querySelector<HTMLElement>('[data-history-browse-controls]')!;
         const expandingSurface = document.querySelector<HTMLElement>('[data-history-search-expanding-surface]')!;
-        const trigger = screen.getByRole('button', {
-            name: i18n.t('app:historyOverlay.searchPlaceholder'),
-        });
-        const input = screen.getByPlaceholderText(i18n.t('app:historyOverlay.searchPlaceholder'));
-
-        expect(searchBar).toHaveAttribute('data-state', 'compact');
-        expect(trigger).toHaveClass('w-[30%]', 'opacity-100');
-        expect(trigger).toHaveFocus();
-        expect(input).toBeDisabled();
-        expect(browseControls).not.toHaveAttribute('inert');
-
-        fireEvent.click(trigger);
+        const input = screen.getByPlaceholderText(i18n.t('app:historyOverlay.searchPlaceholder')) as HTMLInputElement;
 
         expect(searchBar).toHaveAttribute('data-state', 'expanded');
         expect(expandingSurface).toHaveClass('scale-x-100', 'opacity-100');
@@ -200,6 +185,12 @@ describe('HistorySearchOverlayContent', () => {
             name: i18n.t('app:historyOverlay.searchPlaceholder'),
         })).toBe(input);
         await waitFor(() => expect(input).toHaveFocus());
+
+        fireEvent.change(input, { target: { value: 'Shared' } });
+        expect(input).toHaveValue('Shared');
+        await waitFor(() => expect(mocks.searchSessions).toHaveBeenCalledWith(
+            expect.objectContaining({ query: 'Shared' }),
+        ));
     });
 
     it('collapses search, clears the query, and restores focus to the compact field', async () => {
@@ -214,23 +205,32 @@ describe('HistorySearchOverlayContent', () => {
         });
         expect(input).toHaveValue('');
         expect(input).toBeDisabled();
+        expect(document.querySelector('[data-history-search-bar]')).toHaveAttribute('data-state', 'compact');
         await waitFor(() => expect(trigger).toHaveFocus());
+
+        // Re-activating the compact field expands and refocuses the input.
+        fireEvent.click(trigger);
+        expect(document.querySelector('[data-history-search-bar]')).toHaveAttribute('data-state', 'expanded');
+        expect(input).not.toBeDisabled();
+        await waitFor(() => expect(input).toHaveFocus());
     });
 
-    it('uses Escape to return from expanded search to browse mode', async () => {
-        renderOverlay();
+    it('closes the overlay when Escape is pressed from the focused search field', async () => {
+        const onClose = vi.fn();
+        renderOverlay(onClose);
         const input = enterSearchMode();
+        await waitFor(() => expect(input).toHaveFocus());
+        fireEvent.change(input, { target: { value: 'Shared' } });
 
         fireEvent.keyDown(input, { key: 'Escape' });
 
-        expect(document.querySelector('[data-history-search-bar]')).toHaveAttribute('data-state', 'compact');
-        await waitFor(() => expect(screen.getByRole('button', {
-            name: i18n.t('app:historyOverlay.searchPlaceholder'),
-        })).toHaveFocus());
+        expect(onClose).toHaveBeenCalledOnce();
     });
 
     it('keeps only all and favorites in the non-search browse filters', () => {
         renderOverlay();
+
+        fireEvent.click(screen.getByRole('button', { name: i18n.t('app:historyOverlay.exitSearch') }));
 
         const browseFilters = document.querySelector<HTMLElement>('[data-history-browse-filters]')!;
         expect(within(browseFilters).getByRole('button', { name: '全部' })).toBeInTheDocument();
@@ -449,6 +449,7 @@ describe('HistorySearchOverlayContent', () => {
         );
 
         expect(document.querySelector('button[aria-haspopup="listbox"]')).toHaveTextContent('Alpha');
+        expect(document.querySelector('[data-history-search-bar]')).toHaveAttribute('data-state', 'compact');
         expect(onConsumed).toHaveBeenCalledOnce();
         expect(onConsumed).toHaveBeenCalledWith(7);
     });

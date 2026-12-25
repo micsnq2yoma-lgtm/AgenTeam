@@ -1975,10 +1975,10 @@ export default memo(function GlobalSidebar({
                   <SquarePenIcon className="global-sidebar-nav-row-icon shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t('globalSidebar.createSession')}</span>
                   <span
-                    className="global-sidebar-nav-meta"
+                    className="global-sidebar-nav-meta min-w-0"
                     data-global-sidebar-create-target
                   >
-                    {defaultCreateTeamName}
+                    <span className="min-w-0 truncate">{defaultCreateTeamName}</span>
                   </span>
                 </button>
 
@@ -2605,6 +2605,8 @@ function WorkspaceSessionBranch({
   );
 }
 
+const GLOBAL_SIDEBAR_VIEW_MENU_ID = 'global-sidebar-view-options-menu';
+
 function WorkspaceTree({
   workspaceMode,
   isModeFlipping,
@@ -3098,9 +3100,28 @@ function WorkspaceTree({
           <button
             ref={viewMenuRef}
             type="button"
-            onClick={() => setViewMenu(!viewMenuOpen)}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+            // Open on the primary-button press rather than on `click` alone:
+            // hover proves the pointer reached the button, but WebView2
+            // automation (UIA invoke) can deliver the press without a
+            // trailing click, leaving the menu shut. Keyboard activation and
+            // synthetic clicks have no press, so they toggle from `click`.
+            onMouseDown={(event) => {
+              if (event.button !== 0) return;
+              setViewMenu(!viewMenuOpen);
+            }}
+            onClick={(event) => {
+              if (event.detail === 0) setViewMenu(!viewMenuOpen);
+            }}
             aria-label={t('globalSidebar.workspaceViewOptions')}
+            aria-haspopup="menu"
+            aria-expanded={viewMenuOpen}
+            aria-controls={viewMenuOpen ? GLOBAL_SIDEBAR_VIEW_MENU_ID : undefined}
+            data-global-sidebar-filter-trigger
+            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              viewMenuOpen
+                ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                : 'text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
+            }`}
           >
             <ListFilterIcon className="h-3.5 w-3.5" />
           </button>
@@ -3112,25 +3133,32 @@ function WorkspaceTree({
           placement="bottom-end"
           className="global-sidebar-nested-layer w-56 py-1"
         >
-          <MenuItem
-            icon={sessionView === 'all' ? <CheckIcon className="h-3.5 w-3.5" /> : <GridIcon className="h-3.5 w-3.5" />}
-            label={t('globalSidebar.allSessions')}
-            active={sessionView === 'all'}
-            onClick={() => { onSetSessionView('all'); setViewMenu(false); }}
-          />
-          <MenuItem
-            icon={sessionView === 'favorites' ? <CheckIcon className="h-3.5 w-3.5" /> : <StarIcon className="h-3.5 w-3.5" />}
-            label={t('globalSidebar.favoriteSessions')}
-            active={sessionView === 'favorites'}
-            onClick={() => { onSetSessionView('favorites'); setViewMenu(false); }}
-          />
-          <MenuItem
-            icon={showAutomationSessions ? <EyeIcon className="h-3.5 w-3.5" /> : <EyeOffIcon className="h-3.5 w-3.5" />}
-            label={showAutomationSessions
-              ? t('globalSidebar.hideAutomationHistory')
-              : t('globalSidebar.showAutomationHistory')}
-            onClick={() => { onToggleAutomation(); setViewMenu(false); }}
-          />
+          <div
+            id={GLOBAL_SIDEBAR_VIEW_MENU_ID}
+            role="menu"
+            aria-label={t('globalSidebar.workspaceViewOptions')}
+            data-global-sidebar-view-menu
+          >
+            <MenuItem
+              icon={sessionView === 'all' ? <CheckIcon className="h-3.5 w-3.5" /> : <GridIcon className="h-3.5 w-3.5" />}
+              label={t('globalSidebar.allSessions')}
+              active={sessionView === 'all'}
+              onClick={() => { onSetSessionView('all'); setViewMenu(false); }}
+            />
+            <MenuItem
+              icon={sessionView === 'favorites' ? <CheckIcon className="h-3.5 w-3.5" /> : <StarIcon className="h-3.5 w-3.5" />}
+              label={t('globalSidebar.favoriteSessions')}
+              active={sessionView === 'favorites'}
+              onClick={() => { onSetSessionView('favorites'); setViewMenu(false); }}
+            />
+            <MenuItem
+              icon={showAutomationSessions ? <EyeIcon className="h-3.5 w-3.5" /> : <EyeOffIcon className="h-3.5 w-3.5" />}
+              label={showAutomationSessions
+                ? t('globalSidebar.hideAutomationHistory')
+                : t('globalSidebar.showAutomationHistory')}
+              onClick={() => { onToggleAutomation(); setViewMenu(false); }}
+            />
+          </div>
         </Popover>
         <Tip label={tLauncher('newAgentPanel.title')} position="bottom" align="end">
           <button
