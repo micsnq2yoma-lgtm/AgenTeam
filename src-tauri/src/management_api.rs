@@ -34,6 +34,7 @@ use crate::{ulog_debug, ulog_error, ulog_info, ulog_warn};
 mod channel_messaging;
 mod desktop_control;
 mod knowledge;
+mod literature;
 mod mail;
 pub(crate) mod matter;
 mod task_notifications;
@@ -964,6 +965,21 @@ fn build_management_router() -> Router {
         .route(
             "/api/desktop-control/status",
             get(desktop_control::desktop_control_status_handler),
+        )
+        // ISS-042 Wave 2: Literature v2.0 internal keychain bridge (Sidecar -> Rust only,
+        // guarded by `require_internal_cli_request` + `egress_restricted_response`).
+        .route(
+            "/api/internal/literature/secrets",
+            get(literature::literature_internal_secrets_handler),
+        )
+        .route(
+            "/api/internal/literature/secrets/status",
+            get(literature::literature_secrets_status_handler),
+        )
+        .route(
+            "/api/internal/literature/secrets/migrate",
+            post(literature::literature_secrets_migrate_handler)
+                .layer(DefaultBodyLimit::max(1024)),
         )
         // Bridge messages carry base64-encoded media attachments (images/files).
         // Default axum 2MB limit is too small — raise to 50MB for this API.
