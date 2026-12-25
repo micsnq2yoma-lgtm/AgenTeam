@@ -3076,39 +3076,28 @@ describe('GlobalSidebar rail flyout', () => {
 
     const view = renderSidebar();
     expandAllTeamCards();
+    // 2 recent + 6 earlier = 8 total -> unified single-track pagination shows first 5, with 3 hidden under load-more
     expect(screen.getByText('Today task')).toBeInTheDocument();
     expect(screen.getByText('Two days ago task')).toBeInTheDocument();
-    expect(screen.queryByText('Old task 1')).not.toBeInTheDocument();
-
-    const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
-    expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(earlierToggle).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
-    // Left slot starts directly with the text label (no leading chevron offsetting the left axis).
-    expect(earlierToggle.firstElementChild?.tagName).toBe('SPAN');
-    expect(earlierToggle.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.earlier')));
-    expect(earlierToggle).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 6 })));
-    const collapsedChevron = earlierToggle.querySelector('svg');
-    expect(collapsedChevron).toBeTruthy();
-    expect(collapsedChevron?.getAttribute('class')).not.toContain('rotate-180');
-
-    fireEvent.click(earlierToggle);
-    expect(earlierToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(earlierToggle).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCollapse')));
-    expect(earlierToggle.querySelector('svg')?.getAttribute('class')).toContain('rotate-180');
     expect(screen.getByText('Old task 1')).toBeInTheDocument();
-    expect(screen.getByText('Old task 5')).toBeInTheDocument();
-    expect(screen.queryByText('Old task 6')).not.toBeInTheDocument();
+    expect(screen.getByText('Old task 3')).toBeInTheDocument();
+    expect(screen.queryByText('Old task 4')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+    expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
 
-    const loadMoreEarlier = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-load-more]')!;
-    expect(loadMoreEarlier).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
-    expect(loadMoreEarlier.firstElementChild?.tagName).toBe('SPAN');
-    expect(loadMoreEarlier.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
-    expect(loadMoreEarlier).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 1 })));
-    fireEvent.click(loadMoreEarlier);
+    const loadMoreBtn = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
+    expect(loadMoreBtn).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMoreBtn.firstElementChild?.tagName).toBe('SPAN');
+    expect(loadMoreBtn.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
+    expect(loadMoreBtn).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 3 })));
+
+    fireEvent.click(loadMoreBtn);
+    expect(screen.getByText('Old task 4')).toBeInTheDocument();
     expect(screen.getByText('Old task 6')).toBeInTheDocument();
-    expect(document.querySelector('[data-global-sidebar-earlier-load-more]')).toBeNull();
+    expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
+    expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
 
-    // Refreshing session data keeps the earlier group expanded.
+    // Refreshing session data keeps expanded limit intact.
     mocks.taskData.sessions = [
       ...mocks.taskData.sessions,
       {
@@ -3121,19 +3110,16 @@ describe('GlobalSidebar rail flyout', () => {
     ];
     view.rerender(sidebar());
     expect(screen.getByText('Brand new task')).toBeInTheDocument();
-    expect(screen.getByText('Old task 6')).toBeInTheDocument();
+    expect(screen.getByText('Old task 5')).toBeInTheDocument();
 
-    // Collapsing and re-expanding the sidebar also retains the expanded earlier state.
+    // Collapsing and re-expanding the sidebar also retains the expanded limit.
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     act(() => { vi.advanceTimersByTime(200); });
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
-    expect(screen.getByText('Old task 6')).toBeInTheDocument();
-
-    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!);
-    expect(screen.queryByText('Old task 1')).not.toBeInTheDocument();
+    expect(screen.getByText('Old task 5')).toBeInTheDocument();
   });
 
-  it('shows the collapsed earlier toggle without an empty-state message when every session is older than 3 days', () => {
+  it('shows historical sessions directly without an empty-state message or separate earlier toggle when every session is older than 3 days', () => {
     vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
@@ -3152,13 +3138,9 @@ describe('GlobalSidebar rail flyout', () => {
     renderSidebar();
     expandAllTeamCards();
     expect(screen.queryByText(String(i18n.t('app:globalSidebar.emptyWorkspaceSessions')))).not.toBeInTheDocument();
-    expect(screen.queryByText('Last week task')).not.toBeInTheDocument();
-    const toggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(toggle).toHaveTextContent('1');
-
-    fireEvent.click(toggle);
     expect(screen.getByText('Last week task')).toBeInTheDocument();
+    expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
+    expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
   });
 
   it('keeps an active historical session visible in the main list and does not hide older tasks from search', async () => {
@@ -3191,8 +3173,8 @@ describe('GlobalSidebar rail flyout', () => {
     expandAllTeamCards();
 
     expect(screen.getByText('Active old task')).toBeInTheDocument();
-    expect(screen.queryByText('Folded old task')).not.toBeInTheDocument();
-    expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toHaveTextContent('1');
+    expect(screen.getByText('Folded old task')).toBeInTheDocument();
+    expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
 
     // Opening search still opens the search overlay cleanly without mutating full session history.
     const searchTrigger = document.querySelector<HTMLButtonElement>('[data-global-sidebar-workspace-header] [data-global-sidebar-search-trigger]')!;
@@ -3319,8 +3301,57 @@ describe('GlobalSidebar rail flyout', () => {
         String(i18n.t('app:globalSidebar.earlierCount', { count: 3 })),
       );
       fireEvent.click(document.querySelector('[data-global-sidebar-load-more]')!);
-      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeVisible();
-      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toHaveTextContent('1');
+      expect(screen.getByText('Row 8')).toBeVisible();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
+    });
+
+    it('unifies recent and earlier sessions into a single load-more button across all click states (28 recent + 5 earlier, #66)', () => {
+      vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+      mocks.forcedRail = false;
+      const path = '/work/project-one';
+      mocks.projects.push({ id: 'project-1', name: 'Project one', path, agentId: 'project-1' });
+      window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+        version: 1, preferredMode: 'expanded', collapsedWorkspaceKeys: [],
+        showAutomationSessions: true, sessionView: 'all',
+      }));
+      // 28 recent sessions (within 72h) + 5 earlier sessions (> 72h) = 33 total
+      for (let i = 1; i <= 28; i++) {
+        const stamp = new Date(Date.now() - i * 60_000).toISOString();
+        mocks.taskData.sessions.push({
+          id: `recent-${i}`, title: `Recent ${i}`, agentDir: path, createdAt: stamp, lastActiveAt: stamp,
+        });
+      }
+      for (let i = 1; i <= 5; i++) {
+        const stamp = new Date(Date.now() - (5 + i) * 86_400_000).toISOString();
+        mocks.taskData.sessions.push({
+          id: `earlier-${i}`, title: `Earlier ${i}`, agentDir: path, createdAt: stamp, lastActiveAt: stamp,
+        });
+      }
+      mocks.taskData.workspaceSessionStates.set(path, { isLoading: false, error: null });
+
+      renderSidebar();
+      expandAllTeamCards();
+
+      // Initial state: 5 visible, 28 hidden, zero "earlier" toggle
+      expect(rows()).toHaveLength(5);
+      remaining(28);
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
+
+      // Click 1: 10 visible, 23 hidden (18 recent + 5 earlier unified), still zero "earlier" toggle
+      fireEvent.click(more()!);
+      expect(rows()).toHaveLength(10);
+      remaining(23);
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
+
+      // Click 2: 15 visible, 18 hidden, still zero "earlier" toggle
+      fireEvent.click(more()!);
+      expect(rows()).toHaveLength(15);
+      remaining(18);
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
     });
   });
 
@@ -3404,7 +3435,7 @@ describe('GlobalSidebar rail flyout', () => {
     const rows = () => document.querySelectorAll('[data-global-sidebar-session-row]');
     const countLabel = (count: number) => String(i18n.t('app:globalSidebar.earlierCount', { count }));
 
-    it('renders one merged expand-more row first and reveals earlier collapsed after expanding recent', () => {
+    it('renders one unified expand-more row across recent and earlier sessions without a separate earlier toggle', () => {
       setupGroupedPaging(8, 5);
 
       const loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
@@ -3419,28 +3450,28 @@ describe('GlobalSidebar rail flyout', () => {
       expect(rows()).toHaveLength(5);
       expect(screen.queryByText('Earlier task 1')).not.toBeInTheDocument();
 
+      // Click 1: 5 -> 10 visible (8 recent + 2 earlier), 3 remaining under single load-more
       fireEvent.click(loadMore);
 
       expect(screen.getByText('Recent task 6')).toBeInTheDocument();
       expect(screen.getByText('Recent task 8')).toBeInTheDocument();
-      expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
-      expect(rows()).toHaveLength(8);
-      const earlierSection = document.querySelector<HTMLElement>('[data-global-sidebar-earlier-section]')!;
-      expect(earlierSection).toBeInTheDocument();
-      const earlierToggle = earlierSection.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
-      expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
-      expect(earlierToggle).toHaveTextContent(String(i18n.t('app:globalSidebar.earlier')));
-      expect(earlierToggle).toHaveTextContent(countLabel(5));
-      expect(screen.queryByText('Earlier task 1')).not.toBeInTheDocument();
-
-      fireEvent.click(earlierToggle);
-      expect(earlierToggle).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getByText('Earlier task 1')).toBeInTheDocument();
+      expect(screen.getByText('Earlier task 2')).toBeInTheDocument();
+      expect(screen.queryByText('Earlier task 3')).not.toBeInTheDocument();
+      expect(rows()).toHaveLength(10);
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toHaveTextContent(countLabel(3));
+
+      // Click 2: all 13 sessions visible, load-more disappears
+      fireEvent.click(document.querySelector('[data-global-sidebar-load-more]')!);
       expect(screen.getByText('Earlier task 5')).toBeInTheDocument();
       expect(rows()).toHaveLength(13);
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
     });
 
-    it('conserves the merged count across multiple recent pages without double counting earlier', () => {
+    it('conserves the unified count across multiple pages without ever rendering a second earlier button', () => {
       setupGroupedPaging(24, 5);
 
       let loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
@@ -3455,42 +3486,37 @@ describe('GlobalSidebar rail flyout', () => {
       expect(screen.queryByText('Recent task 11')).not.toBeInTheDocument();
       expect(rows()).toHaveLength(10);
       loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
-      expect(loadMore).toHaveTextContent(countLabel(14));
-      expect(loadMore).not.toHaveTextContent(countLabel(24));
-      const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
-      expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
-      expect(earlierToggle).toHaveTextContent(countLabel(5));
-      expect(screen.queryByText('Earlier task 1')).not.toBeInTheDocument();
-      // 10 visible recent + 14 hidden recent + 5 folded earlier = 29 sessions.
-      expect(10 + 14 + 5).toBe(29);
+      // 29 total - 10 visible = 19 remaining (14 recent + 5 earlier unified)
+      expect(loadMore).toHaveTextContent(countLabel(19));
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
 
       fireEvent.click(loadMore);
       expect(screen.getByText('Recent task 15')).toBeInTheDocument();
-      expect(document.querySelector('[data-global-sidebar-load-more]')).toHaveTextContent(countLabel(9));
-      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toHaveAttribute('aria-expanded', 'false');
-
-      fireEvent.click(document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!);
-      expect(screen.getByText('Earlier task 1')).toBeInTheDocument();
-      expect(screen.getByText('Earlier task 5')).toBeInTheDocument();
-      expect(rows()).toHaveLength(20);
-      expect(document.querySelector('[data-global-sidebar-load-more]')).toHaveTextContent(countLabel(9));
+      expect(rows()).toHaveLength(15);
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toHaveTextContent(countLabel(14));
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
     });
 
-    it('shows the single collapsed earlier row directly when there are no hidden recent sessions', () => {
+    it('pages seamlessly from recent into earlier under the single load-more button when recent count is below page size', () => {
       setupGroupedPaging(3, 5);
 
-      expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
-      expect(document.querySelectorAll('[data-global-sidebar-earlier-section]')).toHaveLength(1);
-      const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
-      expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
-      expect(earlierToggle).toHaveTextContent(countLabel(5));
-      expect(rows()).toHaveLength(3);
-      expect(screen.queryByText('Earlier task 1')).not.toBeInTheDocument();
-
-      fireEvent.click(earlierToggle);
+      // 3 recent + 5 earlier = 8 total -> 5 visible initially (3 recent + 2 earlier), 3 hidden
+      expect(document.querySelectorAll('[data-global-sidebar-load-more]')).toHaveLength(1);
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toHaveTextContent(countLabel(3));
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
+      expect(rows()).toHaveLength(5);
       expect(screen.getByText('Earlier task 1')).toBeInTheDocument();
+      expect(screen.getByText('Earlier task 2')).toBeInTheDocument();
+      expect(screen.queryByText('Earlier task 3')).not.toBeInTheDocument();
+
+      fireEvent.click(document.querySelector('[data-global-sidebar-load-more]')!);
+      expect(screen.getByText('Earlier task 3')).toBeInTheDocument();
       expect(screen.getByText('Earlier task 5')).toBeInTheDocument();
       expect(rows()).toHaveLength(8);
+      expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
+      expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
     });
   });
 });

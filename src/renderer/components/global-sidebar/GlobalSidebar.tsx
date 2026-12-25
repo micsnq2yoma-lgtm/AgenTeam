@@ -645,8 +645,6 @@ export default memo(function GlobalSidebar({
   const preferenceRef = useRef(preference);
   const showAutomationSessions = useShowAutomationSessions();
   const [sessionLimits, setSessionLimits] = useState<Record<string, number>>({});
-  const [earlierSessionLimits, setEarlierSessionLimits] = useState<Record<string, number>>({});
-  const [expandedEarlierWorkspaces, setExpandedEarlierWorkspaces] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const employees = useEmployees();
@@ -1163,22 +1161,6 @@ export default memo(function GlobalSidebar({
     setSessionLimits((current) => ({
       ...current,
       [key]: Math.min(visible + SESSION_PAGE_SIZE, total),
-    }));
-  }, []);
-
-  const handleToggleEarlier = useCallback((project: Project) => {
-    const key = normalizeWorkspacePathIdentity(project.path);
-    setExpandedEarlierWorkspaces((current) => ({
-      ...current,
-      [key]: !current[key],
-    }));
-  }, []);
-
-  const handleLoadMoreEarlier = useCallback((project: Project, total: number) => {
-    const key = normalizeWorkspacePathIdentity(project.path);
-    setEarlierSessionLimits((current) => ({
-      ...current,
-      [key]: Math.min((current[key] ?? SESSION_PAGE_SIZE) + SESSION_PAGE_SIZE, total),
     }));
   }, []);
 
@@ -1777,8 +1759,6 @@ export default memo(function GlobalSidebar({
       chatExpandedWorkspaceKeys={chatExpandedWorkspaceKeys}
       meetingExpandedWorkspaceKeys={meetingExpandedWorkspaceKeys}
       sessionLimits={sessionLimits}
-      earlierSessionLimits={earlierSessionLimits}
-      expandedEarlierWorkspaces={expandedEarlierWorkspaces}
       nowMs={nowMs}
       showAutomationSessions={showAutomationSessions}
       sessionView={preference.sessionView}
@@ -1787,8 +1767,6 @@ export default memo(function GlobalSidebar({
       onToggleWorkspace={handleToggleWorkspace}
       onRetryProjects={() => { void refreshConfig(); }}
       onLoadMore={handleLoadMore}
-      onToggleEarlier={handleToggleEarlier}
-      onLoadMoreEarlier={handleLoadMoreEarlier}
       onToggleArchived={() => setArchivedExpanded((value) => !value)}
       onSetSessionView={(sessionView) => updatePreference((current) => ({ ...current, sessionView }))}
       onToggleAutomation={() => { toggleShowAutomationSessions(); }}
@@ -2483,8 +2461,6 @@ interface WorkspaceTreeProps {
   chatExpandedWorkspaceKeys: string[];
   meetingExpandedWorkspaceKeys: string[];
   sessionLimits: Record<string, number>;
-  earlierSessionLimits: Record<string, number>;
-  expandedEarlierWorkspaces: Record<string, boolean>;
   nowMs: number;
   showAutomationSessions: boolean;
   sessionView: 'all' | 'favorites';
@@ -2495,8 +2471,6 @@ interface WorkspaceTreeProps {
   onToggleWorkspace: (project: Project) => void;
   onRetryProjects: () => void;
   onLoadMore: (project: Project, total: number, visible: number) => void;
-  onToggleEarlier: (project: Project) => void;
-  onLoadMoreEarlier: (project: Project, total: number) => void;
   onToggleArchived: () => void;
   onSetSessionView: (view: 'all' | 'favorites') => void;
   onToggleAutomation: () => void;
@@ -2655,8 +2629,6 @@ function WorkspaceTree({
   chatExpandedWorkspaceKeys,
   meetingExpandedWorkspaceKeys,
   sessionLimits,
-  earlierSessionLimits,
-  expandedEarlierWorkspaces,
   nowMs,
   showAutomationSessions,
   sessionView,
@@ -2667,8 +2639,6 @@ function WorkspaceTree({
   onToggleWorkspace,
   onRetryProjects,
   onLoadMore,
-  onToggleEarlier,
-  onLoadMoreEarlier,
   onToggleArchived,
   onSetSessionView,
   onToggleAutomation,
@@ -2851,40 +2821,27 @@ function WorkspaceTree({
           attentionSessionIds,
         });
         const limit = sessionLimits[key] ?? SESSION_PAGE_SIZE;
-        const earlierLimit = earlierSessionLimits[key] ?? SESSION_PAGE_SIZE;
-        const earlierExpanded = Boolean(expandedEarlierWorkspaces[key]);
         const workspaceSessionState = taskCenterData.workspaceSessionStates.get(key);
         const isActiveWorkspaceContext = activeWorkspaceKey === key;
         const isLoadingEmpty = Boolean(workspaceSessionState?.isLoading && sessions.length === 0);
         const isLeaderSession = (session: SessionMetadata) =>
           isLeaderEmployee(employeesByActiveSessionId.get(session.id));
+        const orderedSessions = [...recent, ...earlier];
         const leaderSessions = isLoadingEmpty
           ? []
-          : [...recent, ...earlier].filter(isLeaderSession);
-        const memberRecent = leaderSessions.length > 0
-          ? recent.filter((session) => !isLeaderSession(session))
-          : recent;
-        const visibleRecent = visibleRecentSessions(memberRecent, liveIds, limit);
-        const hiddenRecentCount = memberRecent.length - visibleRecent.length;
-        const memberEarlier = leaderSessions.length > 0
-          ? earlier.filter((session) => !isLeaderSession(session))
-          : earlier;
-        const hasExpandedMore = sessionLimits[key] !== undefined;
-        const earlierFoldedIntoLoadMore = hiddenRecentCount > 0
-          && memberEarlier.length > 0
-          && !hasExpandedMore
-          && !earlierExpanded;
-        const loadMoreCount = earlierFoldedIntoLoadMore
-          ? hiddenRecentCount + memberEarlier.length
-          : hiddenRecentCount;
+          : orderedSessions.filter(isLeaderSession);
+        const memberAll = leaderSessions.length > 0
+          ? orderedSessions.filter((session) => !isLeaderSession(session))
+          : orderedSessions;
+        const visibleMembers = visibleRecentSessions(memberAll, liveIds, limit);
+        const hiddenMemberCount = memberAll.length - visibleMembers.length;
         // Chat labels start 3rem from the list edge. Tree controls share the
         // members' 2rem branch indent, while plain rows already inherit it.
         const pagingInset = faceMode === 'meeting' ? 'pl-[30px]' : leaderSessions.length ? 'pl-10' : 'pl-2';
         const pagingClassName = `flex h-8 w-full items-center gap-2 rounded-lg ${pagingInset} pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]`;
         const hasTreeContent = leaderSessions.length === 0
           || Boolean(workspaceSessionState?.error)
-          || memberRecent.length > 0
-          || memberEarlier.length > 0;
+          || memberAll.length > 0;
         const teamAgentId = project.agentId ?? project.id;
         const renderSessionRow = (session: SessionMetadata, isLeader = false) => {
           const boundEmployee = employeesByActiveSessionId.get(session.id);
@@ -3053,64 +3010,20 @@ function WorkspaceTree({
                     </p>
                   ) : (
                     <>
-                      {visibleRecent.map((session) => renderSessionRow(session))}
-                      {hiddenRecentCount > 0 && (
+                      {visibleMembers.map((session) => renderSessionRow(session))}
+                      {hiddenMemberCount > 0 && (
                         <button
                           type="button"
-                          onClick={() => onLoadMore(project, memberRecent.length, visibleRecent.length)}
+                          onClick={() => onLoadMore(project, memberAll.length, visibleMembers.length)}
                           className={pagingClassName}
                           data-global-sidebar-load-more
                         >
                           <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
                           <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                            <span>{t('globalSidebar.earlierCount', { count: loadMoreCount })}</span>
+                            <span>{t('globalSidebar.earlierCount', { count: hiddenMemberCount })}</span>
                             <ChevronDownIcon className="h-3 w-3 shrink-0" />
                           </span>
                         </button>
-                      )}
-                      {memberEarlier.length > 0 && !earlierFoldedIntoLoadMore && (
-                        <div className={memberRecent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
-                          <button
-                            type="button"
-                            onClick={() => onToggleEarlier(project)}
-                            aria-expanded={earlierExpanded}
-                            className={pagingClassName}
-                            data-global-sidebar-earlier-toggle
-                          >
-                            <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.earlier')}</span>
-                            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                              <span>
-                                {earlierExpanded
-                                  ? t('globalSidebar.earlierCollapse')
-                                  : t('globalSidebar.earlierCount', { count: memberEarlier.length })}
-                              </span>
-                              <ChevronDownIcon
-                                className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
-                                  earlierExpanded ? 'rotate-180' : ''
-                                }`}
-                              />
-                            </span>
-                          </button>
-                          {earlierExpanded && (
-                            <div className="flex flex-col gap-0.5" data-global-sidebar-earlier-list>
-                              {memberEarlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
-                              {earlierLimit < memberEarlier.length && (
-                                <button
-                                  type="button"
-                                  onClick={() => onLoadMoreEarlier(project, memberEarlier.length)}
-                                  className={pagingClassName}
-                                  data-global-sidebar-earlier-load-more
-                                >
-                                  <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
-                                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                                    <span>{t('globalSidebar.earlierCount', { count: memberEarlier.length - earlierLimit })}</span>
-                                    <ChevronDownIcon className="h-3 w-3 shrink-0" />
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
                       )}
                     </>
                   )}
