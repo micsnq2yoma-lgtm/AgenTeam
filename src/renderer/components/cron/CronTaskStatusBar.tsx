@@ -80,7 +80,7 @@ export default function CronTaskStatusBar({
       ].filter(Boolean).join(' · ');
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-t-lg border border-b-0 border-[var(--heartbeat-border)] bg-[var(--heartbeat-bg)] px-3 py-2">
+    <div className="composer-status-bar flex items-center justify-between gap-3 rounded-t-lg border border-b-0 border-[var(--heartbeat-border)] bg-[var(--heartbeat-bg)] px-3 py-2 not-first:rounded-t-none not-first:border-t-0">
       <div className="flex min-w-0 items-center gap-2">
         <span className="relative shrink-0">
           <TimerIcon className={`h-4 w-4 text-[var(--heartbeat)] ${mode === 'stopped' ? 'opacity-60' : ''}`} />
