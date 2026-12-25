@@ -1433,9 +1433,6 @@ class AntigravitySession implements RuntimeProcess {
     return model ? this.defaultThoughtLevels.get(model) : undefined;
   }
   getEffectivePermissionMode() {
-    if (this.enforceReadOnlyGuardrail) {
-      return "plan";
-    }
     return this.skipPermissions || (this.permissionMode === ANTIGRAVITY_FULL_ACCESS && this.requestedPermissionMode === ANTIGRAVITY_FULL_ACCESS)
       ? ANTIGRAVITY_FULL_ACCESS
       : this.selectedOption("mode") || this.permissionMode || getDefaultRuntimePermissionMode("antigravity");
