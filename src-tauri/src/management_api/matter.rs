@@ -195,7 +195,7 @@ fn refused_origin(origin: TurnOriginKind) -> Reason {
         TurnOriginKind::Desktop => Reason::DesktopUnattended,
         TurnOriginKind::ImPrivate => Reason::OwnerUnverified,
         TurnOriginKind::ImGroup => Reason::GroupChat,
-        TurnOriginKind::Automation => Reason::AutomationTurn,
+        TurnOriginKind::Automation | TurnOriginKind::PeerReview => Reason::AutomationTurn,
         TurnOriginKind::SessionInbox => Reason::InternalReceipt,
         TurnOriginKind::Unknown => Reason::OriginUnreported,
     }
@@ -476,7 +476,10 @@ fn check_origin(
         TurnOriginKind::Desktop => attended,
         TurnOriginKind::ImPrivate => owner,
         TurnOriginKind::SessionInbox => delegated,
-        TurnOriginKind::ImGroup | TurnOriginKind::Automation | TurnOriginKind::Unknown => false,
+        TurnOriginKind::ImGroup
+        | TurnOriginKind::Automation
+        | TurnOriginKind::PeerReview
+        | TurnOriginKind::Unknown => false,
     };
     if permitted
         && matches!(

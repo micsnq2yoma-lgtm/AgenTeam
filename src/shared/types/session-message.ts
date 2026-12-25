@@ -1,5 +1,6 @@
 import type { AsyncQuestionReply } from '../asyncUserQuestions';
 import type { MeetingMessageMeta } from './meeting';
+import type { PeerReviewCardPayload } from './peer-review';
 
 /**
  * Attachment info for messages
@@ -97,6 +98,8 @@ export interface SessionMessage {
     metadata?: MessageSourceMetadata;
     /** Agent Meeting message metadata (user dispatches, agent-reply speaker attribution, assistant reply). */
     meetingMeta?: MeetingMessageMeta;
+    /** ISS-041 multi-model peer-review decision card payload. */
+    peerReviewCard?: PeerReviewCardPayload;
 }
 
 export type RuntimeTurnAnchor =

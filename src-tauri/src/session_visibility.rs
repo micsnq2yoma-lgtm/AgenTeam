@@ -18,6 +18,15 @@ pub fn is_prepared_session(session: &Value) -> bool {
         .is_some_and(|state| state == "prepared")
 }
 
+pub fn is_peer_review_session(session: &Value) -> bool {
+    session
+        .get("origin")
+        .and_then(|origin| origin.get("surface"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|surface| surface == "peer_review")
+}
+
 pub(crate) fn is_hidden_or_ephemeral(session: &Value) -> bool {
     session["hidden"] == true
         || session["ephemeral"] == true
@@ -25,6 +34,7 @@ pub(crate) fn is_hidden_or_ephemeral(session: &Value) -> bool {
         || session["source"] == "ephemeral"
         || session["origin"]["kind"] == "ephemeral"
         || session["origin"]["surface"] == "ephemeral"
+        || is_peer_review_session(session)
 }
 
 pub fn is_history_visible_session(session: &Value, sessions_dir: &Path) -> bool {

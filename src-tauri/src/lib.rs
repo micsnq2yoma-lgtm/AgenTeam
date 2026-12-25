@@ -29,6 +29,7 @@ pub mod document_processing;
 mod durable_fs;
 mod durable_journal;
 mod matter;
+pub mod peer_review;
 pub mod employee_store;
 pub mod external_cli;
 mod filesystem_capacity;
@@ -1185,6 +1186,10 @@ pub fn run() {
             matter::ipc::cmd_matter_archive,
             matter::ipc::cmd_matter_snooze,
             matter::ipc::cmd_matter_create_watcher,
+            peer_review::cmd_peer_review_get_run,
+            peer_review::cmd_peer_review_list_session_runs,
+            peer_review::cmd_peer_review_cancel_run,
+            peer_review::cmd_peer_review_submit_decision,
             task::cmd_task_create_direct,
             task::cmd_task_list,
             task::audience::cmd_task_set_audience,
@@ -2136,6 +2141,9 @@ pub fn run() {
                 // become Task authority before timers rebuild, and Goal recovery
                 // starts only after the shared control plane/timers are ready.
                 matter::ipc::recover().await;
+                if let Err(err) = peer_review::global_store() {
+                    ulog_warn!("[peer_review] startup store recovery failed: {}", err.code);
+                }
                 cron_task::initialize_cron_manager(automation_app_handle.clone()).await;
                 session_goal::initialize_session_goal_manager(automation_app_handle.clone()).await;
                 // After Task and Goal startup recovery: continue what a
