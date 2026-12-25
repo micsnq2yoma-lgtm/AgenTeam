@@ -9738,7 +9738,9 @@ export async function enqueueUserMessage(
     options?.fromDesktopChatSend,
   );
   const providerRetryPending = transientProviderRetryTimer !== null;
-  const MAX_QUEUE_SIZE = 10;
+  // Defensive ceiling against runaway loop memory growth only; normal human
+  // sends and multi-agent concurrent callbacks must never be rejected.
+  const MAX_QUEUE_SIZE = 1000;
   const initialAdmissionBusy = isTurnInFlight()
     || lifecycleState.abortRequested
     || builtinInterrupt.isInterrupting()
@@ -10376,7 +10378,7 @@ export async function enqueueUserMessage(
   // Mid-turn injection: deliver via wakeGenerator so the generator can yield
   // the message to SDK stdin immediately (subprocess reads at breakpoints).
   if (isSessionBusy) {
-    // Backend queue limit (defense-in-depth — frontend also enforces limit)
+    // Defensive ceiling against runaway loop memory growth.
     // Count queueState.messageQueue + queueState.pendingMidTurnQueue + queueState.turnBoundaryQueue + the in-flight slot.
     if (!reservedTurnBoundaryItem && queuedWorkCount() >= MAX_QUEUE_SIZE) {
       return { queued: false, error: `Queue full (max ${MAX_QUEUE_SIZE})` };

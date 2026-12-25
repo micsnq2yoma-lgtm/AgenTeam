@@ -256,6 +256,9 @@ function Harness({
   sessionId = "session-selection",
   agentDir = "/workspace",
   agentError = null,
+  sessionState,
+  isLoading,
+  queuedMessages,
   ...props
 }: Partial<ComponentProps<typeof Chat>> & {
   active?: boolean;
@@ -266,6 +269,9 @@ function Harness({
   sessionId?: string;
   agentDir?: string;
   agentError?: string | null;
+  sessionState?: TabContextValue["sessionState"];
+  isLoading?: boolean;
+  queuedMessages?: TabContextValue["queuedMessages"];
 }) {
   const defaults = useContext(TabContext);
   const [sessionMeta, setSessionMeta] = useState(metadata);
@@ -285,6 +291,9 @@ function Harness({
           agentError,
           sessionMeta,
           setSessionMeta,
+          ...(sessionState !== undefined ? { sessionState } : {}),
+          ...(isLoading !== undefined ? { isLoading } : {}),
+          ...(queuedMessages !== undefined ? { queuedMessages } : {}),
           isConnected: connected,
           sendMessage: mocks.send,
           apiGet: mocks.get,
@@ -1682,3 +1691,33 @@ it("expanded workspace opens an inactive small tab on browser fullscreen activat
     view.unmount();
   }
 });
+
+it.each(["running", "starting"] as const)(
+  "allows sending additional queued messages when %s already has more than 5 queued items",
+  async (busyState) => {
+    const existingQueue = Array.from({ length: 8 }, (_, index) => ({
+      queueId: `q-${index + 1}`,
+      text: `queued item ${index + 1}`,
+      timestamp: 1000 + index,
+    }));
+    const view = render(
+      <Harness
+        sessionState={busyState}
+        isLoading
+        queuedMessages={existingQueue}
+      />,
+    );
+    try {
+      await waitFor(() => expect(mocks.input?.onSend).toBeDefined());
+      let result: boolean | void = undefined;
+      await act(async () => {
+        result = await mocks.input!.onSend("第九条用户消息");
+      });
+      expect(result).toBe(true);
+      expect(mocks.toast.warning).not.toHaveBeenCalled();
+      expect(mocks.send).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+    }
+  },
+);

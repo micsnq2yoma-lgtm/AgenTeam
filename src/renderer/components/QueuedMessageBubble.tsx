@@ -37,7 +37,7 @@ export default function QueuedMessagesPanel({ messages, onCancel, onForceExecute
       </div>
 
       {/* Message list */}
-      <div data-queued-messages-list className="max-h-40 space-y-1 overflow-y-auto">
+      <div data-queued-messages-list className="max-h-40 space-y-1 overflow-y-auto overscroll-contain">
         {messages.map((qm) => {
           const canCancel = qm.canCancel !== false && !qm.queueId.startsWith('opt-');
           const canForceExecute = qm.canForceExecute !== false && !qm.queueId.startsWith('opt-');
