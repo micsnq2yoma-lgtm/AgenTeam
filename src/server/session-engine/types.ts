@@ -73,6 +73,10 @@ export type DesktopMessageRequest = {
   beforeDispatch?: DispatchGuard;
   /** Strong app-owned Skill admission for product workflow turns. */
   requiredSystemSkill?: ProductSystemSkillRequirement;
+  /** Marks a peer-review decision dispatch turn so it never re-triggers review. */
+  isPeerReviewDecisionTurn?: boolean;
+  /** Outbox reference to mark consumed when the decision turn succeeds. */
+  peerReviewOutboxRef?: { runId: string; outboxId: string };
 } & ManualTurnContract;
 
 /** Per-send choices; Session/provider/permission authority remains with the engine. */

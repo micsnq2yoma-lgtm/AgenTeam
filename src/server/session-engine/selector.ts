@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { interruptCurrentResponse } from '../agent-session';
 import {
   getActiveRuntimeSource,
@@ -29,6 +30,17 @@ import { managementApi } from '../utils/management-api-client';
 import { cancelTaskSessionBirth } from './task-session-birth';
 import { notifySessionActivityTransition } from './activity-reporter';
 import { getSessionMetadata, updateSessionMetadata } from '../SessionStore';
+import { createManagementPeerReviewClient } from '../peer-review/rust-client';
+import {
+  acknowledgePeerReviewReminderAfterTurn,
+  prepareUserTurnWithPeerReviewReminder,
+} from '../peer-review/session-sync';
+import { parseStrictImPeerReviewDecision } from '../peer-review/im-adapter';
+import {
+  extractPeerReviewOutboxHeader,
+  getPeerReviewImDecisionHandler,
+} from '../peer-review/decision-bridge';
+import { mirrorIfChannelBound } from '../utils/im-mirror';
 import type { SessionMetadata } from '../types/session';
 import {
   legacyMetadataFromExecutionTarget,
@@ -64,24 +76,187 @@ function queryFacade(engine:SessionEngine):SessionEngine {
         const prepared = await prepareDesktopQuery(observation?.notice
           ? { ...withHandoff, queryMemoryRefresh: observation.notice }
           : withHandoff);
+
+        let pendingRunId: string | undefined;
+        let injectedCursorKey: string | undefined;
+        const rustClient = createManagementPeerReviewClient();
+        const sessionMeta = getSessionMetadata(request.sessionId);
+        if (sessionMeta?.pendingPeerReviewReminderRunId) {
+          const run = await rustClient
+            .getRun(sessionMeta.pendingPeerReviewReminderRunId)
+            .catch(() => null);
+          const reminderPrep = prepareUserTurnWithPeerReviewReminder({
+            sessionMeta,
+            userText: prepared.request.text,
+            run,
+          });
+          if (reminderPrep.injected && run) {
+            pendingRunId = run.runId;
+            injectedCursorKey = reminderPrep.cursorKey;
+            prepared.request = {
+              ...prepared.request,
+              text: reminderPrep.promptText,
+              desktopQuery: {
+                ...(prepared.request.desktopQuery ?? { visibleText: request.text }),
+                visibleText: prepared.request.desktopQuery?.visibleText ?? request.text,
+              },
+            };
+          }
+        }
+
         const result = await engine.sendDesktopMessage(prepared.request);
+        if (result.success && pendingRunId && injectedCursorKey) {
+          await acknowledgePeerReviewReminderAfterTurn({
+            sessionId: request.sessionId,
+            cursorKey: injectedCursorKey,
+            runId: pendingRunId,
+            consumedOutboxId: request.peerReviewOutboxRef?.outboxId,
+            dispatchMessageId: result.queueId,
+            updateMetadata: updateSessionMetadata,
+            ackOutbox: (id, body) => rustClient.ackOutbox(id, body),
+          }).catch(() => undefined);
+        } else if (result.success && request.peerReviewOutboxRef) {
+          await rustClient
+            .ackOutbox(request.peerReviewOutboxRef.runId, {
+              outboxId: request.peerReviewOutboxRef.outboxId,
+              dispatchMessageId: result.queueId,
+              markConsumed: true,
+            })
+            .catch(() => undefined);
+        }
         return { ...result, ...(prepared.needsReselect ? { agentMentionsNeedReselect: true } : {}) };
       };
       if (request.queryMemoryRefresh) return send();
       return withMemoryRefresh(request.workspacePath, send, result => result.success);
     },
-    enqueueImMessage(request) {
-      return withMemoryRefresh(request.workspacePath, observation => engine.enqueueImMessage(observation.notice
-        // The adapter merges CHANNEL_CONTEXT into this envelope instead of adding a second one.
-        ? { ...request, message: appendMemoryRefresh(request.message, observation.notice), channelPrimaryReminder: true }
-        : request), result => result.success);
+    async enqueueImMessage(request) {
+      const sessionMeta = getSessionMetadata(request.sessionId);
+      const rustClient = createManagementPeerReviewClient();
+      const rawSessionRuns = await rustClient
+        .listSessionRuns(request.sessionId)
+        .catch(() => [] as Awaited<ReturnType<typeof rustClient.listSessionRuns>>);
+      const sessionRuns = Array.isArray(rawSessionRuns) ? rawSessionRuns : [];
+      const waitingRuns = sessionRuns.filter((r) => r.phase === 'wait_for_user');
+      let pendingRun: Awaited<ReturnType<typeof rustClient.getRun>> | null =
+        (sessionMeta?.pendingPeerReviewReminderRunId
+          ? sessionRuns.find((r) => r.runId === sessionMeta.pendingPeerReviewReminderRunId)
+          : undefined) ?? null;
+      if (!pendingRun && sessionMeta?.pendingPeerReviewReminderRunId) {
+        pendingRun = await rustClient
+          .getRun(sessionMeta.pendingPeerReviewReminderRunId)
+          .catch(() => null);
+      }
+
+      const candidateWaitingRuns =
+        waitingRuns.length > 0
+          ? waitingRuns
+          : pendingRun && pendingRun.phase === 'wait_for_user'
+            ? [pendingRun]
+            : [];
+
+      if (candidateWaitingRuns.length > 0) {
+        const parsed = parseStrictImPeerReviewDecision(request.message, candidateWaitingRuns);
+        if (parsed.kind === 'needs_disambiguation' || parsed.kind === 'missing_dimensions') {
+          void mirrorIfChannelBound({
+            sessionId: request.sessionId,
+            role: 'assistant',
+            text: parsed.message,
+          });
+          return { success: true };
+        }
+        if (parsed.kind === 'parsed') {
+          const targetRun = candidateWaitingRuns.find((r) => r.runId === parsed.runId);
+          const expectedRevision = targetRun?.revision ?? pendingRun?.revision ?? 0;
+          const submitDecision = getPeerReviewImDecisionHandler();
+          if (submitDecision) {
+            await submitDecision({
+              runId: parsed.runId,
+              submissionId: randomUUID(),
+              action: 'confirm',
+              selections: parsed.selections,
+              customNote: parsed.customNote,
+              expectedRevision,
+            });
+          } else {
+            await rustClient.submitDecision(parsed.runId, {
+              runId: parsed.runId,
+              submissionId: randomUUID(),
+              action: 'confirm',
+              selections: parsed.selections,
+              customNote: parsed.customNote,
+              expectedRevision,
+            });
+          }
+          return { success: true };
+        }
+      }
+
+      const reminderPrep = prepareUserTurnWithPeerReviewReminder({
+        sessionMeta,
+        userText: request.message,
+        run: pendingRun,
+      });
+      const enrichedRequest = reminderPrep.injected
+        ? { ...request, message: reminderPrep.promptText, channelPrimaryReminder: true }
+        : request;
+
+      const result = await withMemoryRefresh(
+        enrichedRequest.workspacePath,
+        observation =>
+          engine.enqueueImMessage(
+            observation.notice
+              // The adapter merges CHANNEL_CONTEXT into this envelope instead of adding a second one.
+              ? {
+                  ...enrichedRequest,
+                  message: appendMemoryRefresh(enrichedRequest.message, observation.notice),
+                  channelPrimaryReminder: true,
+                }
+              : enrichedRequest,
+          ),
+        res => res.success,
+      );
+
+      if (result.success && reminderPrep.injected && reminderPrep.cursorKey && pendingRun) {
+        await acknowledgePeerReviewReminderAfterTurn({
+          sessionId: request.sessionId,
+          cursorKey: reminderPrep.cursorKey,
+          runId: pendingRun.runId,
+          updateMetadata: updateSessionMetadata,
+        }).catch(() => undefined);
+      }
+      return result;
     },
-    enqueueInboxMessage(request) {
-      return withMemoryRefresh(request.workspacePath, observation => engine.enqueueInboxMessage(observation.notice
-        // Builtin already treats Inbox input as owning its envelope; external
-        // Runtimes need the flag when the event has no session-inbox origin.
-        ? { ...request, text: appendMemoryRefresh(request.text, observation.notice), channelPrimaryReminder: true }
-        : request), result => result.queued && !result.error);
+    async enqueueInboxMessage(request) {
+      const { ref: peerReviewOutboxRef, cleanText } = extractPeerReviewOutboxHeader(request.text);
+      const normalizedRequest = peerReviewOutboxRef
+        ? { ...request, text: cleanText }
+        : request;
+      const result = await withMemoryRefresh(
+        normalizedRequest.workspacePath,
+        observation =>
+          engine.enqueueInboxMessage(
+            observation.notice
+              // Builtin already treats Inbox input as owning its envelope; external
+              // Runtimes need the flag when the event has no session-inbox origin.
+              ? {
+                  ...normalizedRequest,
+                  text: appendMemoryRefresh(normalizedRequest.text, observation.notice),
+                  channelPrimaryReminder: true,
+                }
+              : normalizedRequest,
+          ),
+        res => res.queued && !res.error,
+      );
+      if (peerReviewOutboxRef && result.queued && !result.error) {
+        const rustClient = createManagementPeerReviewClient();
+        await rustClient
+          .ackOutbox(peerReviewOutboxRef.runId, {
+            outboxId: peerReviewOutboxRef.outboxId,
+            markConsumed: true,
+          })
+          .catch(() => undefined);
+      }
+      return result;
     },
     async respondPermission(...args) {
       const accepted = await engine.respondPermission(...args);

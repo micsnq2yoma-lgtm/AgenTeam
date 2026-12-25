@@ -2,6 +2,11 @@ import { loadHostSystemSkill, withHostSkill } from './host-system-skill';
 import { hubErrorMessage } from '../shared/terminalReason';
 import { joinAssistantTextBlocks } from '../shared/silentReply';
 import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
+import {
+  PEER_REVIEW_AUTO_DENY_MESSAGE,
+  peerReviewToolDenial,
+  validateCallerWorkspacePath,
+} from './peer-review/guardrails';
 import { BuiltinCuseHookCoordinator } from './tools/cuse-companion-bridge';
 const builtinCuseHooks = new BuiltinCuseHookCoordinator();
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
@@ -12177,16 +12182,33 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           employeeId: currentProductSessionMeta?.employeeId,
         })
       : undefined;
+    const isPeerReviewSession = currentProductSessionMeta?.origin?.surface === 'peer_review';
     const soulHomeDir = teamPaths?.soulHomeDir || agentDir || undefined;
-    const executionCwd = teamPaths?.executionCwd || agentDir;
+    const executionCwd = isPeerReviewSession
+      ? (currentProductSessionMeta?.agentDir || agentDir)
+      : (teamPaths?.executionCwd || agentDir);
     const guardContext = () => ({
       sessionId, employeeId: currentProductSessionMeta?.employeeId, workspacePath: soulHomeDir, cwd: executionCwd,
     });
     const additionalReadWriteDirs = teamPaths?.additionalReadWriteDirs ?? [];
-    const sdkAdditionalDirectories = buildClaudeAdditionalDirectories(
-      additionalReadWriteDirs,
-      launchProjectionClaudeProjectDir,
-    );
+    const sdkAdditionalDirectories = [
+      ...buildClaudeAdditionalDirectories(
+        additionalReadWriteDirs,
+        launchProjectionClaudeProjectDir,
+      ),
+    ];
+    if (isPeerReviewSession) {
+      const callerWs = currentProductSessionMeta?.peerReviewRunContext?.callerWorkspacePath;
+      if (callerWs) {
+        const validatedCallerWs = validateCallerWorkspacePath(
+          callerWs,
+          currentProductSessionMeta?.peerReviewRunContext?.homeDir,
+        );
+        if (validatedCallerWs && !sdkAdditionalDirectories.includes(validatedCallerWs)) {
+          sdkAdditionalDirectories.push(validatedCallerWs);
+        }
+      }
+    }
     // Managed projects live under ~/.agenteam/projects; the SDK's upward
     // CLAUDE.md walk must not inherit the assistant workspace's own file.
     const claudeMdExcludes = resolveAncestorClaudeMdExcludes(executionCwd);
@@ -12414,6 +12436,25 @@ async function startStreamingSession(preWarm = false): Promise<void> {
 
         const denial = coordinatorToolDenial(guardContext(), toolName, input);
         if (denial) return { behavior: 'deny' as const, message: denial };
+        const currentSessionOrigin = getSessionMetadata(sessionId)?.origin;
+        const peerReviewDenial = peerReviewToolDenial(
+          { ...guardContext(), origin: currentSessionOrigin },
+          toolName,
+          input,
+        );
+        if (peerReviewDenial) {
+          return { behavior: 'deny' as const, message: peerReviewDenial };
+        }
+        if (
+          currentSessionOrigin?.surface === 'peer_review' &&
+          (toolName === 'AskUserQuestion' || toolName === 'ExitPlanMode' || toolName === 'EnterPlanMode')
+        ) {
+          return {
+            behavior: 'deny' as const,
+            message: PEER_REVIEW_AUTO_DENY_MESSAGE,
+            interrupt: false,
+          };
+        }
         if (currentGroupToolDenied(toolName, options.mcpServer)) {
           return { behavior: 'deny' as const, message: 'Tool unavailable for this group request' };
         }
@@ -12768,6 +12809,14 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           }
         }
 
+        if (getSessionMetadata(sessionId)?.origin?.surface === 'peer_review') {
+          return {
+            behavior: 'deny' as const,
+            message: PEER_REVIEW_AUTO_DENY_MESSAGE,
+            interrupt: false,
+          };
+        }
+
         const decision = await checkToolPermission(
           toolName,
           input,
@@ -12804,6 +12853,21 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               const pre = input as PreToolUseHookInput;
               const denial = coordinatorPreToolUse(guardContext(), pre.tool_name, pre.tool_input);
               if (denial) return denial;
+              const peerReviewOrigin = getSessionMetadata(sessionId)?.origin;
+              const peerReviewPreDenial = peerReviewToolDenial(
+                { ...guardContext(), origin: peerReviewOrigin },
+                pre.tool_name,
+                pre.tool_input,
+              );
+              if (peerReviewPreDenial) {
+                return {
+                  hookSpecificOutput: {
+                    hookEventName: 'PreToolUse' as const,
+                    permissionDecision: 'deny' as const,
+                    permissionDecisionReason: peerReviewPreDenial,
+                  },
+                };
+              }
               if (currentGroupToolDenied(pre.tool_name, pre.mcp_server)) return {
                 hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
                   permissionDecision: 'deny' as const, permissionDecisionReason: 'Tool unavailable for this group request' },

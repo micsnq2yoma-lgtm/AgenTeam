@@ -1,4 +1,5 @@
 import { assertCoordinatorRuntimePermission, shouldEnforceReadOnlyGuardrail } from '../employees/coordinator-guardrails';
+import { PEER_REVIEW_AUTO_DENY_MESSAGE, validateCallerWorkspacePath } from '../peer-review/guardrails';
 import { detectCuseInvocation, ExternalCuseBridgeTracker } from '../tools/cuse-companion-bridge';
 
 const externalCuseBridge = new ExternalCuseBridgeTracker();
@@ -4801,8 +4802,11 @@ async function _doStartExternalSession(options: {
     sessionId: options.sessionId,
     employeeId: existingMetadataAtStart?.employeeId,
   });
+  const isPeerReviewSession = existingMetadataAtStart?.origin?.surface === 'peer_review';
   const soulHomeDir = teamPaths.soulHomeDir || options.workspacePath;
-  const executionCwd = teamPaths.executionCwd || options.workspacePath;
+  const executionCwd = isPeerReviewSession
+    ? (existingMetadataAtStart?.agentDir || teamPaths.executionCwd || options.workspacePath)
+    : (teamPaths.executionCwd || options.workspacePath);
   const additionalReadWriteDirs = teamPaths.additionalReadWriteDirs;
 
   const sessionPromptOptions = async () => {
@@ -5307,16 +5311,34 @@ async function _doStartExternalSession(options: {
           ),
         ).map((plugin) => plugin.path).sort()
       : undefined;
-    const runtimeAdditionalDirectories = runtimeType === 'claude-code'
+    const effectiveExecutionCwd = executionCwd;
+    const baseAdditionalDirectories = runtimeType === 'claude-code'
       ? buildClaudeAdditionalDirectories(
           additionalReadWriteDirs,
           externalSkillAdmission.claudeProjectDir,
         )
       : additionalReadWriteDirs;
+    const runtimeAdditionalDirectories = [...baseAdditionalDirectories];
+    if (
+      isPeerReviewSession &&
+      (runtimeType === 'claude-code' || runtimeType === 'antigravity') &&
+      (runtimeType !== 'claude-code' || runtimePermissionMode === 'plan')
+    ) {
+      const callerWs = existingMetadataAtStart?.peerReviewRunContext?.callerWorkspacePath;
+      if (callerWs) {
+        const validatedCallerWs = validateCallerWorkspacePath(
+          callerWs,
+          existingMetadataAtStart?.peerReviewRunContext?.homeDir,
+        );
+        if (validatedCallerWs && !runtimeAdditionalDirectories.includes(validatedCallerWs)) {
+          runtimeAdditionalDirectories.push(validatedCallerWs);
+        }
+      }
+    }
     const launchKey = claudePluginDirs && claudeLaunchKey({
       sessionId: options.sessionId, workspacePath: options.workspacePath, scenario: options.scenario,
       model: startModel, permissionMode: startPermissionMode, reasoningEffort: startReasoningEffort,
-      envPolicy: resolvedEnvPolicy, executionCwd, soulHomeDir,
+      envPolicy: resolvedEnvPolicy, executionCwd: effectiveExecutionCwd, soulHomeDir,
       additionalDirectories: runtimeAdditionalDirectories, pluginDirs: claudePluginDirs,
       systemPromptAppend, skillRevision: externalSkillAdmission.revision,
     });
@@ -5324,16 +5346,18 @@ async function _doStartExternalSession(options: {
       ? agyWarmKey(options.sessionId, options.workspacePath, options.scenario,
           startModel, startPermissionMode, startReasoningEffort, externalSkillAdmission.revision, resolvedEnvPolicy)
       : undefined;
-    const enforceReadOnlyGuardrail = shouldEnforceReadOnlyGuardrail({
-      sessionId: options.sessionId,
-      employeeId: existingMetadataAtStart?.employeeId,
-      runtime: runtimeType,
-    });
+    const enforceReadOnlyGuardrail =
+      isPeerReviewSession ||
+      shouldEnforceReadOnlyGuardrail({
+        sessionId: options.sessionId,
+        employeeId: existingMetadataAtStart?.employeeId,
+        runtime: runtimeType,
+      });
     const process = await runtime.startSession(
       {
         sessionId: options.sessionId,
         workspacePath: soulHomeDir,
-        executionCwd,
+        executionCwd: effectiveExecutionCwd,
         ...(runtimeAdditionalDirectories.length > 0
           ? { additionalDirectories: runtimeAdditionalDirectories }
           : {}),
@@ -10669,6 +10693,29 @@ function dispatchExternalToolResult(
 function autoDenyNonInteractiveRequest(
   event: Extract<UnifiedEvent, { kind: 'permission_request' }>,
 ): boolean {
+  const peerReviewSessionId = getExternalLifecycleSessionId() || getCurrentBoundSessionId();
+  if (
+    peerReviewSessionId &&
+    getExternalSessionMetadata(peerReviewSessionId)?.origin?.surface === 'peer_review'
+  ) {
+    const active = getExternalActivePair();
+    if (active) {
+      void active.runtime
+        .respondPermission(
+          active.process,
+          event.requestId,
+          'deny',
+          PEER_REVIEW_AUTO_DENY_MESSAGE,
+        )
+        .catch((err) =>
+          console.error(
+            `[external-session] peer-review auto-deny failed for requestId=${event.requestId}:`,
+            err,
+          ),
+        );
+    }
+    return true;
+  }
   const scenario = getExternalLifecycleScenario();
   if (scenario.type === 'desktop') return false;
   if (event.toolName !== 'AskUserQuestion') return false;

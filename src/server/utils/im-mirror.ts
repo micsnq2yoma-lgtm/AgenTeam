@@ -31,6 +31,7 @@ import type { ResolvedImagePayload } from '../runtimes/types';
 import { cancellableFetch } from './cancellation';
 import { managementRequestHeaders } from './management-api-client';
 import { assistantChannelBody } from '../session-core/channel-delivery';
+import { getSessionMetadata } from '../SessionStore';
 
 export interface MirrorImage {
     mimeType: string;
@@ -116,6 +117,7 @@ const LOG = '[mirror]';
  * misbehaving channel can't bring down the desktop turn.
  */
 export async function mirrorIfChannelBound(payload: MirrorPayload): Promise<void> {
+    if (getSessionMetadata(payload.sessionId)?.origin?.surface === 'peer_review') return;
     if (payload.channelDeliveryMode === 'tool_only') return;
     const port = process.env.AGENTEAM_MANAGEMENT_PORT;
     if (!port) return;

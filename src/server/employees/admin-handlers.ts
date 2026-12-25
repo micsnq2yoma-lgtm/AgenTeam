@@ -1,4 +1,5 @@
 import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../shared/types/employee';
+import { applyAdvisoryTeamMemberDefaults } from '../peer-review/team-binding';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -728,6 +729,18 @@ export async function handleEmployeeHire(
   const effectiveRuntimeSource: RuntimeSource | undefined =
     resolvedOverrides.resolved.runtimeSource;
 
+  const advisoryDefaults = applyAdvisoryTeamMemberDefaults(
+    {
+      runtime: effectiveRuntime,
+      permissionMode: resolvedOverrides.resolved.permissionMode,
+      coordinatorGuardrails,
+    },
+    identity.project?.templateId,
+  );
+  const effectiveCoordinatorGuardrails: CoordinatorGuardrails | undefined =
+    advisoryDefaults.coordinatorGuardrails;
+  const effectivePermissionMode = advisoryDefaults.permissionMode;
+
   let personaPath: string | undefined;
   if (personaText) {
     try {
@@ -756,9 +769,9 @@ export async function handleEmployeeHire(
     name,
     ...(roleTitle ? { roleTitle } : {}),
     defaultTarget,
-    ...(coordinatorGuardrails ? { coordinatorGuardrails } : {}),
-    ...(resolvedOverrides.resolved.permissionMode
-      ? { permissionMode: resolvedOverrides.resolved.permissionMode }
+    ...(effectiveCoordinatorGuardrails ? { coordinatorGuardrails: effectiveCoordinatorGuardrails } : {}),
+    ...(effectivePermissionMode
+      ? { permissionMode: effectivePermissionMode }
       : {}),
     activeSessionId: sessionId,
     archivedSessionIds: [],
@@ -802,8 +815,8 @@ export async function handleEmployeeHire(
           ...(resolvedOverrides.resolved.reasoningEffort
             ? { reasoningEffort: resolvedOverrides.resolved.reasoningEffort }
             : {}),
-          ...(resolvedOverrides.resolved.permissionMode
-            ? { permissionMode: resolvedOverrides.resolved.permissionMode }
+          ...(effectivePermissionMode
+            ? { permissionMode: effectivePermissionMode }
             : {}),
           employeeId,
         },
@@ -871,8 +884,8 @@ export async function handleEmployeeHire(
     if (resolvedOverrides.resolved.reasoningEffort !== undefined) {
       metadata.reasoningEffort = resolvedOverrides.resolved.reasoningEffort;
     }
-    if (resolvedOverrides.resolved.permissionMode !== undefined) {
-      metadata.permissionMode = resolvedOverrides.resolved.permissionMode;
+    if (effectivePermissionMode !== undefined) {
+      metadata.permissionMode = effectivePermissionMode;
     }
     if (resolvedOverrides.resolved.providerRoute !== undefined) {
       metadata.providerRoute = resolvedOverrides.resolved.providerRoute;

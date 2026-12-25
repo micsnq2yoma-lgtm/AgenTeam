@@ -160,6 +160,7 @@ const COMMON_PREFIXES = [
   '/api/cc-plugin/',
   '/api/command-item/',
   '/api/command-items',
+  '/api/peer-review/',
   '/api/plugins/',
   '/api/project-capability/',
   '/api/rules',

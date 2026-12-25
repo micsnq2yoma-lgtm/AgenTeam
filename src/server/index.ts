@@ -634,6 +634,8 @@ import { handleSessionConfigRoute } from './routes/session-config';
 import { handleImModelRoute } from './routes/im-model-selection';
 import { handleTeamSessionConfigRoute } from './routes/team-session-config';
 import { handleSessionOperationRoute } from './routes/session-operations';
+import { handlePeerReviewRoute } from './routes/peer-review';
+import { getPeerReviewRouteDeps } from './peer-review/runtime-service';
 import {
   handleGoalExecuteSyncRoute,
   handleTaskExecuteSyncRoute,
@@ -3573,6 +3575,15 @@ async function main() {
       );
       if (sessionOperationRouteResponse) {
         return sessionOperationRouteResponse;
+      }
+
+      const peerReviewRouteResponse = await handlePeerReviewRoute(
+        pathname,
+        request,
+        getPeerReviewRouteDeps(),
+      );
+      if (peerReviewRouteResponse) {
+        return peerReviewRouteResponse;
       }
 
       // CC SessionStart hook receiver (v0.1.59)
@@ -12369,6 +12380,10 @@ description: >
   // finishes. `getShellEnv()` keeps returning the platform fallback PATH until
   // then — sufficient for common binary lookups (.agenteam/bin, homebrew, nvm,
   // fnm, volta, pnpm, cargo all in fallback).
+  // Eagerly register the peer-review IM decision bridge at boot so incoming IM
+  // decisions never fall back to an unregistered stub before any HTTP route runs.
+  getPeerReviewRouteDeps();
+
   import('./utils/shell').then(({ warmupShellPath, getShellPath }) => {
     warmupShellPath().then(() => {
       console.log('[server] Startup PATH:', getShellPath());
