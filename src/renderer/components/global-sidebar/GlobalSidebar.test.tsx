@@ -3519,6 +3519,49 @@ describe('GlobalSidebar rail flyout', () => {
       expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
     });
   });
+
+  it('does not render the auto-dispatch row under an expanded team in the sidebar', async () => {
+    mocks.isTauri = true;
+    mocks.projects.push({
+      id: 'team-dispatch',
+      agentId: 'team-dispatch',
+      name: '派单团队',
+      path: '/work/dispatch-team',
+    });
+    mocks.taskData.sessions.push({
+      id: 'sess-dispatch',
+      agentDir: '/work/dispatch-team',
+      title: '项目负责人',
+      createdAt: '2026-07-21T11:00:00.000Z',
+      lastActiveAt: '2026-07-21T11:30:00.000Z',
+    });
+    mocks.invoke.mockImplementation(async (cmd: string): Promise<unknown> => {
+      if (cmd === 'cmd_list_employees') return [];
+      if (cmd === 'cmd_dispatch_team_status') {
+        return {
+          enabled: true,
+          paused: false,
+          active: 1,
+          queueLength: 2,
+          metered: null,
+          pools: [{ name: 'Codex', state: 'limited' }],
+          assistants: [{ id: 'temp', title: '检查文档', pending: true, running: true, pinned: false }],
+        };
+      }
+      return undefined;
+    });
+
+    renderSidebar();
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    expandAllTeamCards();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText('自动调度')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /自动调度|进行中|排队中/ })).not.toBeInTheDocument();
+  });
 });
 
 describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries (req #44)', () => {
