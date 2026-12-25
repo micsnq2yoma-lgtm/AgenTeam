@@ -3944,9 +3944,11 @@ export class CodexRuntime implements AgentRuntime {
       `platform=${context.platform ?? process.platform} codexHome=${context.codexHome ? '<managed>' : '<default>'}`,
     );
     const effectiveCwd = options.executionCwd || options.workspacePath;
-    const additionalWritableRoots = (options.additionalDirectories ?? []).filter(
-      (dir): dir is string => typeof dir === 'string' && dir.trim().length > 0,
-    );
+    const additionalWritableRoots = isReadOnlyGuarded
+      ? []
+      : (options.additionalDirectories ?? []).filter(
+          (dir): dir is string => typeof dir === 'string' && dir.trim().length > 0,
+        );
     const spawnStart = benchmarkNow();
     let proc: Subprocess;
     try {

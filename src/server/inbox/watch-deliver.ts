@@ -58,6 +58,13 @@ export async function deliverSessionWatchEvents(
   payload: ReplyPayload,
   inboxMetas: readonly InboxTurnMeta[] = [],
 ): Promise<void> {
+  try {
+    const { deliverPeerReviewTurnSink } = await import('../peer-review/turn-sink');
+    await deliverPeerReviewTurnSink(currentSessionId, payload);
+  } catch (err) {
+    console.error('[peer-review] turn-end sink delivery failed:', err);
+  }
+
   const watches = listPendingSessionWatches();
   // The turn owner coordinates one local notification before either delivery
   // can yield. Each network route keeps its own source-owned settlement.

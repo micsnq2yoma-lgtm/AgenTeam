@@ -50,6 +50,8 @@ export interface SeatTurnExecutionResult {
   errorMessage?: string;
   /** True only when the failure happened BEFORE the request was dispatched to the model/runtime. */
   failedBeforeDispatch?: boolean;
+  /** True when the target Sidecar's turn-end hook has already submitted this attempt to Rust `/sink`. */
+  alreadySunk?: boolean;
   toolCalls?: PeerReviewToolCallRecord[];
   runSessionId?: string;
 }
@@ -63,9 +65,22 @@ export interface SeatTurnRunnerInput {
   prompt: string;
   lockedConfig: PeerReviewLockedLaunchConfig;
   signal: AbortSignal;
+  /** Optional ballot nonce persisted onto `peerReviewRunContext` for direct Sidecar `/sink`. */
+  ballotNonce?: string;
+  /** Optional caller workspace path persisted onto `peerReviewRunContext` for `--add-dir` binding. */
+  callerWorkspacePath?: string;
+  /** When true (synthesis / repair), Sidecar writes a staging file instead of posting `/sink` directly. */
+  captureOnly?: boolean;
   /** Optional existing runSessionId for single-shot synthesis JSON repair. */
   reuseRunSessionId?: string;
   callbacks: SeatTurnCallbacks;
+}
+
+export interface PeerReviewLifecycleHooks {
+  /** Invoked whenever `cardPayload` is created or updated (e.g. entering `wait_for_user` or after decision). */
+  onCardUpdated?: (run: PeerReviewRun) => Promise<void> | void;
+  /** Invoked once when a run completes synthesis and enters `wait_for_user`. */
+  onWaitForUser?: (run: PeerReviewRun) => Promise<void> | void;
 }
 
 export type SeatTurnRunner = (input: SeatTurnRunnerInput) => Promise<SeatTurnExecutionResult>;
@@ -137,6 +152,7 @@ export class PeerReviewOrchestrator {
     private readonly rustClient: PeerReviewRustClient,
     private readonly seatRunner: SeatTurnRunner,
     private readonly abortSession?: SessionAborter,
+    private readonly lifecycleHooks?: PeerReviewLifecycleHooks,
   ) {}
 
   private registerAbortController(runId: string, controller: AbortController): () => void {
@@ -284,7 +300,14 @@ export class PeerReviewOrchestrator {
       }),
     );
 
-    return this.rustClient.getRun(run.runId);
+    const finalRun = await this.rustClient.getRun(run.runId);
+    if (finalRun.cardPayload) {
+      await this.lifecycleHooks?.onCardUpdated?.(finalRun);
+    }
+    if (finalRun.phase === 'wait_for_user') {
+      await this.lifecycleHooks?.onWaitForUser?.(finalRun);
+    }
+    return finalRun;
   }
 
   private async executeRound2(
@@ -330,7 +353,14 @@ export class PeerReviewOrchestrator {
       }),
     );
 
-    return this.rustClient.getRun(run.runId);
+    const finalRun = await this.rustClient.getRun(run.runId);
+    if (finalRun.cardPayload) {
+      await this.lifecycleHooks?.onCardUpdated?.(finalRun);
+    }
+    if (finalRun.phase === 'wait_for_user') {
+      await this.lifecycleHooks?.onWaitForUser?.(finalRun);
+    }
+    return finalRun;
   }
 
   private async executeSynthesis(
@@ -389,6 +419,8 @@ export class PeerReviewOrchestrator {
       lockedConfig,
       inactivityTimeoutMs: run.policy.inactivityTimeoutMs,
       hardTimeoutMs: run.policy.synthesisHardTimeoutMs,
+      callerWorkspacePath: input.callerWorkspacePath,
+      captureOnly: true,
     });
 
     const audit = auditPeerReviewToolTrajectory(synthResult.toolCalls ?? [], {
@@ -425,6 +457,8 @@ export class PeerReviewOrchestrator {
         lockedConfig,
         inactivityTimeoutMs: SYNTHESIS_REPAIR_TIMEOUT_MS,
         hardTimeoutMs: SYNTHESIS_REPAIR_TIMEOUT_MS,
+        callerWorkspacePath: input.callerWorkspacePath,
+        captureOnly: true,
         reuseRunSessionId: synthResult.runSessionId,
         skipDispatchedStateUpdate: true,
       });
@@ -461,7 +495,14 @@ export class PeerReviewOrchestrator {
       });
     }
 
-    return this.rustClient.getRun(run.runId);
+    const finalRun = await this.rustClient.getRun(run.runId);
+    if (finalRun.cardPayload) {
+      await this.lifecycleHooks?.onCardUpdated?.(finalRun);
+    }
+    if (finalRun.phase === 'wait_for_user') {
+      await this.lifecycleHooks?.onWaitForUser?.(finalRun);
+    }
+    return finalRun;
   }
 
   private async executeSeatWithGuardrails(params: {
@@ -512,6 +553,9 @@ export class PeerReviewOrchestrator {
       lockedConfig,
       inactivityTimeoutMs: params.inactivityTimeoutMs,
       hardTimeoutMs: params.hardTimeoutMs,
+      ballotNonce: params.ballotNonce,
+      callerWorkspacePath: params.callerWorkspacePath,
+      captureOnly: false,
     });
 
     // D3-A: Only retry once when failure occurred strictly BEFORE dispatch (connection/setup failure).
@@ -531,7 +575,24 @@ export class PeerReviewOrchestrator {
         lockedConfig,
         inactivityTimeoutMs: params.inactivityTimeoutMs,
         hardTimeoutMs: params.hardTimeoutMs,
+        ballotNonce: params.ballotNonce,
+        callerWorkspacePath: params.callerWorkspacePath,
+        captureOnly: false,
       });
+    }
+
+    if (result.status === 'succeeded' && typeof result.rawContent === 'string') {
+      this.rememberDraft(
+        params.run.runId,
+        `${params.target}:${params.seatSpec.seatId}`,
+        result.rawContent,
+      );
+    }
+
+    // If the target Sidecar's turn-end hook already submitted this attempt to
+    // Rust `/sink`, do not double-submit.
+    if (result.alreadySunk) {
+      return;
     }
 
     const audit = auditPeerReviewToolTrajectory(result.toolCalls ?? [], {
@@ -541,11 +602,6 @@ export class PeerReviewOrchestrator {
     });
 
     if (result.status === 'succeeded' && typeof result.rawContent === 'string') {
-      this.rememberDraft(
-        params.run.runId,
-        `${params.target}:${params.seatSpec.seatId}`,
-        result.rawContent,
-      );
       const ballots = extractSeatBallots(
         result.rawContent,
         params.ballotNonce,
@@ -588,6 +644,9 @@ export class PeerReviewOrchestrator {
     lockedConfig: PeerReviewLockedLaunchConfig;
     inactivityTimeoutMs: number;
     hardTimeoutMs: number;
+    ballotNonce?: string;
+    callerWorkspacePath?: string;
+    captureOnly?: boolean;
     reuseRunSessionId?: string;
     skipDispatchedStateUpdate?: boolean;
   }): Promise<SeatTurnExecutionResult> {
@@ -624,6 +683,9 @@ export class PeerReviewOrchestrator {
         prompt: params.prompt,
         lockedConfig: params.lockedConfig,
         signal: controller.signal,
+        ballotNonce: params.ballotNonce,
+        callerWorkspacePath: params.callerWorkspacePath,
+        captureOnly: params.captureOnly,
         reuseRunSessionId: params.reuseRunSessionId,
         callbacks: {
           onDispatched: async (runSessionId) => {
@@ -809,7 +871,14 @@ export class PeerReviewOrchestrator {
         getOtherSeatSessionIds: () => [],
       });
     }
-    return this.rustClient.getRun(run.runId);
+    const finalRun = await this.rustClient.getRun(run.runId);
+    if (finalRun.cardPayload) {
+      await this.lifecycleHooks?.onCardUpdated?.(finalRun);
+    }
+    if (finalRun.phase === 'wait_for_user') {
+      await this.lifecycleHooks?.onWaitForUser?.(finalRun);
+    }
+    return finalRun;
   }
 
   /**
@@ -845,10 +914,14 @@ export class PeerReviewOrchestrator {
       });
     }
 
-    return this.rustClient.ackOutbox(decidedRun.runId, {
+    const ackedRun = await this.rustClient.ackOutbox(decidedRun.runId, {
       outboxId: pendingOutbox.outboxId,
       dispatchMessageId: delivered.dispatchMessageId,
       markConsumed: false,
     });
+    if (ackedRun.cardPayload) {
+      await this.lifecycleHooks?.onCardUpdated?.(ackedRun);
+    }
+    return ackedRun;
   }
 }

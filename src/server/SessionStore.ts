@@ -3004,6 +3004,7 @@ export async function updateSessionMetadata(
         | 'meetingAssistantCursorMessageId'
         | 'peerReviewCursorMessageId'
         | 'pendingPeerReviewReminderRunId'
+        | 'peerReviewRunContext'
     >> & {
         /** Pin intent. SessionStore owns the canonical ordering timestamp. */
         pinned?: boolean;

@@ -37,6 +37,17 @@ import {
   resolvePersistedRuntimeBinding,
 } from '../../shared/integrated-runtimes/identity';
 
+export interface PeerReviewRunContext {
+  runId: string;
+  target: 'r1' | 'r2' | 'synthesis';
+  seatId?: string;
+  attempt: number;
+  fence: number;
+  ballotNonce?: string;
+  callerWorkspacePath?: string;
+  captureOnly?: boolean;
+}
+
 /**
  * Session statistics for tracking usage
  */
@@ -80,6 +91,8 @@ export interface SessionMetadata {
   peerReviewCursorMessageId?: string;
   /** Run ID of a pending peer-review card awaiting one-time `<system-reminder>` injection on the next user turn. */
   pendingPeerReviewReminderRunId?: string;
+  /** Per-attempt execution context for isolated `origin.surface === 'peer_review'` seat/moderator sessions. */
+  peerReviewRunContext?: PeerReviewRunContext;
   /** Product-owned hidden maintenance marker. Ordinary automation sessions leave this unset. */
   systemMaintenanceKind?: SystemMaintenanceSessionKind;
   /** Legacy channel/source metadata; use `origin` for product/statistics origin. */
