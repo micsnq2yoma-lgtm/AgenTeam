@@ -2279,6 +2279,8 @@ pre code {
 :where(html) {
   --chat-surface: var(--paper-elevated);
   --chat-surface-a0: var(--paper-elevated-a0);
+  --meeting-surface: var(--paper-elevated);
+  --meeting-surface-a0: var(--paper-elevated-a0);
   --workspace-panel-bg: var(--paper-elevated);
   --accent-text: var(--accent);
   --user-bubble-bg: color-mix(in srgb, var(--ink) 5%, var(--paper));
@@ -4431,6 +4433,8 @@ html[data-color-scheme='dark'] {
 html[data-theme-id='court'] {
   --chat-surface: var(--paper);
   --chat-surface-a0: var(--paper-a0);
+  --meeting-surface: var(--paper);
+  --meeting-surface-a0: var(--paper-a0);
   --workspace-panel-bg: var(--paper);
   --brand-mark-lead: var(--accent);
   --agent-avatar-lead: var(--accent);

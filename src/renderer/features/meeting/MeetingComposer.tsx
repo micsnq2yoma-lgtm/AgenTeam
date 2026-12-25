@@ -651,7 +651,7 @@ export const MeetingComposer = forwardRef<MeetingComposerHandle, MeetingComposer
         <div
           className="pointer-events-none absolute inset-x-0 bottom-0 h-32"
           style={{
-            background: 'linear-gradient(to bottom, var(--chat-surface-a0), var(--chat-surface) 60%)',
+            background: 'linear-gradient(to bottom, var(--meeting-surface-a0), var(--meeting-surface) 60%)',
           }}
           aria-hidden="true"
           data-testid="meeting-composer-fade"

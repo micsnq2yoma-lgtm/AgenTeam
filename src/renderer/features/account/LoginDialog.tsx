@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import brandMark from '@/assets/brand/agenteam-mark.svg';
-import { CloseIcon } from '@/components/icons';
+import { AgenTeamBrandMarkIcon, CloseIcon } from '@/components/icons';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { openExternal } from '@/utils/openExternal';
@@ -45,12 +44,9 @@ export function LoginDialog({
       >
         <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <img
-              src={brandMark}
-              alt=""
+            <AgenTeamBrandMarkIcon
               aria-hidden="true"
-              draggable={false}
-              className="h-8 w-8 shrink-0 object-contain"
+              className="h-8 w-8 shrink-0"
             />
             <h2 className="min-w-0 truncate text-base font-semibold leading-tight text-[var(--ink)]">{title}</h2>
           </div>

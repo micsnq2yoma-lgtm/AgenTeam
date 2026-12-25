@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import agenteamMark from '@/assets/brand/agenteam-mark.svg';
-import { CheckIcon, ChevronDownIcon, MoonIcon, SunIcon } from '@/components/icons';
+import { AgenTeamBrandMarkIcon, CheckIcon, ChevronDownIcon, MoonIcon, SunIcon } from '@/components/icons';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { themeRegistry, type AppearanceMode, type ThemeId, type ThemeSelection } from '@/theme';
 import { Z_CLASS, Z_LAYER } from '@/utils/zLayers';
@@ -287,11 +286,9 @@ export default function FirstRunThemeOnboardingModal({
         {/* Header */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
-            <img
-              src={agenteamMark}
-              alt="AgenTeam"
-              draggable={false}
-              className="h-9 w-9 shrink-0 rounded-lg object-contain"
+            <AgenTeamBrandMarkIcon
+              aria-hidden="true"
+              className="h-9 w-9 shrink-0 rounded-lg"
             />
             <div>
               <h2

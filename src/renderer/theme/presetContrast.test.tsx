@@ -756,13 +756,20 @@ describe('production Theme contrast', () => {
     expect(dark.get('--line')).toBe('#282828');
   });
 
-  it('maps court chat-surface and workspace-panel-bg to --paper instead of --paper-elevated', () => {
+  it('maps court chat-surface, meeting-surface and workspace-panel-bg to --paper without affecting other themes', () => {
     const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+    const warm = themeRegistry.getAcceptedDefinitions().find(item => item.id === 'agenteam-warm')!;
+    const warmLight = tokensFor(warm.stylesheetText, warm.id, 'light');
+    const warmDark = tokensFor(warm.stylesheetText, warm.id, 'dark');
+    const baseDecls = new Map<string, string>();
     const decls = new Map<string, string>();
     const lightDecls = new Map<string, string>();
     const darkDecls = new Map<string, string>();
     let composerBorder: string | undefined;
     css.walkRules(rule => {
+      if (rule.selector === ':where(html)') {
+        rule.walkDecls(decl => { baseDecls.set(decl.prop, decl.value.trim()); });
+      }
       if (rule.selector === "html[data-theme-id='court']") {
         rule.walkDecls(decl => { decls.set(decl.prop, decl.value.trim()); });
       }
@@ -776,8 +783,16 @@ describe('production Theme contrast', () => {
         rule.walkDecls('border-color', decl => { composerBorder = decl.value.trim(); });
       }
     });
+    // Non-court themes stay on --paper-elevated for meeting surfaces (not overridden by warm fallback).
+    expect(baseDecls.get('--meeting-surface')).toBe('var(--paper-elevated)');
+    expect(baseDecls.get('--meeting-surface-a0')).toBe('var(--paper-elevated-a0)');
+    expect(warmLight.has('--meeting-surface')).toBe(false);
+    expect(warmDark.has('--meeting-surface')).toBe(false);
+
     expect(decls.get('--chat-surface')).toBe('var(--paper)');
     expect(decls.get('--chat-surface-a0')).toBe('var(--paper-a0)');
+    expect(decls.get('--meeting-surface')).toBe('var(--paper)');
+    expect(decls.get('--meeting-surface-a0')).toBe('var(--paper-a0)');
     expect(decls.get('--workspace-panel-bg')).toBe('var(--paper)');
     expect(decls.get('--brand-mark-lead')).toBe('var(--accent)');
     expect(decls.get('--agent-avatar-lead')).toBe('var(--accent)');

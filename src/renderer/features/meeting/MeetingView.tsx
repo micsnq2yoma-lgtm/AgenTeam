@@ -389,8 +389,8 @@ export function MeetingView({
   );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col bg-[var(--chat-surface)]" data-testid="meeting-view">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[var(--chat-surface)] px-5">
+    <div className="relative flex h-full min-h-0 flex-col bg-[var(--meeting-surface)]" data-testid="meeting-view">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--line)] bg-[var(--meeting-surface)] px-5">
         <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
             <TeamIcon className="h-4 w-4 text-[var(--accent)]" />
@@ -411,7 +411,7 @@ export function MeetingView({
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
             rosterOpen
               ? 'border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent)]'
-              : 'border-[var(--line)] bg-[var(--chat-surface)] text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
+              : 'border-[var(--line)] bg-[var(--meeting-surface)] text-[var(--ink-secondary)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
           }`}
           data-testid="meeting-toggle-roster"
         >
