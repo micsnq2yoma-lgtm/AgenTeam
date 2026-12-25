@@ -244,12 +244,17 @@ $configJson = @{ upgradeQaMarker = $configMarker } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText($configFile, $configJson, [System.Text.UTF8Encoding]::new($false))
 
 # Check real /UPDATE overlays, including retired paths outside the candidate file table.
-$obsolete = @('integrated-runtimes/dsh', 'speech-inference', 'myagents-document-worker.exe')
-foreach ($tree in 'shared','cli','document-processing','node_modules/@playwright/mcp','node_modules/playwright','node_modules/playwright-core') {
+$obsolete = @('integrated-runtimes/dsh', 'speech-inference', 'myagents-document-worker.exe', 'tsx-runtime', 'node_modules/playwright')
+foreach ($tree in 'shared','cli','document-processing','node_modules/@playwright/mcp','node_modules/playwright-core') {
     $folder = Join-Path $target $tree
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $folder 'obsolete-upgrade-probe.txt') -Value 'obsolete'
     $obsolete += "$tree/obsolete-upgrade-probe.txt"
+}
+foreach ($retired in 'tsx-runtime','node_modules/playwright') {
+    $retiredFolder = Join-Path $target $retired
+    New-Item -ItemType Directory -Path $retiredFolder -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $retiredFolder 'obsolete-upgrade-probe.txt') -Value 'obsolete'
 }
 
 # Simulate the in-app updater silent /UPDATE branch (no uninstall, preserves user data).

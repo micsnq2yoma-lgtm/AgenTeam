@@ -61,6 +61,7 @@ import { parseArgs } from 'util';
 import { startPluginBridgeHostServer } from './host-mode';
 import {
   buildPluginLoadHookResult,
+  isPluginHookTargetUrl,
   isTypeScriptModuleUrl,
   resolvePluginTypeScriptSpecifier,
   stripUrlSearchAndHash,
@@ -138,7 +139,15 @@ if (process.argv.includes('--host-mode')) {
 //    structural patch below advances only after Bridge→Rust admission while
 //    keeping every dispatcher alive until its own delivery completes. Unknown
 //    target code is left unchanged with a warning when it no longer matches.
-const PLUGIN_PATH_RE = /[/\\]openclaw-plugins[/\\][^/\\]+[/\\]node_modules[/\\]/;
+function readCliPluginDirArg(argv: readonly string[]): string {
+  const idx = argv.indexOf('--plugin-dir');
+  if (idx >= 0 && typeof argv[idx + 1] === 'string') {
+    return argv[idx + 1];
+  }
+  return '';
+}
+
+const ACTIVE_PLUGIN_DIR = readCliPluginDirArg(process.argv.slice(2));
 // Match the broken lark pattern, capturing the destination var name and the input arg name
 // so we can preserve them in the rewrite. The transform expression matches both upload sites
 // in one regex (image / file / any var). Whitespace is generous because plugins may republish
@@ -153,7 +162,7 @@ registerHooks({
     try {
       return next(specifier, context);
     } catch (err) {
-      if (context.parentURL && PLUGIN_PATH_RE.test(context.parentURL)) {
+      if (context.parentURL && isPluginHookTargetUrl(context.parentURL, ACTIVE_PLUGIN_DIR)) {
         const resolved = resolvePluginTypeScriptSpecifier(specifier, context.parentURL);
         if (resolved) {
           return { url: resolved, shortCircuit: true };
@@ -164,7 +173,7 @@ registerHooks({
   },
   load(url, context, next) {
     const cleanUrl = stripUrlSearchAndHash(url);
-    if (!cleanUrl.startsWith('file://') || !(/\.[cm]?[jt]s$/i.test(cleanUrl)) || !PLUGIN_PATH_RE.test(cleanUrl)) {
+    if (!cleanUrl.startsWith('file://') || !(/\.[cm]?[jt]s$/i.test(cleanUrl)) || !isPluginHookTargetUrl(cleanUrl, ACTIVE_PLUGIN_DIR)) {
       return next(url, context);
     }
     let src: string;

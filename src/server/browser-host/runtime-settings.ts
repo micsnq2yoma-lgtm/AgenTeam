@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from "fs";
 import { basename, dirname, isAbsolute, relative, resolve } from "path";
 
 import type { createConnection } from "@playwright/mcp";
-import type { BrowserContextOptions, LaunchOptions } from "playwright";
+import type { BrowserContextOptions, LaunchOptions } from "playwright-core";
 
 export type PlaywrightConnectionConfig = NonNullable<
   Parameters<typeof createConnection>[0]

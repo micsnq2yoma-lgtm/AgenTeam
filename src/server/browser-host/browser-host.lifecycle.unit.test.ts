@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import type { Browser, BrowserContext, BrowserType } from 'playwright';
+import type { Browser, BrowserContext, BrowserType } from 'playwright-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { PlaywrightBrowserHost } from './browser-host';

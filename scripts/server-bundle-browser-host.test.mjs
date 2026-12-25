@@ -128,13 +128,11 @@ test("the release Sidecar can lazily load Browser Host from its packaged runtime
       "playwright-control",
     );
     mkdirSync(join(packagedNodeModules, "@playwright"), { recursive: true });
-    for (const packageName of ["playwright", "playwright-core"]) {
-      cpSync(
-        join(stagedControlRoot, packageName),
-        join(packagedNodeModules, packageName),
-        { recursive: true },
-      );
-    }
+    cpSync(
+      join(stagedControlRoot, "playwright-core"),
+      join(packagedNodeModules, "playwright-core"),
+      { recursive: true },
+    );
     cpSync(
       join(stagedControlRoot, "@playwright", "mcp"),
       join(packagedNodeModules, "@playwright", "mcp"),
@@ -145,7 +143,7 @@ test("the release Sidecar can lazily load Browser Host from its packaged runtime
       importProbe,
       [
         'import { createConnection } from "@playwright/mcp";',
-        'import { chromium } from "playwright";',
+        'import { chromium } from "playwright-core";',
         'if (typeof createConnection !== "function") throw new Error("missing createConnection");',
         'if (typeof chromium?.launch !== "function") throw new Error("missing chromium.launch");',
       ].join("\n"),

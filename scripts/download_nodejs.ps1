@@ -39,6 +39,22 @@ function Test-BundledNode {
     }
 }
 
+function Prune-BundledNode {
+    param([string]$Directory)
+    foreach ($Rel in @(
+        "corepack",
+        "corepack.cmd",
+        "node_modules\corepack",
+        "node_modules\npm\docs",
+        "node_modules\npm\man"
+    )) {
+        $Target = Join-Path $Directory $Rel
+        if (Test-Path -LiteralPath $Target) {
+            Remove-Item -LiteralPath $Target -Recurse -Force
+        }
+    }
+}
+
 function Write-BundledNodeMetadata {
     param([string]$Directory)
     $Utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -47,6 +63,7 @@ function Write-BundledNodeMetadata {
 }
 
 if (Test-BundledNode $NodeDir) {
+    Prune-BundledNode $NodeDir
     Write-BundledNodeMetadata $NodeDir
     Write-Host "Node.js $NodeVersion / npm $NpmVersion (win-x64) already verified" -ForegroundColor Green
     $global:LASTEXITCODE = 0
@@ -75,6 +92,7 @@ try {
     # Copy-Item -Recurse can lose deep npm dependencies on Windows MAX_PATH.
     & robocopy (Join-Path $ExtractedDir "node_modules") (Join-Path $NodeDir "node_modules") /E /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed: exit $LASTEXITCODE" }
+    Prune-BundledNode $NodeDir
     if (-not (Test-BundledNode $NodeDir)) { throw "Staged runtime failed Node/npm verification" }
     Write-BundledNodeMetadata $NodeDir
     Write-Host "Node.js $NodeVersion / npm $NpmVersion (win-x64) ready" -ForegroundColor Green
