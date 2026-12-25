@@ -1,5 +1,5 @@
 name: Build unsigned macOS DMG (aarch64)
-# Manual workflow on GitHub-hosted free `macos-26` runner.
+# Manual workflow on GitHub-hosted free `macos-15` runner.
 # Produces an unsigned single-arch DMG artifact (14-day retention) so users can
 # download and test on a local Mac via `xattr -cr /Applications/AgenTeam.app`.
 on:
@@ -30,7 +30,7 @@ jobs:
   build_unsigned_dmg:
     if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
     name: Unsigned macOS DMG (${{ inputs.target || 'aarch64-apple-darwin' }})
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 180
     env:
       CARGO_INCREMENTAL: '0'
