@@ -62,6 +62,22 @@ describe('MeetingView', () => {
     expect(screen.getByTestId('court-stage-canvas').parentElement).toBe(frame);
     expect(screen.getByTestId('court-plaque-layer').parentElement).toBe(frame);
 
+    // Dragging the stage divider resizes stage height, persists to localStorage, and double-click resets it.
+    const divider = screen.getByTestId('court-stage-divider');
+    expect(divider).toHaveClass('is-resizable');
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, width: 1320, height: 452, top: 0, left: 0, right: 1320, bottom: 452,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(divider, { button: 0, clientY: 452 });
+    fireEvent(window, new PointerEvent('pointermove', { clientY: 252 }));
+    fireEvent(window, new PointerEvent('pointerup', { clientY: 252 }));
+    expect(frame.style.height).toBe('252px');
+    expect(window.localStorage.getItem('agenteam:meetingStageHeightPx')).toBe('252');
+    fireEvent.doubleClick(divider);
+    expect(frame.style.height).toBe('');
+    expect(window.localStorage.getItem('agenteam:meetingStageHeightPx')).toBeNull();
+
     const inner = screen.getByTestId('meeting-composer-inner');
     const add = within(inner).getByRole('button', { name: '添加图片' });
     const allPill = within(inner).getByTestId('mention-option-all');

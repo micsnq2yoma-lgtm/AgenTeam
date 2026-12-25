@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 
 import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
@@ -27,6 +28,34 @@ const MINISTER_W = 14;
 const MINISTER_H = 18;
 const CHAR_SCALE = 1.35;
 const RENDER_ZOOM = 3;
+const STAGE_HEIGHT_STORAGE_KEY = 'agenteam:meetingStageHeightPx';
+const MIN_STAGE_HEIGHT_PX = 160;
+const MAX_STAGE_VIEWPORT_RATIO = 0.68;
+const STAGE_CROP_VERTICAL_BIAS = 0.44;
+
+function loadStoredStageHeight(): number | null {
+  try {
+    const raw = window.localStorage.getItem(STAGE_HEIGHT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < MIN_STAGE_HEIGHT_PX) return null;
+    return Math.round(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredStageHeight(heightPx: number | null): void {
+  try {
+    if (heightPx === null) {
+      window.localStorage.removeItem(STAGE_HEIGHT_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(STAGE_HEIGHT_STORAGE_KEY, String(Math.round(heightPx)));
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
 
 export interface CourtMinisterLayout {
   team: MeetingTeamDirectoryEntry;
@@ -260,10 +289,137 @@ export const CourtMeetingStage = memo(function CourtMeetingStage({
   onSelectMinister,
   onSelectEunuch,
 }: CourtMeetingStageProps) {
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const spritesRef = useRef<LoadedSprites | null>(null);
   const eunuchBoostUntilRef = useRef(0);
+  const dragStateRef = useRef<{ startY: number; startHeight: number; naturalHeight: number } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [spritesReady, setSpritesReady] = useState(false);
+
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+  }, []);
+  const [frameWidth, setFrameWidth] = useState(0);
+  const [customHeightPx, setCustomHeightPx] = useState<number | null>(() => loadStoredStageHeight());
+  const [isResizing, setIsResizing] = useState(false);
+  const customHeightRef = useRef<number | null>(customHeightPx);
+
+  useEffect(() => {
+    customHeightRef.current = customHeightPx;
+  }, [customHeightPx]);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const measure = () => {
+      const w = frame.getBoundingClientRect().width;
+      if (w > 0) setFrameWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+
+  const naturalHeightPx = frameWidth > 0 ? Math.round((frameWidth * SCENE_H) / SCENE_W) : 0;
+  const maxHeightPx = useMemo(() => {
+    const viewportCap = typeof window !== 'undefined' && window.innerHeight > 0
+      ? Math.round(window.innerHeight * MAX_STAGE_VIEWPORT_RATIO)
+      : 640;
+    if (naturalHeightPx <= 0) return Math.max(MIN_STAGE_HEIGHT_PX, viewportCap);
+    return Math.max(MIN_STAGE_HEIGHT_PX, Math.min(naturalHeightPx, viewportCap));
+  }, [naturalHeightPx]);
+
+  const clampedCustomHeightPx = customHeightPx !== null
+    ? Math.max(MIN_STAGE_HEIGHT_PX, Math.min(customHeightPx, maxHeightPx))
+    : null;
+
+  const verticalCropOffsetPx =
+    clampedCustomHeightPx !== null && naturalHeightPx > clampedCustomHeightPx
+      ? Math.round((clampedCustomHeightPx - naturalHeightPx) * STAGE_CROP_VERTICAL_BIAS)
+      : 0;
+
+  const handleDividerPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (collapsed) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-testid="court-stage-fold-handle"]')) return;
+      if (event.button !== 0) return;
+
+      const frame = frameRef.current;
+      const measuredRect = frame?.getBoundingClientRect();
+      const measuredW = measuredRect?.width || frameWidth;
+      const computedNaturalH = measuredW > 0
+        ? Math.round((measuredW * SCENE_H) / SCENE_W)
+        : Math.round(measuredRect?.height || 260);
+      const startH = Math.round(
+        measuredRect?.height && measuredRect.height > 0
+          ? measuredRect.height
+          : (customHeightRef.current ?? computedNaturalH),
+      );
+
+      dragStateRef.current = {
+        startY: event.clientY,
+        startHeight: startH,
+        naturalHeight: computedNaturalH,
+      };
+      setIsResizing(true);
+      event.preventDefault();
+
+      const handleMove = (moveEvent: PointerEvent) => {
+        const drag = dragStateRef.current;
+        if (!drag) return;
+        const viewportCap = window.innerHeight > 0
+          ? Math.round(window.innerHeight * MAX_STAGE_VIEWPORT_RATIO)
+          : 640;
+        const maxH = Math.max(MIN_STAGE_HEIGHT_PX, Math.min(drag.naturalHeight, viewportCap));
+        const nextH = Math.max(
+          MIN_STAGE_HEIGHT_PX,
+          Math.min(maxH, Math.round(drag.startHeight + (moveEvent.clientY - drag.startY))),
+        );
+        customHeightRef.current = nextH;
+        setCustomHeightPx(nextH);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', handleUp);
+        window.removeEventListener('pointercancel', handleUp);
+      };
+
+      const handleUp = () => {
+        if (dragStateRef.current) {
+          saveStoredStageHeight(customHeightRef.current);
+          dragStateRef.current = null;
+        }
+        setIsResizing(false);
+        cleanup();
+        dragCleanupRef.current = null;
+      };
+
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = cleanup;
+      window.addEventListener('pointermove', handleMove);
+      window.addEventListener('pointerup', handleUp);
+      window.addEventListener('pointercancel', handleUp);
+    },
+    [collapsed, frameWidth],
+  );
+
+  const handleDividerDoubleClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (collapsed) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-testid="court-stage-fold-handle"]')) return;
+      customHeightRef.current = null;
+      setCustomHeightPx(null);
+      saveStoredStageHeight(null);
+    },
+    [collapsed],
+  );
   const [frameIdx, setFrameIdx] = useState(0);
   const [boostFrameIdx, setBoostFrameIdx] = useState(0);
 
@@ -434,13 +590,18 @@ export const CourtMeetingStage = memo(function CourtMeetingStage({
   return (
     <>
       <section
-        className={`meeting-stage-shell${collapsed ? ' is-collapsed' : ''}`}
+        className={`meeting-stage-shell${collapsed ? ' is-collapsed' : ''}${isResizing ? ' is-resizing' : ''}`}
         aria-hidden={collapsed}
         data-testid="court-meeting-stage"
         data-collapsed={collapsed ? 'true' : 'false'}
       >
         <div className="min-h-0 overflow-hidden">
-          <div className="meeting-stage-frame w-full" data-testid="court-stage-frame">
+          <div
+            ref={frameRef}
+            className="meeting-stage-frame w-full"
+            style={clampedCustomHeightPx !== null ? { height: `${clampedCustomHeightPx}px` } : undefined}
+            data-testid="court-stage-frame"
+          >
             <div className="meeting-stage-badge-tl">议事殿</div>
             <div className="meeting-stage-badge-bl">点击大臣或公公即可 @</div>
             <canvas
@@ -449,9 +610,18 @@ export const CourtMeetingStage = memo(function CourtMeetingStage({
               ref={canvasRef}
               onClick={handleCanvasClick}
               className="meeting-stage-canvas"
+              style={verticalCropOffsetPx !== 0 ? { transform: `translateY(${verticalCropOffsetPx}px)` } : undefined}
               data-testid="court-stage-canvas"
             />
-            <div className="meeting-stage-plaque-layer" data-testid="court-plaque-layer">
+            <div
+              className="meeting-stage-plaque-layer"
+              style={
+                verticalCropOffsetPx !== 0 && naturalHeightPx > 0
+                  ? { height: `${naturalHeightPx}px`, bottom: 'auto', transform: `translateY(${verticalCropOffsetPx}px)` }
+                  : undefined
+              }
+              data-testid="court-plaque-layer"
+            >
               <CourtPlaque
                 label="YOU"
                 cx={layout.emperor.x + layout.emperor.w / 2}
@@ -500,7 +670,13 @@ export const CourtMeetingStage = memo(function CourtMeetingStage({
         </div>
       </section>
 
-      <div className="meeting-stage-divider">
+      <div
+        className={`meeting-stage-divider${!collapsed ? ' is-resizable' : ''}${isResizing ? ' is-resizing' : ''}`}
+        onPointerDown={handleDividerPointerDown}
+        onDoubleClick={handleDividerDoubleClick}
+        title={!collapsed ? '上下拖拽调整议事殿高度，双击恢复默认' : undefined}
+        data-testid="court-stage-divider"
+      >
         <button
           type="button"
           onClick={onToggleCollapsed}

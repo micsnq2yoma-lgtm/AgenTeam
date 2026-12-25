@@ -3199,6 +3199,10 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   pointer-events: none;
 }
 
+.meeting-stage-shell.is-resizing {
+  transition: none;
+}
+
 /* Full-width edge-to-edge court stage: canvas scales proportionally across 100% width with no blurred backdrop. */
 .meeting-stage-frame {
   position: relative;
@@ -3359,6 +3363,19 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   height: 1px;
   background-color: var(--line);
   pointer-events: none;
+  transition: background-color 0.14s ease, height 0.14s ease;
+}
+
+.meeting-stage-divider.is-resizable {
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.meeting-stage-divider.is-resizable:hover::before,
+.meeting-stage-divider.is-resizing::before {
+  height: 2px;
+  background-color: var(--accent);
 }
 
 .meeting-stage-fold-handle {
@@ -3472,6 +3489,18 @@ html[data-color-scheme='dark'] .sidebar-dynamic-island {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   display: block;
+}
+
+/* Face-to-face meeting avatars: Emperor (right) faces left, Eunuch & Ministers (left) face right.
+   Minister source sprite faces left; mirror horizontally and re-center (35/2 - (14 - 6)*3 = -6.5px). */
+.meeting-avatar--tone-0 img,
+.meeting-avatar--tone-1 img,
+.meeting-avatar--tone-2 img,
+.meeting-avatar--tone-3 img,
+.meeting-avatar--tone-4 img,
+.meeting-avatar--tone-5 img {
+  left: -6.5px;
+  transform: scaleX(-1);
 }
 
 button.meeting-avatar {

@@ -115,6 +115,9 @@ describe('MeetingMessageList group-chat bubbles & avatars', () => {
     expect(css).toContain('--team-card-morandi-5: #dde2e8;');
     expect(css).not.toContain('--team-card-morandi-0: #f3d8c7;');
     expect(css).not.toContain('--team-card-morandi-4: #efe4c6;');
+
+    // Face-to-face meeting avatars: ministers mirror horizontally to face right toward the Emperor
+    expect(css).toContain('.meeting-avatar--tone-0 img,\n.meeting-avatar--tone-1 img,\n.meeting-avatar--tone-2 img,\n.meeting-avatar--tone-3 img,\n.meeting-avatar--tone-4 img,\n.meeting-avatar--tone-5 img {\n  left: -6.5px;\n  transform: scaleX(-1);\n}');
   });
 
   it('inserts centered time dividers on first message, >= 5 min gap, and cross-day boundaries', () => {
