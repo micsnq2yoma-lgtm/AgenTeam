@@ -773,7 +773,7 @@ const Message = memo(function Message({
     const hasWidgets = hasWidgetTags(text);
     return (
       <div className="flex justify-start w-full py-2 select-none" data-role="assistant" data-message-id={message.id}>
-        <div className="w-full max-w-none">
+        <div className="min-w-0 w-full max-w-none">
           {hasWidgets ? (
             <div className="w-full space-y-3">
               {renderWidgetSegments(text, isLoading, t('message.widgetUnclosed'), citationSources)}
@@ -871,8 +871,8 @@ const Message = memo(function Message({
 
   return (
     <div className="flex justify-start select-none" data-role="assistant" data-message-id={message.id}>
-      <div className="w-full">
-        <article className="w-full py-2 leading-[1.7]">
+      <div className="min-w-0 w-full">
+        <article className="min-w-0 w-full py-2 leading-[1.7]">
           <div className="space-y-3">
             {attachments}
             {groupedBlocks.map((item, index) => {
@@ -904,7 +904,7 @@ const Message = memo(function Message({
                       key={index}
                       className="flex justify-start w-full py-1 select-none"
                     >
-                      <div data-chat-block={item.id} className="ai-message-content w-full max-w-none text-[var(--ink)] select-text">
+                      <div data-chat-block={item.id} className="ai-message-content min-w-0 w-full max-w-none text-[var(--ink)] select-text">
                         <Markdown citationSources={citationSources} streaming={isLoading && index === groupedBlocks.length - 1 && !!message.streamingTextActive}>{item.text}</Markdown>
                       </div>
                     </div>

@@ -616,8 +616,9 @@ const VirtuosoFooter = memo(function VirtuosoFooter({
 }: FooterProps) {
   const spacerHeight = resolveChatBottomSpacerPx(bottomSpacerPx);
   return (
-    <div className="mx-auto w-full max-w-3xl">
-      {pendingPermission && onPermissionDecision && (
+    <div className="w-full px-4">
+      <div className="mx-auto w-full max-w-3xl">
+        {pendingPermission && onPermissionDecision && (
         <div className="py-2">
           <PermissionPrompt
             key={pendingPermission.requestId}
@@ -662,6 +663,7 @@ const VirtuosoFooter = memo(function VirtuosoFooter({
         style={{ height: spacerHeight }}
         aria-hidden="true"
       />
+      </div>
     </div>
   );
 });
@@ -672,7 +674,11 @@ function MessageListFooter({ context }: { context?: MessageListContext }) {
   return context ? <VirtuosoFooter {...context.footer} /> : null;
 }
 function MessageListHeader({ context }: { context?: MessageListContext }) {
-  return context?.header ? <div className="mx-auto w-full max-w-3xl">{context.header}</div> : null;
+  return context?.header ? (
+    <div className="w-full px-4">
+      <div className="mx-auto w-full max-w-3xl">{context.header}</div>
+    </div>
+  ) : null;
 }
 const VIRTUOSO_COMPONENTS = { Header: MessageListHeader, Footer: MessageListFooter };
 
@@ -1115,11 +1121,12 @@ const MessageList = memo(function MessageList({
         // disappeared while neighbouring items merged. flow-root keeps the
         // measurement fix without the clipping.
         return (
-          <div
-            className="mx-auto w-full max-w-3xl py-1 flow-root"
-            data-chat-search-scope=""
-            data-message-id={message.id}
-          >
+          <div className="w-full px-4">
+            <div
+              className="mx-auto w-full max-w-3xl py-1 flow-root"
+              data-chat-search-scope=""
+              data-message-id={message.id}
+            >
             <ChatRowLayoutProvider
               messageId={message.id}
               onRowLayoutChanged={handleRowLayoutChanged}
@@ -1178,6 +1185,7 @@ const MessageList = memo(function MessageList({
                 />
               )}
             </ChatRowLayoutProvider>
+            </div>
           </div>
         );
       },
