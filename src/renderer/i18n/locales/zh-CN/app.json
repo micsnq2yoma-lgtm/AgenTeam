@@ -921,5 +921,24 @@
     "combinedAria": "订阅额度与上下文用量",
     "refreshing": "正在读取额度",
     "liveReadFailed": "实时读取失败 · {{age}}"
+  },
+  "themeOnboarding": {
+    "title": "欢迎使用 AgenTeam",
+    "subtitle": "选择你喜欢的外观主题，稍后可随时在设置中更改",
+    "skip": "跳过",
+    "primaryThemesAria": "推荐外观主题",
+    "defaultBadge": "默认",
+    "lightDesc": "纯净中性白底与轻灰气泡，专注文档与代码阅读",
+    "warmDesc": "柔和暖纸底色与松烟墨气泡，久看护眼有温度",
+    "courtName": "法庭 (Court)",
+    "courtDesc": "深靛蓝与高对比严整排布，适合法务与专业审阅",
+    "appearanceTitle": "明暗模式",
+    "appearanceSubtitle": "切换后主界面与预览卡片立即同步生效",
+    "day": "日间",
+    "night": "夜间",
+    "otherThemes": "其他主题 ({{count}})",
+    "otherThemesSelected": "其他主题 ({{count}}) · 已选：{{name}}",
+    "footerHint": "可随时在设置中调整",
+    "start": "开始使用"
   }
 }

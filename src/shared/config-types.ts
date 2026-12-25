@@ -1139,6 +1139,12 @@ export interface AppConfig {
   themeSelectionExplicit?: boolean;
   /** User preference for resolving the selected Theme's light/dark scheme. */
   appearanceMode: AppearanceMode;
+  /**
+   * Whether the first-run theme onboarding modal has been completed or skipped.
+   * `false` marks a fresh install awaiting selection; `true` marks completed or
+   * upgraded users; `undefined` keeps pre-load/test defaults non-blocking.
+   */
+  themeOnboardingCompleted?: boolean;
   /** Reading typography for rendered Markdown; compact UI and the source editor are independent. */
   uiFontSize?: UiFontSize;
   /** Product UI language. Existing pre-i18n configs missing this field migrate

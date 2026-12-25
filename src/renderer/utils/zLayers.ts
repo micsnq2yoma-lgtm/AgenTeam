@@ -26,6 +26,8 @@ export const Z_LAYER = {
   settingsDialog: 50,
   /** Settings provider delete confirmation. */
   settingsDeleteConfirm: 60,
+  /** First-run theme onboarding floating card. */
+  themeOnboarding: 210,
   /** Popover / dropdown menus rendered at the app root. */
   popover: 260,
   /** Destructive / blocking confirmation dialogs. */
@@ -45,5 +47,6 @@ export const Z_CLASS = {
   pluginDrawer: 'z-40',
   settingsDialog: 'z-50',
   settingsDeleteConfirm: 'z-[60]',
+  themeOnboarding: 'z-[210]',
   confirmDialog: 'z-[300]',
 } as const;

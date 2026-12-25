@@ -33,6 +33,7 @@ export {
 export {
   ConfiguredThemeRuntime,
   primeThemeRuntimeFromBootstrap,
+  setThemePreviewOverride,
   THEME_SELECTION_CHANGED_EVENT,
   ThemeRuntimeProvider,
   useResolvedTheme,

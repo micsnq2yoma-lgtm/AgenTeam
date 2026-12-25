@@ -926,5 +926,24 @@
     "combinedAria": "Subscription limits and context usage",
     "refreshing": "Reading quota",
     "liveReadFailed": "Live read failed · {{age}}"
+  },
+  "themeOnboarding": {
+    "title": "Welcome to AgenTeam",
+    "subtitle": "Choose your preferred appearance. You can change it anytime in Settings.",
+    "skip": "Skip",
+    "primaryThemesAria": "Featured themes",
+    "defaultBadge": "Default",
+    "lightDesc": "Clean neutral surfaces and soft bubbles for focused reading and coding",
+    "warmDesc": "Warm ivory surfaces with charcoal bubbles for comfortable long sessions",
+    "courtName": "Court",
+    "courtDesc": "Deep indigo and high-contrast layout suited for legal and editorial review",
+    "appearanceTitle": "Appearance",
+    "appearanceSubtitle": "Updates both the live workspace and previews immediately",
+    "day": "Light",
+    "night": "Dark",
+    "otherThemes": "Other themes ({{count}})",
+    "otherThemesSelected": "Other themes ({{count}}) · Selected: {{name}}",
+    "footerHint": "Changeable anytime in Settings",
+    "start": "Get started"
   }
 }

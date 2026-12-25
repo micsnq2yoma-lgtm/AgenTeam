@@ -31,7 +31,14 @@ import { workspacePathsEqual } from '../../../shared/workspacePath';
 import { type ImBotConfig, DEFAULT_IM_BOT_CONFIG } from '../../../shared/types/im';
 import { normalizeUiLanguage, resolveEffectiveLocale } from '../../../shared/i18n';
 import { normalizeThemeConfigRecord } from '../../../shared/theme';
+import {
+    FIRST_RUN_APPEARANCE_MODE,
+    FIRST_RUN_THEME_ID,
+    hasExistingUserConfig,
+    resolveLoadedThemeOnboardingState,
+} from '../../../shared/themeOnboarding';
 import { purgeRetiredProviders } from '../../../shared/retired-providers';
+import { loadProjects } from './projectService';
 // Agent migration is triggered from ConfigProvider after both config + projects are loaded
 import { isDebugMode } from '@/utils/debug';
 
@@ -227,13 +234,21 @@ export async function ensureManagedCodexProviderDevGateDefault(): Promise<void> 
         await ensureConfigDir();
         const dir = await getConfigDir();
         const configPath = await join(dir, CONFIG_FILE);
-        const latest = await safeLoadJson<Partial<AppConfig>>(configPath, isValidAppConfig) ?? {};
+        const rawLatest = await safeLoadJson<Partial<AppConfig>>(configPath, isValidAppConfig);
+        const latest = rawLatest ?? {};
         if (Object.prototype.hasOwnProperty.call(latest, 'managedCodexProviderDevGate')) {
             return;
         }
         const normalized = normalizeThemeConfigRecord(latest);
+        const isUnseededFresh = !rawLatest || !hasExistingUserConfig(rawLatest as unknown as Record<string, unknown>);
         await safeWriteJson(configPath, {
             ...normalized,
+            ...(isUnseededFresh ? {
+                themeId: FIRST_RUN_THEME_ID,
+                appearanceMode: FIRST_RUN_APPEARANCE_MODE,
+                themeSelectionExplicit: false,
+                themeOnboardingCompleted: false,
+            } : {}),
             managedCodexProviderDevGate: true,
         });
     });
@@ -268,6 +283,10 @@ export async function loadAppConfig(): Promise<AppConfig> {
 
         const loaded = await safeLoadJson<AppConfig>(configPath, isValidAppConfig);
         if (loaded) {
+            const onboardingState = resolveLoadedThemeOnboardingState(
+                loaded as unknown as Record<string, unknown>,
+                0,
+            );
             migrateUiLanguageField(loaded);
             migrateModelCatalogRefreshField(loaded);
             migrateUiFontSizeField(loaded);
@@ -280,6 +299,13 @@ export async function loadAppConfig(): Promise<AppConfig> {
                     loaded as unknown as Record<string, unknown>,
                 ) as unknown as AppConfig,
             );
+            if (onboardingState.isFreshInstall && !migrated.themeSelectionExplicit) {
+                migrated.themeId = onboardingState.defaultThemeId;
+                if (!('appearanceMode' in (loaded as unknown as Record<string, unknown>))) {
+                    migrated.appearanceMode = onboardingState.defaultAppearanceMode;
+                }
+            }
+            migrated.themeOnboardingCompleted = onboardingState.themeOnboardingCompleted;
             // Heal agent config load-boundary drift before any consumer sees it:
             // - issue #301: `providerEnvJson`/`mcpServersJson` persisted as raw
             //   objects instead of stringified JSON;
@@ -300,7 +326,16 @@ export async function loadAppConfig(): Promise<AppConfig> {
             const merged = normalizeDeveloperSettings({ ...dynamicDefault, ...migrated });
             return omitNativeConfig(migrateImBotConfig(merged));
         }
-        return normalizeLoadedConfig(dynamicDefault);
+        const existingProjects = await loadProjects().catch(() => []);
+        const freshState = resolveLoadedThemeOnboardingState(null, existingProjects.length);
+        const normalizedFresh = normalizeLoadedConfig(dynamicDefault);
+        return {
+            ...normalizedFresh,
+            themeId: freshState.defaultThemeId,
+            appearanceMode: freshState.defaultAppearanceMode,
+            themeSelectionExplicit: false,
+            themeOnboardingCompleted: freshState.themeOnboardingCompleted,
+        };
     } catch (error) {
         console.error('[configService] Failed to load app config:', error);
         return normalizeLoadedConfig(dynamicDefault);

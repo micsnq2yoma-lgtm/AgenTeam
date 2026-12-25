@@ -51,6 +51,7 @@ import {
 } from '@/api/tauriClient';
 import { probeColdHistoryFastPathEligible } from '@/context/coldHistoryFastPath';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import FirstRunThemeOnboardingModal from '@/components/FirstRunThemeOnboardingModal';
 import { DispatchTaskDialog } from '@/components/task-center/DispatchTaskDialog';
 import CustomTitleBar from '@/components/CustomTitleBar';
 import GlobalSidebar from '@/components/global-sidebar/GlobalSidebar';
@@ -69,6 +70,8 @@ import { useTrayEvents } from '@/hooks/useTrayEvents';
 import { useConfig } from '@/hooks/useConfig';
 import { actions as taskCenterActions, getSnapshot as getTaskCenterSnapshot } from '@/hooks/taskCenterStore';
 import { isProjectVisibleToUser, type Project } from '@/config/types';
+import { setThemePreviewOverride } from '@/theme';
+import { shouldShowFirstRunThemeOnboarding } from '../shared/themeOnboarding';
 import {
   type Tab,
   type ChatTab,
@@ -5619,6 +5622,25 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onHide={() => configUpdateConfig?.({ showFloatingAssistant: false })}
             onNavigateToProviders={() => handleOpenSettings('providers')}
           />
+
+          {!configLoading && shouldShowFirstRunThemeOnboarding(config) && (
+            <FirstRunThemeOnboardingModal
+              onPreviewChange={(selection) => {
+                setThemePreviewOverride(selection);
+              }}
+              onComplete={async (result) => {
+                setThemePreviewOverride({
+                  themeId: result.themeId,
+                  appearanceMode: result.appearanceMode,
+                });
+                try {
+                  await configUpdateConfig?.(result);
+                } finally {
+                  setThemePreviewOverride(null);
+                }
+              }}
+            />
+          )}
 
         </div>
       </LinkContextMenuProvider>
