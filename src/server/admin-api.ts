@@ -5608,6 +5608,38 @@ function isExistingMatterForCreate(
   return anchor.sourceKind === 'chat' && anchorTurn === turnId;
 }
 
+function matterCreateConflictResponse(
+  existing: Record<string, unknown>,
+  input: Record<string, unknown>,
+  fallbackId = '',
+): AdminResponse | undefined {
+  const existingId = typeof existing.id === 'string' ? existing.id : fallbackId;
+  const revision = typeof existing.revision === 'number' ? existing.revision : undefined;
+  const requestedTitle = typeof input.title === 'string' ? input.title : undefined;
+  const requestedSummary = typeof input.progressSummary === 'string' ? input.progressSummary : undefined;
+  const existingTitle = typeof existing.title === 'string' ? existing.title : '';
+  const existingSummary = typeof existing.progressSummary === 'string' ? existing.progressSummary : '';
+  const conflicts: string[] = [];
+  if (requestedTitle !== undefined && requestedTitle !== existingTitle) conflicts.push('title');
+  if (requestedSummary !== undefined && requestedSummary !== existingSummary) conflicts.push('progressSummary');
+  if (conflicts.length === 0) return undefined;
+  const revisionLabel = revision ?? '<revision>';
+  return {
+    success: false,
+    code: 'MATTER_CONFLICT',
+    error: `This turn already has Matter ${existingId} (revision ${revision ?? 'unknown'}), whose ${conflicts.join(' and ')} differs from the requested value.`,
+    suggestion: `Inspect it with "agenteam matter get ${existingId} --json" and update it with "agenteam matter update ${existingId} --input '{"expectedRevision":${revisionLabel},"patch":{...}}'" (or --input-file) instead of creating a new Matter.`,
+    existingMatterId: existingId,
+    data: {
+      created: false,
+      existing: true,
+      existingMatterId: existingId,
+      revision,
+      conflicts,
+    },
+  };
+}
+
 export async function handleMatter(command: string, input: Record<string, unknown>): Promise<AdminResponse> {
   const engine = getSessionEngine();
   const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
@@ -5630,6 +5662,7 @@ export async function handleMatter(command: string, input: Record<string, unknow
   // a new Matter was created, and refuse to silently discard a different title
   // or progressSummary. Listing is best-effort: any failure falls through to
   // the authoritative create call.
+  const listedById = new Map<string, Record<string, unknown>>();
   let existingForCreate: Record<string, unknown> | undefined;
   if (command === 'create') {
     try {
@@ -5637,10 +5670,13 @@ export async function handleMatter(command: string, input: Record<string, unknow
         sessionActivityToken: currentSessionActivityToken(),
       });
       if (listed.ok === true && Array.isArray(listed.data)) {
-        existingForCreate = (listed.data as unknown[])
+        const rows = (listed.data as unknown[])
           .map(asRecord)
-          .find((row): row is Record<string, unknown> =>
-            row !== undefined && isExistingMatterForCreate(row, input, sessionId, turnId));
+          .filter((row): row is Record<string, unknown> => row !== undefined);
+        for (const row of rows) {
+          if (typeof row.id === 'string') listedById.set(row.id, row);
+        }
+        existingForCreate = rows.find((row) => isExistingMatterForCreate(row, input, sessionId, turnId));
       }
     } catch {
       existingForCreate = undefined;
@@ -5648,39 +5684,29 @@ export async function handleMatter(command: string, input: Record<string, unknow
   }
 
   if (existingForCreate) {
-    const existingId = typeof existingForCreate.id === 'string' ? existingForCreate.id : '';
-    const revision = typeof existingForCreate.revision === 'number' ? existingForCreate.revision : undefined;
-    const requestedTitle = typeof input.title === 'string' ? input.title : undefined;
-    const requestedSummary = typeof input.progressSummary === 'string' ? input.progressSummary : undefined;
-    const existingTitle = typeof existingForCreate.title === 'string' ? existingForCreate.title : '';
-    const existingSummary = typeof existingForCreate.progressSummary === 'string' ? existingForCreate.progressSummary : '';
-    const conflicts: string[] = [];
-    if (requestedTitle !== undefined && requestedTitle !== existingTitle) conflicts.push('title');
-    if (requestedSummary !== undefined && requestedSummary !== existingSummary) conflicts.push('progressSummary');
-    if (conflicts.length > 0) {
-      return {
-        success: false,
-        code: 'MATTER_CONFLICT',
-        error: `This turn already has Matter ${existingId} (revision ${revision ?? 'unknown'}), whose ${conflicts.join(' and ')} differs from the requested value.`,
-        suggestion: `Inspect it with "agenteam matter get ${existingId} --json" and update it with "agenteam matter update ${existingId} --expected-revision ${revision ?? '<revision>'}" instead of creating a new Matter.`,
-        existingMatterId: existingId,
-        data: {
-          created: false,
-          existing: true,
-          existingMatterId: existingId,
-          revision,
-          conflicts,
-        },
-      };
-    }
+    const conflict = matterCreateConflictResponse(existingForCreate, input);
+    if (conflict) return conflict;
   }
 
   const result = await managementApi('/api/matter/' + command, 'POST', { sidecarId, turnId, origin, input }, {
     sessionActivityToken: currentSessionActivityToken(),
   });
   if (result.ok !== true) return mgmtError(result, 'Matter request failed.');
-  if (existingForCreate) {
-    const existingId = typeof existingForCreate.id === 'string' ? existingForCreate.id : '';
+
+  let existingMatter = existingForCreate;
+  const created = asRecord(result.data);
+  const createdId = typeof created?.id === 'string' ? created.id : undefined;
+  // Rust can resolve idempotency through host_trace.source_turn_ids or another
+  // anchor not visible in the list projection. A create whose returned id was
+  // already present before the call means Rust returned an existing Matter
+  // unchanged; apply the same conflict check instead of reporting a new one.
+  if (!existingMatter && command === 'create' && createdId) {
+    existingMatter = listedById.get(createdId);
+  }
+  if (existingMatter) {
+    const conflict = matterCreateConflictResponse(existingMatter, input, createdId);
+    if (conflict) return conflict;
+    const existingId = typeof existingMatter.id === 'string' ? existingMatter.id : (createdId ?? '');
     return {
       success: true,
       created: false,

@@ -5197,8 +5197,82 @@ describe('QA CLI P1/P2 server contracts', () => {
         },
       });
       expect(String(result.error)).toContain('matter-existing');
-      expect(String(result.suggestion)).toContain('matter update');
+      expect(String(result.suggestion)).toContain('matter update matter-existing --input');
+      expect(String(result.suggestion)).toContain('expectedRevision');
+      expect(String(result.suggestion)).not.toContain('--expected-revision');
       expect(managementApiMocks.managementApi.mock.calls.some(([path]) => path === '/api/matter/create')).toBe(false);
+    } finally {
+      token.mockRestore();
+    }
+  });
+
+  it('marks a create idempotently resolved by Rust to a pre-existing Matter from another session/turn (BUG-002)', async () => {
+    sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+    const reporter = await import('./session-engine/activity-reporter');
+    const token = vi.spyOn(reporter, 'currentSessionActivityToken').mockReturnValue('host-token');
+    try {
+      const crossSessionMatter = {
+        ...existingMatter,
+        sourceAnchor: {
+          sourceKind: 'chat',
+          channelKind: 'desktop',
+          sessionId: 'other-session',
+          turnId: 'other-turn',
+        },
+      };
+      mockMatterCreateStore([crossSessionMatter], crossSessionMatter);
+      const { handleMatter } = await import('./admin-api');
+      const result = await handleMatter('create', {
+        title: 'Original title',
+        progressSummary: 'Original summary',
+      });
+      expect(result).toMatchObject({
+        success: true,
+        created: false,
+        existing: true,
+        existingMatterId: 'matter-existing',
+        data: { id: 'matter-existing' },
+      });
+      expect(managementApiMocks.managementApi.mock.calls.some(([path]) => path === '/api/matter/create')).toBe(true);
+    } finally {
+      token.mockRestore();
+    }
+  });
+
+  it('rejects a create idempotently resolved by Rust to a pre-existing Matter with a different title/summary (BUG-002)', async () => {
+    sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+    const reporter = await import('./session-engine/activity-reporter');
+    const token = vi.spyOn(reporter, 'currentSessionActivityToken').mockReturnValue('host-token');
+    try {
+      const crossSessionMatter = {
+        ...existingMatter,
+        sourceAnchor: {
+          sourceKind: 'chat',
+          channelKind: 'desktop',
+          sessionId: 'other-session',
+          turnId: 'other-turn',
+        },
+      };
+      mockMatterCreateStore([crossSessionMatter], crossSessionMatter);
+      const { handleMatter } = await import('./admin-api');
+      const result = await handleMatter('create', {
+        title: 'Requested new title',
+        progressSummary: 'Original summary',
+      });
+      expect(result).toMatchObject({
+        success: false,
+        code: 'MATTER_CONFLICT',
+        existingMatterId: 'matter-existing',
+        data: {
+          created: false,
+          existing: true,
+          existingMatterId: 'matter-existing',
+          revision: 2,
+          conflicts: ['title'],
+        },
+      });
+      expect(String(result.suggestion)).toContain('matter update matter-existing --input');
+      expect(String(result.suggestion)).not.toContain('--expected-revision');
     } finally {
       token.mockRestore();
     }
