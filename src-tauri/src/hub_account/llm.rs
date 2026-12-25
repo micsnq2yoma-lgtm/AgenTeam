@@ -103,12 +103,24 @@ struct WireModel {
     #[serde(default)]
     supports_thinking: Option<bool>,
     #[serde(default)]
+    hide_reasoning_effort: bool,
+    #[serde(default)]
+    supported_reasoning_efforts: Option<Vec<String>>,
+    #[serde(default)]
+    default_reasoning_effort: Option<String>,
+    #[serde(default)]
     is_default: bool,
     #[serde(default)]
     sort_order: i32,
 }
 
 // ------------------------------------------------------------- provider files
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ProviderReasoningEffortOption {
+    reasoning_effort: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,6 +136,12 @@ struct ProviderModel {
     input_modalities: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     supports_thinking: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hide_reasoning_effort: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    supported_reasoning_efforts: Option<Vec<ProviderReasoningEffortOption>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_modalities: Option<Vec<String>>,
 }
@@ -228,6 +246,36 @@ fn provider_file_for(org: &WireOrg, mgmt_port: u16) -> Option<(String, ProviderF
             if model.supports_vision {
                 input_modalities.push("image".to_string());
             }
+            let (hide_reasoning_effort, supported_reasoning_efforts, default_reasoning_effort) =
+                if model.hide_reasoning_effort {
+                    // Strip all selectable tiers and default tier so the UI never
+                    // exposes or falls back to default effort levels.
+                    (Some(true), Some(Vec::new()), None)
+                } else {
+                    let supported = model.supported_reasoning_efforts.as_ref().map(|levels| {
+                        let mut seen = HashSet::new();
+                        levels
+                            .iter()
+                            .filter_map(|level| {
+                                let trimmed = level.trim();
+                                if trimmed.is_empty() || !seen.insert(trimmed.to_string()) {
+                                    None
+                                } else {
+                                    Some(ProviderReasoningEffortOption {
+                                        reasoning_effort: trimmed.to_string(),
+                                    })
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    let default_effort = model
+                        .default_reasoning_effort
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string);
+                    (None, supported, default_effort)
+                };
             ProviderModel {
                 model: model.model_id.trim().to_string(),
                 model_name: {
@@ -243,6 +291,9 @@ fn provider_file_for(org: &WireOrg, mgmt_port: u16) -> Option<(String, ProviderF
                 max_output_tokens: model.max_output_tokens.filter(|value| *value > 0),
                 input_modalities: Some(input_modalities),
                 supports_thinking: model.supports_thinking,
+                hide_reasoning_effort,
+                supported_reasoning_efforts,
+                default_reasoning_effort,
                 output_modalities: Some(vec!["text".to_string()]),
             }
         })
@@ -566,6 +617,9 @@ mod tests {
             max_output_tokens: Some(8_192),
             supports_vision: false,
             supports_thinking: Some(false),
+            hide_reasoning_effort: false,
+            supported_reasoning_efforts: None,
+            default_reasoning_effort: None,
             is_default,
             sort_order: sort,
         }
@@ -630,5 +684,99 @@ mod tests {
         assert_eq!(file.icon_preset.as_deref(), Some("hospital"));
         assert_eq!(file.icon_sha256.as_deref(), Some("a".repeat(64).as_str()));
         assert_eq!(file.icon_content_type, None, "SVG content type must be dropped");
+    }
+
+    #[test]
+    fn projects_hidden_reasoning_effort_strips_choices_and_default() {
+        let mut hidden_model = model("deepseek-reasoner", "deepseek", true, 0);
+        hidden_model.supports_thinking = Some(true);
+        hidden_model.hide_reasoning_effort = true;
+        hidden_model.supported_reasoning_efforts = Some(vec!["low".into(), "high".into()]);
+        hidden_model.default_reasoning_effort = Some("high".into());
+
+        let (_name, file) =
+            provider_file_for(&org("eentmzk", vec![hidden_model]), 43123).expect("projection");
+        let projected = &file.models[0];
+        assert_eq!(projected.hide_reasoning_effort, Some(true));
+        assert_eq!(projected.supported_reasoning_efforts, Some(Vec::new()));
+        assert_eq!(projected.default_reasoning_effort, None);
+
+        let serialized = serde_json::to_value(projected).expect("serialize model");
+        assert_eq!(serialized["hideReasoningEffort"], serde_json::json!(true));
+        assert_eq!(serialized["supportedReasoningEfforts"], serde_json::json!([]));
+        assert!(serialized.get("defaultReasoningEffort").is_none());
+    }
+
+    #[test]
+    fn projects_restricted_reasoning_effort_allowlist_and_default() {
+        let mut restricted_model = model("claude-sonnet", "anthropic", true, 0);
+        restricted_model.supports_thinking = Some(true);
+        restricted_model.hide_reasoning_effort = false;
+        restricted_model.supported_reasoning_efforts =
+            Some(vec!["low".into(), " medium ".into(), "".into(), "low".into()]);
+        restricted_model.default_reasoning_effort = Some(" medium ".into());
+
+        let (_name, file) =
+            provider_file_for(&org("eentmzk", vec![restricted_model]), 43123).expect("projection");
+        let projected = &file.models[0];
+        assert_eq!(projected.hide_reasoning_effort, None);
+        assert_eq!(
+            projected.supported_reasoning_efforts,
+            Some(vec![
+                ProviderReasoningEffortOption {
+                    reasoning_effort: "low".into(),
+                },
+                ProviderReasoningEffortOption {
+                    reasoning_effort: "medium".into(),
+                },
+            ])
+        );
+        assert_eq!(projected.default_reasoning_effort.as_deref(), Some("medium"));
+
+        let serialized = serde_json::to_value(projected).expect("serialize model");
+        assert!(serialized.get("hideReasoningEffort").is_none());
+        assert_eq!(
+            serialized["supportedReasoningEfforts"],
+            serde_json::json!([
+                { "reasoningEffort": "low" },
+                { "reasoningEffort": "medium" }
+            ])
+        );
+        assert_eq!(serialized["defaultReasoningEffort"], serde_json::json!("medium"));
+    }
+
+    #[test]
+    fn legacy_hub_catalog_omitting_effort_fields_remains_backward_compatible() {
+        let legacy_json = serde_json::json!({
+            "orgs": [
+                {
+                    "team_id": "team-1",
+                    "slug": "eentmzk",
+                    "name": "EENT 麻醉科",
+                    "joined_at": "2026-12-06T10:00:00Z",
+                    "quota": { "currency": "CNY", "day": "2026-12-08" },
+                    "models": [
+                        {
+                            "model_id": "deepseek-chat",
+                            "display_name": "DeepSeek Chat",
+                            "vendor": "deepseek",
+                            "supports_thinking": true,
+                            "is_default": true
+                        }
+                    ]
+                }
+            ]
+        });
+        let catalog: WireCatalog =
+            serde_json::from_value(legacy_json).expect("deserialize legacy catalog");
+        let (_name, file) = provider_file_for(&catalog.orgs[0], 43123).expect("projection");
+        let projected = &file.models[0];
+        assert_eq!(projected.hide_reasoning_effort, None);
+        assert_eq!(projected.supported_reasoning_efforts, None);
+        assert_eq!(projected.default_reasoning_effort, None);
+        let serialized = serde_json::to_value(projected).expect("serialize model");
+        assert!(serialized.get("hideReasoningEffort").is_none());
+        assert!(serialized.get("supportedReasoningEfforts").is_none());
+        assert!(serialized.get("defaultReasoningEffort").is_none());
     }
 }

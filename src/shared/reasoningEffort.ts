@@ -21,7 +21,9 @@ import type { RuntimeModelInfo } from './types/runtime';
 
 export const REASONING_EFFORT_DEFAULT = 'default';
 
-export type ModelReasoningCapabilities = Pick<RuntimeModelInfo, 'supportedReasoningEfforts' | 'defaultReasoningEffort'>;
+export type ModelReasoningCapabilities = Pick<RuntimeModelInfo, 'supportedReasoningEfforts' | 'defaultReasoningEffort'> & {
+  hideReasoningEffort?: boolean;
+};
 
 /**
  * A provider's 自定义默认设置 effort, used when neither the Session nor its
@@ -43,6 +45,7 @@ export function reasoningEffortAfterModelChange(
   value: string | null | undefined,
   model: ModelReasoningCapabilities | undefined,
 ): string {
+  if (model?.hideReasoningEffort === true) return REASONING_EFFORT_DEFAULT;
   const effort = normalizeReasoningEffort(value);
   if (!effort) return REASONING_EFFORT_DEFAULT;
   return model?.supportedReasoningEfforts !== undefined

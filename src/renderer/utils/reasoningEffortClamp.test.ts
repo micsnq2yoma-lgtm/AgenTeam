@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { shouldResetEffortForProtocol } from './reasoningEffortClamp';
+import {
+  resolveClampedReasoningEffortForModel,
+  shouldResetEffortForProtocol,
+} from './reasoningEffortClamp';
 
 const base = {
   reasoningEffort: 'high',
@@ -36,5 +39,76 @@ describe('shouldResetEffortForProtocol', () => {
 
   it('leaves external CLI runtimes to their own controls', () => {
     expect(shouldResetEffortForProtocol({ ...base, runtime: 'claude-code', inputUsesExternalRuntimeControls: true, reasoningEffort: 'ultra' })).toBe(false);
+  });
+
+  it('strips stale reasoningEffort when org model sets hideReasoningEffort=true', () => {
+    expect(
+      resolveClampedReasoningEffortForModel({
+        ...base,
+        providerId: 'org:eentmzk',
+        model: 'org-hidden',
+        reasoningEffort: 'high',
+        modelEntity: {
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+      }),
+    ).toBe('default');
+  });
+
+  it('clamps disallowed reasoningEffort to defaultReasoningEffort or first allowlisted tier for org models', () => {
+    expect(
+      resolveClampedReasoningEffortForModel({
+        ...base,
+        providerId: 'org:eentmzk',
+        model: 'org-restricted',
+        reasoningEffort: 'high',
+        modelEntity: {
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      }),
+    ).toBe('medium');
+
+    expect(
+      resolveClampedReasoningEffortForModel({
+        ...base,
+        providerId: 'org:eentmzk',
+        model: 'org-restricted-no-default',
+        reasoningEffort: 'high',
+        modelEntity: {
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+        },
+      }),
+    ).toBe('low');
+
+    expect(
+      resolveClampedReasoningEffortForModel({
+        ...base,
+        providerId: 'org:eentmzk',
+        model: 'org-restricted',
+        reasoningEffort: 'low',
+        modelEntity: {
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      }),
+    ).toBeUndefined();
   });
 });

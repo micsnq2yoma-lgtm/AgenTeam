@@ -14,7 +14,7 @@ import {
   resolveAntigravityEffortForSwitch,
 } from '@/utils/antigravityCatalog';
 import { perfMark } from '@/utils/perfMark';
-import { shouldResetEffortForProtocol } from '@/utils/reasoningEffortClamp';
+import { resolveClampedReasoningEffortForModel } from '@/utils/reasoningEffortClamp';
 import { useChatWorkspaceLayout } from '@/hooks/useChatWorkspaceLayout';
 import { resolveDefaultMcpSelection } from '../../shared/mcpSelection';
 import { useChatDraftScope } from "@/hooks/useChatDraftScope";
@@ -5177,19 +5177,22 @@ export default function Chat({
   useEffect(() => {
     if (!effectiveModelProvider) return;
     if (configDispositionRef.current !== 'push') return;
-    if (
-      shouldResetEffortForProtocol({
-        reasoningEffort,
-        inputUsesExternalRuntimeControls,
-        managedProviderRuntimeActive,
-        runtime: currentRuntime,
-        apiProtocol: effectiveModelProvider.apiProtocol,
-        providerId: effectiveModelProvider.id,
-        model: selectedModel,
-        baseUrl: effectiveModelProvider.config.baseUrl,
-      })
-    ) {
-      void handleReasoningEffortChange('default');
+    const activeModelEntity = effectiveModelProvider.models.find(
+      (m) => m.model === (selectedModel ?? effectiveModelProvider.primaryModel),
+    );
+    const clamped = resolveClampedReasoningEffortForModel({
+      reasoningEffort,
+      inputUsesExternalRuntimeControls,
+      managedProviderRuntimeActive,
+      runtime: currentRuntime,
+      apiProtocol: effectiveModelProvider.apiProtocol,
+      providerId: effectiveModelProvider.id,
+      model: selectedModel,
+      baseUrl: effectiveModelProvider.config.baseUrl,
+      modelEntity: activeModelEntity,
+    });
+    if (clamped !== undefined && clamped !== reasoningEffort) {
+      void handleReasoningEffortChange(clamped);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- narrowed to protocol-relevant provider fields
   }, [
@@ -5198,6 +5201,7 @@ export default function Chat({
     effectiveModelProvider?.id,
     effectiveModelProvider?.apiProtocol,
     effectiveModelProvider?.config.baseUrl,
+    effectiveModelProvider?.models,
     currentRuntime,
     selectedModel,
     reasoningEffort,
@@ -6777,7 +6781,12 @@ export default function Chat({
     setIsLoading(true);
     setRewindStatus('rewinding');
     let queued = false;
-    apiPost('/chat/retry', { userMessageId: userMsg.id, model: effectiveModel, reasoningEffort })
+    const retryModelEntity = effectiveModelProvider?.models.find(
+      (m) => m.model === (effectiveModel ?? effectiveModelProvider.primaryModel),
+    );
+    const retryReasoningEffort =
+      retryModelEntity?.hideReasoningEffort === true ? 'default' : reasoningEffort;
+    apiPost('/chat/retry', { userMessageId: userMsg.id, model: effectiveModel, reasoningEffort: retryReasoningEffort })
       .then(async res => {
         if (sessionIdRef.current !== retrySessionId) return;
         const result = res as RewindResponse & { retryQueued?: boolean; conversationCommitted?: boolean };
@@ -6814,7 +6823,7 @@ export default function Chat({
           if (!queued) setIsLoading(false);
         }
       });
-  }, [apiPost, setIsLoading, pauseAutoScroll, t, warnRewindFileOutcome, retryCurrentSessionRestore, effectiveModel, reasoningEffort, currentRuntime, currentRuntimeSource, tabId]);
+  }, [apiPost, setIsLoading, pauseAutoScroll, t, warnRewindFileOutcome, retryCurrentSessionRestore, effectiveModel, effectiveModelProvider, reasoningEffort, currentRuntime, currentRuntimeSource, tabId]);
 
   // Uses refs for messagesRef/toastRef/handleSendMessageRef — deps are all stable → reference stable
   const handleRetry = useCallback(

@@ -79,6 +79,7 @@ import {
   resolveProviderModelDisplayName,
   resolveRuntimeModelDisplayName,
 } from '@/utils/modelDisplayName';
+import { resolveProviderModelEffortConfig } from '@/utils/modelPickerEffort';
 import { retainFocusOnMouseDown } from '@/utils/focusRetention';
 import { detectExcessiveRepetition } from '@/utils/excessiveRepetition';
 import { isProviderAvailable } from '@/config/configService';
@@ -703,27 +704,48 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const antigravityEffortModel = isAntigravityActive
     ? findAntigravityRuntimeModel(antigravityModelsNormalized, selectedModel)
     : undefined;
+  const activeProviderModel = provider?.models?.find(
+    model => model.model === (selectedModel ?? provider.primaryModel),
+  );
   const effortModel = managedReasoningModel !== undefined && !isAntigravityActive
     ? managedReasoningModel
-    : antigravityEffortModel ?? provider?.models?.find(model => model.model === (selectedModel ?? provider.primaryModel));
+    : antigravityEffortModel ?? activeProviderModel;
+  const providerEffortConfig = !isAntigravityActive && !isExternalRuntime && provider
+    ? resolveProviderModelEffortConfig(provider, {
+        model: selectedModel ?? provider.primaryModel,
+        supportsThinking: activeProviderModel?.supportsThinking,
+        hideReasoningEffort: activeProviderModel?.hideReasoningEffort,
+        supportedReasoningEfforts: managedEffort
+          ? effortModel?.supportedReasoningEfforts
+          : activeProviderModel?.supportedReasoningEfforts,
+        defaultReasoningEffort: managedEffort
+          ? effortModel?.defaultReasoningEffort
+          : activeProviderModel?.defaultReasoningEffort,
+      })
+    : null;
   const reportedDefaultEffort = isAntigravityActive
     ? (reasoningEffort === REASONING_EFFORT_DEFAULT
         ? antigravityEffortModel?.currentReasoningEffort ?? antigravityEffortModel?.defaultReasoningEffort
         : antigravityEffortModel?.defaultReasoningEffort)
-    : managedEffort ? effortModel?.defaultReasoningEffort : undefined;
+    : providerEffortConfig
+      ? providerEffortConfig.defaultReasoningEffort
+      : managedEffort ? effortModel?.defaultReasoningEffort : undefined;
   const effortChoices = onReasoningEffortChange
-    && provider?.models?.find(model => model.model === (selectedModel ?? provider.primaryModel))?.supportsThinking !== false
+    && activeProviderModel?.supportsThinking !== false
+    && activeProviderModel?.hideReasoningEffort !== true
     ? isAntigravityActive
       ? antigravityEffortChoicesForModel(antigravityModelsNormalized, selectedModel)
-      : managedEffort
-      ? (effortModel?.supportedReasoningEfforts?.map(option => option.reasoningEffort) ?? [])
-      : reasoningEffortChoices(
-        isExternalRuntime ? (runtime ?? 'builtin') : 'builtin',
-        provider?.apiProtocol,
-        provider?.id,
-        selectedModel ?? provider?.primaryModel,
-        provider?.config.baseUrl,
-      )
+      : providerEffortConfig
+        ? providerEffortConfig.effortChoices
+        : managedEffort
+        ? (effortModel?.supportedReasoningEfforts?.map(option => option.reasoningEffort) ?? [])
+        : reasoningEffortChoices(
+          isExternalRuntime ? (runtime ?? 'builtin') : 'builtin',
+          provider?.apiProtocol,
+          provider?.id,
+          selectedModel ?? provider?.primaryModel,
+          provider?.config.baseUrl,
+        )
     : null;
   const activeEffortDescriptions = useMemo(() => {
     if (managedEffort || isAntigravityActive) {
@@ -2521,22 +2543,28 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                         const isManagedActiveOverride =
                           runtimeBacked && managedReasoningModel !== undefined && model.model === (selectedModel ?? p.primaryModel);
                         const effectiveManagedModel = isManagedActiveOverride ? managedReasoningModel : model;
-                        const itemEfforts = !onReasoningEffortChange || model.supportsThinking === false
-                          ? null
-                          : runtimeBacked
-                            ? (effectiveManagedModel?.supportedReasoningEfforts?.map(option => option.reasoningEffort) ?? [])
-                            : reasoningEffortChoices('builtin', p.apiProtocol, p.id, model.model, p.config.baseUrl);
+                        const resolvedItemEffort = onReasoningEffortChange
+                          ? resolveProviderModelEffortConfig(p, {
+                              model: model.model,
+                              supportsThinking: model.supportsThinking,
+                              hideReasoningEffort: model.hideReasoningEffort,
+                              supportedReasoningEfforts: runtimeBacked
+                                ? effectiveManagedModel?.supportedReasoningEfforts
+                                : model.supportedReasoningEfforts,
+                              defaultReasoningEffort: runtimeBacked
+                                ? effectiveManagedModel?.defaultReasoningEffort
+                                : model.defaultReasoningEffort,
+                            })
+                          : null;
                         return {
                           id: model.model,
                           name: model.modelName || model.model,
                           groupId: p.id,
                           groupName: p.name,
                           modalities: model.inputModalities,
-                          effortChoices: itemEfforts,
-                          defaultReasoningEffort: runtimeBacked ? effectiveManagedModel?.defaultReasoningEffort : undefined,
-                          effortDescriptions: runtimeBacked
-                            ? toEffortDescMap(effectiveManagedModel?.supportedReasoningEfforts)
-                            : REASONING_EFFORT_DESCRIPTIONS,
+                          effortChoices: resolvedItemEffort?.effortChoices ?? null,
+                          defaultReasoningEffort: resolvedItemEffort?.defaultReasoningEffort,
+                          effortDescriptions: resolvedItemEffort?.effortDescriptions ?? REASONING_EFFORT_DESCRIPTIONS,
                           select: () => {
                             const isSwitchingProvider = (activeProviderGroupId ?? provider?.id) !== p.id;
                             if (onBuiltinModelSelect) onBuiltinModelSelect({ providerId: p.id, model: model.model });

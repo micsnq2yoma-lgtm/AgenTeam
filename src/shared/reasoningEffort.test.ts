@@ -126,4 +126,14 @@ describe('model-advertised reasoning choices', () => {
     expect(reasoningEffortAfterModelChange('default', model)).toBe('default');
     expect(reasoningEffortAfterModelChange('high', { supportedReasoningEfforts: [] })).toBe('default');
   });
+
+  it('strips stale reasoningEffort when hideReasoningEffort is true', () => {
+    expect(
+      reasoningEffortAfterModelChange('high', {
+        hideReasoningEffort: true,
+        supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
+        defaultReasoningEffort: 'high',
+      }),
+    ).toBe('default');
+  });
 });

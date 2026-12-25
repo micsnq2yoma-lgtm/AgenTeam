@@ -1037,10 +1037,25 @@ export default function Launcher({
       if (pickedProviderId) setLauncherModelPick({ providerId: pickedProviderId });
       const identity = resolveModelPickerRuntimeIdentity(pickedProviderId, launcherProvider);
       setLauncherSelectedModel(model);
+      const targetModelEntity = launcherProvider?.models?.find(item => item.model === model);
       const nextEffort = launcherRuntime === 'antigravity'
         ? 'default'
+        : targetModelEntity?.hideReasoningEffort === true || targetModelEntity?.supportsThinking === false
+        ? 'default'
+        : targetModelEntity?.supportedReasoningEfforts !== undefined
+        ? (() => {
+            const allowed = targetModelEntity.supportedReasoningEfforts
+              .map(option => option.reasoningEffort.trim())
+              .filter(Boolean);
+            if (allowed.length === 0) return 'default';
+            if (launcherReasoningEffort === 'default' || allowed.includes(launcherReasoningEffort)) {
+              return launcherReasoningEffort;
+            }
+            const defaultTier = targetModelEntity.defaultReasoningEffort?.trim();
+            return defaultTier && allowed.includes(defaultTier) ? defaultTier : allowed[0];
+          })()
         : usesManagedCodexProvider
-        ? reasoningEffortAfterModelChange(launcherReasoningEffort, launcherProvider?.models?.find(item => item.model === model))
+        ? reasoningEffortAfterModelChange(launcherReasoningEffort, targetModelEntity)
         : launcherReasoningEffort;
       setLauncherReasoningEffort(nextEffort);
       saveLauncherSelectionDraft(selectedWorkspace?.id, {
