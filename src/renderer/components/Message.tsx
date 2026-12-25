@@ -38,6 +38,7 @@ import { sanitizeAssistantChannelText, sanitizeAssistantStreamingText } from '..
 import { userTimelineDisplay, silentRun, silentReplyDisplay, visibleAssistantBlocks } from '@/utils/chatTimelineRows';
 import { groupContentBlocksForDisplay, isToolContentBlock } from '@/utils/contentBlockDisplay';
 import { copyPlainText } from '@/utils/clipboard';
+import { parseChannelPrefixedLabel } from '@/utils/taskCenterUtils';
 import { useImagePreview } from '@/context/ImagePreviewContext';
 import type { ContentBlock, Message as MessageType } from '@/types/chat';
 import { getSourceLabel } from '../../shared/types/im';
@@ -485,11 +486,13 @@ const Message = memo(function Message({
     const { reminder, sessionSendRequest, quotedMessage, hasAttachments, userContent } = display;
 
     // Detect system injection type from <system-reminder><TAG> wrapper (whitelist)
+    const isSessionRequest = reminder.kind === SESSION_EVENT_TAG && Boolean(sessionSendRequest);
+    const parsedSessionSource = isSessionRequest && sessionSendRequest?.sourceLabel
+      ? parseChannelPrefixedLabel(sessionSendRequest.sourceLabel)
+      : null;
     let systemTag: string | null = null;
-    if (reminder.kind && reminder.kind !== QUOTED_MESSAGE_TAG) systemTag = systemTagLabel(reminder.kind, t);
-    if (reminder.kind === SESSION_EVENT_TAG && sessionSendRequest) {
-      const sourceSuffix = sessionSendRequest.sourceLabel ? ` · ${sessionSendRequest.sourceLabel}` : '';
-      systemTag = `${t('message.systemTags.sessionRequest')}${sourceSuffix}`;
+    if (reminder.kind && reminder.kind !== QUOTED_MESSAGE_TAG && !isSessionRequest) {
+      systemTag = systemTagLabel(reminder.kind, t);
     }
 
     // Check if this is a local command output (like /cost, /context)
@@ -530,12 +533,39 @@ const Message = memo(function Message({
           <div className="group/user-actions flex w-fit max-w-[85%] flex-col items-end">
             <article className={`user-message-bubble relative w-fit max-w-full rounded-2xl px-4 py-3 text-base select-text${message.deliveryStatus === 'failed' ? ' ring-1 ring-[var(--error)]/40' : ''}`}>
               {/* System injection tag badge */}
-              {systemTag && (
+              {(systemTag || isSessionRequest) && (
                 <div className="mb-2 -mt-0.5">
                   {reminder.kind === 'CHANNEL_CONTEXT' ? (
                     <span className="channel-badge text-xs font-medium">
                       <span aria-hidden="true" data-platform={channelDot(imSource, reminder.body)} />
                       {systemTag}
+                    </span>
+                  ) : isSessionRequest ? (
+                    <span
+                      data-session-request-badge="true"
+                      className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-md bg-[var(--user-bubble-accent-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--user-bubble-accent-ink)]"
+                    >
+                      {parsedSessionSource?.brand?.icon ? (
+                        <>
+                          <span>{t('message.systemTags.sessionRequest')}</span>
+                          <span aria-hidden="true">·</span>
+                          <img
+                            src={parsedSessionSource.brand.icon}
+                            alt={parsedSessionSource.brand.label}
+                            title={parsedSessionSource.brand.label}
+                            draggable={false}
+                            data-session-request-channel={parsedSessionSource.channelToken}
+                            className="h-3.5 w-3.5 shrink-0 rounded-[3px] object-contain"
+                          />
+                          <span>{parsedSessionSource.label}</span>
+                        </>
+                      ) : (
+                        <span>
+                          {parsedSessionSource
+                            ? `${t('message.systemTags.sessionRequest')} · ${parsedSessionSource.label}`
+                            : t('message.systemTags.sessionRequest')}
+                        </span>
+                      )}
                     </span>
                   ) : (
                     <span className="inline-block rounded-md bg-[var(--user-bubble-accent-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--user-bubble-accent-ink)]">

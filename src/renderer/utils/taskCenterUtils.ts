@@ -66,6 +66,72 @@ export interface PlatformBrand {
     icon?: string;
 }
 
+/** Structured result of parsing a leading `[<channel>]` prefix on a session/source label. */
+export interface ParsedChannelPrefixedLabel {
+    /** Official platform brand when a known channel prefix with an icon is recognized. */
+    brand: PlatformBrand | null;
+    /** Raw channel token inside `[...]` when recognized. */
+    channelToken?: string;
+    /** Remaining label after stripping the recognized prefix, or the original label on fallback. */
+    label: string;
+}
+
+const CHANNEL_PREFIX_ALIASES: Record<string, string> = {
+    feishu: 'feishu',
+    lark: 'feishu',
+    'openclaw-lark': 'feishu',
+    weixin: 'openclaw-weixin',
+    wechat: 'openclaw-weixin',
+    'openclaw-weixin': 'openclaw-weixin',
+    wecom: 'wecom',
+    workwx: 'wecom',
+    qywx: 'wecom',
+    'wecom-openclaw-plugin': 'wecom',
+    dingtalk: 'dingtalk',
+    qqbot: 'qqbot',
+    qq: 'qqbot',
+    telegram: 'telegram',
+    tg: 'telegram',
+};
+
+function resolveKnownChannelBrand(rawToken: string): PlatformBrand | null {
+    const normalized = rawToken.trim().toLowerCase();
+    if (!normalized) return null;
+    const stripped = normalized.startsWith('openclaw:')
+        ? normalized.slice('openclaw:'.length).trim()
+        : normalized;
+    const canonical = CHANNEL_PREFIX_ALIASES[stripped] ?? stripped;
+    const builtin = BUILTIN_PLATFORMS[canonical];
+    if (builtin?.icon) return builtin;
+    const promoted = findPromotedPlugin(canonical);
+    if (promoted?.icon) return { label: promoted.name, icon: promoted.icon };
+    return null;
+}
+
+/**
+ * Parse a leading `[<channel>]` prefix (e.g. `[feishu] 管家负责人`, `[openclaw-weixin] 项目负责人`)
+ * into its official platform brand and clean label. Unknown bracket tags (e.g. `[P0]`, `[custom]`)
+ * are returned untouched with `brand: null` so no text is ever swallowed.
+ */
+export function parseChannelPrefixedLabel(rawLabel: string): ParsedChannelPrefixedLabel {
+    const trimmed = rawLabel.trim();
+    const match = /^\[([^\]]+)\]\s*(.*)$/.exec(trimmed);
+    if (!match) {
+        return { brand: null, label: rawLabel };
+    }
+    const rawToken = match[1].trim();
+    const brand = resolveKnownChannelBrand(rawToken);
+    if (!brand) {
+        return { brand: null, label: rawLabel };
+    }
+    const rest = match[2].trim();
+    return {
+        brand,
+        channelToken: rawToken,
+        label: rest || brand.label,
+    };
+}
+
 /**
  * Resolve any platform/plugin ID to its brand.
  * Lookup chain: built-in platforms → promoted plugin (by pluginId or channelBrand) → capitalized ID without a logo.
