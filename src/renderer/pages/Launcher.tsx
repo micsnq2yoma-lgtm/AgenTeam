@@ -798,7 +798,7 @@ export default function Launcher({
       if (selectionDraft?.hasModel) {
         setLauncherSelectedModel(selectionDraft.model);
       } else {
-        setLauncherSelectedModel(agentRuntimeModel ?? selectedAgent?.model ?? selectedWorkspace.model ?? undefined);
+        setLauncherSelectedModel(agentRuntimeModel ?? undefined);
       }
       if (selectionDraft?.hasPermissionMode && selectionDraft.permissionMode) {
         setLauncherPermissionMode(selectionDraft.permissionMode);
