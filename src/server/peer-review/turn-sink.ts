@@ -21,6 +21,7 @@ export interface PeerReviewStagingArtifact {
   rawContent: string;
   blindSuspect: boolean;
   toolAuditHits: string[];
+  toolCalls?: PeerReviewToolCallRecord[];
   errorCode?: string;
   errorMessage?: string;
   recordedAt: string;
@@ -90,6 +91,7 @@ export interface PeerReviewTurnSinkDeps {
   rustClient?: PeerReviewRustClient;
   collectToolCalls?: (sessionId: string) => Promise<PeerReviewToolCallRecord[]>;
   dataDir?: string;
+  homeDir?: string;
 }
 
 /**
@@ -123,9 +125,28 @@ export async function deliverPeerReviewTurnSink(
         ? 'failed'
         : 'succeeded';
 
+  const rustClient = deps.rustClient ?? createManagementPeerReviewClient();
+  const otherSeatSessionIdSet = new Set<string>(ctx.otherSeatSessionIds ?? []);
+  try {
+    const liveRun = await rustClient.getRun(ctx.runId);
+    for (const seat of liveRun.seats) {
+      if (seat.r1.runSessionId && seat.r1.runSessionId !== sessionId) {
+        otherSeatSessionIdSet.add(seat.r1.runSessionId);
+      }
+      if (seat.r2?.runSessionId && seat.r2.runSessionId !== sessionId) {
+        otherSeatSessionIdSet.add(seat.r2.runSessionId);
+      }
+    }
+  } catch {
+    // Best-effort live run lookup; fall back to pre-populated ctx.otherSeatSessionIds
+  }
+  otherSeatSessionIdSet.delete(sessionId);
+
   const toolCalls = await (deps.collectToolCalls ?? collectLatestTurnToolCalls)(sessionId);
   const audit = auditPeerReviewToolTrajectory(toolCalls, {
     ownSessionId: sessionId,
+    otherSeatSessionIds: [...otherSeatSessionIdSet],
+    homeDir: ctx.homeDir ?? deps.homeDir,
   });
 
   if (ctx.captureOnly || ctx.target === 'synthesis') {
@@ -146,6 +167,7 @@ export async function deliverPeerReviewTurnSink(
       rawContent,
       blindSuspect: audit.blindSuspect,
       toolAuditHits: audit.toolAuditHits,
+      toolCalls,
       errorCode: payload.error?.code,
       errorMessage: payload.error?.message,
       recordedAt: new Date().toISOString(),
@@ -160,7 +182,6 @@ export async function deliverPeerReviewTurnSink(
     terminalStatus === 'succeeded' && ctx.ballotNonce && ctx.seatId
       ? extractSeatBallots(rawContent, ctx.ballotNonce, ctx.seatId)
       : undefined;
-  const rustClient = deps.rustClient ?? createManagementPeerReviewClient();
   await rustClient.ingestSink(ctx.runId, {
     target: ctx.target,
     seatId: ctx.seatId,

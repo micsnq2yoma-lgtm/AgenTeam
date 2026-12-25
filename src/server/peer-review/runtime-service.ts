@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { executionTargetFromLegacyMetadata } from '../../shared/executionTarget';
+import { resolveAgenteamDataDir } from '../utils/data-root';
 import type { TranscriptOperation } from '../../shared/sessionTranscript';
 import type { PeerReviewRun } from '../../shared/types/peer-review';
 import type { RuntimeType } from '../../shared/types/runtime';
@@ -31,7 +33,12 @@ import {
   type SeatTurnRunner,
 } from './orchestrator';
 import { createManagementPeerReviewClient, type PeerReviewRustClient } from './rust-client';
-import { registerPeerReviewImDecisionHandler } from './decision-bridge';
+import {
+  extractPeerReviewOutboxHeader,
+  formatPeerReviewOutboxHeader,
+  registerPeerReviewImDecisionHandler,
+} from './decision-bridge';
+export { extractPeerReviewOutboxHeader, formatPeerReviewOutboxHeader };
 import { appendPeerReviewCardMessage } from './session-sync';
 import {
   resolvePeerReviewStagingPath,
@@ -40,7 +47,12 @@ import {
 
 let cachedDeps: PeerReviewRouteDeps | null = null;
 
-const TERMINAL_ATTEMPT_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'timeout']);
+const TERMINAL_ATTEMPT_STATUSES = new Set([
+  'succeeded',
+  'failed',
+  'cancelled',
+  'interrupted',
+]);
 
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
@@ -81,13 +93,20 @@ export async function deliverPeerReviewInboxPrompt(
     signal?: AbortSignal;
   },
   deps: InboxDeliverDeps = {},
-): Promise<{ ok: boolean; messageId: string; errorCode?: string; errorMessage?: string }> {
+): Promise<{
+  ok: boolean;
+  messageId: string;
+  failedBeforeDispatch?: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+}> {
   const port = deps.managementPort ?? process.env.AGENTEAM_MANAGEMENT_PORT;
   const messageId = randomUUID();
   if (!port) {
     return {
       ok: false,
       messageId,
+      failedBeforeDispatch: true,
       errorCode: 'management_port_missing',
       errorMessage: 'AGENTEAM_MANAGEMENT_PORT is not set',
     };
@@ -126,16 +145,49 @@ export async function deliverPeerReviewInboxPrompt(
       return {
         ok: false,
         messageId,
+        failedBeforeDispatch: resp.status >= 400 && resp.status < 500,
         errorCode: `inbox_deliver_http_${resp.status}`,
         errorMessage: bodyText || `POST /api/inbox/deliver returned HTTP ${resp.status}`,
       };
     }
-    return { ok: true, messageId };
-  } catch (err) {
+    const json = (await resp.json().catch(() => null)) as
+      | {
+          ok?: boolean;
+          outcome?: {
+            status?: string;
+            reason?: string;
+            error?: string;
+            ambiguous?: boolean;
+          };
+          error?: string;
+        }
+      | null;
+    if (json?.ok === true && json.outcome?.status === 'delivered') {
+      return { ok: true, messageId };
+    }
+    const outcomeStatus = json?.outcome?.status;
+    const isAmbiguous =
+      outcomeStatus === 'unconfirmed' ||
+      json?.outcome?.ambiguous === true ||
+      !outcomeStatus;
     return {
       ok: false,
       messageId,
-      errorCode: 'inbox_deliver_failed',
+      failedBeforeDispatch: !isAmbiguous,
+      errorCode: outcomeStatus || 'transport_outcome_unknown',
+      errorMessage:
+        json?.outcome?.reason ||
+        json?.outcome?.error ||
+        json?.error ||
+        `POST /api/inbox/deliver did not confirm delivery (status=${outcomeStatus ?? 'unknown'})`,
+    };
+  } catch (err) {
+    // Transport/timeout error: outcome unknown — D3-A forbids blind auto-retry.
+    return {
+      ok: false,
+      messageId,
+      failedBeforeDispatch: false,
+      errorCode: 'transport_outcome_unknown',
       errorMessage: err instanceof Error ? err.message : String(err),
     };
   }
@@ -148,6 +200,31 @@ export interface PeerReviewSeatRunnerDeps extends InboxDeliverDeps {
   getMetadata?: typeof getSessionMetadata;
   pollIntervalMs?: number;
   dataDir?: string;
+  /** Optional progress probe for deterministic inactivity-lease renewal testing. */
+  probeSessionActivityToken?: (sessionId: string) => string | number | null | undefined;
+}
+
+function defaultProbeSessionActivityToken(sessionId: string, dataDir?: string): string | null {
+  const active = getActiveSessionTranscript(sessionId);
+  if (active) {
+    return `live:${active.writer.status.liveRevision}`;
+  }
+  const baseDir = dataDir || resolveAgenteamDataDir();
+  const candidates = [
+    join(baseDir, 'sessions-v2', `${sessionId}.jsonl`),
+    join(baseDir, 'sessions', `${sessionId}.json`),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      try {
+        const st = statSync(candidate);
+        return `fs:${st.mtimeMs}:${st.size}`;
+      } catch {
+        // Ignore transient stat error
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -169,7 +246,20 @@ export function createPeerReviewSeatRunner(deps: PeerReviewSeatRunnerDeps): Seat
   return async (input): Promise<SeatTurnExecutionResult> => {
     const runtime: RuntimeType = input.lockedConfig.runtime;
     const captureOnly = input.captureOnly === true || input.target === 'synthesis';
-    const runSessionId = input.reuseRunSessionId || randomUUID();
+    const runSessionId = input.reuseRunSessionId || input.preallocatedRunSessionId || randomUUID();
+
+    const runContext = {
+      runId: input.runId,
+      target: input.target,
+      seatId: input.target === 'synthesis' ? undefined : input.seat.seatId,
+      attempt: input.attempt,
+      fence: input.fence,
+      ballotNonce: input.ballotNonce,
+      callerWorkspacePath: input.callerWorkspacePath,
+      otherSeatSessionIds: input.otherSeatSessionIds,
+      homeDir: input.homeDir,
+      captureOnly,
+    };
 
     if (!input.reuseRunSessionId || !getMeta(runSessionId)) {
       const config = loadConfig();
@@ -199,29 +289,11 @@ export function createPeerReviewSeatRunner(deps: PeerReviewSeatRunnerDeps): Seat
         providerId: metadata.providerId,
         model: metadata.model,
       });
-      metadata.peerReviewRunContext = {
-        runId: input.runId,
-        target: input.target,
-        seatId: input.target === 'synthesis' ? undefined : input.seat.seatId,
-        attempt: input.attempt,
-        fence: input.fence,
-        ballotNonce: input.ballotNonce,
-        callerWorkspacePath: input.callerWorkspacePath,
-        captureOnly,
-      };
+      metadata.peerReviewRunContext = runContext;
       await saveMeta(metadata);
     } else {
       await updateMeta(runSessionId, {
-        peerReviewRunContext: {
-          runId: input.runId,
-          target: input.target,
-          seatId: input.target === 'synthesis' ? undefined : input.seat.seatId,
-          attempt: input.attempt,
-          fence: input.fence,
-          ballotNonce: input.ballotNonce,
-          callerWorkspacePath: input.callerWorkspacePath,
-          captureOnly,
-        },
+        peerReviewRunContext: runContext,
       });
     }
 
@@ -251,7 +323,7 @@ export function createPeerReviewSeatRunner(deps: PeerReviewSeatRunnerDeps): Seat
       return {
         status: 'failed',
         runSessionId,
-        failedBeforeDispatch: true,
+        failedBeforeDispatch: delivered.failedBeforeDispatch === true,
         errorCode: delivered.errorCode ?? 'inbox_deliver_failed',
         errorMessage: delivered.errorMessage ?? 'Failed to deliver peer-review prompt via inbox',
       };
@@ -259,7 +331,21 @@ export function createPeerReviewSeatRunner(deps: PeerReviewSeatRunnerDeps): Seat
 
     await input.callbacks.onDispatched(runSessionId);
 
+    const probeActivity =
+      deps.probeSessionActivityToken ??
+      ((sid: string) => defaultProbeSessionActivityToken(sid, deps.dataDir));
+    let lastObservedActivityToken = probeActivity(runSessionId) ?? null;
+    let lastObservedProgressVersion = -1;
+    let lastObservedActivityAtMs = -1;
+    let lastObservedStatus: string | undefined;
+
     while (!input.signal.aborted) {
+      const nextToken = probeActivity(runSessionId) ?? null;
+      if (nextToken !== null && nextToken !== lastObservedActivityToken) {
+        lastObservedActivityToken = nextToken;
+        input.callbacks.onActivity();
+      }
+
       if (captureOnly && stagingPath) {
         if (existsSync(stagingPath)) {
           try {
@@ -275,6 +361,7 @@ export function createPeerReviewSeatRunner(deps: PeerReviewSeatRunnerDeps): Seat
                 status: artifact.terminalStatus,
                 runSessionId,
                 rawContent: artifact.rawContent,
+                toolCalls: artifact.toolCalls,
                 errorCode: artifact.errorCode,
                 errorMessage: artifact.errorMessage,
               };
@@ -288,32 +375,45 @@ export function createPeerReviewSeatRunner(deps: PeerReviewSeatRunnerDeps): Seat
           const latestRun = await deps.rustClient.getRun(input.runId);
           const seatState = latestRun.seats.find((s) => s.spec.seatId === input.seat.seatId);
           const attemptState = input.target === 'r2' ? seatState?.r2 : seatState?.r1;
-          if (
-            attemptState &&
-            attemptState.attempt >= input.attempt &&
-            TERMINAL_ATTEMPT_STATUSES.has(attemptState.status)
-          ) {
-            let rawContent: string | undefined;
-            if (attemptState.draftPath && existsSync(attemptState.draftPath)) {
-              try {
-                rawContent = readFileSync(attemptState.draftPath, 'utf8');
-              } catch {
-                // Best-effort draft read for R2 / Synthesis context assembly
-              }
+          if (attemptState && attemptState.attempt >= input.attempt) {
+            const progressed =
+              (lastObservedProgressVersion >= 0 &&
+                attemptState.progressVersion > lastObservedProgressVersion) ||
+              (lastObservedActivityAtMs >= 0 &&
+                attemptState.lastActivityAtMs > lastObservedActivityAtMs) ||
+              (lastObservedStatus !== undefined &&
+                lastObservedStatus !== 'running' &&
+                attemptState.status === 'running');
+            lastObservedProgressVersion = attemptState.progressVersion;
+            lastObservedActivityAtMs = attemptState.lastActivityAtMs;
+            lastObservedStatus = attemptState.status;
+            if (progressed) {
+              input.callbacks.onActivity();
             }
-            return {
-              status:
-                attemptState.status === 'succeeded'
-                  ? 'succeeded'
-                  : attemptState.status === 'cancelled'
-                    ? 'cancelled'
-                    : 'failed',
-              runSessionId,
-              rawContent,
-              errorCode: attemptState.errorCode ?? undefined,
-              errorMessage: attemptState.errorMessage ?? undefined,
-              alreadySunk: true,
-            };
+
+            if (TERMINAL_ATTEMPT_STATUSES.has(attemptState.status)) {
+              let rawContent: string | undefined;
+              if (attemptState.draftPath && existsSync(attemptState.draftPath)) {
+                try {
+                  rawContent = readFileSync(attemptState.draftPath, 'utf8');
+                } catch {
+                  // Best-effort draft read for R2 / Synthesis context assembly
+                }
+              }
+              return {
+                status:
+                  attemptState.status === 'succeeded'
+                    ? 'succeeded'
+                    : attemptState.status === 'cancelled'
+                      ? 'cancelled'
+                      : 'failed',
+                runSessionId,
+                rawContent,
+                errorCode: attemptState.errorCode ?? undefined,
+                errorMessage: attemptState.errorMessage ?? undefined,
+                alreadySunk: true,
+              };
+            }
           }
         } catch {
           // Transient poll read error; retry until signal aborts
@@ -344,6 +444,7 @@ export async function persistPeerReviewCardToMainSession(
     activateTranscript?: typeof activateSessionTranscript;
     updateMetadata?: typeof updateSessionMetadata;
     broadcastOp?: typeof broadcast;
+    rearmPendingReminder?: boolean;
   } = {},
 ): Promise<void> {
   if (!run.cardPayload) return;
@@ -355,6 +456,7 @@ export async function persistPeerReviewCardToMainSession(
   await appendPeerReviewCardMessage({
     sessionId: run.callerSessionId,
     run,
+    rearmPendingReminder: deps.rearmPendingReminder,
     observeMessage: async (msg) => {
       const transcript = getActive(run.callerSessionId) ?? (await activate(run.callerSessionId));
       if (!transcript) return;
@@ -432,7 +534,7 @@ export function createPeerReviewDecisionDispatcher(
       const delivered = await deliverPeerReviewInboxPrompt(
         {
           toSessionId: params.run.callerSessionId,
-          prompt: text,
+          prompt: `${formatPeerReviewOutboxHeader(params.run.runId, params.outboxId)}${text}`,
           resumeWorkspacePath: callerMeta?.agentDir,
           fromLabel: '多模型评审拍板',
         },
@@ -464,8 +566,10 @@ export function getPeerReviewRouteDeps(): PeerReviewRouteDeps {
       seatRunner,
       abortPeerReviewSession,
       {
-        onCardUpdated: async (run) => {
-          await persistPeerReviewCardToMainSession(run);
+        onCardUpdated: async (run, opts) => {
+          await persistPeerReviewCardToMainSession(run, {
+            rearmPendingReminder: opts?.rearmPendingReminder,
+          });
         },
         onWaitForUser: async (run) => {
           const summary = formatPeerReviewImSummary(run);

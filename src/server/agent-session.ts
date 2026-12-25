@@ -2,7 +2,11 @@ import { loadHostSystemSkill, withHostSkill } from './host-system-skill';
 import { hubErrorMessage } from '../shared/terminalReason';
 import { joinAssistantTextBlocks } from '../shared/silentReply';
 import { coordinatorPreToolUse, coordinatorToolDenial } from './employees/coordinator-guardrails';
-import { PEER_REVIEW_AUTO_DENY_MESSAGE, peerReviewToolDenial } from './peer-review/guardrails';
+import {
+  PEER_REVIEW_AUTO_DENY_MESSAGE,
+  peerReviewToolDenial,
+  validateCallerWorkspacePath,
+} from './peer-review/guardrails';
 import { BuiltinCuseHookCoordinator } from './tools/cuse-companion-bridge';
 const builtinCuseHooks = new BuiltinCuseHookCoordinator();
 import { formatMediaBudgetUserError } from './runtimes/media-budget-guard';
@@ -12178,16 +12182,33 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           employeeId: currentProductSessionMeta?.employeeId,
         })
       : undefined;
+    const isPeerReviewSession = currentProductSessionMeta?.origin?.surface === 'peer_review';
     const soulHomeDir = teamPaths?.soulHomeDir || agentDir || undefined;
-    const executionCwd = teamPaths?.executionCwd || agentDir;
+    const executionCwd = isPeerReviewSession
+      ? (currentProductSessionMeta?.agentDir || agentDir)
+      : (teamPaths?.executionCwd || agentDir);
     const guardContext = () => ({
       sessionId, employeeId: currentProductSessionMeta?.employeeId, workspacePath: soulHomeDir, cwd: executionCwd,
     });
     const additionalReadWriteDirs = teamPaths?.additionalReadWriteDirs ?? [];
-    const sdkAdditionalDirectories = buildClaudeAdditionalDirectories(
-      additionalReadWriteDirs,
-      launchProjectionClaudeProjectDir,
-    );
+    const sdkAdditionalDirectories = [
+      ...buildClaudeAdditionalDirectories(
+        additionalReadWriteDirs,
+        launchProjectionClaudeProjectDir,
+      ),
+    ];
+    if (isPeerReviewSession) {
+      const callerWs = currentProductSessionMeta?.peerReviewRunContext?.callerWorkspacePath;
+      if (callerWs) {
+        const validatedCallerWs = validateCallerWorkspacePath(
+          callerWs,
+          currentProductSessionMeta?.peerReviewRunContext?.homeDir,
+        );
+        if (validatedCallerWs && !sdkAdditionalDirectories.includes(validatedCallerWs)) {
+          sdkAdditionalDirectories.push(validatedCallerWs);
+        }
+      }
+    }
     // Managed projects live under ~/.agenteam/projects; the SDK's upward
     // CLAUDE.md walk must not inherit the assistant workspace's own file.
     const claudeMdExcludes = resolveAncestorClaudeMdExcludes(executionCwd);

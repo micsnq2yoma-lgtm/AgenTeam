@@ -45,6 +45,8 @@ export interface PeerReviewRunContext {
   fence: number;
   ballotNonce?: string;
   callerWorkspacePath?: string;
+  otherSeatSessionIds?: string[];
+  homeDir?: string;
   captureOnly?: boolean;
 }
 

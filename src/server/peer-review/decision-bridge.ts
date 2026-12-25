@@ -19,3 +19,21 @@ export function registerPeerReviewImDecisionHandler(
 export function getPeerReviewImDecisionHandler(): PeerReviewImDecisionHandler | null {
   return registeredHandler;
 }
+
+export const PEER_REVIEW_OUTBOX_REF_PREFIX = '<!-- peer-review-outbox:';
+
+export function formatPeerReviewOutboxHeader(runId: string, outboxId: string): string {
+  return `${PEER_REVIEW_OUTBOX_REF_PREFIX}${runId}:${outboxId} -->\n`;
+}
+
+export function extractPeerReviewOutboxHeader(text: string): {
+  ref?: { runId: string; outboxId: string };
+  cleanText: string;
+} {
+  const match = text.match(/^<!-- peer-review-outbox:([^:\s]+):([^:\s]+) -->\r?\n?/);
+  if (!match) return { cleanText: text };
+  return {
+    ref: { runId: match[1], outboxId: match[2] },
+    cleanText: text.slice(match[0].length),
+  };
+}

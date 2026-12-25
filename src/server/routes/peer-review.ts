@@ -7,9 +7,10 @@ import {
   PeerReviewRustApiError,
   type PeerReviewRustClient,
 } from '../peer-review/rust-client';
-import type {
-  DecisionDispatchHandler,
-  PeerReviewOrchestrator,
+import {
+  resolveEffectivePeerReviewPolicy,
+  type DecisionDispatchHandler,
+  type PeerReviewOrchestrator,
 } from '../peer-review/orchestrator';
 
 export interface PeerReviewRouteDeps {
@@ -89,12 +90,16 @@ export async function handlePeerReviewRoute(
       if (!body?.request?.callerSessionId || !body?.request?.idempotencyKey || !body?.advisoryTeamWorkspacePath) {
         return json({ ok: false, error: 'Missing required peer-review start fields.' }, 400);
       }
-      const created = await deps.rustClient.createOrGetRun(body.request);
+      const normalizedRequest: CreatePeerReviewRunRequest = {
+        ...body.request,
+        policy: resolveEffectivePeerReviewPolicy(body.request.policy),
+      };
+      const created = await deps.rustClient.createOrGetRun(normalizedRequest);
       if (created.created) {
         // Drive asynchronously in background so closing the frontend Tab never aborts the run.
         void deps.orchestrator
           .executeCreatedRun(created.run, {
-            request: body.request,
+            request: normalizedRequest,
             contextPacket: body.contextPacket ?? '',
             advisoryTeamWorkspacePath: body.advisoryTeamWorkspacePath,
             callerWorkspacePath: body.callerWorkspacePath,

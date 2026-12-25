@@ -40,6 +40,11 @@ export async function appendPeerReviewCardMessage(params: {
     sessionId: string,
     patch: Pick<SessionMetadata, 'pendingPeerReviewReminderRunId'>,
   ) => Promise<unknown>;
+  /**
+   * When `false` (or when `run.decisionState.consumed === true`), updates the
+   * card in place without re-arming `pendingPeerReviewReminderRunId`.
+   */
+  rearmPendingReminder?: boolean;
 }): Promise<PeerReviewSyntheticCardMessage | null> {
   if (!params.run.cardPayload) return null;
   const summary =
@@ -56,9 +61,13 @@ export async function appendPeerReviewCardMessage(params: {
   };
   await params.observeMessage(msg);
   // Strictly NEVER touch `turnSeq` here (D6-A).
-  await params.updateMetadata(params.sessionId, {
-    pendingPeerReviewReminderRunId: params.run.runId,
-  });
+  const shouldArm =
+    params.rearmPendingReminder !== false && params.run.decisionState.consumed !== true;
+  if (shouldArm) {
+    await params.updateMetadata(params.sessionId, {
+      pendingPeerReviewReminderRunId: params.run.runId,
+    });
+  }
   return msg;
 }
 

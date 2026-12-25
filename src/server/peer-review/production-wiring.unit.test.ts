@@ -189,7 +189,10 @@ describe('ISS-041 Wave 3B real production wiring', () => {
             },
           );
         }, 15);
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(
+          JSON.stringify({ ok: true, outcome: { status: 'delivered' } }),
+          { status: 200 },
+        );
       }) as typeof import('../utils/cancellation').cancellableFetch,
     });
 

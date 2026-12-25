@@ -5309,6 +5309,9 @@ async function _doStartExternalSession(options: {
         ).map((plugin) => plugin.path).sort()
       : undefined;
     const isPeerReviewSession = existingMetadataAtStart?.origin?.surface === 'peer_review';
+    const effectiveExecutionCwd = isPeerReviewSession
+      ? (existingMetadataAtStart?.agentDir || executionCwd)
+      : executionCwd;
     const baseAdditionalDirectories = runtimeType === 'claude-code'
       ? buildClaudeAdditionalDirectories(
           additionalReadWriteDirs,
@@ -5323,7 +5326,10 @@ async function _doStartExternalSession(options: {
     ) {
       const callerWs = existingMetadataAtStart?.peerReviewRunContext?.callerWorkspacePath;
       if (callerWs) {
-        const validatedCallerWs = validateCallerWorkspacePath(callerWs);
+        const validatedCallerWs = validateCallerWorkspacePath(
+          callerWs,
+          existingMetadataAtStart?.peerReviewRunContext?.homeDir,
+        );
         if (validatedCallerWs && !runtimeAdditionalDirectories.includes(validatedCallerWs)) {
           runtimeAdditionalDirectories.push(validatedCallerWs);
         }
@@ -5332,7 +5338,7 @@ async function _doStartExternalSession(options: {
     const launchKey = claudePluginDirs && claudeLaunchKey({
       sessionId: options.sessionId, workspacePath: options.workspacePath, scenario: options.scenario,
       model: startModel, permissionMode: startPermissionMode, reasoningEffort: startReasoningEffort,
-      envPolicy: resolvedEnvPolicy, executionCwd, soulHomeDir,
+      envPolicy: resolvedEnvPolicy, executionCwd: effectiveExecutionCwd, soulHomeDir,
       additionalDirectories: runtimeAdditionalDirectories, pluginDirs: claudePluginDirs,
       systemPromptAppend, skillRevision: externalSkillAdmission.revision,
     });
@@ -5351,7 +5357,7 @@ async function _doStartExternalSession(options: {
       {
         sessionId: options.sessionId,
         workspacePath: soulHomeDir,
-        executionCwd,
+        executionCwd: effectiveExecutionCwd,
         ...(runtimeAdditionalDirectories.length > 0
           ? { additionalDirectories: runtimeAdditionalDirectories }
           : {}),

@@ -1,9 +1,5 @@
 import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../shared/types/employee';
-import {
-  ADVISORY_TEAM_COORDINATOR_GUARDRAILS,
-  ADVISORY_TEAM_TEMPLATE_ID,
-  resolveAdvisoryTeamReadOnlyPermissionMode,
-} from '../../shared/advisoryTeamPolicy';
+import { applyAdvisoryTeamMemberDefaults } from '../peer-review/team-binding';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -733,28 +729,17 @@ export async function handleEmployeeHire(
   const effectiveRuntimeSource: RuntimeSource | undefined =
     resolvedOverrides.resolved.runtimeSource;
 
-  const isAdvisoryTeam = identity.project?.templateId === ADVISORY_TEAM_TEMPLATE_ID;
+  const advisoryDefaults = applyAdvisoryTeamMemberDefaults(
+    {
+      runtime: effectiveRuntime,
+      permissionMode: resolvedOverrides.resolved.permissionMode,
+      coordinatorGuardrails,
+    },
+    identity.project?.templateId,
+  );
   const effectiveCoordinatorGuardrails: CoordinatorGuardrails | undefined =
-    coordinatorGuardrails ?? (isAdvisoryTeam ? { ...ADVISORY_TEAM_COORDINATOR_GUARDRAILS } : undefined);
-
-  const ADVISORY_PERMISSIVE_MODES = new Set([
-    'full_access',
-    'fullAgency',
-    'dangerously-skip-permissions',
-    'no-restrictions',
-    'bypassPermissions',
-    'full-auto',
-    'auto-edit',
-    'accept-edits',
-    'acceptEdits',
-    'auto',
-  ]);
-  const effectivePermissionMode =
-    isAdvisoryTeam &&
-    (!parsedOverrides.overrides.permissionMode ||
-      ADVISORY_PERMISSIVE_MODES.has(resolvedOverrides.resolved.permissionMode ?? ''))
-      ? resolveAdvisoryTeamReadOnlyPermissionMode(effectiveRuntime)
-      : resolvedOverrides.resolved.permissionMode;
+    advisoryDefaults.coordinatorGuardrails;
+  const effectivePermissionMode = advisoryDefaults.permissionMode;
 
   let personaPath: string | undefined;
   if (personaText) {

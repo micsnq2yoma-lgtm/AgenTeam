@@ -36,7 +36,10 @@ import {
   prepareUserTurnWithPeerReviewReminder,
 } from '../peer-review/session-sync';
 import { parseStrictImPeerReviewDecision } from '../peer-review/im-adapter';
-import { getPeerReviewImDecisionHandler } from '../peer-review/decision-bridge';
+import {
+  extractPeerReviewOutboxHeader,
+  getPeerReviewImDecisionHandler,
+} from '../peer-review/decision-bridge';
 import { mirrorIfChannelBound } from '../utils/im-mirror';
 import type { SessionMetadata } from '../types/session';
 import {
@@ -129,15 +132,30 @@ function queryFacade(engine:SessionEngine):SessionEngine {
     async enqueueImMessage(request) {
       const sessionMeta = getSessionMetadata(request.sessionId);
       const rustClient = createManagementPeerReviewClient();
-      let pendingRun: Awaited<ReturnType<typeof rustClient.getRun>> | null = null;
-      if (sessionMeta?.pendingPeerReviewReminderRunId) {
+      const rawSessionRuns = await rustClient
+        .listSessionRuns(request.sessionId)
+        .catch(() => [] as Awaited<ReturnType<typeof rustClient.listSessionRuns>>);
+      const sessionRuns = Array.isArray(rawSessionRuns) ? rawSessionRuns : [];
+      const waitingRuns = sessionRuns.filter((r) => r.phase === 'wait_for_user');
+      let pendingRun: Awaited<ReturnType<typeof rustClient.getRun>> | null =
+        (sessionMeta?.pendingPeerReviewReminderRunId
+          ? sessionRuns.find((r) => r.runId === sessionMeta.pendingPeerReviewReminderRunId)
+          : undefined) ?? null;
+      if (!pendingRun && sessionMeta?.pendingPeerReviewReminderRunId) {
         pendingRun = await rustClient
           .getRun(sessionMeta.pendingPeerReviewReminderRunId)
           .catch(() => null);
       }
 
-      if (pendingRun && pendingRun.phase === 'wait_for_user') {
-        const parsed = parseStrictImPeerReviewDecision(request.message, [pendingRun]);
+      const candidateWaitingRuns =
+        waitingRuns.length > 0
+          ? waitingRuns
+          : pendingRun && pendingRun.phase === 'wait_for_user'
+            ? [pendingRun]
+            : [];
+
+      if (candidateWaitingRuns.length > 0) {
+        const parsed = parseStrictImPeerReviewDecision(request.message, candidateWaitingRuns);
         if (parsed.kind === 'needs_disambiguation' || parsed.kind === 'missing_dimensions') {
           void mirrorIfChannelBound({
             sessionId: request.sessionId,
@@ -147,6 +165,8 @@ function queryFacade(engine:SessionEngine):SessionEngine {
           return { success: true };
         }
         if (parsed.kind === 'parsed') {
+          const targetRun = candidateWaitingRuns.find((r) => r.runId === parsed.runId);
+          const expectedRevision = targetRun?.revision ?? pendingRun?.revision ?? 0;
           const submitDecision = getPeerReviewImDecisionHandler();
           if (submitDecision) {
             await submitDecision({
@@ -155,7 +175,7 @@ function queryFacade(engine:SessionEngine):SessionEngine {
               action: 'confirm',
               selections: parsed.selections,
               customNote: parsed.customNote,
-              expectedRevision: pendingRun.revision,
+              expectedRevision,
             });
           } else {
             await rustClient.submitDecision(parsed.runId, {
@@ -164,7 +184,7 @@ function queryFacade(engine:SessionEngine):SessionEngine {
               action: 'confirm',
               selections: parsed.selections,
               customNote: parsed.customNote,
-              expectedRevision: pendingRun.revision,
+              expectedRevision,
             });
           }
           return { success: true };
@@ -206,12 +226,37 @@ function queryFacade(engine:SessionEngine):SessionEngine {
       }
       return result;
     },
-    enqueueInboxMessage(request) {
-      return withMemoryRefresh(request.workspacePath, observation => engine.enqueueInboxMessage(observation.notice
-        // Builtin already treats Inbox input as owning its envelope; external
-        // Runtimes need the flag when the event has no session-inbox origin.
-        ? { ...request, text: appendMemoryRefresh(request.text, observation.notice), channelPrimaryReminder: true }
-        : request), result => result.queued && !result.error);
+    async enqueueInboxMessage(request) {
+      const { ref: peerReviewOutboxRef, cleanText } = extractPeerReviewOutboxHeader(request.text);
+      const normalizedRequest = peerReviewOutboxRef
+        ? { ...request, text: cleanText }
+        : request;
+      const result = await withMemoryRefresh(
+        normalizedRequest.workspacePath,
+        observation =>
+          engine.enqueueInboxMessage(
+            observation.notice
+              // Builtin already treats Inbox input as owning its envelope; external
+              // Runtimes need the flag when the event has no session-inbox origin.
+              ? {
+                  ...normalizedRequest,
+                  text: appendMemoryRefresh(normalizedRequest.text, observation.notice),
+                  channelPrimaryReminder: true,
+                }
+              : normalizedRequest,
+          ),
+        res => res.queued && !res.error,
+      );
+      if (peerReviewOutboxRef && result.queued && !result.error) {
+        const rustClient = createManagementPeerReviewClient();
+        await rustClient
+          .ackOutbox(peerReviewOutboxRef.runId, {
+            outboxId: peerReviewOutboxRef.outboxId,
+            markConsumed: true,
+          })
+          .catch(() => undefined);
+      }
+      return result;
     },
     async respondPermission(...args) {
       const accepted = await engine.respondPermission(...args);
