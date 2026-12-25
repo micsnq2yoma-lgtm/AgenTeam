@@ -16,6 +16,7 @@ export interface DirectoryPanelHandle {
     position?: { x: number; y: number },
   ) => Promise<void>;
   refresh: () => void;
+  openView: (view: 'files' | 'search') => void;
 }
 
 export interface WorkspaceTreePersistedState {
