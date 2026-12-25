@@ -1,4 +1,3 @@
-import { DispatchPanel } from '../DispatchPanel';
 import { invoke } from '@tauri-apps/api/core';
 import { isManagedTeamWorkspacePath, resolveManagedProjectsRoot } from '@/utils/managedWorkspace';
 import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
@@ -2964,9 +2963,6 @@ function WorkspaceTree({
                 onRemove={(origin) => onRemove(project, origin)}
                 onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
               />
-            )}
-            {isActiveFace && faceExpandedSet.has(key) && teamAgentId && (
-              <DispatchPanel key={teamAgentId} teamId={teamAgentId} />
             )}
             <WorkspaceSessionBranch
               expanded={faceExpandedSet.has(key)}
