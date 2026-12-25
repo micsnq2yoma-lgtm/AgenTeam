@@ -968,6 +968,7 @@ function projectList(source: string, result: Record<string, unknown>, flags: Rec
   const capped = source === 'session/list' && totalCount === 50;
   return {
     ...result, data,
+    ...(Array.isArray(result.employees) ? { employees: data } : {}),
     ...(source === 'session/list' && 'limit' in result ? { limit } : {}),
     meta: {
       source, totalCount, returnedCount: data.length, truncated: capped || data.length < totalCount,
@@ -1807,6 +1808,16 @@ export function printResult(
     console.log('\u2713 Detector checkpoint reset');
     return;
   }
+  if (group === 'matter' && action === 'create' && (result.existing === true || result.created === false)) {
+    const data = (result.data ?? {}) as Record<string, unknown>;
+    const matterId = typeof data.id === 'string' ? data.id : '';
+    console.log(`✓ Matter ${matterId || '(unknown)'} already exists; no new Matter was created.`);
+    if (data.title !== undefined) console.log(`  title: ${String(data.title)}`);
+    if (data.revision !== undefined) console.log(`  revision: ${String(data.revision)}`);
+    if (result.hint) console.log(`  ${String(result.hint)}`);
+    console.log(JSON.stringify(data, null, 2));
+    return;
+  }
   if (group === 'task' && result.data && typeof result.data === 'object') {
     const data = result.data as Record<string, unknown>;
     const task = (data.task as Record<string, unknown> | undefined) ?? data;
@@ -1817,8 +1828,6 @@ export function printResult(
       return;
     }
   }
-
-  // Every successful command with structured data needs a useful text result.
   // Specific printers above keep their concise format; this fallback also
   // covers newly added leaf commands until they gain one.
   const symbol = '\u2713'; // ✓
@@ -2926,6 +2935,28 @@ export function printSkillList(skills: Array<Record<string, unknown>>, options: 
       desc,
     );
     const availability = s.runtimeAvailability as Record<string, unknown> | undefined;
+    if (options.verbose) {
+      const source = typeof s.source === 'string'
+        ? s.source
+        : s.systemOwned === true
+          ? 'system'
+          : String(s.scope ?? 'user');
+      const effectiveScope = typeof s.effectiveScope === 'string' && s.effectiveScope !== s.scope
+        ? ` (effective scope: ${s.effectiveScope})`
+        : '';
+      console.log(`  Source: ${source}${effectiveScope}`);
+      if (typeof s.path === 'string' && s.path) console.log(`  Path: ${s.path}`);
+      if (availability?.runtime !== 'dsh') {
+        const admission = s.admission as Record<string, unknown> | undefined;
+        const state = typeof admission?.state === 'string'
+          ? admission.state
+          : s.enabled === false ? 'disabled' : 'enabled';
+        const modelInvocable = typeof admission?.modelInvocable === 'boolean'
+          ? admission.modelInvocable
+          : s.disableModelInvocation !== true;
+        console.log(`  Admission: ${state}; model invocation: ${modelInvocable ? 'available' : 'unavailable'}`);
+      }
+    }
     if (availability?.runtime === 'dsh') {
       const component = availability.component as Record<string, unknown> | undefined;
       const changed = availability.effectiveRevision !== availability.desiredRevision;
@@ -4234,12 +4265,12 @@ function readLocalTextFile(path: string, basePath = process.cwd()): string {
   return readGuardedTextFile(path, { kind: 'local', basePath });
 }
 
-function readTextFileFlag(path: string, flagName: string, exitCode = 1): string {
+function readTextFileFlag(path: string, flagName: string, exitCode = 1, flags: Record<string, unknown> = {}): string {
   try {
     return readLocalTextFile(path);
   } catch (err) {
     return exitAgentCliError(
-      {},
+      flags,
       {
         code: 'FILE_READ_FAILED',
         error: `Failed to read --${flagName} "${path}": ${err instanceof Error ? err.message : String(err)}`,
@@ -4251,22 +4282,28 @@ function readTextFileFlag(path: string, flagName: string, exitCode = 1): string 
 
 function resolveTaskCommentBody(flags: Record<string, unknown>): string {
   if (flags.body !== undefined && flags.bodyFile !== undefined) {
-    console.error('Error: task comment accepts only one of --body or --body-file.');
-    process.exit(2);
+    return exitAgentCliError(flags, {
+      code: 'ARGUMENT_INVALID',
+      error: 'task comment accepts only one of --body or --body-file.',
+    }, 2);
   }
   const body = typeof flags.bodyFile === 'string'
-    ? readTextFileFlag(flags.bodyFile, 'body-file')
+    ? readTextFileFlag(flags.bodyFile, 'body-file', 1, flags)
     : typeof flags.body === 'string'
       ? flags.body
       : '';
   if (!body.trim()) {
-    console.error('Error: task comment requires non-empty --body-file or --body.');
-    process.exit(2);
+    return exitAgentCliError(flags, {
+      code: 'ARGUMENT_INVALID',
+      error: 'task comment requires non-empty --body-file or --body.',
+    }, 2);
   }
   const bytes = Buffer.byteLength(body, 'utf8');
   if (bytes > 64 * 1024) {
-    console.error('Error: task comment body exceeds the 65536 byte limit.');
-    process.exit(2);
+    return exitAgentCliError(flags, {
+      code: 'ARGUMENT_INVALID',
+      error: 'task comment body exceeds the 65536 byte limit.',
+    }, 2);
   }
   return body;
 }
@@ -6092,7 +6129,7 @@ export function buildRequestBody(
       return { apply: flags.apply === true, names: rest };
     }
     if (action === 'list') {
-      return { workspacePath: flags.workspace };
+      return { workspacePath: flags.workspace, ...(flags.verbose === true ? { verbose: true } : {}) };
     }
     return {};
   }
@@ -6172,8 +6209,10 @@ export function buildRequestBody(
     if (action === 'comment') {
       const id = rest[0] ?? (flags.id as string | undefined) ?? process.env.AGENTEAM_TASK_ID;
       if (!process.env.AGENTEAM_SESSION_ID?.trim()) {
-        console.error('Error: task comment requires AGENTEAM_SESSION_ID and must run inside an associated Task Session.');
-        process.exit(2);
+        return exitAgentCliError(flags, {
+          code: 'TASK_COMMENT_SESSION_REQUIRED',
+          error: 'task comment requires AGENTEAM_SESSION_ID and must run inside an associated Task Session.',
+        }, 2);
       }
       return {
         // The Sidecar resolves an omitted ID from the exact active Task-turn

@@ -5114,3 +5114,281 @@ it('forwards only persistent root interactions from the runtime event loop to au
     vi.unstubAllEnvs();
   }
 });
+
+describe('QA CLI P1/P2 server contracts', () => {
+  const existingMatter = {
+    id: 'matter-existing',
+    title: 'Original title',
+    progressSummary: 'Original summary',
+    status: 'in_progress',
+    revision: 2,
+    revisionOfMatterId: null,
+    sourceAnchor: {
+      sourceKind: 'chat',
+      channelKind: 'desktop',
+      sessionId: 's',
+      turnId: 'turn-live',
+    },
+  };
+
+  function mockMatterCreateStore(rows: Array<Record<string, unknown>>, createData: Record<string, unknown> = existingMatter) {
+    managementApiMocks.managementApi.mockImplementation(async (path?: string) => {
+      if (path === '/api/matter/list') return { ok: true, data: rows };
+      if (path === '/api/matter/create') return { ok: true, data: createData };
+      return { ok: true, taskUpdated: 0, cronUpdated: 0 };
+    });
+  }
+
+  it('marks an existing Matter create result and leaves a clean idempotent request untouched (BUG-002)', async () => {
+    sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+    const reporter = await import('./session-engine/activity-reporter');
+    const token = vi.spyOn(reporter, 'currentSessionActivityToken').mockReturnValue('host-token');
+    try {
+      mockMatterCreateStore([existingMatter]);
+      const { handleMatter } = await import('./admin-api');
+      const result = await handleMatter('create', {
+        title: 'Original title',
+        progressSummary: 'Original summary',
+      });
+      expect(result).toMatchObject({
+        success: true,
+        created: false,
+        existing: true,
+        existingMatterId: 'matter-existing',
+        data: { id: 'matter-existing' },
+      });
+      expect(managementApiMocks.managementApi).toHaveBeenCalledWith('/api/matter/list', 'POST', {
+        sidecarId: 'test-session-sidecar',
+        turnId: 'turn-live',
+        origin: 'desktop',
+        input: {},
+      }, { sessionActivityToken: 'host-token' });
+      expect(managementApiMocks.managementApi).toHaveBeenCalledWith('/api/matter/create', 'POST', {
+        sidecarId: 'test-session-sidecar',
+        turnId: 'turn-live',
+        origin: 'desktop',
+        input: { title: 'Original title', progressSummary: 'Original summary' },
+      }, { sessionActivityToken: 'host-token' });
+    } finally {
+      token.mockRestore();
+    }
+  });
+
+  it.each([
+    ['title', { title: 'Requested new title', progressSummary: 'Original summary' }],
+    ['progressSummary', { title: 'Original title', progressSummary: 'Requested new summary' }],
+  ])('rejects a conflicting existing Matter create instead of discarding a different %s (BUG-002)', async (_field, input) => {
+    sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+    const reporter = await import('./session-engine/activity-reporter');
+    const token = vi.spyOn(reporter, 'currentSessionActivityToken').mockReturnValue('host-token');
+    try {
+      mockMatterCreateStore([existingMatter]);
+      const { handleMatter } = await import('./admin-api');
+      const result = await handleMatter('create', input);
+      expect(result).toMatchObject({
+        success: false,
+        code: 'MATTER_CONFLICT',
+        existingMatterId: 'matter-existing',
+        data: {
+          created: false,
+          existing: true,
+          existingMatterId: 'matter-existing',
+          revision: 2,
+        },
+      });
+      expect(String(result.error)).toContain('matter-existing');
+      expect(String(result.suggestion)).toContain('matter update matter-existing --input');
+      expect(String(result.suggestion)).toContain('expectedRevision');
+      expect(String(result.suggestion)).not.toContain('--expected-revision');
+      expect(managementApiMocks.managementApi.mock.calls.some(([path]) => path === '/api/matter/create')).toBe(false);
+    } finally {
+      token.mockRestore();
+    }
+  });
+
+  it('marks a create idempotently resolved by Rust to a pre-existing Matter from another session/turn (BUG-002)', async () => {
+    sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+    const reporter = await import('./session-engine/activity-reporter');
+    const token = vi.spyOn(reporter, 'currentSessionActivityToken').mockReturnValue('host-token');
+    try {
+      const crossSessionMatter = {
+        ...existingMatter,
+        sourceAnchor: {
+          sourceKind: 'chat',
+          channelKind: 'desktop',
+          sessionId: 'other-session',
+          turnId: 'other-turn',
+        },
+      };
+      mockMatterCreateStore([crossSessionMatter], crossSessionMatter);
+      const { handleMatter } = await import('./admin-api');
+      const result = await handleMatter('create', {
+        title: 'Original title',
+        progressSummary: 'Original summary',
+      });
+      expect(result).toMatchObject({
+        success: true,
+        created: false,
+        existing: true,
+        existingMatterId: 'matter-existing',
+        data: { id: 'matter-existing' },
+      });
+      expect(managementApiMocks.managementApi.mock.calls.some(([path]) => path === '/api/matter/create')).toBe(true);
+    } finally {
+      token.mockRestore();
+    }
+  });
+
+  it('rejects a create idempotently resolved by Rust to a pre-existing Matter with a different title/summary (BUG-002)', async () => {
+    sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+    const reporter = await import('./session-engine/activity-reporter');
+    const token = vi.spyOn(reporter, 'currentSessionActivityToken').mockReturnValue('host-token');
+    try {
+      const crossSessionMatter = {
+        ...existingMatter,
+        sourceAnchor: {
+          sourceKind: 'chat',
+          channelKind: 'desktop',
+          sessionId: 'other-session',
+          turnId: 'other-turn',
+        },
+      };
+      mockMatterCreateStore([crossSessionMatter], crossSessionMatter);
+      const { handleMatter } = await import('./admin-api');
+      const result = await handleMatter('create', {
+        title: 'Requested new title',
+        progressSummary: 'Original summary',
+      });
+      expect(result).toMatchObject({
+        success: false,
+        code: 'MATTER_CONFLICT',
+        existingMatterId: 'matter-existing',
+        data: {
+          created: false,
+          existing: true,
+          existingMatterId: 'matter-existing',
+          revision: 2,
+          conflicts: ['title'],
+        },
+      });
+      expect(String(result.suggestion)).toContain('matter update matter-existing --input');
+      expect(String(result.suggestion)).not.toContain('--expected-revision');
+    } finally {
+      token.mockRestore();
+    }
+  });
+
+  it('creates a new Matter normally when the current turn has no existing candidate (BUG-002)', async () => {
+    sessionEngineMocks.state.context = { sessionId: 's', workspacePath: '/workspace' };
+    const reporter = await import('./session-engine/activity-reporter');
+    const token = vi.spyOn(reporter, 'currentSessionActivityToken').mockReturnValue('host-token');
+    try {
+      mockMatterCreateStore([], { id: 'matter-new', title: 'Fresh', progressSummary: '' });
+      const { handleMatter } = await import('./admin-api');
+      const result = await handleMatter('create', { title: 'Fresh' });
+      expect(result).toMatchObject({ success: true, data: { id: 'matter-new' } });
+      expect(result).not.toHaveProperty('existing');
+      expect(managementApiMocks.managementApi.mock.calls.some(([path]) => path === '/api/matter/create')).toBe(true);
+    } finally {
+      token.mockRestore();
+    }
+  });
+
+  it('documents exact matter create flags and progressSummary schema (BUG-007)', async () => {
+    const { handleHelp } = await import('./admin-api');
+    const group = String((handleHelp({ path: ['matter'] }).data as { text?: string })?.text ?? '');
+    const create = String((handleHelp({ path: ['matter', 'create'] }).data as { text?: string })?.text ?? '');
+    expect(group).toContain('progressSummary');
+    expect(group).toContain('--title <title>');
+    expect(group).toContain('--summary <summary>');
+    expect(create).toContain('agenteam matter create');
+    expect(create).toContain('--title <title>');
+    expect(create).toContain('--summary <summary>');
+    expect(create).toContain('progressSummary');
+    expect(create).toContain('--input-file');
+    expect(create).not.toContain('uses the shared');
+  });
+
+  it('documents employee list projection flags (BUG-008)', async () => {
+    const { handleHelp } = await import('./admin-api');
+    const help = String((handleHelp({ path: ['employee', 'list'] }).data as { text?: string })?.text ?? '');
+    expect(help).toContain('--fields');
+    expect(help).toContain('--limit');
+    expect(help).toContain('--compact');
+    expect(help).toContain('employees');
+  });
+
+  it('documents plugin doctor agent resolution and invalid-agent errors (BUG-009)', async () => {
+    const { handleHelp } = await import('./admin-api');
+    const help = String((handleHelp({ path: ['plugin', 'doctor'] }).data as { text?: string })?.text ?? '');
+    expect(help).toContain('--agent <agentId>');
+    expect(help).toContain('--workspace <path>');
+    expect(help).toContain('workspace projection');
+    expect(help).toContain('AGENT_NOT_FOUND');
+  });
+
+  it('lists runtime diagnose in runtime help with its support matrix (BUG-011)', async () => {
+    const { handleHelp } = await import('./admin-api');
+    const runtime = String((handleHelp({ path: ['runtime'] }).data as { text?: string })?.text ?? '');
+    const runtimeDiagnose = String((handleHelp({ path: ['runtime', 'diagnose'] }).data as { text?: string })?.text ?? '');
+    const diagnoseRuntime = String((handleHelp({ path: ['diagnose', 'runtime'] }).data as { text?: string })?.text ?? '');
+    expect(runtime).toContain('diagnose <runtime>');
+    for (const text of [runtimeDiagnose, diagnoseRuntime]) {
+      expect(text).toContain('agenteam runtime diagnose');
+      expect(text).toContain('codex');
+      expect(text).toContain('builtin');
+      expect(text).toContain('claude-code');
+      expect(text).toContain('antigravity');
+    }
+  });
+
+  it('validates skill list --workspace and emits extra verbose detail (BUG-013)', async () => {
+    const { handleSkillList } = await import('./admin-api');
+    const missingWorkspace = join(scratch, 'skill-workspace-missing');
+    const missing = await handleSkillList({ workspacePath: missingWorkspace });
+    expect(missing).toMatchObject({ success: false, code: 'WORKSPACE_NOT_FOUND' });
+    expect(String(missing.error)).toContain(missingWorkspace);
+    expect(String(missing.suggestion)).toContain('--workspace');
+
+    const workspace = join(scratch, 'skill-workspace');
+    mkdirSync(workspace, { recursive: true });
+    const cancellation = await import('./utils/cancellation');
+    agentSessionMocks.getSidecarPort.mockReturnValue(32123);
+    const skill = {
+      name: 'manual-only',
+      canonicalName: 'manual-only',
+      description: 'Manual skill',
+      scope: 'project',
+      effectiveScope: 'project',
+      path: join(workspace, '.claude', 'skills', 'manual-only', 'SKILL.md'),
+      folderName: 'manual-only',
+      systemOwned: false,
+      required: false,
+      enabled: false,
+      disableModelInvocation: true,
+    };
+    cancellation._setGeneralFetchTransportForTests(async (url) => {
+      expect(String(url)).toContain('/api/skills?scope=all');
+      expect(String(url)).toContain('agentDir=');
+      return Response.json({ success: true, skills: [skill] });
+    });
+    try {
+      const verbose = await handleSkillList({ workspacePath: workspace, verbose: true });
+      expect(verbose.success).toBe(true);
+      const verboseSkills = verbose.data as Array<Record<string, unknown>>;
+      expect(verboseSkills).toHaveLength(1);
+      expect(verboseSkills[0]).toMatchObject({
+        name: 'manual-only',
+        scope: 'project',
+        enabled: false,
+        source: 'project',
+        admission: { state: 'disabled', modelInvocable: false },
+      });
+      const plain = await handleSkillList({ workspacePath: workspace });
+      expect((plain.data as Array<Record<string, unknown>>)[0]).not.toHaveProperty('admission');
+      expect((plain.data as Array<Record<string, unknown>>)[0]).not.toHaveProperty('source');
+    } finally {
+      cancellation._setGeneralFetchTransportForTests();
+    }
+  });
+});
