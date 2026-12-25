@@ -388,7 +388,17 @@ pub struct SessionCompletionTerminal {
     pub turn_owner: Option<SessionCompletionTurnOwner>,
     pub origin: SessionCompletionOrigin,
     pub status: SessionCompletionStatus,
+    #[serde(default)]
+    pub error_summary: Option<String>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SessionNotificationActor {
+    team_name: Option<String>,
+    agent_name: Option<String>,
+}
+
+const MAX_ERROR_SUMMARY_CHARS: usize = 120;
 
 /// Decide only the desktop surface. Delivery, settlement and recovery are independent.
 pub(crate) enum DesktopEvent {
@@ -409,21 +419,247 @@ impl DesktopEvent {
 
 fn is_generic_session_completion_eligible(terminal: &SessionCompletionTerminal) -> bool {
     use DesktopEvent::*;
-    // Goal and Task report their own final outcome. A turn error may still retry.
-    if matches!(terminal.turn_owner.as_ref().map(|owner| owner.kind.as_str()), Some("task" | "goal"))
-        || matches!(terminal.origin.kind.as_str(), "agent-channel" | "automation")
-        || matches!(terminal.origin.surface.as_str(),
-            "channel_message" | "channel_heartbeat" | "memory_update" | "cron" | "task_run" | "task_notification")
-    {
-        return false;
-    }
     match terminal.status {
-        SessionCompletionStatus::Stopped => Stopped,
-        SessionCompletionStatus::Error => FinalFailure,
-        SessionCompletionStatus::Complete if terminal.origin.kind == "session-inbox"
-            || matches!(terminal.origin.surface.as_str(), "session_send" | "session_reply") => Background,
-        SessionCompletionStatus::Complete => DirectReply,
-    }.allowed()
+        SessionCompletionStatus::Stopped => Stopped.allowed(),
+        // Final errors from any source (desktop, IM channel, cron/task, session_send)
+        // surface an OS notification so silent background failures are never missed.
+        SessionCompletionStatus::Error => FinalFailure.allowed(),
+        // Successful completions keep the existing anti-double-ping guardrails:
+        // IM channels already push via their own bot, internal session_send stays
+        // quiet, and Task/Goal report their own completion notifications.
+        SessionCompletionStatus::Complete => {
+            if matches!(
+                terminal.turn_owner.as_ref().map(|owner| owner.kind.as_str()),
+                Some("task" | "goal")
+            ) || matches!(
+                terminal.origin.kind.as_str(),
+                "agent-channel" | "automation" | "session-inbox"
+            ) || matches!(
+                terminal.origin.surface.as_str(),
+                "channel_message"
+                    | "channel_heartbeat"
+                    | "memory_update"
+                    | "cron"
+                    | "task_run"
+                    | "task_notification"
+                    | "session_send"
+                    | "session_reply"
+            ) {
+                Background.allowed()
+            } else {
+                DirectReply.allowed()
+            }
+        }
+    }
+}
+
+fn normalize_workspace_key(raw: &str) -> String {
+    let normalized = raw.trim().replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn resolve_session_actor(session_id: &str, workspace_path: &str) -> SessionNotificationActor {
+    let Some(data_dir) = crate::app_dirs::agenteam_data_dir() else {
+        return SessionNotificationActor::default();
+    };
+    resolve_session_actor_in_dir(&data_dir, session_id, workspace_path)
+}
+
+fn resolve_session_actor_in_dir(
+    data_dir: &std::path::Path,
+    session_id: &str,
+    workspace_path: &str,
+) -> SessionNotificationActor {
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct ConfigAgentEntry {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        workspace_path: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct PartialAgentsConfig {
+        #[serde(default)]
+        agents: Vec<ConfigAgentEntry>,
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(rename_all = "camelCase")]
+    struct PartialProjectEntry {
+        #[serde(default)]
+        agent_id: Option<String>,
+        #[serde(default)]
+        display_name: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+    }
+
+    let employees = crate::employee_store::read_employees_snapshot_in_dir(data_dir);
+    let matched_employee = employees.into_iter().find(|emp| {
+        emp.active_session_id == session_id
+            || emp.archived_session_ids.iter().any(|id| id == session_id)
+    });
+
+    let agents: Vec<ConfigAgentEntry> = std::fs::read_to_string(data_dir.join("config.json"))
+        .ok()
+        .and_then(|content| serde_json::from_str::<PartialAgentsConfig>(strip_bom(&content)).ok())
+        .map(|cfg| cfg.agents)
+        .unwrap_or_default();
+
+    let projects: Vec<PartialProjectEntry> =
+        std::fs::read_to_string(data_dir.join("projects.json"))
+            .ok()
+            .and_then(|content| {
+                serde_json::from_str::<Vec<PartialProjectEntry>>(strip_bom(&content)).ok()
+            })
+            .unwrap_or_default();
+
+    let mut agent_name = matched_employee
+        .as_ref()
+        .and_then(|emp| clean_optional_string(Some(emp.name.clone())));
+    let team_agent_id = matched_employee
+        .as_ref()
+        .and_then(|emp| clean_optional_string(Some(emp.team_agent_id.clone())));
+
+    let mut team_name = team_agent_id.as_deref().and_then(|team_id| {
+        agents
+            .iter()
+            .find(|agent| agent.id.as_deref() == Some(team_id))
+            .and_then(|agent| clean_optional_string(agent.name.clone()))
+            .or_else(|| {
+                projects
+                    .iter()
+                    .find(|project| project.agent_id.as_deref() == Some(team_id))
+                    .and_then(|project| {
+                        clean_optional_string(project.display_name.clone())
+                            .or_else(|| clean_optional_string(project.name.clone()))
+                    })
+            })
+    });
+
+    if agent_name.is_none() && team_name.is_none() {
+        let target_key = normalize_workspace_key(workspace_path);
+        if !target_key.is_empty() {
+            agent_name = agents
+                .iter()
+                .find(|agent| {
+                    agent
+                        .workspace_path
+                        .as_deref()
+                        .is_some_and(|path| normalize_workspace_key(path) == target_key)
+                })
+                .and_then(|agent| clean_optional_string(agent.name.clone()));
+        }
+    }
+
+    if let (Some(team), Some(agent)) = (team_name.as_deref(), agent_name.as_deref()) {
+        if team == agent {
+            team_name = None;
+        }
+    }
+
+    SessionNotificationActor {
+        team_name,
+        agent_name,
+    }
+}
+
+fn sanitize_error_summary(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let mut chars = collapsed.chars();
+    let truncated: String = chars.by_ref().take(MAX_ERROR_SUMMARY_CHARS).collect();
+    if chars.next().is_some() {
+        Some(format!("{truncated}…"))
+    } else {
+        Some(truncated)
+    }
+}
+
+fn format_actor_label(
+    actor: &SessionNotificationActor,
+    locale: crate::i18n::SupportedLocale,
+) -> Option<String> {
+    let core = match (actor.team_name.as_deref(), actor.agent_name.as_deref()) {
+        (Some(team), Some(agent)) if team != agent => format!("{team} · {agent}"),
+        (Some(team), _) => team.to_string(),
+        (None, Some(agent)) => agent.to_string(),
+        (None, None) => return None,
+    };
+    Some(match locale {
+        crate::i18n::SupportedLocale::ZhCn => format!("「{core}」"),
+        crate::i18n::SupportedLocale::EnUs => core,
+    })
+}
+
+fn format_session_completion_copy(
+    status: SessionCompletionStatus,
+    actor: &SessionNotificationActor,
+    error_summary: Option<&str>,
+    locale: crate::i18n::SupportedLocale,
+) -> (String, String) {
+    let error_detail = sanitize_error_summary(error_summary);
+    if let Some(label) = format_actor_label(actor, locale) {
+        return match (locale, status) {
+            (crate::i18n::SupportedLocale::ZhCn, SessionCompletionStatus::Complete) => {
+                (format!("{label}已完成任务"), "请您查看结果".to_string())
+            }
+            (crate::i18n::SupportedLocale::ZhCn, SessionCompletionStatus::Stopped) => {
+                (format!("{label}已停止任务"), "请您查看当前结果".to_string())
+            }
+            (crate::i18n::SupportedLocale::ZhCn, SessionCompletionStatus::Error) => (
+                format!("{label}任务执行失败"),
+                error_detail.unwrap_or_else(|| "请您查看错误详情".to_string()),
+            ),
+            (crate::i18n::SupportedLocale::EnUs, SessionCompletionStatus::Complete) => (
+                format!("{label} completed task"),
+                "Please review the result".to_string(),
+            ),
+            (crate::i18n::SupportedLocale::EnUs, SessionCompletionStatus::Stopped) => (
+                format!("{label} stopped task"),
+                "Please review the current result".to_string(),
+            ),
+            (crate::i18n::SupportedLocale::EnUs, SessionCompletionStatus::Error) => (
+                format!("{label} task failed"),
+                error_detail.unwrap_or_else(|| "Please review the error details".to_string()),
+            ),
+        };
+    }
+
+    let (title_key, body_key) = match status {
+        SessionCompletionStatus::Complete => (
+            "notification.sessionCompleteTitle",
+            "notification.sessionCompleteBody",
+        ),
+        SessionCompletionStatus::Stopped => (
+            "notification.sessionStoppedTitle",
+            "notification.sessionStoppedBody",
+        ),
+        SessionCompletionStatus::Error => (
+            "notification.sessionErrorTitle",
+            "notification.sessionErrorBody",
+        ),
+    };
+    let title = crate::i18n::t(title_key, locale).to_string();
+    let body = if status == SessionCompletionStatus::Error {
+        error_detail.unwrap_or_else(|| crate::i18n::t(body_key, locale).to_string())
+    } else {
+        crate::i18n::t(body_key, locale).to_string()
+    };
+    (title, body)
 }
 
 /// Multiple webviews may receive the same request. Keep a bounded process-wide
@@ -466,7 +702,18 @@ fn should_show_session_completion<R: Runtime>(app: &AppHandle<R>) -> bool {
 pub fn completion_terminal_from_sse_data(data: &str) -> Option<SessionCompletionTerminal> {
     let value: serde_json::Value = serde_json::from_str(data).ok()?;
     let payload = value.get("payload").unwrap_or(&value);
-    serde_json::from_value(payload.get("completionTerminal")?.clone()).ok()
+    let mut terminal: SessionCompletionTerminal =
+        serde_json::from_value(payload.get("completionTerminal")?.clone()).ok()?;
+    if terminal.error_summary.is_none() {
+        let fallback_error = payload
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| payload.get("error").and_then(serde_json::Value::as_str));
+        terminal.error_summary = sanitize_error_summary(fallback_error);
+    } else {
+        terminal.error_summary = sanitize_error_summary(terminal.error_summary.as_deref());
+    }
+    Some(terminal)
 }
 
 pub(crate) fn submit_session_completion<R: Runtime>(
@@ -492,22 +739,27 @@ pub(crate) fn submit_session_completion<R: Runtime>(
         );
         return;
     }
+    let event_key = format!(
+        "session-completion:{}:{}",
+        terminal.session_id, terminal.turn_id
+    );
+    if !claim_desktop_event(event_key.clone()) {
+        ulog_debug!(
+            "[Notification] Duplicate session completion suppressed: session={} turn={}",
+            terminal.session_id,
+            terminal.turn_id,
+        );
+        return;
+    }
 
     let locale = crate::i18n::current_locale();
-    let (title_key, body_key) = match terminal.status {
-        SessionCompletionStatus::Complete => (
-            "notification.sessionCompleteTitle",
-            "notification.sessionCompleteBody",
-        ),
-        SessionCompletionStatus::Stopped => (
-            "notification.sessionStoppedTitle",
-            "notification.sessionStoppedBody",
-        ),
-        SessionCompletionStatus::Error => (
-            "notification.sessionErrorTitle",
-            "notification.sessionErrorBody",
-        ),
-    };
+    let actor = resolve_session_actor(&terminal.session_id, &terminal.workspace_path);
+    let (title, body) = format_session_completion_copy(
+        terminal.status,
+        &actor,
+        terminal.error_summary.as_deref(),
+        locale,
+    );
     let navigation = NotificationNavigation::for_session(
         None,
         terminal.session_id.clone(),
@@ -515,14 +767,11 @@ pub(crate) fn submit_session_completion<R: Runtime>(
     );
     show_with_navigation_target_and_badge(
         app,
-        crate::i18n::t(title_key, locale),
-        crate::i18n::t(body_key, locale),
+        &title,
+        &body,
         navigation,
         Some(NotificationBadgeIncrement {
-            id: format!(
-                "session-completion:{}:{}",
-                terminal.session_id, terminal.turn_id
-            ),
+            id: event_key,
             source: "session-completion".to_string(),
             created_at: chrono::Utc::now().timestamp_millis(),
             target: crate::notification_badge::NotificationBadgeTarget::Session {
@@ -989,6 +1238,7 @@ mod session_completion_tests {
                 surface: origin_surface.to_string(),
             },
             status: SessionCompletionStatus::Complete,
+            error_summary: None,
         }
     }
 
@@ -1089,5 +1339,212 @@ mod session_completion_tests {
             completion_terminal_from_sse_data(&live.to_string()).map(|value| value.turn_id),
             Some("turn-1".to_string()),
         );
+    }
+
+    #[test]
+    fn cron_and_im_final_errors_are_eligible_while_success_stays_suppressed() {
+        for (owner, kind, surface) in [
+            (Some("task"), "automation", "task_run"),
+            (None, "automation", "cron"),
+            (None, "agent-channel", "channel_message"),
+            (None, "session-inbox", "session_send"),
+        ] {
+            let success = terminal("s-1", "turn-ok", owner, kind, surface);
+            assert!(
+                !is_generic_session_completion_eligible(&success),
+                "success should stay suppressed for owner={owner:?} kind={kind} surface={surface}"
+            );
+
+            let mut failed = terminal("s-1", "turn-err", owner, kind, surface);
+            failed.status = SessionCompletionStatus::Error;
+            assert!(
+                is_generic_session_completion_eligible(&failed),
+                "final error should trigger OS notification for owner={owner:?} kind={kind} surface={surface}"
+            );
+        }
+    }
+
+    #[test]
+    fn team_agent_notification_includes_team_and_agent_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("employees.json"),
+            serde_json::json!({
+                "schemaVersion": 1,
+                "employees": [
+                    {
+                        "id": "emp-fe",
+                        "teamAgentId": "team-core",
+                        "name": "前端研发助手",
+                        "activeSessionId": "sess-fe-1",
+                        "archivedSessionIds": ["sess-fe-old"],
+                        "createdAt": "2026-12-24T00:00:00Z",
+                        "updatedAt": "2026-12-24T00:00:00Z"
+                    },
+                    {
+                        "id": "emp-same",
+                        "teamAgentId": "team-same",
+                        "name": "研发团队",
+                        "activeSessionId": "sess-same-1",
+                        "archivedSessionIds": [],
+                        "createdAt": "2026-12-24T00:00:00Z",
+                        "updatedAt": "2026-12-24T00:00:00Z"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("config.json"),
+            serde_json::json!({
+                "agents": [
+                    { "id": "team-core", "name": "核心产品团队", "workspacePath": "/work/core" },
+                    { "id": "team-same", "name": "研发团队", "workspacePath": "/work/rd" }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let actor = resolve_session_actor_in_dir(dir.path(), "sess-fe-1", "/work/core");
+        assert_eq!(
+            actor,
+            SessionNotificationActor {
+                team_name: Some("核心产品团队".to_string()),
+                agent_name: Some("前端研发助手".to_string()),
+            }
+        );
+        let (title_zh, body_zh) = format_session_completion_copy(
+            SessionCompletionStatus::Complete,
+            &actor,
+            None,
+            crate::i18n::SupportedLocale::ZhCn,
+        );
+        assert_eq!(title_zh, "「核心产品团队 · 前端研发助手」已完成任务");
+        assert_eq!(body_zh, "请您查看结果");
+
+        let (title_en, body_en) = format_session_completion_copy(
+            SessionCompletionStatus::Complete,
+            &actor,
+            None,
+            crate::i18n::SupportedLocale::EnUs,
+        );
+        assert_eq!(title_en, "核心产品团队 · 前端研发助手 completed task");
+        assert_eq!(body_en, "Please review the result");
+
+        // Archived session still resolves team + agent names.
+        let archived_actor = resolve_session_actor_in_dir(dir.path(), "sess-fe-old", "/work/core");
+        assert_eq!(archived_actor, actor);
+
+        // Identical team and agent names collapse without redundant separator.
+        let same_actor = resolve_session_actor_in_dir(dir.path(), "sess-same-1", "/work/rd");
+        assert_eq!(
+            same_actor,
+            SessionNotificationActor {
+                team_name: None,
+                agent_name: Some("研发团队".to_string()),
+            }
+        );
+        let (same_title, _) = format_session_completion_copy(
+            SessionCompletionStatus::Complete,
+            &same_actor,
+            None,
+            crate::i18n::SupportedLocale::ZhCn,
+        );
+        assert_eq!(same_title, "「研发团队」已完成任务");
+        assert!(!same_title.contains('·'));
+    }
+
+    #[test]
+    fn plain_session_without_team_has_no_empty_brackets_or_extra_separator() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("config.json"),
+            serde_json::json!({
+                "agents": [
+                    { "id": "agent-solo", "name": "文档整理助手", "workspacePath": "/work/docs" }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // Direct agent workspace without team employee record shows only agent name.
+        let solo_actor = resolve_session_actor_in_dir(dir.path(), "sess-solo", "/work/docs/");
+        assert_eq!(
+            solo_actor,
+            SessionNotificationActor {
+                team_name: None,
+                agent_name: Some("文档整理助手".to_string()),
+            }
+        );
+        let (solo_title, _) = format_session_completion_copy(
+            SessionCompletionStatus::Complete,
+            &solo_actor,
+            None,
+            crate::i18n::SupportedLocale::ZhCn,
+        );
+        assert_eq!(solo_title, "「文档整理助手」已完成任务");
+        assert!(!solo_title.contains('·'));
+
+        // Ordinary session with no matching agent or team keeps clean default copy.
+        let plain_actor = resolve_session_actor_in_dir(dir.path(), "sess-plain", "/work/unknown");
+        assert_eq!(plain_actor, SessionNotificationActor::default());
+        let (plain_title, plain_body) = format_session_completion_copy(
+            SessionCompletionStatus::Complete,
+            &plain_actor,
+            None,
+            crate::i18n::SupportedLocale::ZhCn,
+        );
+        assert_eq!(plain_title, "AgenTeam - 任务完成");
+        assert_eq!(plain_body, "请您查看结果");
+        assert!(!plain_title.contains("「」"));
+        assert!(!plain_title.contains('·'));
+    }
+
+    #[test]
+    fn error_notification_extracts_and_surfaces_sanitized_summary() {
+        let sse_error = serde_json::json!({
+            "message": "  Upstream rate limit\nexceeded on provider  ",
+            "completionTerminal": {
+                "sessionId": "sess-err",
+                "workspacePath": "/work/core",
+                "turnId": "turn-err-1",
+                "origin": { "kind": "automation", "surface": "cron" },
+                "status": "error"
+            }
+        });
+        let extracted =
+            completion_terminal_from_sse_data(&sse_error.to_string()).expect("terminal");
+        assert_eq!(
+            extracted.error_summary.as_deref(),
+            Some("Upstream rate limit exceeded on provider")
+        );
+        assert!(is_generic_session_completion_eligible(&extracted));
+
+        let actor = SessionNotificationActor {
+            team_name: Some("运维团队".to_string()),
+            agent_name: Some("巡检值守".to_string()),
+        };
+        let (title, body) = format_session_completion_copy(
+            extracted.status,
+            &actor,
+            extracted.error_summary.as_deref(),
+            crate::i18n::SupportedLocale::ZhCn,
+        );
+        assert_eq!(title, "「运维团队 · 巡检值守」任务执行失败");
+        assert_eq!(body, "Upstream rate limit exceeded on provider");
+
+        // Long error messages are cleanly truncated with an ellipsis.
+        let long_msg = "a".repeat(200);
+        let (_, truncated_body) = format_session_completion_copy(
+            SessionCompletionStatus::Error,
+            &SessionNotificationActor::default(),
+            Some(&long_msg),
+            crate::i18n::SupportedLocale::ZhCn,
+        );
+        assert!(truncated_body.ends_with('…'));
+        assert_eq!(truncated_body.chars().count(), MAX_ERROR_SUMMARY_CHARS + 1);
     }
 }
