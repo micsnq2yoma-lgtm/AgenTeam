@@ -7573,6 +7573,9 @@ export default function Chat({
                     </div>
                   );
                 }
+                const displayedAgentError = agentError.includes('COORDINATOR_WRITE_DENIED')
+                  ? t('shell.agentError.coordinatorWriteDenied')
+                  : agentError;
                 const canRetry = !!lastUserMsg && !isLoading && (
                   lastUserMsg.deliveryStatus === 'failed' || currentRuntime !== 'antigravity'
                 );
@@ -7590,7 +7593,7 @@ export default function Chat({
                           {t('shell.agentError.title')}
                         </span>
                         <span className="text-[var(--ink-muted)]">
-                          {agentError}
+                          {displayedAgentError}
                         </span>
                         {/* Oversized image hint: detect API 400 about image dimensions and offer rewind.
                       Pattern synced with backend (agent-session.ts shouldResetSessionAfterError).

@@ -1721,3 +1721,24 @@ it.each(["running", "starting"] as const)(
     }
   },
 );
+
+it("renders actionable localized guardrail guidance in the error banner for COORDINATOR_WRITE_DENIED", async () => {
+  const view = render(
+    <Harness
+      runtime="claude-code"
+      agentError="COORDINATOR_WRITE_DENIED: select read-only mode or delegate via agenteam employee send."
+    />,
+  );
+  try {
+    const banner = await waitFor(() => {
+      const node = view.container.querySelector("[data-chat-agent-error-banner]");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(banner.textContent).toContain("只读护栏");
+    expect(banner.textContent).toContain("agenteam employee send");
+    expect(banner.textContent).not.toContain("select read-only mode");
+  } finally {
+    view.unmount();
+  }
+});
