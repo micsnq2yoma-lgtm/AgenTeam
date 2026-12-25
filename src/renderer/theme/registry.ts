@@ -723,5 +723,5 @@ function presetFactory(manifest: PresetThemeManifest): OptionalThemeFactory {
 export const themeRegistry = new ThemeRegistry(
   [agenTeamWarmTheme],
   [agenTeamLightThemeManifest, courtThemeManifest].map(presetFactory),
-  [agenTeamWarmTheme.id, agenTeamLightThemeManifest.id, courtThemeManifest.id],
+  [agenTeamLightThemeManifest.id, agenTeamWarmTheme.id, courtThemeManifest.id],
 );

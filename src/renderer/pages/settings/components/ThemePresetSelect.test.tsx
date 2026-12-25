@@ -11,7 +11,7 @@ describe('ThemePresetSelect', () => {
     const trigger = screen.getByRole('button', { name: 'AgenTeam Warm' });
     fireEvent.click(trigger);
     expect(screen.getAllByRole('button').filter(button => button !== trigger).map(button => button.textContent))
-      .toEqual(['AgenTeam Warm', 'AgenTeam Light', '法庭']);
+      .toEqual(['AgenTeam Light', 'AgenTeam Warm', '法庭']);
   });
 
   it('renders every accepted Theme in one flat list and persists only the selected Theme ID', async () => {

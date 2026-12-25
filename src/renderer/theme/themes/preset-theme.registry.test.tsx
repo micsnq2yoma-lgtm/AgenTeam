@@ -39,8 +39,12 @@ describe('production-minified preset Theme Registry', () => {
         { loader: 'css', minify: true },
       );
       const warm = createPresetTheme({ ...agenTeamWarmThemeManifest, stylesheetText });
-      const registry = new ThemeRegistry([warm], factories);
-      expect(registry.getProductionIds()).toEqual(['agenteam-warm', 'agenteam-light', 'court']);
+      const registry = new ThemeRegistry(
+        [warm],
+        factories,
+        [agenTeamLightThemeManifest.id, warm.id, courtThemeManifest.id],
+      );
+      expect(registry.getProductionIds()).toEqual(['agenteam-light', 'agenteam-warm', 'court']);
       for (const manifest of [warm, ...manifests]) {
         expect(registry.resolve(manifest.id, 'light', false).themeId).toBe(manifest.id);
         expect(registry.resolve(manifest.id, 'dark', false).themeId).toBe(manifest.id);
