@@ -76,6 +76,10 @@ export interface SessionMetadata {
   ephemeral?: boolean;
   /** Last meeting transcript message ID already synced into the meeting assistant's context. */
   meetingAssistantCursorMessageId?: string;
+  /** Last peer-review card revision/cursor already synced into the main session model via leading `<system-reminder>`. */
+  peerReviewCursorMessageId?: string;
+  /** Run ID of a pending peer-review card awaiting one-time `<system-reminder>` injection on the next user turn. */
+  pendingPeerReviewReminderRunId?: string;
   /** Product-owned hidden maintenance marker. Ordinary automation sessions leave this unset. */
   systemMaintenanceKind?: SystemMaintenanceSessionKind;
   /** Legacy channel/source metadata; use `origin` for product/statistics origin. */

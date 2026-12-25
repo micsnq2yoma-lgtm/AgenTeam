@@ -17,6 +17,8 @@ export const TASK_COMMENT_TAG = 'TASK_COMMENT';
 export const PROVIDER_HANDOFF_TAG = 'PROVIDER_HANDOFF';
 export const NETWORK_RESUME_TAG = 'NETWORK_RESUME';
 export const MEETING_CONTEXT_TAG = 'MEETING_CONTEXT';
+export const PEER_REVIEW_CONTEXT_TAG = 'PEER_REVIEW_CONTEXT';
+export const PEER_REVIEW_REMINDER_MAX_BYTES = 2048;
 /** Visible part of an automatic continuation after a network interruption. */
 export const NETWORK_RESUME_VISIBLE_MESSAGE = '（网络已恢复，自动继续上一轮未完成的工作）';
 
@@ -800,4 +802,108 @@ export function buildMeetingAssistantContextReminder(
     SYSTEM_REMINDER_CLOSE,
   );
   return lines.join('\n');
+}
+
+export interface PeerReviewContextReminderInput {
+  runId: string;
+  revision: number;
+  consensusTier: string;
+  participatingSeats: readonly string[];
+  absentSeats?: readonly string[];
+  decisionStatus: 'pending' | 'decided';
+  selections?: Readonly<Record<string, string>>;
+  customNote?: string | null;
+  consensusSummary?: string | null;
+  disagreementsSummary?: string | null;
+  maxBytes?: number;
+}
+
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(text: string): number {
+  return utf8Encoder.encode(text).byteLength;
+}
+
+/**
+ * Truncates `text` to at most `maxBytes` UTF-8 bytes without splitting any
+ * Unicode scalar value (code point) or UTF-16 surrogate pair.
+ */
+export function truncateUtf8ToBytes(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return '';
+  if (utf8ByteLength(text) <= maxBytes) return text;
+  const ellipsis = '…';
+  const ellipsisBytes = utf8ByteLength(ellipsis);
+  const budget = maxBytes > ellipsisBytes ? maxBytes - ellipsisBytes : maxBytes;
+  let used = 0;
+  let out = '';
+  for (const ch of text) {
+    const chBytes = utf8ByteLength(ch);
+    if (used + chBytes > budget) break;
+    out += ch;
+    used += chBytes;
+  }
+  return maxBytes > ellipsisBytes ? `${out}${ellipsis}` : out;
+}
+
+/**
+ * Builds the leading `<system-reminder><PEER_REVIEW_CONTEXT ...>` block injected
+ * once before the next main-session user turn. Strictly capped at `<= 2048`
+ * UTF-8 bytes (ISS-041 6A).
+ */
+export function buildPeerReviewContextReminder(
+  input: PeerReviewContextReminderInput,
+): string {
+  const maxBytes = Math.min(
+    input.maxBytes ?? PEER_REVIEW_REMINDER_MAX_BYTES,
+    PEER_REVIEW_REMINDER_MAX_BYTES,
+  );
+  const header = [
+    SYSTEM_REMINDER_OPEN,
+    `<${PEER_REVIEW_CONTEXT_TAG} run_id="${escapeXmlAttr(input.runId)}" revision="${input.revision}" consensus="${escapeXmlAttr(input.consensusTier)}" decision="${escapeXmlAttr(input.decisionStatus)}">`,
+  ].join('\n');
+  const footer = `\n</${PEER_REVIEW_CONTEXT_TAG}>\n${SYSTEM_REMINDER_CLOSE}`;
+  const overhead = utf8ByteLength(header) + utf8ByteLength(footer) + 1;
+  const bodyBudget = Math.max(0, maxBytes - overhead);
+
+  const parts: string[] = [];
+  if (input.participatingSeats.length > 0) {
+    parts.push(`参审席位: ${input.participatingSeats.join(', ')}`);
+  }
+  if (input.absentSeats && input.absentSeats.length > 0) {
+    parts.push(`缺席/失败席位: ${input.absentSeats.join(', ')}`);
+  }
+  if (input.selections && Object.keys(input.selections).length > 0) {
+    const sel = Object.entries(input.selections)
+      .map(([k, v]) => `${k}=${v}`)
+      .join('; ');
+    parts.push(`用户已拍板选择: ${sel}`);
+  } else {
+    parts.push('用户拍板状态: 待拍板');
+  }
+  if (input.customNote?.trim()) {
+    parts.push(`用户备注: ${input.customNote.trim()}`);
+  }
+  if (input.consensusSummary?.trim()) {
+    parts.push(`共识要点: ${input.consensusSummary.trim()}`);
+  }
+  if (input.disagreementsSummary?.trim()) {
+    parts.push(`分歧对比: ${input.disagreementsSummary.trim()}`);
+  }
+
+  const rawBody = neutralizeMeetingReminderContent(parts.join('\n'));
+  const truncatedBody = truncateUtf8ToBytes(rawBody, bodyBudget);
+  const result = `${header}\n${truncatedBody}${footer}`;
+  if (utf8ByteLength(result) <= maxBytes) {
+    return result;
+  }
+  // Defensive clamp in case extreme runId/attr length exceeded budget
+  return truncateUtf8ToBytes(result, maxBytes);
+}
+
+export function prependPeerReviewContextReminder(
+  userText: string,
+  input: PeerReviewContextReminderInput,
+): string {
+  const reminder = buildPeerReviewContextReminder(input);
+  return `${reminder}\n\n${userText}`;
 }
