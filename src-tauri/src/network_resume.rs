@@ -390,6 +390,8 @@ pub(crate) fn record_desktop_network_interrupted(
             session_id: session_id.to_string(),
             workspace: workspace.to_string(),
             turn_id,
+            boot_id: None,
+            sidecar_generation: None,
         },
         state: crate::work_ledger::WorkItemState::Queued,
         created_at_ms: now_ms,
@@ -497,9 +499,39 @@ fn stable_outbox_message_id(item_id: &str) -> String {
     uuid::Uuid::from_bytes(bytes).to_string()
 }
 
+/// Whether a `DeliverOutcome::Rejected { reason }` is a permanent session
+/// lifecycle rejection (archived / deleted / ownership changed) that can never
+/// succeed on future retries and should be settled immediately from the ledger.
+/// Transient rejections such as `TARGET_GENERATION_CHANGED` or preparation
+/// failures MUST return `false` so they remain retryable.
+pub(crate) fn is_permanent_delivery_rejection(reason: &str) -> bool {
+    matches!(
+        reason,
+        "SESSION_ARCHIVED"
+            | "SOURCE_SESSION_ARCHIVED"
+            | "SESSION_DELETED"
+            | "SOURCE_SESSION_DELETED"
+            | "SESSION_OWNERSHIP_CHANGED"
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecoveryDeliveryOutcome {
+    /// Recovery message was actually delivered to the target session.
+    Delivered,
+    /// Item was permanently settled without delivery (e.g. SessionNotFound or
+    /// permanent archived/deleted rejection).
+    SettledWithoutDelivery,
+    /// Item was already claimed by another worker or already settled.
+    AlreadyClaimedOrSettled,
+    /// Transient failure; claim released and item retained for retry.
+    RetryLater,
+}
+
 /// Real Outbox redelivery state machine for `ResumeAction::DeliverOutboxOnly`.
 /// Never settles on transient failure; only marks `Delivered -> Settled` on
-/// confirmed delivery, or `Settled` when the target session is permanently gone.
+/// confirmed delivery, or `Settled` when the target session is permanently gone
+/// or rejected due to a permanent lifecycle state (archived / deleted).
 pub(crate) async fn deliver_outbox_with_sender<F, Fut>(
     ledger: &crate::work_ledger::WorkLedger,
     item: &crate::work_ledger::WorkLedgerItem,
@@ -549,6 +581,17 @@ where
         }
         crate::inbox::deliver::DeliverOutcome::SessionNotFound => {
             let _ = ledger.mark_settled(&item.id, settled_at);
+            true
+        }
+        crate::inbox::deliver::DeliverOutcome::Rejected { reason }
+            if is_permanent_delivery_rejection(&reason) =>
+        {
+            let _ = ledger.mark_settled(&item.id, settled_at);
+            ulog_info!(
+                "[network-resume] outbox {} permanently rejected ({}); settling ledger item",
+                item.id,
+                reason
+            );
             true
         }
         other => {
@@ -710,8 +753,8 @@ fn desktop_turns_superseded_by_queued_messages(
 }
 
 /// Deliver a recovery message under a fresh ledger claim and settle only on
-/// confirmed delivery (or permanently missing target). Transient failures
-/// release the claim and retain the item for a later recovery pass.
+/// confirmed delivery (or permanently missing / archived / deleted target).
+/// Transient failures release the claim and retain the item for a later pass.
 async fn deliver_claimed_recovery_message<F, Fut>(
     ledger: &crate::work_ledger::WorkLedger,
     item: &crate::work_ledger::WorkLedgerItem,
@@ -720,21 +763,21 @@ async fn deliver_claimed_recovery_message<F, Fut>(
     workspace: Option<PathBuf>,
     now_ms: i64,
     sender: F,
-) -> bool
+) -> RecoveryDeliveryOutcome
 where
     F: FnOnce(crate::inbox::types::PendingInboxMessage, Option<PathBuf>) -> Fut,
     Fut: std::future::Future<Output = crate::inbox::deliver::DeliverOutcome>,
 {
     match ledger.claim_resume(&item.id, continuation_id, now_ms) {
         Ok(Some(_)) => {}
-        Ok(None) => return ledger.get(&item.id).is_none(),
+        Ok(None) => return RecoveryDeliveryOutcome::AlreadyClaimedOrSettled,
         Err(error) => {
             ulog_warn!(
                 "[network-resume] claim failed for {}: {}",
                 item.id,
                 error
             );
-            return false;
+            return RecoveryDeliveryOutcome::RetryLater;
         }
     }
     let outcome = sender(msg, workspace).await;
@@ -745,11 +788,22 @@ where
             // transition would drop the claim before the item is removed, and a
             // concurrent recovery pass could then claim and send it again.
             let _ = ledger.mark_settled(&item.id, settled_at);
-            true
+            RecoveryDeliveryOutcome::Delivered
         }
         crate::inbox::deliver::DeliverOutcome::SessionNotFound => {
             let _ = ledger.mark_settled(&item.id, settled_at);
-            true
+            RecoveryDeliveryOutcome::SettledWithoutDelivery
+        }
+        crate::inbox::deliver::DeliverOutcome::Rejected { reason }
+            if is_permanent_delivery_rejection(&reason) =>
+        {
+            let _ = ledger.mark_settled(&item.id, settled_at);
+            ulog_info!(
+                "[network-resume] recovery {} permanently rejected ({}); settling ledger item",
+                item.id,
+                reason
+            );
+            RecoveryDeliveryOutcome::SettledWithoutDelivery
         }
         other => {
             let _ = ledger.release_resume_claim(&item.id, settled_at);
@@ -758,7 +812,7 @@ where
                 item.id,
                 other
             );
-            false
+            RecoveryDeliveryOutcome::RetryLater
         }
     }
 }
@@ -1340,6 +1394,15 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                             let _ = ledger
                                 .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
                         }
+                        Ok(crate::task_scheduler::EgressReplayOutcome::PermanentlyUnreplayable) => {
+                            ulog_info!(
+                                "[network-resume] task {} replay ({:?}) is permanently unreplayable; settling ledger item",
+                                task_id,
+                                replay_mode
+                            );
+                            let _ = ledger
+                                .mark_settled(&item.id, chrono::Utc::now().timestamp_millis());
+                        }
                         Ok(crate::task_scheduler::EgressReplayOutcome::InProgress) => {
                             let _ = ledger.release_resume_claim(
                                 &item.id,
@@ -1374,16 +1437,13 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                     );
                     continue;
                 };
-                if let Some(session_id) = recovery_item_session_id(&item) {
-                    resumed_session_ids.push(session_id.to_string());
-                }
                 let app_ref = &app;
                 let sidecars_ref = &sidecars;
                 let is_queued = matches!(
                     action,
                     crate::work_ledger::ResumeAction::ResumeQueuedMessage
                 );
-                let delivered = deliver_claimed_recovery_message(
+                let outcome = deliver_claimed_recovery_message(
                     ledger,
                     &item,
                     continuation_id,
@@ -1401,10 +1461,17 @@ async fn resume_from_ledger_or_legacy(app: AppHandle, reconcile_stale: bool) {
                     },
                 )
                 .await;
+                let delivered = outcome == RecoveryDeliveryOutcome::Delivered;
+                if delivered {
+                    if let Some(session_id) = recovery_item_session_id(&item) {
+                        resumed_session_ids.push(session_id.to_string());
+                    }
+                }
                 ulog_info!(
-                    "[network-resume] {} {} recovery delivered={}",
+                    "[network-resume] {} {} recovery outcome={:?} delivered={}",
                     if is_queued { "queued message" } else { "session" },
                     item.id,
+                    outcome,
                     delivered
                 );
             }
@@ -1684,6 +1751,8 @@ mod tests {
                 session_id: session_id.to_string(),
                 workspace: "/ws".to_string(),
                 turn_id: Some("turn-done-1".to_string()),
+                boot_id: None,
+                sidecar_generation: None,
             },
             state: crate::work_ledger::WorkItemState::Running,
             created_at_ms: 1_000,
@@ -1701,6 +1770,8 @@ mod tests {
                 session_id: session_id.to_string(),
                 workspace: "/ws".to_string(),
                 turn_id: Some("turn-open-2".to_string()),
+                boot_id: None,
+                sidecar_generation: None,
             },
             state: crate::work_ledger::WorkItemState::Running,
             created_at_ms: 1_000,
@@ -1968,6 +2039,8 @@ mod tests {
                         event_id: expected_id.clone(),
                         turn_id: None,
                         payload_json: Some(original_json),
+                        boot_id: None,
+                        sidecar_generation: None,
                     },
                     state: crate::work_ledger::WorkItemState::Received,
                     created_at_ms: 1_000,
@@ -1992,7 +2065,7 @@ mod tests {
         assert_eq!(ws, Some(PathBuf::from("/ws")));
 
         let expected_id_for_delivery = expected_id.clone();
-        let delivered = deliver_claimed_recovery_message(
+        let outcome = deliver_claimed_recovery_message(
             &reopened,
             &item,
             crate::work_ledger::WorkLedger::recovery_continuation_id(),
@@ -2008,7 +2081,7 @@ mod tests {
             },
         )
         .await;
-        assert!(delivered);
+        assert_eq!(outcome, RecoveryDeliveryOutcome::Delivered);
         assert!(reopened
             .get(&format!("inbox:{expected_id}"))
             .is_none());
@@ -2051,7 +2124,7 @@ mod tests {
         );
         assert_eq!(ws, Some(PathBuf::from("/ws-q")));
 
-        let delivered = deliver_claimed_recovery_message(
+        let outcome = deliver_claimed_recovery_message(
             &reopened,
             &item,
             crate::work_ledger::WorkLedger::recovery_continuation_id(),
@@ -2066,7 +2139,7 @@ mod tests {
             },
         )
         .await;
-        assert!(delivered);
+        assert_eq!(outcome, RecoveryDeliveryOutcome::Delivered);
         assert!(reopened.get("queue:sess-q:q-42").is_none());
     }
 
@@ -2180,6 +2253,8 @@ mod tests {
                     session_id: "sess-other".into(),
                     workspace: "/ws-other".into(),
                     turn_id: Some("turn-other".into()),
+                    boot_id: None,
+                    sidecar_generation: None,
                 },
                 state: WorkItemState::Queued,
                 created_at_ms: 1_000,
@@ -2474,5 +2549,176 @@ mod tests {
         .unwrap();
         assert_eq!(capped.pages, MAX_RECONCILE_STALE_PAGES);
         assert!(capped.stopped_by_page_cap);
+    }
+
+    #[tokio::test]
+    async fn permanent_rejections_settle_zombie_items_while_transient_failures_stay_retained() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = crate::work_ledger::WorkLedger::open(dir.path().join("ledger")).unwrap();
+
+        // 1. Outbox with permanent rejections settles immediately.
+        for (idx, reason) in [
+            "SESSION_ARCHIVED",
+            "SOURCE_SESSION_ARCHIVED",
+            "SESSION_DELETED",
+            "SOURCE_SESSION_DELETED",
+            "SESSION_OWNERSHIP_CHANGED",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut outbox = committed_outbox_item();
+            outbox.id = format!("outbox:perm-{idx}");
+            ledger.record_item(outbox.clone()).unwrap();
+            let reason_owned = (*reason).to_string();
+            let settled = deliver_outbox_with_sender(
+                &ledger,
+                &outbox,
+                crate::work_ledger::WorkLedger::recovery_continuation_id(),
+                2_000,
+                |_msg, _ws| async move {
+                    crate::inbox::deliver::DeliverOutcome::Rejected {
+                        reason: reason_owned,
+                    }
+                },
+            )
+            .await;
+            assert!(settled, "permanent rejection {reason} must settle outbox");
+            assert!(ledger.get(&outbox.id).is_none());
+        }
+
+        // 2. Transient rejection (TARGET_GENERATION_CHANGED) stays retained.
+        let mut transient_outbox = committed_outbox_item();
+        transient_outbox.id = "outbox:transient-gen".to_string();
+        ledger.record_item(transient_outbox.clone()).unwrap();
+        let settled = deliver_outbox_with_sender(
+            &ledger,
+            &transient_outbox,
+            crate::work_ledger::WorkLedger::recovery_continuation_id(),
+            2_000,
+            |_msg, _ws| async move {
+                crate::inbox::deliver::DeliverOutcome::Rejected {
+                    reason: "TARGET_GENERATION_CHANGED".to_string(),
+                }
+            },
+        )
+        .await;
+        assert!(!settled);
+        assert!(ledger.get(&transient_outbox.id).is_some());
+
+        // 3. Recovery message: permanent rejection settles as SettledWithoutDelivery (not Delivered),
+        //    already-settled item returns AlreadyClaimedOrSettled (never false-positive Delivered),
+        //    and transient DeliveryFailed returns RetryLater and retains item.
+        let perm_item = crate::work_ledger::WorkLedgerItem {
+            id: "session:s-archived".to_string(),
+            origin: crate::work_ledger::WorkOrigin::Desktop,
+            item: crate::work_ledger::WorkItemKind::DesktopTurn {
+                session_id: "s-archived".to_string(),
+                workspace: "/ws".to_string(),
+                turn_id: Some("t-1".to_string()),
+                boot_id: Some("boot-old".to_string()),
+                sidecar_generation: Some(1),
+            },
+            state: crate::work_ledger::WorkItemState::Running,
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+        };
+        ledger.record_item(perm_item.clone()).unwrap();
+        let (msg, ws) = recovery_message_for_item(&perm_item).unwrap();
+        let perm_outcome = deliver_claimed_recovery_message(
+            &ledger,
+            &perm_item,
+            crate::work_ledger::WorkLedger::recovery_continuation_id(),
+            msg,
+            ws,
+            2_000,
+            |_msg, _ws| async move {
+                crate::inbox::deliver::DeliverOutcome::Rejected {
+                    reason: "SESSION_ARCHIVED".to_string(),
+                }
+            },
+        )
+        .await;
+        assert_eq!(perm_outcome, RecoveryDeliveryOutcome::SettledWithoutDelivery);
+        assert!(ledger.get(&perm_item.id).is_none());
+
+        // Calling again after already settled must return AlreadyClaimedOrSettled, never Delivered.
+        let (msg2, ws2) = recovery_message_for_item(&perm_item).unwrap();
+        let already_outcome = deliver_claimed_recovery_message(
+            &ledger,
+            &perm_item,
+            crate::work_ledger::WorkLedger::recovery_continuation_id(),
+            msg2,
+            ws2,
+            2_100,
+            |_msg, _ws| async move {
+                panic!("sender must not run when item is already settled");
+            },
+        )
+        .await;
+        assert_eq!(
+            already_outcome,
+            RecoveryDeliveryOutcome::AlreadyClaimedOrSettled
+        );
+
+        // Transient DeliveryFailed retains item and returns RetryLater.
+        let transient_item = crate::work_ledger::WorkLedgerItem {
+            id: "session:s-retry".to_string(),
+            origin: crate::work_ledger::WorkOrigin::Desktop,
+            item: crate::work_ledger::WorkItemKind::DesktopTurn {
+                session_id: "s-retry".to_string(),
+                workspace: "/ws".to_string(),
+                turn_id: Some("t-retry".to_string()),
+                boot_id: Some("boot-old".to_string()),
+                sidecar_generation: Some(1),
+            },
+            state: crate::work_ledger::WorkItemState::Running,
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+        };
+        ledger.record_item(transient_item.clone()).unwrap();
+        let (msg3, ws3) = recovery_message_for_item(&transient_item).unwrap();
+        let retry_outcome = deliver_claimed_recovery_message(
+            &ledger,
+            &transient_item,
+            crate::work_ledger::WorkLedger::recovery_continuation_id(),
+            msg3,
+            ws3,
+            2_200,
+            |_msg, _ws| async move {
+                crate::inbox::deliver::DeliverOutcome::DeliveryFailed {
+                    reason: "sidecar busy".to_string(),
+                }
+            },
+        )
+        .await;
+        assert_eq!(retry_outcome, RecoveryDeliveryOutcome::RetryLater);
+        assert!(ledger.get(&transient_item.id).is_some());
+
+        // 4. Task replay error classification: permanent vs transient.
+        assert!(crate::task_scheduler::is_permanent_egress_replay_error(
+            "task not found: t-1"
+        ));
+        assert!(crate::task_scheduler::is_permanent_egress_replay_error(
+            "task t-1 is done; run-now only supports running or stopped tasks"
+        ));
+        assert!(crate::task_scheduler::is_permanent_egress_replay_error(
+            "task t-1 is blocked; run-now only supports running or stopped tasks"
+        ));
+        assert!(crate::task_scheduler::is_permanent_egress_replay_error(
+            "task t-1 is archived; run-now only supports running or stopped tasks"
+        ));
+        assert!(crate::task_scheduler::is_permanent_egress_replay_error(
+            "task t-1 does not execute in a Session"
+        ));
+        assert!(crate::task_scheduler::is_permanent_egress_replay_error(
+            "task t-1 is deleted"
+        ));
+        assert!(!crate::task_scheduler::is_permanent_egress_replay_error(
+            "task store not initialized"
+        ));
+        assert!(!crate::task_scheduler::is_permanent_egress_replay_error(
+            "task t-1 is stopping or changing scheduler state; retry after it settles"
+        ));
     }
 }

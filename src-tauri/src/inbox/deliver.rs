@@ -620,6 +620,8 @@ pub(super) fn record_with_ledger(
                     event_id: message.message_id.clone(),
                     turn_id: None,
                     payload_json,
+                    boot_id: None,
+                    sidecar_generation: None,
                 },
                 state: crate::work_ledger::WorkItemState::Received,
                 created_at_ms: now_ms,

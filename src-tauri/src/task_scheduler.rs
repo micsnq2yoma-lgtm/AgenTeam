@@ -830,6 +830,15 @@ impl TaskSchedulerController {
             }
             Err(error) => {
                 self.release_egress_replay_claim(task_id, firing_id).await;
+                if is_permanent_egress_replay_error(&error) {
+                    ulog_info!(
+                        "[task-scheduler] Egress replay for task={} firing_id={} is permanently unreplayable ({}); settling",
+                        task_id,
+                        firing_id,
+                        error
+                    );
+                    return Ok(EgressReplayOutcome::PermanentlyUnreplayable);
+                }
                 Err(error)
             }
         }
@@ -3653,15 +3662,29 @@ impl EgressReplay {
     }
 }
 
-/// Outcome of `replay_egress_firing`. Only `Executed` and `AlreadyCompleted`
-/// prove the Task firing was durably dispatched and may settle the work ledger
-/// item; `InProgress` means another claim still owns dispatch and must be
-/// retried later instead of marked settled.
+/// Classify task replay errors that can never succeed on future retries
+/// (deleted/revoked/missing/terminal/non-session tasks) so recovery settles
+/// the stale ledger entry instead of head-of-line blocking for 24h.
+pub(crate) fn is_permanent_egress_replay_error(error: &str) -> bool {
+    error.starts_with("task not found:")
+        || error.contains("is permanently revoked")
+        || error.contains("is deleted")
+        || error.contains("does not execute in a Session")
+        || error.contains("is done; run-now only supports")
+        || error.contains("is archived; run-now only supports")
+        || error.contains("is blocked; run-now only supports")
+        || error.contains("rerun only valid from blocked/stopped/done/archived")
+}
+
+/// Outcome of `replay_egress_firing`. `Executed`, `AlreadyCompleted`, and
+/// `PermanentlyUnreplayable` may settle the work ledger item; `InProgress`
+/// means another claim still owns dispatch and must be retried later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EgressReplayOutcome {
     Executed,
     AlreadyCompleted,
     InProgress,
+    PermanentlyUnreplayable,
 }
 
 impl<'de> serde::Deserialize<'de> for EgressReplay {
