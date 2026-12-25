@@ -5310,16 +5310,8 @@ export default function Chat({
         return false;
       }
 
-      // Queue limit: max 5 queued messages.
-      // (issue #174) 'starting' is also busy — SDK subprocess is launching but
-      // hasn't sent system_init yet. Including it prevents the queue cap from
-      // being bypassed while the user keeps typing during the startup window.
       const isAiBusy =
         isLoading || sessionState === 'running' || sessionState === 'starting';
-      if (isAiBusy && queuedMessages.length >= 5) {
-        toastRef.current.warning(t('shell.toasts.queueLimit'));
-        return false;
-      }
 
       // Scroll to bottom immediately so user sees their query
       // This also re-enables auto-scroll if user had scrolled up
@@ -5463,7 +5455,6 @@ export default function Chat({
       sessionState,
       isSessionLoading,
       isLoading,
-      queuedMessages.length,
       startScheduledTask,
       sendMessage,
       captureQuestionDraft,

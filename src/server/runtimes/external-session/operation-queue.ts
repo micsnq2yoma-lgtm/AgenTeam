@@ -32,7 +32,7 @@ let externalUserMsgSeq = 0;
 let externalSendTail: Promise<unknown> | null = null;
 let externalOperationGeneration = 0;
 
-const EXTERNAL_MAX_QUEUE_SIZE = 50;
+export const EXTERNAL_MAX_QUEUE_SIZE = 1000;
 
 export class ExternalQueueGenerationStaleError extends Error {
   constructor() {

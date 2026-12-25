@@ -609,7 +609,7 @@ describe('external operation queue owner', () => {
   it('enforces the queued message cap without counting config operations', async () => {
     const queue = await loadFreshQueueOwner();
 
-    for (let i = 0; i < 50; i += 1) {
+    for (let i = 0; i < queue.EXTERNAL_MAX_QUEUE_SIZE; i += 1) {
       queue.enqueueExternalConfigOperation({ model: `model-${i}` }, 'desktop');
       const result = enqueueMessage(queue, {
         text: `message-${i}`,

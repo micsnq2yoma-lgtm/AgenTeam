@@ -205,4 +205,46 @@ describe('injected-turn invisible admission reservation', () => {
       error: 'Session aborted before queue dispatch',
     }));
   });
+
+  it('queues more than 10 consecutive messages in order when session is busy', async () => {
+    setTurnAdmissionTicket({
+      queueId: 'busy-active-turn',
+      createdAt: Date.now(),
+      messageText: 'active turn',
+      canceled: false,
+    });
+
+    const total = 15;
+    const queuedIds: string[] = [];
+    for (let i = 1; i <= total; i += 1) {
+      const queueId = `bulk-queue-${i}`;
+      const result = await enqueueUserMessage(
+        `queued message ${i}`,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          queueId,
+          queueResponseModeOverride: 'turn',
+          fromDesktopChatSend: true,
+          channelDelivery: NO_CHANNEL_DELIVERY,
+        },
+      );
+      expect(result).toMatchObject({ queued: true, queueId });
+      queuedIds.push(queueId);
+    }
+
+    const statusIds = getQueueStatus().map((item) => item.id);
+    for (const id of queuedIds) {
+      expect(statusIds).toContain(id);
+    }
+    expect(statusIds.slice(-total)).toEqual(queuedIds);
+  });
 });
