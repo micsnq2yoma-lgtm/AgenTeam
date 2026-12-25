@@ -14,6 +14,8 @@ export type LiteratureChannelGroupId =
   | 'institution_tdm';
 
 export interface LiteratureInstitutionConfig {
+  schoolName?: string;
+  libraryUrl?: string;
   ezproxyPrefix?: string;
   openUrlResolver?: string;
 }
@@ -31,6 +33,11 @@ export interface LiteratureConfig {
   openAlexApiKey?: string;
   institution?: LiteratureInstitutionConfig;
   tdm?: LiteratureTdmConfig;
+}
+
+export interface LiteratureConfigUpdatePayload extends LiteratureConfig {
+  clearSecrets?: LiteratureSecretFieldName[];
+  clearInstitutionSession?: boolean;
 }
 
 /**
@@ -209,11 +216,15 @@ export function normalizeLiteratureConfig(raw: unknown): LiteratureConfig {
   const ncbiApiKey = cleanOptionalString(input.ncbiApiKey);
   const openAlexApiKey = cleanOptionalString(input.openAlexApiKey);
 
+  const schoolName = cleanOptionalString(rawInst.schoolName);
+  const libraryUrl = cleanOptionalString(rawInst.libraryUrl);
   const ezproxyPrefix = cleanOptionalString(rawInst.ezproxyPrefix);
   const openUrlResolver = cleanOptionalString(rawInst.openUrlResolver);
   const institution: LiteratureInstitutionConfig | undefined =
-    ezproxyPrefix || openUrlResolver
+    schoolName || libraryUrl || ezproxyPrefix || openUrlResolver
       ? {
+          ...(schoolName ? { schoolName } : {}),
+          ...(libraryUrl ? { libraryUrl } : {}),
           ...(ezproxyPrefix ? { ezproxyPrefix } : {}),
           ...(openUrlResolver ? { openUrlResolver } : {}),
         }
@@ -287,4 +298,62 @@ export function hasLiteratureInstitutionAccess(config: LiteratureConfig): boolea
   return Boolean(
     config.institution?.ezproxyPrefix || config.institution?.openUrlResolver,
   );
+}
+
+export interface RecognizedLibraryDomain {
+  domain: string;
+  ezproxyPrefix?: string;
+}
+
+/**
+ * Parse a single user-pasted university library article URL (e.g.
+ * `https://www-nature-com.ezproxy.lib.pku.edu.cn/articles/...` or
+ * `https://ezproxy.fudan.edu.cn/login?url=...`) and recognize its
+ * EZProxy/library domain plus normalized login prefix.
+ */
+export function recognizeLiteratureLibraryDomain(
+  rawUrl: string | undefined | null,
+): RecognizedLibraryDomain | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:/i.test(trimmed)) {
+    return null;
+  }
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host || !host.includes('.')) return null;
+
+  const ezproxyIdx = host.indexOf('.ezproxy.');
+  if (ezproxyIdx > 0) {
+    const domain = host.slice(ezproxyIdx + 1);
+    return {
+      domain,
+      ezproxyPrefix: `https://${domain}/login?url=`,
+    };
+  }
+  if (host.startsWith('ezproxy.') || host.includes('proxy')) {
+    const existingLogin =
+      parsed.pathname.includes('/login') && parsed.search.includes('url=')
+        ? `${parsed.origin}${parsed.pathname}?url=`
+        : `https://${host}/login?url=`;
+    return {
+      domain: host,
+      ezproxyPrefix: existingLogin,
+    };
+  }
+  return {
+    domain: host,
+    ezproxyPrefix: candidate,
+  };
 }

@@ -1133,7 +1133,11 @@ describe('PluginsHubPage (Scheme B)', () => {
     expect(within(drawer).getByText('v1.0.1')).toBeInTheDocument();
     expect(within(drawer).queryByText('合规科研论文按学科检索')).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(within(drawer).getByRole('tab', { name: '通道状态' })).toBeInTheDocument();
+      expect(within(drawer).getByTestId('literature-school-status')).toBeInTheDocument();
+      expect(within(drawer).getByRole('button', { name: '高级' })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
     });
   });
 
