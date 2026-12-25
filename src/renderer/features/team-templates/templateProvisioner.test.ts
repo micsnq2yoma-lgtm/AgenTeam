@@ -234,6 +234,60 @@ describe('templateProvisioner', () => {
     expect(mocks.refreshSessions).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['antigravity', 'antigravity-cli', 'plan'],
+    ['claude-code', 'claude-code-cli', 'plan'],
+    ['codex', 'codex-cli', 'read-only-unattended'],
+    ['codex', 'codex-sub', 'read-only-unattended'],
+    ['builtin', 'deepseek', 'plan'],
+  ])('forces advisory-team members on %s/%s to read-only with forbidDirectCodeWrites', async (runtime, providerId, expected) => {
+    const template = BUILTIN_TEAM_TEMPLATES.find((item) => item.id === 'advisory-team')!;
+    const base = {
+      avatarBadge: '顾', removable: false, runtime, providerId, model: 'm-1', reasoningEffort: 'high',
+      // A stale or hand-edited draft must not be able to re-open full access.
+      permissionMode: 'full_access' as const, identityPrompt: '',
+    };
+    const members: TemplateMemberDraft[] = [
+      { ...base, localId: 'advisory-lead', roleKind: 'lead', name: '顾问团队负责人', roleTitle: '主持', imDefaultReceiver: true },
+      { ...base, localId: 'senior-advisor-1', roleKind: 'member', name: '资深顾问', roleTitle: '顾问', imDefaultReceiver: false },
+    ];
+    const addProject = vi.fn(async (_path: string, _options?: unknown): Promise<Project> => ({
+      id: 'proj-adv', agentId: 'agent-adv', name: '顾问团队', path: '/p/advisory', lastOpened: '', providerId: null, permissionMode: null,
+    }));
+
+    await provisionTeamFromTemplate({
+      template, destPath: '/p/advisory', displayName: '顾问团队', teamMd: 't', soulMd: 's', memoryMd: 'm', members, language: 'zh-CN', addProject,
+    });
+
+    expect(mocks.createEmployee).toHaveBeenCalledTimes(2);
+    for (const [input] of mocks.createEmployee.mock.calls) {
+      expect(input).toMatchObject({
+        permissionMode: expected,
+        coordinatorGuardrails: { forbidDirectCodeWrites: true },
+      });
+    }
+    for (const call of mocks.createSession.mock.calls) {
+      expect(call[2]).toMatchObject({ permissionMode: expected });
+    }
+    const defaults = (addProject.mock.calls[0][1] as { agentDefaults: { permissionMode?: string; runtimeConfig?: { permissionMode?: string } } }).agentDefaults;
+    const teamMode = defaults.runtimeConfig?.permissionMode ?? defaults.permissionMode;
+    expect(['plan', 'suggest', 'read-only-unattended']).toContain(teamMode);
+  });
+
+  it('does not add advisory guardrails to project-execution members', async () => {
+    const template = BUILTIN_TEAM_TEMPLATES.find((item) => item.id === 'project-execution')!;
+    await provisionTeamFromTemplate({
+      template, destPath: '/p/exec', displayName: '执行', teamMd: 't', soulMd: 's', memoryMd: 'm', language: 'zh-CN',
+      members: [{
+        localId: 'l', roleKind: 'lead', name: '负责人', roleTitle: '', avatarBadge: '', imDefaultReceiver: true, removable: false,
+        runtime: 'builtin', providerId: 'deepseek', model: 'm', reasoningEffort: '', permissionMode: 'full_access', identityPrompt: '',
+      }],
+      addProject: async () => ({ id: 'p', agentId: 'a', name: 'x', path: '/p/exec', lastOpened: '', providerId: null, permissionMode: null }),
+    });
+    expect(mocks.createEmployee.mock.calls[0][0]).toMatchObject({ permissionMode: 'fullAgency' });
+    expect(mocks.createEmployee.mock.calls[0][0]).not.toHaveProperty('coordinatorGuardrails');
+  });
+
   it('rolls back the freshly created folder when project registration is rejected', async () => {
     const template = BUILTIN_TEAM_TEMPLATES.find((item) => item.id === 'project-execution')!;
     const destPath = '/Users/me/.agenteam/projects/项目执行团队';

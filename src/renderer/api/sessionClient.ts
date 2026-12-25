@@ -161,6 +161,7 @@ export interface SessionMessage {
     toolCount?: number;
     durationMs?: number;
     meetingMeta?: import('../../shared/types/meeting').MeetingMessageMeta;
+    peerReviewCard?: import('../../shared/types/peer-review').PeerReviewCardPayload;
 }
 
 export interface SessionData extends SessionMetadata {

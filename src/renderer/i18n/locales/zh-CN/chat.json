@@ -1419,6 +1419,119 @@
       "starter3": "针对这个想法，先出 3 套页面方案让我拍板"
     }
   },
+  "peerReview": {
+    "name": "多模型评审",
+    "failed": "操作失败，请重试",
+    "close": "关闭",
+    "rounds": {
+      "one_round": "1 轮快审",
+      "two_round": "2 轮交叉互挑"
+    },
+    "roundsShort": {
+      "one_round": "1 轮",
+      "two_round": "2 轮"
+    },
+    "diversity": {
+      "homogeneous_multi_angle": "同源模型多视角",
+      "heterogeneous_multi_model": "异构多模型"
+    },
+    "toggle": {
+      "pin": "常驻开启",
+      "unpin": "取消常驻",
+      "attachments": "评审暂不支持附件，请移除后发送",
+      "busy": "已有评审在进行"
+    },
+    "chip": {
+      "linked": "已复用",
+      "configure": "配置"
+    },
+    "setup": {
+      "title": "创建顾问团队",
+      "lead": "顾问团队负责人",
+      "leadHint": "汇总，沿用当前模型",
+      "optional": "可选",
+      "thinking": "思考",
+      "model": "模型",
+      "rounds": "评审轮次",
+      "calls": "每次提问 {{total}} 次模型调用（{{seats}} 席 × {{rounds}} 轮 + 汇总）",
+      "create": "创建顾问团队并开启",
+      "creating": "创建中",
+      "linkExisting": "关联已有顾问团队",
+      "createNew": "新建顾问团队",
+      "team": "团队",
+      "link": "关联并开启",
+      "linking": "关联中",
+      "addGuardrail": "为 {{names}} 启用禁止写代码护栏",
+      "noTeam": "没有可关联的顾问团队"
+    },
+    "drawer": {
+      "title": "配置顾问团队",
+      "seats": "席位",
+      "builtin": "评审流程规范由系统内置管理。",
+      "save": "保存",
+      "saving": "保存中"
+    },
+    "progress": {
+      "phases": {
+        "pending": "准备中",
+        "round1_running": "第 1 轮独立初审中",
+        "round2_running": "第 2 轮交叉挑刺中",
+        "synthesizing": "汇总中",
+        "wait_for_user": "已中断",
+        "decided": "已拍板",
+        "cancelled": "已取消",
+        "failed": "评审失败"
+      },
+      "status": {
+        "pending": "等待中",
+        "dispatched": "已派发",
+        "running": "进行中",
+        "succeeded": "完成",
+        "failed": "失败",
+        "cancelled": "已取消",
+        "interrupted": "已中断"
+      },
+      "synthesis": "汇总",
+      "cancel": "取消",
+      "cancelling": "取消中",
+      "dismiss": "关闭",
+      "continueSynthesis": "继续汇总",
+      "retrySeat": "重试 {{name}}"
+    },
+    "card": {
+      "done": "{{seats}} 多模型评审完成",
+      "consensusCount": "共识 {{count}} 项",
+      "splitCount": "待拍板分歧 {{count}} 项",
+      "unanimous": "全票共识 {{count}} 项",
+      "consensus": "共识 {{count}} 项",
+      "absent": "缺席：{{names}}",
+      "blind": "独立初审（未提供他席内容 · 已工具审计）",
+      "blindSuspect": "{{names}} 疑似接触他席内容，独立性存疑",
+      "drafts": "展开原稿",
+      "draftsHide": "收起原稿",
+      "draftRound": {
+        "r1": "第 1 轮",
+        "r2": "第 2 轮",
+        "synthesis": "汇总稿"
+      },
+      "tied": "平票",
+      "recommended": "综合推荐",
+      "stance": "{{names}} 立场",
+      "noStance": "暂无席位支持",
+      "split": "分歧 {{index}}",
+      "seat": "席位 {{index}}",
+      "useRecommended": "全按推荐",
+      "note": "补充一句（可选）",
+      "confirm": "确认拍板",
+      "amend": "追加变更拍板",
+      "revoke": "撤回重选",
+      "cancelAmend": "取消",
+      "submitting": "提交中",
+      "locked": "已拍板决策凭证",
+      "lockedNote": "补充说明",
+      "conflict": "评审状态已更新，请重新选择"
+    }
+  },
   "popout": {
     "focusMain": "回到主窗口",
     "pinWindow": "置顶窗口",

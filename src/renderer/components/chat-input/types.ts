@@ -60,6 +60,7 @@ export interface SimpleChatInputProps {
   /** Blocks both keyboard and button send while the owning Session is not authoritative. */
   sendBlocked?: boolean;
   onStop?: () => void;
+  onStopReview?: () => void;
   isLoading: boolean;
   workspacePath?: string | null;
   sessionId?: string | null;

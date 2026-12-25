@@ -245,4 +245,6 @@ export interface Message {
   completedAt?: string;
   /** Agent Meeting message metadata (user dispatches, agent-reply speaker attribution, assistant reply). */
   meetingMeta?: import('../../shared/types/meeting').MeetingMessageMeta;
+  /** Host-counted multi-model review result; the row renders as its decision card. */
+  peerReviewCard?: import('../../shared/types/peer-review').PeerReviewCardPayload;
 }

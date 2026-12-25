@@ -155,7 +155,7 @@ const DOMAIN_MODE_LABEL_KEYS: Record<TemplateDomainMode, string> = {
 
 const CLAUDE_CODE_SELECTABLE_MODELS = CC_MODELS.filter((m) => m.value.trim().length > 0);
 
-function MemberModelPicker({
+export function MemberModelPicker({
   member,
   availableProviders,
   runtimeDetections,

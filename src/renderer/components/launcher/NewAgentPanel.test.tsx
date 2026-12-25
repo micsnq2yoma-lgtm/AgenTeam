@@ -817,11 +817,13 @@ describe('NewAgentPanel AgenTeam templates', () => {
     expect(wizard).toHaveAttribute('data-initial-tab', 'agent');
     expect(mocks.createEmployee.mock.calls[0][0]).toMatchObject({
       name: '顾问团队负责人',
-      permissionMode: 'fullAgency',
+      permissionMode: 'plan',
+      coordinatorGuardrails: { forbidDirectCodeWrites: true },
     });
     expect(mocks.createEmployee.mock.calls[1][0]).toMatchObject({
       name: '资深顾问',
-      permissionMode: 'fullAgency',
+      permissionMode: 'plan',
+      coordinatorGuardrails: { forbidDirectCodeWrites: true },
       defaultTarget: expect.objectContaining({ reasoningEffort: 'high' }),
     });
   });

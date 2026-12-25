@@ -724,7 +724,7 @@ export const BUILTIN_TEAM_TEMPLATES: readonly BuiltinTeamTemplate[] = [
         roleTitle: { 'zh-CN': '负责人', 'en-US': 'Lead' },
         avatarBadge: { 'zh-CN': '负', 'en-US': 'L' },
         defaultEffort: 'medium',
-        defaultPermission: 'full_access',
+        defaultPermission: 'plan',
         imDefaultReceiver: true,
       },
       {
@@ -734,7 +734,7 @@ export const BUILTIN_TEAM_TEMPLATES: readonly BuiltinTeamTemplate[] = [
         roleTitle: { 'zh-CN': '顾问专家', 'en-US': 'Advisor' },
         avatarBadge: { 'zh-CN': '顾', 'en-US': 'A' },
         defaultEffort: 'high',
-        defaultPermission: 'full_access',
+        defaultPermission: 'plan',
       },
     ],
   },

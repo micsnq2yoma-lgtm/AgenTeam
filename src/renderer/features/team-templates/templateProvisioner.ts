@@ -47,6 +47,11 @@ import {
   SYSTEM_CODEX_PROVIDER_ID,
 } from '../../../shared/executionTarget';
 import {
+  ADVISORY_TEAM_TEMPLATE_ID,
+  enforceAdvisoryTeamEmployeeGuardrails,
+  resolveAdvisoryTeamReadOnlyPermissionMode,
+} from '../../../shared/advisoryTeamPolicy';
+import {
   isPermissionModeForRuntimeIdentity,
   type RuntimeBackedProviderIdentity,
 } from '../../../shared/providerExecution';
@@ -303,6 +308,8 @@ export interface ProvisionEmployeeSessionInput {
   model?: string;
   reasoningEffort?: string;
   permissionMode?: TemplatePermissionMode;
+  /** Advisory seats: pin the session to the runtime's unattended read-only mode. */
+  advisoryReadOnly?: boolean;
   pin?: boolean;
 }
 
@@ -356,7 +363,9 @@ export async function provisionEmployeeSession(
 
   let resolvedPermissionMode: string | undefined;
   if (input.permissionMode && sessionRuntime) {
-    const candidate = runtimePermissionForTemplate(input.permissionMode, sessionRuntime, runtimeSource);
+    const candidate = input.advisoryReadOnly
+      ? resolveAdvisoryTeamReadOnlyPermissionMode(sessionRuntime)
+      : runtimePermissionForTemplate(input.permissionMode, sessionRuntime, runtimeSource);
     if (isPermissionModeForRuntimeIdentity(candidate, sessionRuntime, runtimeSource)) {
       resolvedPermissionMode = candidate;
     }
@@ -614,13 +623,19 @@ export async function provisionTeamFromTemplate(
     teamMd,
     soulMd,
     memoryMd,
-    members,
+    members: draftMembers,
     selectedImBot,
     language,
     addProject,
     removeProject,
     refreshConfig,
   } = input;
+  // Peer review refuses seats without a read-only guardrail, so an advisory
+  // team is always provisioned read-only no matter what the draft carries.
+  const advisoryReadOnly = template.id === ADVISORY_TEAM_TEMPLATE_ID;
+  const members = advisoryReadOnly
+    ? draftMembers.map((member) => ({ ...member, permissionMode: 'plan' as const }))
+    : draftMembers;
 
   // 1. Prepare workspace folder and register project/agent identity.
   //
@@ -709,18 +724,21 @@ export async function provisionTeamFromTemplate(
         model: member.model,
         reasoningEffort: member.reasoningEffort,
         permissionMode: member.permissionMode,
+        advisoryReadOnly,
         pin: isLead,
       });
       sessions.push(session);
 
-      const created = await createEmployee({
+      const created = await createEmployee(enforceAdvisoryTeamEmployeeGuardrails({
         teamAgentId,
         name: trimmedName,
         ...(member.roleTitle.trim() ? { roleTitle: member.roleTitle.trim() } : {}),
         ...(defaultTarget ? { defaultTarget } : {}),
-        permissionMode: mapTemplatePermissionToEmployeeMode(member.permissionMode),
+        permissionMode: advisoryReadOnly
+          ? resolveAdvisoryTeamReadOnlyPermissionMode((defaultTarget?.runtime ?? 'builtin') as RuntimeType)
+          : mapTemplatePermissionToEmployeeMode(member.permissionMode),
         activeSessionId: session.id,
-      });
+      }, template.id));
       employees.push(created);
 
       if (isLead) {

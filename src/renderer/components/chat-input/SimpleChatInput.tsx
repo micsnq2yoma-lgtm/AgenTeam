@@ -189,6 +189,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   onChange: _externalOnChange,
   onSend,
   onStop,
+  onStopReview,
   sendBlocked = false,
   isLoading,
   sessionState,
@@ -1760,6 +1761,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const visibleStoppedCronTask = !isLauncherMode
     ? stoppedCronTask
     : null;
+  const stopReview = !isLoading && !systemStatus?.startsWith('api_retry:') && !inputValue.trim() && !images.length ? onStopReview : undefined;
   const hasStatusBar = showDraftGoalBar || showDraftCronBar || !!visibleGoal || !!activeCronTask || !!visibleStoppedCronTask;
 
   return (
@@ -2738,7 +2740,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 >
                   <LoaderIcon className="h-4 w-4 animate-spin" />
                 </button>
-              ) : isLoading || systemStatus?.startsWith('api_retry:') ? (
+              ) : stopReview || isLoading || systemStatus?.startsWith('api_retry:') ? (
                 // AI responding OR api_retry backoff - both can be stopped.
                 // The `||` is double-coverage: in normal flow isLoading stays
                 // true throughout the retry loop (no message-complete fires
@@ -2747,7 +2749,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 // still keeps the stop button reachable.
                 <button
                   type="button"
-                  onClick={onStop}
+                  onClick={stopReview ?? onStop}
                   className="inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85"
                   title={systemStatus?.startsWith('api_retry:') ? t('input.stopRetry') : t('input.stop')}
                 >

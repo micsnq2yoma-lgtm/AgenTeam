@@ -16,7 +16,6 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { basename, dirname, join } from '@tauri-apps/api/path';
-import { getAgenteamDataDir } from '@/utils/appDataDir';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { exists } from '@tauri-apps/plugin-fs';
 
@@ -33,7 +32,6 @@ import {
   PlusIcon,
 } from '@/components/icons';
 import { track } from '@/analytics';
-import { resolveInitialHelperModel } from '@/components/HelperModelPicker';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import PathInputDialog from '@/components/PathInputDialog';
 import { useToast } from '@/components/Toast';
@@ -43,34 +41,19 @@ import type { Project } from '@/config/types';
 // Lazy-load WorkspaceConfigPanel so mounting GlobalSidebar / NewAgentPanel does not
 // eagerly pull heavy editor dependencies (e.g. monaco-editor) into the shell chunk or jsdom tests.
 const LazyWorkspaceConfigPanel = lazy(() => import('@/components/WorkspaceConfigPanel'));
-import { isProviderAvailable } from '@/config/configService';
 import { DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID, PRESET_TEMPLATES } from '@/config/types';
 import { ProjectAlreadyExistsError, ProjectDisplayNameConflictError } from '@/config/services/projectService';
-import {
-  ANTIGRAVITY_CLI_PROVIDER_ID,
-  CLAUDE_CODE_CLI_PROVIDER_ID,
-  SYSTEM_CODEX_PROVIDER_ID,
-} from '../../../shared/executionTarget';
 import {
   findProjectWithDuplicateDisplayName,
   suggestUniqueProjectDisplayName,
 } from '../../../shared/projectDisplayName';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { clampEffortForProviderModel } from '@/utils/reasoningEffortClamp';
-import { CC_MODELS } from '../../../shared/types/runtime';
-import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useConfig } from '@/hooks/useConfig';
-import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
-import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
-import {
-  ANTIGRAVITY_INSTALL_DOCS_URL,
-  filterVisibleProvidersForModelMenu,
-} from '@/utils/antigravityCatalog';
 import { isBrowserDevMode, pickFolderForDialog } from '@/utils/browserMock';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
-import { openExternal } from '@/utils/openExternal';
 import { shortenPathForDisplay } from '@/utils/pathDetection';
 import {
   BUILTIN_TEAM_TEMPLATES,
@@ -81,7 +64,6 @@ import {
   getTemplateModePrompts,
   resolvePromptLocale,
   type BuiltinTeamTemplate,
-  type DefaultModelSelection,
 } from '@/features/team-templates/builtinTemplates';
 import {
   collectBindableImBots,
@@ -89,10 +71,10 @@ import {
   removePreparedTeamFolder,
 } from '@/features/team-templates/templateProvisioner';
 import TemplateConfigView, {
-  type TemplateAntigravityCatalog,
   type TemplateConfigDraft,
-  type TemplateExternalCliCatalog,
 } from '@/features/team-templates/TemplateConfigView';
+import { findAvailablePath, resolveDefaultParentDir } from '@/features/team-templates/teamFolderPath';
+import { useTemplateModelCatalogs } from '@/features/team-templates/useTemplateModelCatalogs';
 import { TemplatePixelScene } from '@/features/team-templates/TemplatePixelScene';
 import WorkspaceIcon from './WorkspaceIcon';
 import WorkspaceIconGrid, { WORKSPACE_ICON_GRID_PANEL_CLASS } from './WorkspaceIconGrid';
@@ -143,25 +125,6 @@ interface NewAgentPanelProps {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** Destination for a new team folder: `<dir>/<name>`, then `<name>-2` … on collision. */
-async function findAvailablePath(dir: string, name: string): Promise<string> {
-  const first = await join(dir, name);
-  if (!(await exists(first))) return first;
-  for (let i = 2; i <= 100; i++) {
-    const candidate = await join(dir, `${name}-${i}`);
-    if (!(await exists(candidate))) return candidate;
-  }
-  return join(dir, `${name}-${Date.now()}`);
-}
-
-async function resolveDefaultParentDir(): Promise<string> {
-  try {
-    return await join(await getAgenteamDataDir(), 'projects');
-  } catch {
-    return '';
-  }
 }
 
 const ASSISTANT_TEMPLATE = PRESET_TEMPLATES.find((tpl) => tpl.id === DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID);
@@ -234,194 +197,14 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
   }, []);
 
   const isTemplatePage = page.view === 'template';
-  const visibleProviders = useMemo(
-    () => filterVisibleProvidersForModelMenu(providers),
-    [providers],
-  );
-  const hasManagedCodexProvider = useMemo(
-    () => visibleProviders.some(
-      (provider) => isRuntimeBackedProvider(provider)
-        && isProviderAvailable(provider, apiKeys, providerVerifyStatus)
-        && provider.models.length > 0,
-    ),
-    [apiKeys, providerVerifyStatus, visibleProviders],
-  );
-
-  const runtimeDetection = useRuntimeDetections(isTemplatePage);
-  const antigravityCatalog = useAntigravityCatalog({
-    detection: runtimeDetection.detections.antigravity,
-    enabled: isTemplatePage && runtimeDetection.detections.antigravity.installed,
-    onRedetect: runtimeDetection.retry,
-  });
-  const codexCliCatalog = useRuntimeModelCatalog(
-    'codex',
-    isTemplatePage && runtimeDetection.detections.codex.installed && !hasManagedCodexProvider,
-  );
-
-  const antigravityDefaultModel = useMemo(
-    () => antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value
-      ?? antigravityCatalog.models[0]?.value,
-    [antigravityCatalog.models],
-  );
-  const codexCliDefaultModel = useMemo(
-    () => codexCliCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value
-      ?? codexCliCatalog.models[0]?.value,
-    [codexCliCatalog.models],
-  );
-
-  const prefersAntigravityDefault =
-    config?.defaultModelSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
-    || config?.defaultProviderId === ANTIGRAVITY_CLI_PROVIDER_ID
-    || (config?.defaultIntegratedRuntime as string | undefined) === 'antigravity';
-
-  const defaultModelSelection = useMemo<DefaultModelSelection>(() => {
-    const agyReady = antigravityCatalog.readiness === 'ready' && Boolean(antigravityDefaultModel);
-    const configuredSelection = config?.defaultModelSelection;
-    const rawConfiguredEffort = configuredSelection?.reasoningEffort?.trim();
-    const configuredEffort = rawConfiguredEffort && rawConfiguredEffort !== 'default'
-      ? rawConfiguredEffort
-      : undefined;
-    if (
-      configuredSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
-      && configuredSelection.model?.trim()
-    ) {
-      // The Antigravity catalogue is loaded lazily (only once Step 2 opens),
-      // so gating this on `readiness === 'ready'` made the *first* open fall
-      // through to the previous default. The model id is a config value, not
-      // catalogue data — honour it immediately.
-      return {
-        runtime: 'antigravity',
-        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
-        model: configuredSelection.model.trim(),
-        ...(configuredEffort ? { reasoningEffort: configuredEffort } : {}),
-      };
-    } else if (configuredSelection?.providerId && configuredSelection.model?.trim()) {
-      const configuredProvider = visibleProviders.find(
-        (item) =>
-          item.id === configuredSelection.providerId
-          && isProviderAvailable(item, apiKeys, providerVerifyStatus)
-          && item.models.some((m) => m.model === configuredSelection.model),
-      );
-      if (configuredProvider) {
-        const trimmedModel = configuredSelection.model.trim();
-        const runtimeBacked = isRuntimeBackedProvider(configuredProvider);
-        const modelEntity = configuredProvider.models.find((m) => m.model === trimmedModel);
-        const clampedEffort = configuredEffort
-          ? clampEffortForProviderModel({
-              effort: configuredEffort,
-              provider: configuredProvider,
-              model: trimmedModel,
-              runtime: runtimeBacked ? 'codex' : 'builtin',
-              managedProviderRuntimeActive: runtimeBacked && modelEntity?.supportedReasoningEfforts === undefined,
-            })
-          : undefined;
-        return {
-          runtime: runtimeBacked ? 'codex' : 'builtin',
-          providerId: configuredProvider.id,
-          model: trimmedModel,
-          ...(clampedEffort && clampedEffort !== 'default' ? { reasoningEffort: clampedEffort } : {}),
-        };
-      }
-    }
-    if (prefersAntigravityDefault && agyReady && antigravityDefaultModel) {
-      return {
-        runtime: 'antigravity',
-        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
-        model: antigravityDefaultModel,
-      };
-    }
-
-    const initial = resolveInitialHelperModel(
-      visibleProviders,
-      apiKeys,
-      providerVerifyStatus,
-      {
-        providerId: config?.defaultProviderId ?? undefined,
-        model: undefined,
-      },
-    );
-    if (initial.providerId && initial.model) {
-      const provider = visibleProviders.find((item) => item.id === initial.providerId);
-      return {
-        runtime: isRuntimeBackedProvider(provider) ? 'codex' : 'builtin',
-        providerId: initial.providerId,
-        model: initial.model,
-      };
-    }
-
-    if (agyReady && antigravityDefaultModel) {
-      return {
-        runtime: 'antigravity',
-        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
-        model: antigravityDefaultModel,
-      };
-    }
-
-    if (runtimeDetection.detections['claude-code'].installed) {
-      const ccModel = CC_MODELS.find((m) => m.value.trim().length > 0)?.value;
-      if (ccModel) {
-        return {
-          runtime: 'claude-code',
-          providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
-          model: ccModel,
-        };
-      }
-    }
-
-    if (codexCliDefaultModel) {
-      return {
-        runtime: 'codex',
-        providerId: SYSTEM_CODEX_PROVIDER_ID,
-        model: codexCliDefaultModel,
-      };
-    }
-
-    return {};
-  }, [
-    antigravityCatalog.readiness,
-    antigravityDefaultModel,
-    apiKeys,
-    codexCliDefaultModel,
-    config?.defaultModelSelection,
-    config?.defaultProviderId,
-    prefersAntigravityDefault,
-    providerVerifyStatus,
-    runtimeDetection.detections,
+  const {
     visibleProviders,
-  ]);
-
-  const templateAntigravityCatalog = useMemo<TemplateAntigravityCatalog>(
-    () => ({
-      readiness: antigravityCatalog.readiness,
-      models: antigravityCatalog.models,
-      loading: antigravityCatalog.loading,
-      error: antigravityCatalog.error,
-      onRetry: antigravityCatalog.refresh,
-      onLogin: () => {
-        void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
-      },
-      onUpdate: () => {
-        void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
-      },
-    }),
-    [
-      antigravityCatalog.error,
-      antigravityCatalog.loading,
-      antigravityCatalog.models,
-      antigravityCatalog.readiness,
-      antigravityCatalog.refresh,
-    ],
-  );
-
-  const templateCodexCliCatalog = useMemo<TemplateExternalCliCatalog>(
-    () => ({
-      models: codexCliCatalog.models,
-      loading: codexCliCatalog.loading,
-      error: codexCliCatalog.error,
-      onRetry: codexCliCatalog.retry,
-    }),
-    [codexCliCatalog.error, codexCliCatalog.loading, codexCliCatalog.models, codexCliCatalog.retry],
-  );
+    runtimeDetections,
+    antigravityCatalog: templateAntigravityCatalog,
+    codexCliCatalog: templateCodexCliCatalog,
+    defaultModelSelection,
+    prefersAntigravityDefault,
+  } = useTemplateModelCatalogs(isTemplatePage);
 
   // Hydrate template member models when async local CLI catalogs (e.g. Antigravity)
   // finish loading after entering Step 2, without overwriting user selections.
@@ -1023,7 +806,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
               providers={providers}
               apiKeys={apiKeys}
               verifyStatus={providerVerifyStatus}
-              runtimeDetections={runtimeDetection.detections}
+              runtimeDetections={runtimeDetections}
               antigravityCatalog={templateAntigravityCatalog}
               codexCliCatalog={templateCodexCliCatalog}
               imBotCandidates={imBotCandidates}
