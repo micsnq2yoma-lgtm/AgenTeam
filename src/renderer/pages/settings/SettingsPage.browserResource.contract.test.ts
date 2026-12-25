@@ -31,6 +31,11 @@ describe('Settings Browser resource projection contract', () => {
     expect(invokeIndex).toBeGreaterThan(setBusyIndex);
   });
 
+  it('surfaces localized BROWSER_RESOURCE_* error reasons in the install toast instead of a generic failure', () => {
+    expect(settingsPageSource).toContain('extractBrowserResourceErrorCode');
+    expect(settingsPageSource).toContain('toolbox.browserResource.errors.');
+  });
+
   it('keeps standard Playwright at two user-facing profile modes', () => {
     expect(settingsPageSource).toContain("mode: StandardPlaywrightProfileMode;");
     expect(settingsPageSource).toContain("mode: 'isolated'");

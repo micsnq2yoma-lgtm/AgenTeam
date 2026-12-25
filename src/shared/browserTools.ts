@@ -137,6 +137,48 @@ const BROWSER_RESOURCE_BUSY_STATES: ReadonlySet<BrowserResourceState> = new Set(
   'updating',
 ]);
 
+export type BrowserResourceErrorCode =
+  | 'BROWSER_RESOURCE_CHECK_FAILED'
+  | 'BROWSER_RESOURCE_DOWNLOAD_FAILED'
+  | 'BROWSER_RESOURCE_VERIFY_FAILED'
+  | 'BROWSER_RESOURCE_DISK_FULL'
+  | 'BROWSER_RESOURCE_INSTALL_FAILED'
+  | 'BROWSER_RESOURCE_UPDATE_FAILED'
+  | 'BROWSER_RESOURCE_UNSUPPORTED';
+
+const KNOWN_BROWSER_RESOURCE_ERROR_CODES: ReadonlySet<BrowserResourceErrorCode> = new Set([
+  'BROWSER_RESOURCE_CHECK_FAILED',
+  'BROWSER_RESOURCE_DOWNLOAD_FAILED',
+  'BROWSER_RESOURCE_VERIFY_FAILED',
+  'BROWSER_RESOURCE_DISK_FULL',
+  'BROWSER_RESOURCE_INSTALL_FAILED',
+  'BROWSER_RESOURCE_UPDATE_FAILED',
+  'BROWSER_RESOURCE_UNSUPPORTED',
+]);
+
+function matchBrowserResourceErrorCode(raw: string | null | undefined): BrowserResourceErrorCode | null {
+  if (!raw) return null;
+  const match = raw.match(/BROWSER_RESOURCE_[A-Z_]+/);
+  if (!match) return null;
+  const candidate = match[0] as BrowserResourceErrorCode;
+  return KNOWN_BROWSER_RESOURCE_ERROR_CODES.has(candidate) ? candidate : null;
+}
+
+export function extractBrowserResourceErrorCode(
+  error: unknown,
+  fallbackCode?: string | null,
+): BrowserResourceErrorCode | null {
+  const raw =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error
+        ? error.message
+        : error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string'
+          ? (error as { message: string }).message
+          : null;
+  return matchBrowserResourceErrorCode(raw) ?? matchBrowserResourceErrorCode(fallbackCode);
+}
+
 export function isBrowserResourceBusy(status: BrowserResourceStatus | null | undefined): boolean {
   return status !== null && status !== undefined && BROWSER_RESOURCE_BUSY_STATES.has(status.state);
 }

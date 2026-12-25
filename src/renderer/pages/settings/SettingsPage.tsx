@@ -195,6 +195,7 @@ import { ThemePresetSelect } from './components/ThemePresetSelect';
 import { useResolvedTheme } from '@/theme';
 import {
   hasUserEditableMcpSettings,
+  extractBrowserResourceErrorCode,
   splitStandardPlaywrightProfileArgs,
   standardPlaywrightProfileArgs,
   type StandardPlaywrightProfileMode,
@@ -841,8 +842,13 @@ export default function Settings({
     install: installBrowserResource,
   } = useBrowserResourceInstall({
     enabled: mode === 'capabilities',
-    onError: () => {
-      toast.error(tSettings('toolbox.browserResource.operationFailed'));
+    onError: (error) => {
+      const code = extractBrowserResourceErrorCode(error);
+      toast.error(
+        code
+          ? tSettings(`toolbox.browserResource.errors.${code}`)
+          : tSettings('toolbox.browserResource.operationFailed'),
+      );
     },
   });
 

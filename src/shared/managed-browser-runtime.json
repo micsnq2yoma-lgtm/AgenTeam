@@ -9,6 +9,7 @@
     "darwin-arm64": {
       "sourceUrl": "https://cdn.playwright.dev/builds/cft/159.0.8154.6/mac-arm64/chrome-mac-arm64.zip",
       "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/mac-arm64/chrome-mac-arm64.zip",
+      "mirrorUrl": "https://cdn.npmmirror.com/binaries/chrome-for-testing/159.0.8154.6/mac-arm64/chrome-mac-arm64.zip",
       "sha256": "43609676a41e29d1c7667935eb914a422eca98b2e49dcbfd6f3e9794202de12a",
       "archiveSizeBytes": 201252789,
       "unpackedSizeBytes": 394131927,
@@ -19,6 +20,7 @@
     "darwin-x64": {
       "sourceUrl": "https://cdn.playwright.dev/builds/cft/159.0.8154.6/mac-x64/chrome-mac-x64.zip",
       "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/mac-x64/chrome-mac-x64.zip",
+      "mirrorUrl": "https://cdn.npmmirror.com/binaries/chrome-for-testing/159.0.8154.6/mac-x64/chrome-mac-x64.zip",
       "sha256": "6864109aa423785d5d5d52fd06bc1138e02b002fcd400955a2011358c5a8321f",
       "archiveSizeBytes": 212536310,
       "unpackedSizeBytes": 404210383,
@@ -29,6 +31,7 @@
     "win32-x64": {
       "sourceUrl": "https://cdn.playwright.dev/builds/cft/159.0.8154.6/win64/chrome-win64.zip",
       "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/win64/chrome-win64.zip",
+      "mirrorUrl": "https://cdn.npmmirror.com/binaries/chrome-for-testing/159.0.8154.6/win64/chrome-win64.zip",
       "sha256": "3e2514fddb71f6727e2079369e03a6a4e105adcb28f05a6bfd875b782bddc431",
       "archiveSizeBytes": 217364368,
       "unpackedSizeBytes": 473873781,
@@ -39,6 +42,7 @@
     "linux-x64": {
       "sourceUrl": "https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-linux64.zip",
       "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-linux64.zip",
+      "mirrorUrl": "https://cdn.npmmirror.com/binaries/chrome-for-testing/159.0.8154.6/linux64/chrome-linux64.zip",
       "sha256": "370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596",
       "archiveSizeBytes": 208987836,
       "unpackedSizeBytes": 432681149,
@@ -49,6 +53,7 @@
     "linux-arm64": {
       "sourceUrl": "https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux-arm64/chrome-linux-arm64.zip",
       "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux-arm64/chrome-linux-arm64.zip",
+      "mirrorUrl": "https://cdn.npmmirror.com/binaries/chrome-for-testing/159.0.8154.6/linux-arm64/chrome-linux-arm64.zip",
       "sha256": "4a9ea5f9422e268fff9df19908365b6d1e92da154607d0f90c7138cf6c42ce38",
       "archiveSizeBytes": 207644679,
       "unpackedSizeBytes": 430344758,
