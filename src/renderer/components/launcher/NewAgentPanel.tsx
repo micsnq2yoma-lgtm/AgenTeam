@@ -56,6 +56,7 @@ import {
   suggestUniqueProjectDisplayName,
 } from '../../../shared/projectDisplayName';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
+import { clampEffortForProviderModel } from '@/utils/reasoningEffortClamp';
 import { CC_MODELS } from '../../../shared/types/runtime';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
@@ -302,11 +303,23 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
           && item.models.some((m) => m.model === configuredSelection.model),
       );
       if (configuredProvider) {
+        const trimmedModel = configuredSelection.model.trim();
+        const runtimeBacked = isRuntimeBackedProvider(configuredProvider);
+        const modelEntity = configuredProvider.models.find((m) => m.model === trimmedModel);
+        const clampedEffort = configuredEffort
+          ? clampEffortForProviderModel({
+              effort: configuredEffort,
+              provider: configuredProvider,
+              model: trimmedModel,
+              runtime: runtimeBacked ? 'codex' : 'builtin',
+              managedProviderRuntimeActive: runtimeBacked && modelEntity?.supportedReasoningEfforts === undefined,
+            })
+          : undefined;
         return {
-          runtime: isRuntimeBackedProvider(configuredProvider) ? 'codex' : 'builtin',
+          runtime: runtimeBacked ? 'codex' : 'builtin',
           providerId: configuredProvider.id,
-          model: configuredSelection.model.trim(),
-          ...(configuredEffort ? { reasoningEffort: configuredEffort } : {}),
+          model: trimmedModel,
+          ...(clampedEffort && clampedEffort !== 'default' ? { reasoningEffort: clampedEffort } : {}),
         };
       }
     }
@@ -428,14 +441,27 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         const shouldSwitchToPreferredAgy = preferAntigravity && member.runtime !== 'antigravity';
         if (!shouldFillEmpty && !shouldSwitchToPreferredAgy) return member;
         changed = true;
+        const nextProviderId = defaultModelSelection.providerId ?? member.providerId;
+        const nextModel = defaultModelSelection.model ?? member.model;
+        const nextProvider = visibleProviders.find((item) => item.id === nextProviderId);
+        const nextRuntimeBacked = nextProvider ? isRuntimeBackedProvider(nextProvider) : false;
+        const nextModelEntity = nextProvider?.models.find((m) => m.model === nextModel);
+        const rawNextEffort = defaultModelSelection.reasoningEffort ?? member.reasoningEffort;
+        const clampedNextEffort = nextProvider && rawNextEffort
+          ? clampEffortForProviderModel({
+              effort: rawNextEffort,
+              provider: nextProvider,
+              model: nextModel,
+              runtime: nextRuntimeBacked ? 'codex' : 'builtin',
+              managedProviderRuntimeActive: nextRuntimeBacked && nextModelEntity?.supportedReasoningEfforts === undefined,
+            })
+          : rawNextEffort;
         return {
           ...member,
           runtime: defaultModelSelection.runtime ?? member.runtime,
-          providerId: defaultModelSelection.providerId ?? member.providerId,
-          model: defaultModelSelection.model ?? member.model,
-          ...(defaultModelSelection.reasoningEffort
-            ? { reasoningEffort: defaultModelSelection.reasoningEffort }
-            : {}),
+          providerId: nextProviderId,
+          model: nextModel,
+          reasoningEffort: clampedNextEffort && clampedNextEffort !== 'default' ? clampedNextEffort : '',
         };
       });
       if (preferAntigravity) {
@@ -450,7 +476,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         },
       };
     });
-  }, [defaultModelSelection, isTemplatePage, prefersAntigravityDefault]);
+  }, [defaultModelSelection, isTemplatePage, prefersAntigravityDefault, visibleProviders]);
 
   const imBotCandidates = useMemo(
     () => collectBindableImBots(config, projects, i18n.language),
@@ -580,7 +606,23 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     const mode = DEFAULT_TEMPLATE_DOMAIN_MODE;
     const modePrompts = getTemplateModePrompts(tpl, mode);
     const suggestedName = suggestUniqueProjectDisplayName(projectsRef.current, t(tpl.defaultTeamNameKey));
-    const members = createDraftMembersFromTemplate(tpl, defaultModelSelection, i18n.language, mode);
+    const members = createDraftMembersFromTemplate(tpl, defaultModelSelection, i18n.language, mode).map((member) => {
+      const memberProvider = visibleProviders.find((item) => item.id === member.providerId);
+      if (!memberProvider || !member.reasoningEffort) return member;
+      const runtimeBacked = isRuntimeBackedProvider(memberProvider);
+      const modelEntity = memberProvider.models.find((m) => m.model === member.model);
+      const clamped = clampEffortForProviderModel({
+        effort: member.reasoningEffort,
+        provider: memberProvider,
+        model: member.model,
+        runtime: runtimeBacked ? 'codex' : 'builtin',
+        managedProviderRuntimeActive: runtimeBacked && modelEntity?.supportedReasoningEfforts === undefined,
+      });
+      return {
+        ...member,
+        reasoningEffort: clamped !== 'default' ? clamped : '',
+      };
+    });
     touchedMemberModelsRef.current.clear();
     autoAppliedAntigravityDefaultRef.current = false;
     resetDetailLayers();
@@ -600,7 +642,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         memoryMd: modePrompts.memoryMd[locale],
       },
     });
-  }, [busy, defaultModelSelection, i18n.language, resetDetailLayers, t]);
+  }, [busy, defaultModelSelection, i18n.language, resetDetailLayers, t, visibleProviders]);
 
   const handlePickTemplateWorkDir = useCallback(async () => {
     if (busy || page.view !== 'template') return;

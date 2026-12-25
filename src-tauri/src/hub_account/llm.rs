@@ -268,12 +268,23 @@ fn provider_file_for(org: &WireOrg, mgmt_port: u16) -> Option<(String, ProviderF
                             })
                             .collect::<Vec<_>>()
                     });
-                    let default_effort = model
+                    let raw_default_effort = model
                         .default_reasoning_effort
                         .as_deref()
                         .map(str::trim)
                         .filter(|value| !value.is_empty())
                         .map(str::to_string);
+                    let default_effort = match (&supported, raw_default_effort) {
+                        (Some(list), Some(def)) if !list.is_empty() => {
+                            if list.iter().any(|opt| opt.reasoning_effort == def) {
+                                Some(def)
+                            } else {
+                                list.first().map(|opt| opt.reasoning_effort.clone())
+                            }
+                        }
+                        (Some(list), _) if list.is_empty() => None,
+                        (_, other) => other,
+                    };
                     (None, supported, default_effort)
                 };
             ProviderModel {
@@ -778,5 +789,19 @@ mod tests {
         assert!(serialized.get("hideReasoningEffort").is_none());
         assert!(serialized.get("supportedReasoningEfforts").is_none());
         assert!(serialized.get("defaultReasoningEffort").is_none());
+    }
+
+    #[test]
+    fn projects_out_of_allowlist_default_reasoning_effort_falls_back_to_first_allowed() {
+        let mut restricted_model = model("claude-sonnet", "anthropic", true, 0);
+        restricted_model.supports_thinking = Some(true);
+        restricted_model.hide_reasoning_effort = false;
+        restricted_model.supported_reasoning_efforts = Some(vec!["low".into(), "medium".into()]);
+        restricted_model.default_reasoning_effort = Some("xhigh".into());
+
+        let (_name, file) =
+            provider_file_for(&org("eentmzk", vec![restricted_model]), 43123).expect("projection");
+        let projected = &file.models[0];
+        assert_eq!(projected.default_reasoning_effort.as_deref(), Some("low"));
     }
 }

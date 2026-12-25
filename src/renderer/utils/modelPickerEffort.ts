@@ -82,9 +82,18 @@ export function resolveProviderModelEffortConfig(
     const choices = model.supportedReasoningEfforts
       .map((option) => option.reasoningEffort.trim())
       .filter(Boolean);
+    const trimmedDefault = model.defaultReasoningEffort?.trim();
+    const validDefault =
+      choices.length === 0
+        ? undefined
+        : trimmedDefault && choices.includes(trimmedDefault)
+          ? trimmedDefault
+          : trimmedDefault
+            ? choices[0]
+            : undefined;
     return {
       effortChoices: choices.length > 0 ? choices : null,
-      defaultReasoningEffort: choices.length > 0 ? model.defaultReasoningEffort : undefined,
+      defaultReasoningEffort: validDefault,
       effortDescriptions: toEffortDescriptionMap(model.supportedReasoningEfforts),
     };
   }

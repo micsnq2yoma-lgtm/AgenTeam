@@ -217,3 +217,27 @@ it('restricts org model effort choices to Hub allowlist and clamps stale effort 
     }),
   ).toBe('medium');
 });
+
+it('falls back to the first allowlisted tier when Hub sends an out-of-allowlist defaultReasoningEffort', () => {
+  const provider = makeProvider({
+    id: 'org:eentmzk',
+    name: 'EENT 麻醉科',
+    models: [
+      {
+        model: 'claude-sonnet',
+        modelName: 'Claude Sonnet',
+        modelSeries: 'claude',
+        supportsThinking: true,
+        hideReasoningEffort: false,
+        supportedReasoningEfforts: [
+          { reasoningEffort: 'low' },
+          { reasoningEffort: 'medium' },
+        ],
+        defaultReasoningEffort: 'xhigh',
+      },
+    ],
+  });
+  const resolved = resolveProviderModelEffortConfig(provider, provider.models[0]);
+  expect(resolved.effortChoices).toEqual(['low', 'medium']);
+  expect(resolved.defaultReasoningEffort).toBe('low');
+});

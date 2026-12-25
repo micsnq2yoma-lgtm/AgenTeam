@@ -741,4 +741,92 @@ describe('Launcher runtime display', () => {
     fireEvent.click(within(runtimeMenu).getByRole('button', { name: /Claude Code/ }));
     await vi.waitFor(() => expect(mocks.patchAgentConfig).toHaveBeenCalledWith('agent-1', { runtime: 'claude-code' }));
   });
+
+  it('clamps stale reasoningEffort during workspace-sync restore and initialMessage creation for hidden and restricted org models', async () => {
+    const orgProvider: Provider = {
+      id: 'org:eentmzk',
+      name: 'EENT 麻醉科',
+      vendor: 'DeepSeek',
+      cloudProvider: '组织',
+      type: 'api',
+      isBuiltin: false,
+      apiProtocol: 'anthropic',
+      primaryModel: 'org-hidden',
+      config: { baseUrl: 'http://127.0.0.1:43123/api/hub/llm/eentmzk' },
+      models: [
+        {
+          model: 'org-hidden',
+          modelName: '内部推理模型',
+          modelSeries: 'deepseek',
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+        {
+          model: 'org-restricted',
+          modelName: '临床推理模型',
+          modelSeries: 'claude',
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      ],
+    };
+
+    // Case 1: hidden org model with stale agent/provider effort 'high' must omit reasoningEffort in initialMessage
+    setup(
+      {
+        runtime: 'builtin',
+        providerId: 'org:eentmzk',
+        model: 'org-hidden',
+        reasoningEffort: 'high',
+      },
+      {
+        providerDefaultReasoningEfforts: { 'org:eentmzk': 'high' },
+      },
+    );
+    mocks.providers = [orgProvider, ...mocks.providers];
+    const onLaunchHidden = vi.fn().mockResolvedValue(undefined);
+    const hiddenView = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchHidden} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    const hiddenTextarea = await screen.findByRole('textbox');
+    fireEvent.change(hiddenTextarea, { target: { value: 'hello hidden' } });
+    fireEvent.keyDown(hiddenTextarea, { key: 'Enter', code: 'Enter' });
+    await vi.waitFor(() => expect(onLaunchHidden).toHaveBeenCalledTimes(1));
+    expect(onLaunchHidden.mock.calls[0]?.[1]?.reasoningEffort).toBeUndefined();
+    hiddenView.unmount();
+
+    // Case 2: restricted org model with stale effort 'high' must clamp to 'medium' in initialMessage
+    setup(
+      {
+        runtime: 'builtin',
+        providerId: 'org:eentmzk',
+        model: 'org-restricted',
+        reasoningEffort: 'high',
+      },
+      {
+        providerDefaultReasoningEfforts: { 'org:eentmzk': 'high' },
+      },
+    );
+    mocks.providers = [orgProvider, ...mocks.providers];
+    const onLaunchRestricted = vi.fn().mockResolvedValue(undefined);
+    const restrictedView = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchRestricted} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    const restrictedTextarea = await screen.findByRole('textbox');
+    fireEvent.change(restrictedTextarea, { target: { value: 'hello restricted' } });
+    fireEvent.keyDown(restrictedTextarea, { key: 'Enter', code: 'Enter' });
+    await vi.waitFor(() => expect(onLaunchRestricted).toHaveBeenCalledTimes(1));
+    expect(onLaunchRestricted.mock.calls[0]?.[1]?.reasoningEffort).toBe('medium');
+    restrictedView.unmount();
+  });
 });

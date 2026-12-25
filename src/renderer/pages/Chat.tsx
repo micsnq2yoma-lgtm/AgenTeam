@@ -5272,10 +5272,12 @@ export default function Chat({
         void handleReasoningEffortChange(clamped);
       } else {
         setReasoningEffort(clamped);
+        void persistTabConfigChange({ reasoningEffort: clamped });
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- narrowed to protocol-relevant provider fields
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- narrowed to protocol-relevant provider fields; configPending intentionally re-triggers when pending→push/adopt resolves
   }, [
+    configPending,
     inputUsesExternalRuntimeControls,
     managedProviderRuntimeActive,
     effectiveModelProvider?.id,
@@ -5286,6 +5288,7 @@ export default function Chat({
     selectedModel,
     reasoningEffort,
     handleReasoningEffortChange,
+    persistTabConfigChange,
   ]);
 
   // Handle permission mode change — same dual-write policy as handleModelChange.
@@ -6876,11 +6879,14 @@ export default function Chat({
     setIsLoading(true);
     setRewindStatus('rewinding');
     let queued = false;
-    const retryModelEntity = effectiveModelProvider?.models.find(
-      (m) => m.model === (effectiveModel ?? effectiveModelProvider.primaryModel),
-    );
-    const retryReasoningEffort =
-      retryModelEntity?.hideReasoningEffort === true ? 'default' : reasoningEffort;
+    const retryReasoningEffort = clampEffortForProviderModel({
+      effort: reasoningEffort,
+      provider: effectiveModelProvider,
+      model: effectiveModel ?? effectiveModelProvider?.primaryModel,
+      runtime: currentRuntime,
+      inputUsesExternalRuntimeControls,
+      managedProviderRuntimeActive,
+    });
     apiPost('/chat/retry', { userMessageId: userMsg.id, model: effectiveModel, reasoningEffort: retryReasoningEffort })
       .then(async res => {
         if (sessionIdRef.current !== retrySessionId) return;
@@ -6918,7 +6924,7 @@ export default function Chat({
           if (!queued) setIsLoading(false);
         }
       });
-  }, [apiPost, setIsLoading, pauseAutoScroll, t, warnRewindFileOutcome, retryCurrentSessionRestore, effectiveModel, effectiveModelProvider, reasoningEffort, currentRuntime, currentRuntimeSource, tabId]);
+  }, [apiPost, setIsLoading, pauseAutoScroll, t, warnRewindFileOutcome, retryCurrentSessionRestore, effectiveModel, effectiveModelProvider, reasoningEffort, currentRuntime, currentRuntimeSource, tabId, inputUsesExternalRuntimeControls, managedProviderRuntimeActive]);
 
   // Uses refs for messagesRef/toastRef/handleSendMessageRef — deps are all stable → reference stable
   const handleRetry = useCallback(

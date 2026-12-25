@@ -841,28 +841,38 @@ export default function Launcher({
               ?? getDefaultNewSessionPermissionMode(workspaceRuntime, config.defaultPermissionMode)) as PermissionMode,
         );
       }
-      if (selectionDraft?.hasModel) {
-        setLauncherSelectedModel(selectionDraft.model);
-      } else {
-        setLauncherSelectedModel(
-          defaultModel ?? selectedAgent?.model ?? selectedWorkspace.model ?? undefined,
-        );
-      }
-      if (selectionDraft?.hasReasoningEffort && selectionDraft.reasoningEffort) {
-        setLauncherReasoningEffort(selectionDraft.reasoningEffort);
-      } else {
-        // A project without its own effort uses its provider's 自定义默认设置.
-        const providerDefaultEffort = resolveProviderDefaultReasoningEffort(
-          config.providerDefaultReasoningEfforts,
-          defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId,
-        );
-        setLauncherReasoningEffort(
-          defaultModelReasoningEffort
-            ?? (isRuntimeBackedProviderId(defaultModelProviderId ?? workspaceProviderId) ? agentRuntimeReasoningEffort : selectedAgent?.reasoningEffort)
-            ?? providerDefaultEffort
-            ?? 'default',
-        );
-      }
+      const resolvedWorkspaceModel = selectionDraft?.hasModel
+        ? selectionDraft.model
+        : (defaultModel ?? selectedAgent?.model ?? selectedWorkspace.model ?? undefined);
+      setLauncherSelectedModel(resolvedWorkspaceModel);
+      const resolvedWorkspaceProviderId = selectionDraft?.hasProviderId
+        ? selectionDraft.providerId
+        : (defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId);
+      const resolvedWorkspaceProvider = providers.find((p) => p.id === resolvedWorkspaceProviderId);
+      const rawRestoredEffort = selectionDraft?.hasReasoningEffort && selectionDraft.reasoningEffort
+        ? selectionDraft.reasoningEffort
+        : (() => {
+            // A project without its own effort uses its provider's 自定义默认设置.
+            const providerDefaultEffort = resolveProviderDefaultReasoningEffort(
+              config.providerDefaultReasoningEfforts,
+              defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId,
+            );
+            return (
+              defaultModelReasoningEffort
+              ?? (isRuntimeBackedProviderId(defaultModelProviderId ?? workspaceProviderId) ? agentRuntimeReasoningEffort : selectedAgent?.reasoningEffort)
+              ?? providerDefaultEffort
+              ?? 'default'
+            );
+          })();
+      setLauncherReasoningEffort(
+        resolvedWorkspaceProvider && !isRuntimeBackedProvider(resolvedWorkspaceProvider)
+          ? clampEffortForProviderModel({
+              effort: rawRestoredEffort,
+              provider: resolvedWorkspaceProvider,
+              model: resolvedWorkspaceModel,
+            })
+          : rawRestoredEffort,
+      );
     }
     if (selectionDraft?.hasProviderId) {
       // A saved draft is an explicit pick too: it owns the Runtime it belongs to.
@@ -1314,6 +1324,19 @@ export default function Launcher({
             imageUnderstandingConfiguredForInput),
       );
 
+      const effectiveInitialEffort = !effectiveLauncherIsExternal
+        && launcherProvider
+        && !isRuntimeBackedProvider(launcherProvider)
+        ? clampEffortForProviderModel({
+            effort: launcherReasoningEffort,
+            provider: launcherProvider,
+            model: builtinSelection?.model ?? launcherModelForProvider,
+            runtime: effectiveLauncherRuntime,
+            inputUsesExternalRuntimeControls: false,
+            managedProviderRuntimeActive: false,
+          })
+        : launcherReasoningEffort;
+
       const initialMessage: InitialMessage = {
         agentMentions:context?.agentMentions,
         text,
@@ -1335,8 +1358,8 @@ export default function Launcher({
         // #324 — hand-carry: don't bet the async agent-config write wins
         // the race against the new tab's mount/seed.
         ...(executionDisplay.runtime === 'codex' && codexFastMode ? { codexFastMode } : {}),
-        ...(launcherReasoningEffort !== 'default'
-          ? { reasoningEffort: launcherReasoningEffort }
+        ...(effectiveInitialEffort !== 'default'
+          ? { reasoningEffort: effectiveInitialEffort }
           : {}),
         ...(cron ? { cron } : {}),
       };

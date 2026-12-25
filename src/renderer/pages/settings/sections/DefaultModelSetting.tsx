@@ -31,7 +31,9 @@ import {
   isProviderModelCompatibleWithRuntime,
   resolveModelPickerRuntimeIdentity,
 } from '@/utils/runtimeProviderProjection';
+import { clampEffortForProviderModel } from '@/utils/reasoningEffortClamp';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../../shared/executionTarget';
+import { isRuntimeBackedProvider } from '../../../../shared/providerExecution';
 import { REASONING_EFFORT_DEFAULT } from '../../../../shared/reasoningEffort';
 import type { RuntimeDetection, RuntimeType } from '../../../../shared/types/runtime';
 
@@ -184,6 +186,7 @@ export function DefaultModelSetting({
             groupId: provider.id,
             groupName: provider.name,
             modalities: model.inputModalities,
+            hideReasoningEffort: model.hideReasoningEffort === true,
             effortChoices: effortConfig.effortChoices,
             defaultReasoningEffort: effortConfig.defaultReasoningEffort,
             effortDescriptions: effortConfig.effortDescriptions,
@@ -438,9 +441,23 @@ export function DefaultModelSetting({
   }, [antigravityModels, providers, selection?.model, selection?.providerId]);
 
   const displayedEffort = useMemo(() => {
+    const selectedProvider = providers.find(provider => provider.id === selection?.providerId);
+    const selectedModelEntity = selectedProvider?.models.find(
+      model => model.model === (selection?.model ?? selectedProvider.primaryModel),
+    );
+    if (selectedModelEntity?.hideReasoningEffort === true || selectedEffortConfig.effortChoices === null) {
+      return undefined;
+    }
     const configured = normalizeEffort(selection?.reasoningEffort) ?? REASONING_EFFORT_DEFAULT;
-    if (configured === REASONING_EFFORT_DEFAULT || selectedEffortConfig.effortChoices === null) {
+    if (configured === REASONING_EFFORT_DEFAULT) {
       return configured;
+    }
+    if (selectedProvider && !isRuntimeBackedProvider(selectedProvider)) {
+      return clampEffortForProviderModel({
+        effort: configured,
+        provider: selectedProvider,
+        model: selection?.model,
+      });
     }
     // A tier saved before the model/catalogue changed may no longer exist;
     // show the same fallback the picker would persist.
@@ -449,7 +466,7 @@ export function DefaultModelSetting({
       selectedEffortConfig.effortChoices,
       { defaultReasoningEffort: selectedEffortConfig.defaultReasoningEffort },
     );
-  }, [selectedEffortConfig, selection?.reasoningEffort]);
+  }, [providers, selectedEffortConfig, selection?.model, selection?.providerId, selection?.reasoningEffort]);
 
   const title = t('general.defaultModelTitle');
   const hasSelectableChoices = groups.some(g => g.models.length > 0) || antigravityCatalog.loading;
@@ -508,7 +525,7 @@ export function DefaultModelSetting({
             >
               {resolvedSelection.displayLabel}
             </span>
-            {displayedEffort !== REASONING_EFFORT_DEFAULT && (
+            {displayedEffort && displayedEffort !== REASONING_EFFORT_DEFAULT && (
               <span
                 data-default-effort={displayedEffort}
                 className="shrink-0 rounded-md bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
@@ -537,7 +554,7 @@ export function DefaultModelSetting({
         groups={groups}
         selectedGroupId={resolvedSelection.groupId}
         selectedModelId={resolvedSelection.modelId}
-        reasoningEffort={displayedEffort}
+        reasoningEffort={displayedEffort ?? REASONING_EFFORT_DEFAULT}
         onReasoningEffortChange={handleEffortChange}
         activeEffortChoices={selectedEffortConfig.effortChoices}
         activeDefaultReasoningEffort={selectedEffortConfig.defaultReasoningEffort}
