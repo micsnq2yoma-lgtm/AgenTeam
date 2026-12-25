@@ -301,6 +301,11 @@ pub fn open_institution_login_window<R: Runtime>(
         _ => true,
     });
 
+    let builder = crate::webview_policy::apply_qa_sandbox_window_builder(
+        builder,
+        Some("学校 / 机构登录 — AgenTeam"),
+    );
+
     builder
         .build()
         .map_err(|e| format!("failed to open institution login window: {e}"))?;
