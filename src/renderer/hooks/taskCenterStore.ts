@@ -311,6 +311,7 @@ let agentStatusAbort: AbortController | null = null;
 let agentStatusInterval: ReturnType<typeof setInterval> | null = null;
 const deletedSessionIds = new Set<string>(); // cross-instance tombstones
 const loadedWorkspaceSessionKeys = new Set<string>();
+const everLoadedWorkspaceSessionKeys = new Set<string>();
 const workspaceSessionRequests = new Map<string, Promise<void>>();
 const workspaceForceAfterRequest = new Set<string>();
 const demandedWorkspaceDirs = new Map<string, string>();
@@ -565,7 +566,11 @@ function applyCanonicalSessionMetadata(
     onDemandGeneration++;
     workspaceSessionRequests.clear();
     workspaceForceAfterRequest.clear();
-    loadedWorkspaceSessionKeys.add(normalizeWorkspacePathIdentity(session.agentDir));
+    const normalizedAgentDir = normalizeWorkspacePathIdentity(session.agentDir);
+    if (normalizedAgentDir) {
+        loadedWorkspaceSessionKeys.add(normalizedAgentDir);
+        everLoadedWorkspaceSessionKeys.add(normalizedAgentDir);
+    }
     setState({
         sessions: sortSessionsByLastActive([
             ...state.sessions.filter((candidate) => candidate.id !== session.id),
@@ -600,8 +605,11 @@ function beginFullSessionAuthority(requestSeq: number): void {
     if (demandedWorkspaceDirs.size > 0) {
         const next = new Map(state.workspaceSessionStates);
         for (const key of demandedWorkspaceDirs.keys()) {
+            const shouldShowLoading =
+                !everLoadedWorkspaceSessionKeys.has(key)
+                || state.workspaceSessionStates.get(key)?.error != null;
             next.set(key, {
-                isLoading: !loadedWorkspaceSessionKeys.has(key),
+                isLoading: shouldShowLoading,
                 error: null,
             });
         }
@@ -614,6 +622,7 @@ function adoptFullSessionIndexForDemand(): void {
     const next = new Map(state.workspaceSessionStates);
     for (const key of demandedWorkspaceDirs.keys()) {
         loadedWorkspaceSessionKeys.add(key);
+        everLoadedWorkspaceSessionKeys.add(key);
         next.set(key, { isLoading: false, error: null });
     }
     setState({ workspaceSessionStates: next });
@@ -875,12 +884,18 @@ export function ensureWorkspaceSessions(agentDirs: readonly string[], force = fa
             if (force) workspaceForceAfterRequest.add(key);
             continue;
         }
-        patchWorkspaceSessionState(key, { isLoading: true, error: null });
+        const shouldShowLoading =
+            !everLoadedWorkspaceSessionKeys.has(key)
+            || state.workspaceSessionStates.get(key)?.error != null;
+        if (shouldShowLoading) {
+            patchWorkspaceSessionState(key, { isLoading: true, error: null });
+        }
         const generation = onDemandGeneration;
         const request = getSessions(agentDir)
             .then((sessions) => {
                 if (generation !== onDemandGeneration) return;
                 loadedWorkspaceSessionKeys.add(key);
+                everLoadedWorkspaceSessionKeys.add(key);
                 mergeWorkspaceSessions(agentDir, sessions);
                 patchWorkspaceSessionState(key, { isLoading: false, error: null });
             })
@@ -1235,6 +1250,7 @@ export function __resetTaskCenterStoreForTest(): void {
     agentStatusSnapshot = { statuses: state.agentStatuses, loading: true };
     deletedSessionIds.clear();
     loadedWorkspaceSessionKeys.clear();
+    everLoadedWorkspaceSessionKeys.clear();
     workspaceSessionRequests.clear();
     workspaceForceAfterRequest.clear();
     demandedWorkspaceDirs.clear();
