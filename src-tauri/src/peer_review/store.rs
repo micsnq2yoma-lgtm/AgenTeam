@@ -636,13 +636,6 @@ impl PeerReviewStore {
             .cloned()
             .ok_or_else(|| PeerReviewError::not_found(format!("Run not found: {run_id}")))?;
 
-        if run.phase != PeerReviewPhase::Decided {
-            return Err(PeerReviewError::bad_request(
-                "invalid_phase",
-                "Outbox acknowledgement requires decided run",
-            ));
-        }
-
         let ts = now_ms();
 
         // Hard fence / terminal gate: reject stale or late receipts without mutating business state.
