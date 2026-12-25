@@ -16,6 +16,14 @@ html[data-theme-id='court'] {
 }
 
 html[data-theme-id='court'][data-color-scheme='light'] {
+  --user-quote-author: #e8edf7;
+  --user-quote-excerpt: #c4cddf;
+  --user-quote-rule: #7e98cf;
+  --user-quote-rule-hover: #a4b9e6;
+  --composer-quote-author: #262933;
+  --composer-quote-excerpt: #5c6375;
+  --composer-quote-rule: #6b7b9e;
+  --composer-quote-rule-hover: #122b68;
   --ink: #000000;
   --ink-secondary: #262933;
   --ink-muted: #5c6375;
@@ -144,6 +152,14 @@ html[data-theme-id='court'][data-color-scheme='light'] {
 }
 
 html[data-theme-id='court'][data-color-scheme='dark'] {
+  --user-quote-author: #1a1d24;
+  --user-quote-excerpt: #4a5160;
+  --user-quote-rule: #3a5ca9;
+  --user-quote-rule-hover: #122b68;
+  --composer-quote-author: #e6ebf5;
+  --composer-quote-excerpt: #a6b0c3;
+  --composer-quote-rule: #6a8dd8;
+  --composer-quote-rule-hover: #8eade8;
   --ink: #f2f2f2;
   --ink-secondary: #d4d4d4;
   --ink-muted: #9a9a9a;

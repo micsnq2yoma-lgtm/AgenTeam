@@ -314,6 +314,84 @@ describe('production Theme contrast', () => {
     }
   });
 
+  it.each(['light', 'dark'] as const)('isolates %s AgenTeam Light and Court quote bars from Warm global cascade with accessible contrast', scheme => {
+    const definitions = themeRegistry.getAcceptedDefinitions();
+    const warm = definitions.find(item => item.id === 'agenteam-warm')!;
+    const warmFallback = tokensFor(warm.stylesheetText, warm.id, scheme);
+    const dark = scheme === 'dark';
+
+    // Simulate production bundle cascade: agenteam-warm.css global scheme fallback + active optional theme
+    const lightTheme = definitions.find(item => item.id === 'agenteam-light')!;
+    const lightCascaded = new Map([...warmFallback, ...tokensFor(lightTheme.stylesheetText, lightTheme.id, scheme)]);
+
+    expect(Object.fromEntries(lightCascaded)).toMatchObject({
+      '--composer-quote-author': dark ? '#d6d6d8' : '#3d3d3d',
+      '--composer-quote-excerpt': dark ? '#a8a8a8' : '#5c5c5c',
+      '--composer-quote-rule': dark ? '#6f7886' : '#a3abb8',
+      '--composer-quote-rule-hover': dark ? '#a5acb8' : '#64748b',
+      '--user-quote-author': dark ? '#d6d6d8' : '#3d3d3d',
+      '--user-quote-excerpt': dark ? '#a8a8a8' : '#5c5c5c',
+      '--user-quote-rule': dark ? '#6f7886' : '#a3abb8',
+      '--user-quote-rule-hover': dark ? '#a5acb8' : '#64748b',
+    });
+
+    const lightComposerBg = lightCascaded.get('--paper-elevated')!;
+    const lightBubbleBg = dark
+      ? lightCascaded.get('--user-bubble-bg')!
+      : '#' + [1, 3, 5].map(offset => Math.round(
+          Number.parseInt(lightCascaded.get('--paper-inset')!.slice(offset, offset + 2), 16) * 0.3
+          + Number.parseInt(lightCascaded.get('--paper')!.slice(offset, offset + 2), 16) * 0.7,
+        ).toString(16).padStart(2, '0')).join('');
+
+    expect(contrast(lightCascaded.get('--composer-quote-author')!, lightComposerBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(lightCascaded.get('--composer-quote-excerpt')!, lightComposerBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(lightCascaded.get('--composer-quote-rule-hover')!, lightComposerBg)).toBeGreaterThanOrEqual(3);
+    expect(contrast(lightCascaded.get('--user-quote-author')!, lightBubbleBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(lightCascaded.get('--user-quote-excerpt')!, lightBubbleBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(lightCascaded.get('--user-quote-rule-hover')!, lightBubbleBg)).toBeGreaterThanOrEqual(3);
+
+    for (const ruleKey of [
+      '--composer-quote-rule',
+      '--composer-quote-rule-hover',
+      '--user-quote-rule',
+      '--user-quote-rule-hover',
+    ]) {
+      const hex = lightCascaded.get(ruleKey)!;
+      const value = Number.parseInt(hex.slice(1), 16);
+      const red = (value >> 16) & 255;
+      const blue = value & 255;
+      expect(blue, `agenteam-light.${scheme} ${ruleKey} (${hex}) must stay cool/neutral (B >= R)`).toBeGreaterThanOrEqual(red);
+    }
+
+    const courtTheme = definitions.find(item => item.id === 'court')!;
+    const courtCascaded = new Map([...warmFallback, ...tokensFor(courtTheme.stylesheetText, courtTheme.id, scheme)]);
+    const courtComposerBg = courtCascaded.get('--paper-elevated')!;
+    // index.css defines Court high-contrast user bubble backgrounds: #000000 (light) and #f2f2f2 (dark)
+    const courtBubbleBg = dark ? '#f2f2f2' : '#000000';
+
+    expect(contrast(courtCascaded.get('--composer-quote-author')!, courtComposerBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(courtCascaded.get('--composer-quote-excerpt')!, courtComposerBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(courtCascaded.get('--composer-quote-rule')!, courtComposerBg)).toBeGreaterThanOrEqual(3);
+    expect(contrast(courtCascaded.get('--composer-quote-rule-hover')!, courtComposerBg)).toBeGreaterThanOrEqual(3);
+    expect(contrast(courtCascaded.get('--user-quote-author')!, courtBubbleBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(courtCascaded.get('--user-quote-excerpt')!, courtBubbleBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(courtCascaded.get('--user-quote-rule')!, courtBubbleBg)).toBeGreaterThanOrEqual(3);
+    expect(contrast(courtCascaded.get('--user-quote-rule-hover')!, courtBubbleBg)).toBeGreaterThanOrEqual(3);
+
+    for (const ruleKey of [
+      '--composer-quote-rule',
+      '--composer-quote-rule-hover',
+      '--user-quote-rule',
+      '--user-quote-rule-hover',
+    ]) {
+      const hex = courtCascaded.get(ruleKey)!;
+      const value = Number.parseInt(hex.slice(1), 16);
+      const red = (value >> 16) & 255;
+      const blue = value & 255;
+      expect(blue, `court.${scheme} ${ruleKey} (${hex}) must stay cool blue (B > R)`).toBeGreaterThan(red);
+    }
+  });
+
   it('keeps media controls dark with readable foreground and activity in every scheme', () => {
     for (const definition of themeRegistry.getAcceptedDefinitions()) {
       for (const scheme of ['light', 'dark'] as const) {
