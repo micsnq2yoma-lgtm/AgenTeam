@@ -242,8 +242,10 @@ export default memo(function HistorySearchOverlayContent({
     const sessionActivity = useSessionActivity();
     const toast = useToast();
 
-    // Search state
-    const [isSearchMode, setIsSearchMode] = useState(false);
+    // Search state — opening from the sidebar search trigger starts in the
+    // expanded search field so the overlay is ready for typing on mount. A
+    // tag-intent open is a filtered browse view and keeps the compact field.
+    const [isSearchMode, setIsSearchMode] = useState(() => !tagIntent);
     const [searchCategory, setSearchCategory] = useState<SearchCategory>('sessions');
     const [searchQuery, setSearchQuery] = useState('');
     const [composing, setComposing] = useState(false);
@@ -314,6 +316,21 @@ export default memo(function HistorySearchOverlayContent({
         setSearchCategory('sessions');
         setSearchQuery('');
     }, []);
+
+    // Escape closes the whole overlay from the focused search field (and from
+    // browse mode). A nested dismissible — context menu, tag/workspace
+    // listbox, delete confirmation, stats modal — owns the press instead.
+    useEffect(() => {
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || isImeComposingEvent(event) || event.defaultPrevented) return;
+            if (contextMenu || pendingDeleteSession || statsSession) return;
+            if (document.querySelector('[role="menu"], [role="listbox"]')) return;
+            event.preventDefault();
+            onClose();
+        };
+        document.addEventListener('keydown', handleKeyDown);
+        return () => document.removeEventListener('keydown', handleKeyDown);
+    }, [contextMenu, onClose, pendingDeleteSession, statsSession]);
 
     const handleCopyKnowledgeRef = useCallback(async (hit: KnowledgeGlobalSearchHit) => {
         try {
@@ -667,10 +684,7 @@ export default memo(function HistorySearchOverlayContent({
                                     className="h-full w-full bg-transparent py-1 pl-8 pr-10 text-sm text-[var(--ink)] outline-none placeholder:text-xs placeholder:text-[var(--ink-muted)]/60 disabled:cursor-default"
                                     onKeyDown={(e) => {
                                         if (isImeComposingEvent(e) || composing) return;
-                                        if (e.key === 'Escape') {
-                                            e.preventDefault();
-                                            exitSearchMode();
-                                        } else if (e.key === 'Enter' && directSessionMatch?.kind === 'found') {
+                                        if (e.key === 'Enter' && directSessionMatch?.kind === 'found') {
                                             // Paste-to-jump: Enter opens the matched session (#260).
                                             e.preventDefault();
                                             openDirectMatch();
