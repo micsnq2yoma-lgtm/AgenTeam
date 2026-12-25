@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  clampEffortForProviderModel,
   resolveClampedReasoningEffortForModel,
   shouldResetEffortForProtocol,
 } from './reasoningEffortClamp';
@@ -110,5 +111,60 @@ describe('shouldResetEffortForProtocol', () => {
         },
       }),
     ).toBeUndefined();
+  });
+
+  it('clampEffortForProviderModel strips stale effort on org hide models and clamps restricted org models', () => {
+    const orgProvider = {
+      id: 'org:eentmzk',
+      apiProtocol: 'anthropic' as const,
+      primaryModel: 'org-hidden',
+      config: { baseUrl: 'http://127.0.0.1:43123/api/hub/llm/eentmzk' },
+      models: [
+        {
+          model: 'org-hidden',
+          modelName: '临床推理大模型',
+          modelSeries: 'deepseek',
+          supportsThinking: true,
+          hideReasoningEffort: true,
+          supportedReasoningEfforts: [],
+        },
+        {
+          model: 'org-restricted',
+          modelName: '医院临床助手',
+          modelSeries: 'claude',
+          supportsThinking: true,
+          hideReasoningEffort: false,
+          supportedReasoningEfforts: [
+            { reasoningEffort: 'low' },
+            { reasoningEffort: 'medium' },
+          ],
+          defaultReasoningEffort: 'medium',
+        },
+      ],
+    };
+
+    expect(
+      clampEffortForProviderModel({
+        effort: 'high',
+        provider: orgProvider,
+        model: 'org-hidden',
+      }),
+    ).toBe('default');
+
+    expect(
+      clampEffortForProviderModel({
+        effort: 'high',
+        provider: orgProvider,
+        model: 'org-restricted',
+      }),
+    ).toBe('medium');
+
+    expect(
+      clampEffortForProviderModel({
+        effort: 'low',
+        provider: orgProvider,
+        model: 'org-restricted',
+      }),
+    ).toBe('low');
   });
 });

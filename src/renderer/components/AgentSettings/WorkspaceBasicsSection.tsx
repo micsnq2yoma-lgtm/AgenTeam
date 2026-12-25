@@ -363,6 +363,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
           groupName: p.name,
           modalities: m.inputModalities,
           effortChoices: effort.effortChoices,
+          hideReasoningEffort: m.hideReasoningEffort === true,
           defaultReasoningEffort: effort.defaultReasoningEffort,
           effortDescriptions: effort.effortDescriptions,
           select: () => {

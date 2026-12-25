@@ -2563,6 +2563,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                           groupName: p.name,
                           modalities: model.inputModalities,
                           effortChoices: resolvedItemEffort?.effortChoices ?? null,
+                          hideReasoningEffort: model.hideReasoningEffort === true,
                           defaultReasoningEffort: resolvedItemEffort?.defaultReasoningEffort,
                           effortDescriptions: resolvedItemEffort?.effortDescriptions ?? REASONING_EFFORT_DESCRIPTIONS,
                           select: () => {

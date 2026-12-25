@@ -1,5 +1,6 @@
 import { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceSelector';
 import { sessionRuntimePresentation } from '@/components/runtimePresentation';
+import { clampEffortForProviderModel } from '@/utils/reasoningEffortClamp';
 import { reasoningEffortAfterModelChange } from '../../shared/reasoningEffort';
 /**
  * Launcher - Main entry page for AgenTeam
@@ -1194,9 +1195,15 @@ export default function Launcher({
               resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId) ?? launcherReasoningEffort,
               newProvider.models?.find(item => item.model === model),
             )
-          : selectedAgentReasoningEffort
-            ?? resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId)
-            ?? (hasSelectedAgent ? 'default' : launcherReasoningEffort);
+          : clampEffortForProviderModel({
+              effort:
+                selectedAgentReasoningEffort
+                ?? resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId)
+                ?? (hasSelectedAgent ? 'default' : launcherReasoningEffort),
+              provider: newProvider,
+              model,
+              runtime: 'builtin',
+            });
       }
       if (model) setLauncherSelectedModel(model);
       setLauncherReasoningEffort(nextEffort);

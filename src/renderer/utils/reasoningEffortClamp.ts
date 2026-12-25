@@ -1,10 +1,46 @@
-import type { ModelEntity } from '@/config/types';
+import type { ModelEntity, Provider } from '@/config/types';
 import { REASONING_EFFORT_DEFAULT, reasoningEffortChoices } from '../../shared/reasoningEffort';
 
 export type ModelEffortPolicy = Pick<
   ModelEntity,
   'supportsThinking' | 'hideReasoningEffort' | 'supportedReasoningEfforts' | 'defaultReasoningEffort'
 >;
+
+export type ProviderEffortClampSource = Pick<
+  Provider,
+  'id' | 'apiProtocol' | 'primaryModel' | 'config' | 'models'
+>;
+
+/**
+ * Clamp or strip a reasoningEffort value against a concrete provider + model
+ * policy (e.g. org-gateway `hideReasoningEffort` or `supportedReasoningEfforts`).
+ * Always returns a safe effort string (`'default'` when stripped).
+ */
+export function clampEffortForProviderModel(args: {
+  effort: string | undefined;
+  provider: ProviderEffortClampSource | undefined;
+  model: string | undefined;
+  runtime?: string;
+  inputUsesExternalRuntimeControls?: boolean;
+  managedProviderRuntimeActive?: boolean;
+}): string {
+  const current = args.effort?.trim() || REASONING_EFFORT_DEFAULT;
+  if (!args.provider || current === REASONING_EFFORT_DEFAULT) return current;
+  const targetModel = args.model ?? args.provider.primaryModel;
+  const modelEntity = args.provider.models?.find((m) => m.model === targetModel);
+  const clamped = resolveClampedReasoningEffortForModel({
+    reasoningEffort: current,
+    inputUsesExternalRuntimeControls: args.inputUsesExternalRuntimeControls ?? false,
+    managedProviderRuntimeActive: args.managedProviderRuntimeActive ?? false,
+    runtime: args.runtime ?? 'builtin',
+    apiProtocol: args.provider.apiProtocol,
+    providerId: args.provider.id,
+    model: targetModel,
+    baseUrl: args.provider.config?.baseUrl,
+    modelEntity,
+  });
+  return clamped ?? current;
+}
 
 /**
  * Resolve the clamped reasoningEffort for the active model when switching

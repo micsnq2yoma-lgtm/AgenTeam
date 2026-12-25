@@ -261,6 +261,7 @@ function MemberModelPicker({
             groupName: provider.name,
             modalities: m.inputModalities,
             effortChoices: effort.effortChoices,
+            hideReasoningEffort: m.hideReasoningEffort === true,
             defaultReasoningEffort: effort.defaultReasoningEffort,
             effortDescriptions: effort.effortDescriptions,
             select: () => {
