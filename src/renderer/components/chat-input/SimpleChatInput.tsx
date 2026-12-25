@@ -169,9 +169,13 @@ function ComposerFrame({ header, hasStatusBar, children }: {
   const corners = hasStatusBar
     ? 'rounded-b-[var(--radius-composer)] rounded-t-none border-t-0'
     : 'rounded-[var(--radius-composer)]';
+  // `flow-root` establishes a BFC that contains the first child's top margin
+  // (quote bar `mt-3`, chips, banners). Without it the attached frame's
+  // `border-t-0` lets that margin collapse out of the surface, pushing the
+  // whole card down and reopening a gap under the status bar.
   return (
     <div
-      className={`composer-surface relative border bg-[var(--paper-elevated)] ${corners}${header ? ' launcher-composer' : ''}`}
+      className={`composer-surface relative flow-root border bg-[var(--paper-elevated)] ${corners}${header ? ' launcher-composer' : ''}`}
       data-attached={header && hasStatusBar ? 'true' : undefined}
     >
       {header}
