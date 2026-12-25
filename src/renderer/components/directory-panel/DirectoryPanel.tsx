@@ -93,6 +93,8 @@ import {
   waitForTreeFrame,
 } from './pathDisplay';
 import { useDirectorySearch } from './hooks/useDirectorySearch';
+import { DirectoryPanelTabs, type DirectoryPanelTab } from './DirectoryPanelTabs';
+import { TeamBoard } from './TeamBoard';
 import WorkspaceIcon from "../launcher/WorkspaceIcon";
 import { useWorkspaceTreeModel } from "../workspace-tree/useWorkspaceTreeModel";
 import {
@@ -138,6 +140,8 @@ import type {
 // Lazy load FilePreviewModal - it includes heavy SyntaxHighlighter
 const FilePreviewModal = lazy(() => import("../FilePreviewModal"));
 
+const NO_TEAM: readonly string[] = [];
+
 const DirectoryPanel = memo(
   forwardRef<DirectoryPanelHandle, DirectoryPanelProps>(function DirectoryPanel(
     {
@@ -163,6 +167,9 @@ const DirectoryPanel = memo(
       onOpenTerminal,
       terminalAlive,
       onOpenBrowser,
+      teamAgentIds = NO_TEAM,
+      sessionId,
+      onOpenSession,
     },
     ref,
   ) {
@@ -347,6 +354,10 @@ const DirectoryPanel = memo(
 
     const [isCollapsed, setIsCollapsed] = useState(true); // Default collapsed in narrow mode
     const panelRef = useRef<HTMLDivElement>(null);
+    const [panelTab, setPanelTab] = useState<DirectoryPanelTab>('workspace');
+    // A file drag needs the tree as its drop target, so it uncovers the workspace.
+    const showTeamBoard = panelTab === 'team' && !isTauriDragActive;
+    const searchVisible = isSearchMode && !showTeamBoard;
 
     // Detect narrow mode (when panel becomes full width, i.e. stacked layout)
     useEffect(() => {
@@ -766,6 +777,7 @@ const DirectoryPanel = memo(
         return;
       }
       lastExternalRevealIdRef.current = externalRevealRequest.id;
+      setPanelTab('workspace');
       // Kick off the reveal (captures the path), then tell the host to clear the
       // request so a later panel reopen (which remounts this panel + resets the
       // dedup ref) doesn't replay this stale reveal.
@@ -1531,6 +1543,8 @@ const DirectoryPanel = memo(
     // Keyboard paste handler (Cmd/Ctrl+V)
     useEffect(() => {
       const handlePaste = async (e: ClipboardEvent) => {
+        // Never write into a folder the board is covering.
+        if (showTeamBoard) return;
         // Check if DirectoryPanel is focused or its children
         if (
           !panelRef.current?.contains(document.activeElement) &&
@@ -1634,7 +1648,7 @@ const DirectoryPanel = memo(
 
       document.addEventListener("paste", handlePaste);
       return () => document.removeEventListener("paste", handlePaste);
-    }, [selectedNodes, handleExternalFileDrop, toast, copyShortcut]);
+    }, [selectedNodes, handleExternalFileDrop, toast, copyShortcut, showTeamBoard]);
 
     const handleOpenInFinder = async (path: string) => {
       try {
@@ -2956,7 +2970,7 @@ const DirectoryPanel = memo(
             {/* Search toggle button */}
             <Tip
               label={
-                isSearchMode
+                searchVisible
                   ? t("workspaceFiles.directory.closeSearch")
                   : t("workspaceFiles.directory.fileSearch")
               }
@@ -2966,16 +2980,17 @@ const DirectoryPanel = memo(
                   type="button"
                   onClick={(e) => {
                       e.stopPropagation();
-                      setIsSearchMode(!isSearchMode);
-                      if (!isSearchMode) {
+                      setPanelTab('workspace');
+                      setIsSearchMode(!searchVisible);
+                      if (!searchVisible) {
                           setTimeout(() => searchInputRef.current?.focus(), 50);
                       } else {
                           setSearchQuery('');
                       }
                   }}
-                  aria-label={isSearchMode ? t("workspaceFiles.directory.closeSearch") : t("workspaceFiles.directory.fileSearch")}
+                  aria-label={searchVisible ? t("workspaceFiles.directory.closeSearch") : t("workspaceFiles.directory.fileSearch")}
                   className={`compact-action transition-colors ${
-                      isSearchMode
+                      searchVisible
                           ? "bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-warm-hover)]"
                           : "text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
                   }`}
@@ -3106,6 +3121,25 @@ const DirectoryPanel = memo(
             {/* Inset divider: header → folder info */}
             <div className="shrink-0 border-b border-[var(--line-subtle)]" />
 
+            <DirectoryPanelTabs value={showTeamBoard ? 'team' : 'workspace'} onChange={setPanelTab} />
+
+            {/* The workspace stays laid out behind the board so tree expansion,
+                selection and scroll position survive switching tabs. */}
+            <div className="relative flex min-h-0 flex-1 flex-col">
+            {showTeamBoard && (
+              <div className="absolute inset-0">
+                <TeamBoard
+                  agentDir={agentDir}
+                  teamAgentIds={teamAgentIds}
+                  sessionId={sessionId}
+                  onOpenSession={onOpenSession}
+                />
+              </div>
+            )}
+            <div
+              inert={showTeamBoard}
+              className={`flex min-h-0 flex-1 flex-col ${showTeamBoard ? "invisible" : ""}`}
+            >
             {/* Folder header OR Search Input */}
             {isSearchMode ? (
               <div className="flex h-[52px] items-center gap-2 px-4 py-2 border-b border-[var(--line-subtle)] flex-shrink-0">
@@ -3335,6 +3369,8 @@ const DirectoryPanel = memo(
                   </>
                 )}
               </div>
+            </div>
+            </div>
             </div>
           </>
         )}

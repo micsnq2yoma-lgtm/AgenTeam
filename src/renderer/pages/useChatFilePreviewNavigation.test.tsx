@@ -48,7 +48,7 @@ describe('Chat file preview navigation admission', () => {
   it('allows a newer HTML browser request to supersede a source read', async () => {
     const { result, props, read } = setup();
     const first = result.current.open(source);
-    await result.current.open({ name: 'second.htm', path: 'second.htm' });
+    await result.current.open({ name: 'second.htm', path: 'second.htm' }, { inBrowser: true });
     read.resolve(loaded);
     await first;
     expect(props.present).toHaveBeenCalledTimes(1);

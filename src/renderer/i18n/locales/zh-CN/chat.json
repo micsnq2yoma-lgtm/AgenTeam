@@ -401,6 +401,7 @@
       "doubleClickRename": "双击重命名",
       "previewMode": "预览",
       "editMode": "编辑",
+      "sourceMode": "源码",
       "copyFullText": "复制全文",
       "copyFullTextAfterLoad": "文件加载后可复制",
       "copyFullTextPreviewFailed": "文件预览失败，无法复制全文",
@@ -420,6 +421,26 @@
       }
     },
     "directory": {
+      "tabs": {
+        "label": "项目面板",
+        "workspace": "工作区",
+        "team": "团队看板"
+      },
+      "teamBoard": {
+        "empty": "暂无团队成员",
+        "members": "成员 {{count}}",
+        "working": "工作中 {{count}}",
+        "awaiting": "待确认 {{count}}",
+        "status": {
+          "needs_you": "等你确认",
+          "error": "异常",
+          "working": "工作中",
+          "waiting_agents": "等 {{count}} 个子任务",
+          "waiting_external": "等外部",
+          "completed": "已完成",
+          "idle": "空闲"
+        }
+      },
       "title": "项目",
       "collapseWorkspace": "收起项目",
       "expandWorkspace": "展开项目",

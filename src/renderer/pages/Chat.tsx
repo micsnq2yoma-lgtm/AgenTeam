@@ -102,6 +102,7 @@ import MessageList from '@/components/MessageList';
 import type { Message as MessageType } from '@/types/chat';
 import SessionHistoryDropdown from '@/components/SessionHistoryDropdown';
 import { uniqueActiveEmployee } from '../../shared/activeEmployee';
+import { projectIdentityIds } from '../../shared/teamOwnership';
 import EmployeeTurnControls from '@/components/chat/EmployeeTurnControls';
 import {
   type EmployeeRecord,
@@ -325,6 +326,7 @@ import type {
   SidecarConfigDisposition,
 } from '@/types/tab';
 import type { FilePreviewTarget } from '@/types/filePreview';
+import { isHtmlFile } from '@/utils/htmlPreviewSandbox';
 import { filePreviewErrorMessage, type LoadedFilePreview, type ResolvedFilePreview } from '@/utils/filePreview';
 import { useChatFilePreviewNavigation } from './useChatFilePreviewNavigation';
 import { shouldAutoSendInitialMessage } from '@/utils/initialMessageAutoSend';
@@ -1574,7 +1576,22 @@ export default function Chat({
     }
   }, [browserSourceFile, handleSplitFilePreview, t]);
 
-  // Switch from editor back to browser preview for an HTML file.
+  const handleHtmlOpenInBrowser = useCallback(async (file: SplitPreviewFile) => {
+    const target: FilePreviewTarget = {
+      name: file.name, path: file.path, sourceScope: file.sourceScope, localPath: file.localPath,
+    };
+    try {
+      await handleSplitFilePreview(target, { inBrowser: true });
+      // A later "back to source" from the browser is then a fresh request.
+      setSplitFile((prev) => prev && prev.path === file.path
+        ? { ...prev, initialEditMode: undefined }
+        : prev);
+    } catch (error) {
+      toastRef.current.error(`${t('app:fileActions.previewLoadFailed')}: ${filePreviewErrorMessage(error)}`);
+    }
+  }, [handleSplitFilePreview, t]);
+
+  // Return from another split file to the page already open in the browser.
   // Reloads webview so it reflects any edits saved to disk.
   const handleEditorSwitchToBrowser = useCallback(() => {
     if (!browserUrl) return;
@@ -7089,6 +7106,11 @@ export default function Chat({
     if (!sessionId || isPendingSessionId(sessionId)) return null;
     return uniqueActiveEmployee(employees, sessionId) ?? null;
   }, [employees, sessionId]);
+  const teamAgentIds = useMemo(() => {
+    const ids = currentProject ? projectIdentityIds(currentProject) : [];
+    const ownTeamId = activeEmployee?.teamAgentId;
+    return ownTeamId && !ids.includes(ownTeamId) ? [...ids, ownTeamId] : ids;
+  }, [activeEmployee?.teamAgentId, currentProject]);
   useLayoutEffect(() => {
     activeEmployeeNameRef.current = activeEmployee?.name;
     activeEmployeeIdRef.current = activeEmployee?.id;
@@ -8094,6 +8116,9 @@ export default function Chat({
                     ? handleOpenBrowser
                     : undefined
                 }
+                teamAgentIds={teamAgentIds}
+                sessionId={sessionId}
+                onOpenSession={handleSelectSession}
               />
             </div>
           </>
@@ -8269,6 +8294,7 @@ export default function Chat({
                     path={splitFile.path}
                     localPath={splitFile.localPath}
                     richDocKind={splitFile.richDocKind}
+                    error={splitFile.error}
                     workspacePath={
                       splitFile.sourceScope === 'local' ? null : agentDir
                     }
@@ -8284,6 +8310,7 @@ export default function Chat({
                               name: updated.name,
                               content: updated.content,
                               size: updated.size,
+                              error: undefined,
                               initialEditMode: undefined,
                             }
                           : prev,
@@ -8323,7 +8350,9 @@ export default function Chat({
                       setFullscreenPreviewFile(file);
                     }}
                     onSwitchToBrowser={
-                      browserUrl ? handleEditorSwitchToBrowser : undefined
+                      isHtmlFile(splitFile.name)
+                        ? () => void handleHtmlOpenInBrowser(splitFile)
+                        : browserUrl ? handleEditorSwitchToBrowser : undefined
                     }
                     onQuoteFile={handleQuoteFile}
                     onRevealInTree={handleRevealInTree}
@@ -8477,6 +8506,7 @@ export default function Chat({
             path={fullscreenPreviewFile.path}
             localPath={fullscreenPreviewFile.localPath}
             richDocKind={fullscreenPreviewFile.richDocKind}
+            error={fullscreenPreviewFile.error}
             workspacePath={
                     fullscreenPreviewFile.sourceScope === 'local'
                       ? null
@@ -8494,6 +8524,7 @@ export default function Chat({
                       name: updated.name,
                       content: updated.content,
                       size: updated.size,
+                      error: undefined,
                       initialEditMode: undefined,
                     }
                   : prev,
