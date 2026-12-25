@@ -202,7 +202,7 @@ vi.mock('@/components/global-sidebar/GlobalSidebar', () => ({
     mocks.sidebarProps.push(props);
     const deleteSession = useContext(SessionDeletionContext);
     const onNewTab = props.onNewTab as (() => void) | undefined;
-    const onOpenTeamOffice = props.onOpenTeamOffice as (() => void) | undefined;
+    const onOpenTaskCenter = props.onOpenTaskCenter as (() => void) | undefined;
     const onOpenSettings = props.onOpenSettings as (() => void) | undefined;
     const onOpenWorkspace = props.onOpenWorkspace as (
       (project: typeof mocks.project, initialMessage?: InitialMessage) => Promise<boolean>
@@ -222,7 +222,7 @@ vi.mock('@/components/global-sidebar/GlobalSidebar', () => ({
     return (
       <aside data-testid="global-sidebar">
         <button data-testid="sidebar-new-chat" onClick={() => onNewTab?.()}>new-chat</button>
-        <button data-testid="sidebar-team-office" onClick={() => onOpenTeamOffice?.()}>team-office</button>
+        <button data-testid="sidebar-task-center" onClick={() => onOpenTaskCenter?.()}>task-center</button>
         <button data-testid="sidebar-settings" onClick={() => onOpenSettings?.()}>settings</button>
         <button
           data-testid="sidebar-open-workspace"
@@ -270,10 +270,6 @@ vi.mock('@/components/global-sidebar/GlobalSidebar', () => ({
       </aside>
     );
   },
-}));
-
-vi.mock('@/features/team-office/TeamOfficePage', () => ({
-  default: () => <div data-testid="team-office-page" />,
 }));
 
 vi.mock('@/pages/Settings', () => ({
@@ -527,16 +523,16 @@ describe('App composer draft preservation (single-page shell)', () => {
     mocks.deleteResults.length = 0;
   });
 
-  it('preserves Launcher draft across single-page shell close to TeamOffice and return via New Chat', async () => {
+  it('preserves Launcher draft across single-page shell close to TaskCenter and return via New Chat', async () => {
     renderWithTheme(<App />);
 
     const initialTextarea = await screen.findByRole('textbox', {}, { timeout: 5000 });
     fireEvent.change(initialTextarea, { target: { value: '打算找个人' } });
     expect((initialTextarea as HTMLTextAreaElement).value).toBe('打算找个人');
 
-    // Navigate to TeamOffice — single-page shell closes and unmounts the old Launcher tab
+    // Navigate to TaskCenter — single-page shell closes and unmounts the old Launcher tab
     await act(async () => {
-      fireEvent.click(screen.getByTestId('sidebar-team-office'));
+      fireEvent.click(screen.getByTestId('sidebar-task-center'));
     });
     await waitFor(() => {
       expect(screen.queryByRole('textbox')).toBeNull();

@@ -880,7 +880,6 @@ describe('GlobalSidebar rail flyout', () => {
     const onOpenTaskCenter = vi.fn();
     const onOpenKnowledge = vi.fn();
     const onOpenProjectManagement = vi.fn();
-    const onOpenTeamOffice = vi.fn();
 
     const { container, rerender } = renderSidebar({
       activeTab: meetingTab,
@@ -889,7 +888,6 @@ describe('GlobalSidebar rail flyout', () => {
       onOpenKnowledge,
       onOpenProjectManagement,
       projectManagementAlertCount: 3,
-      onOpenTeamOffice,
     });
 
     const primaryNav = container.querySelector<HTMLElement>('[data-global-sidebar-primary-nav]')!;
@@ -914,7 +912,6 @@ describe('GlobalSidebar rail flyout', () => {
       projectManagementAlertCount: 3,
       runningTaskCount: 2,
       knowledgeItemCount: 24,
-      onOpenTeamOffice,
     }));
     const meetingTabBtn = primaryNav.querySelector<HTMLButtonElement>('[data-global-sidebar-mode-tab="meeting"]')!;
     expect(meetingTabBtn).toHaveAttribute('aria-selected', 'false');

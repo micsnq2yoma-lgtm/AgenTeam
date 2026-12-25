@@ -350,8 +350,6 @@ interface GlobalSidebarProps {
   sessionNotificationBadgeCounts?: ReadonlyMap<string, number>;
   onNewTab: () => void;
   onOpenTaskCenter: () => void;
-  /** 智能体团队: the pixel office of every project. */
-  onOpenTeamOffice?: () => void;
   /** 智能体会议: resident multi-agent group chat. */
   onOpenMeeting?: () => void | boolean | Promise<void | boolean>;
   /** Switch back to 智能体会话 mode (leaves meeting view when currently on it). */

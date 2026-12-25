@@ -5417,10 +5417,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       agentnetwork: { onOpenSettings: () => void handleOpenSettings('agent-network') },
       bots: null,
       record: recordBinding,
-      teamoffice: {
-        onOpenEmployee: handleOpenSidebarSession,
-        onHireEmployee: (project) => handleOpenWorkspaceFromSidebar(project),
-      },
       meeting: {
         onOpenSession: handleOpenMeetingTargetSession,
       },
@@ -5434,7 +5430,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       chatBinding,
       handleOpenMeetingTargetSession,
       handleOpenSettings,
-      handleOpenSidebarSession,
       handleOpenWorkspaceFromSidebar,
       launcherBinding,
       recordBinding,
@@ -5486,7 +5481,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             sessionNotificationBadgeCounts={sessionNotificationBadgeCounts}
             onNewTab={handleSidebarNewChat}
             onOpenTaskCenter={handleOpenTaskCenter}
-            onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
             onOpenMeeting={handleOpenMeeting}
             onSwitchToChatMode={handleSwitchToChatMode}
             onOpenKnowledge={handleOpenKnowledgeManager}

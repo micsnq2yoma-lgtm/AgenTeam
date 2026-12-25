@@ -11,8 +11,8 @@ const syntaxCapture = vi.hoisted(() => ({
   customStyles: [] as CSSProperties[],
 }));
 
-vi.mock('react-syntax-highlighter', () => ({
-  Prism: ({
+vi.mock('react-syntax-highlighter', () => {
+  const MockPrism = ({
     style,
     customStyle,
     children,
@@ -24,8 +24,13 @@ vi.mock('react-syntax-highlighter', () => ({
     syntaxCapture.styles.push(style);
     syntaxCapture.customStyles.push(customStyle);
     return <pre data-testid="syntax">{children}</pre>;
-  },
-}));
+  };
+  return {
+    Prism: MockPrism,
+    PrismLight: MockPrism,
+    createElement: () => null,
+  };
+});
 
 import CodeBlock from './CodeBlock';
 

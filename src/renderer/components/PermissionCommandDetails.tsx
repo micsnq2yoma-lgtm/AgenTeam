@@ -6,7 +6,7 @@ import {
 } from '@/components/icons';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { SyntaxHighlighter } from './markdown/prismLight';
 import { useResolvedTheme } from '@/theme';
 import { copyPlainText } from '@/utils/clipboard';
 import { ExpandableContainer } from './tools/utils';

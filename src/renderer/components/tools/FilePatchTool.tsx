@@ -2,7 +2,7 @@ import { ArrowRightIcon, InfoIcon } from '@/components/icons';
 import { useId, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { createElement as createSyntaxElement, Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { createSyntaxElement, SyntaxHighlighter } from '../markdown/prismLight';
 
 import { FileIcon } from '@/components/file-icon';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';

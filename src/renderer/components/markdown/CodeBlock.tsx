@@ -6,8 +6,7 @@
 import { CheckIcon, CopyIcon } from '@/components/icons';
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { refractor } from 'refractor/all';
+import { SyntaxHighlighter, refractor } from './prismLight';
 import { useResolvedTheme } from '@/theme';
 import { createStreamingHighlight, renderFinishedHighlight } from './streamingHighlight';
 import { copyPlainText } from '@/utils/clipboard';

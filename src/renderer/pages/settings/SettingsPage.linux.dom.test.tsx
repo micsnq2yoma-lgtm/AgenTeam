@@ -185,8 +185,8 @@ describe('Ubuntu settings availability', () => {
     const { container } = render(<ToastProvider><Settings mode="settings" initialSection="desktop-pet" isActive
       updateErrorCode={null}
       onCheckForUpdate={onCheckForUpdate} /></ToastProvider>);
-    // Team skins work everywhere; only the native desktop pet is unsupported on Linux.
-    await waitFor(() => expect(container.querySelector('[data-team-appearance]')).toBeInTheDocument());
+    // Retired team-office / desktop-pet UI is no longer rendered (ISS-043 Wave 1A).
+    expect(container.querySelector('[data-team-appearance]')).not.toBeInTheDocument();
     expect(container.querySelector('[data-team-appearance-pet]')).not.toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: String(i18n.t('sidebar.nav.about', { ns: 'settings' })) }));
     await waitFor(() => expect(screen.getByText(String(i18n.t('about.manualLinuxUpdate', { ns: 'settings' })))).toBeInTheDocument());

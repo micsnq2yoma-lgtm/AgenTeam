@@ -10,10 +10,12 @@ const monacoCapture = vi.hoisted(() => ({
   setTheme: vi.fn(),
 }));
 
-vi.mock('monaco-editor', () => ({
-  editor: {
-    defineTheme: monacoCapture.defineTheme,
-    setTheme: monacoCapture.setTheme,
+vi.mock('./monacoCurated', () => ({
+  default: {
+    editor: {
+      defineTheme: monacoCapture.defineTheme,
+      setTheme: monacoCapture.setTheme,
+    },
   },
 }));
 vi.mock('@monaco-editor/react', () => ({
