@@ -206,7 +206,7 @@ export const TurnProcessHeader = memo(function TurnProcessHeader({
       onClick={onToggle}
       className="turn-process-head group/head inline-flex min-h-8 max-w-full items-center gap-2 overflow-hidden rounded-lg text-left text-sm text-[var(--ink-muted)] transition-colors duration-[var(--duration-fast)] hover:text-[var(--ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-warm)] cursor-pointer select-none"
     >
-      <AnimatedBrandMark size="sm" animated={isWorking && canPresent} className="mr-0.5 shrink-0" />
+      <AnimatedBrandMark size="sm" animated={isWorking && canPresent} />
       <span className="shrink-0 tabular-nums">{summaryText}</span>
       {!isWorking && !hasPending && failedCount > 0 && (
         <>
