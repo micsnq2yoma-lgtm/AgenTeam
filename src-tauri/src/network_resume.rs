@@ -2688,6 +2688,7 @@ mod tests {
             |_msg, _ws| async move {
                 crate::inbox::deliver::DeliverOutcome::DeliveryFailed {
                     reason: "sidecar busy".to_string(),
+                    ambiguous: false,
                 }
             },
         )
