@@ -50,8 +50,8 @@ describe('ThemeRegistry', () => {
     }
   });
   const productionThemeIds = [
-    'agenteam-warm',
     'agenteam-light',
+    'agenteam-warm',
     'court',
   ];
 
@@ -68,8 +68,8 @@ describe('ThemeRegistry', () => {
     expect(themeRegistry.getProductionIds()).toEqual(productionThemeIds);
     const displayNames = themeRegistry.getAcceptedDefinitions().map(definition => definition.displayName);
     expect(displayNames).toEqual([
-      'AgenTeam Warm',
       'AgenTeam Light',
+      'AgenTeam Warm',
       '法庭',
     ]);
     for (const removedId of retiredThemeIds) {

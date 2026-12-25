@@ -13,8 +13,8 @@
 | 已解析明暗 | `ResolvedColorScheme` | 每个 Webview 的 Theme runtime | 当前实际使用的 `light / dark` |
 
 生产主题按以下顺序展示。
-1. AgenTeam Warm（`agenteam-warm`）
-2. AgenTeam Light（`agenteam-light`）
+1. AgenTeam Light（`agenteam-light`）
+2. AgenTeam Warm（`agenteam-warm`）
 3. 法庭（`court`）
 
 canonical package 仍先注册并独立承担 fail-fast fallback；已下线的旧第三方预设 ID
