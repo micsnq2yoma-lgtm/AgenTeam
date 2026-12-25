@@ -313,6 +313,7 @@ pub(super) fn admit_caller(
                 };
             }
             TurnOriginKind::Unknown => return Err(CallerRefusal::Denied("turn_origin_unknown")),
+            TurnOriginKind::PeerReview => return Err(CallerRefusal::Denied("peer_review_blocked")),
             TurnOriginKind::ImGroup => {
                 return Err(CallerRefusal::Denied("group_chat_blocked"));
             }
