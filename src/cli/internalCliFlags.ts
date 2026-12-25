@@ -10,7 +10,7 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "dispatch/cancel": ["id"],
   "matter/list": ["input","inputFile"],
   "matter/get": ["id"],
-  "matter/create": ["input","inputFile"],
+  "matter/create": ["input","inputFile","title","summary"],
   "matter/wait-set": ["id","input","inputFile"],
   "matter/wait-clear": ["id","input","inputFile"],
   "matter/update": ["id","input","inputFile"],
@@ -122,7 +122,7 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "session/state": ["sessionId"],
   "session/watches": [],
   "session/unwatch": ["all"],
-  "agent/network-diagnose": ["cursor","limit"],
+  "agent/network-diagnose": ["cursor","limit","network"],
   "session/send": ["resultMode"],
   "session/watch": ["resultMode","to","targetSessionId"],
   "reload": ["workspacePath"]

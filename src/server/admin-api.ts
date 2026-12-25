@@ -21,7 +21,7 @@ import { CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION, RETIRED_INTEGRATED_RUNTIME_ID 
 
 import { channelExecutionConfigChangeError } from '../shared/types/agent';
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_PLUGIN_SPECS,
@@ -3236,6 +3236,7 @@ ERROR RECOVERY
   matter: `agenteam matter <list|get|create|update|ask-decision|add-deliverable|wait-set|wait-clear|deliver|undo|diagnose> [id] [--json]
   Use --input '<JSON object>' or --input-file <workspace file> for writes.
   Create a candidate with agenteam matter create --title <title> [--summary <summary>].
+  --title and --summary are convenience flags; the JSON input field for summary is progressSummary.
   The host verifies the current V2 turn, team, workspace and owner. Legacy sessions need
   sourceAnchor.messageId and quote via JSON. Supply expectedRevision for changes.
   Update accepts patch. Ask with decision {decisionId,kind,prompt,options,requestId}.
@@ -3244,6 +3245,22 @@ ERROR RECOVERY
   Attach deliverable {id,kind,label,pathOrUrl,required,version}. Undo accepts targetRevision.
   diagnose is read-only: why recent dispatches and goals did or did not become matters.
   Only the live host can authorize this command.`,
+
+  'matter/create': `agenteam matter create [--title <title>] [--summary <summary>] [--input '<JSON object>' | --input-file <workspace file>] [--json]
+
+Create a Matter candidate in the current turn. The host binds team, workspace,
+session and turn identity. JSON input field: title (required), progressSummary
+(optional), plus legacy sourceAnchor fields allowed by the host.
+--title <title>        Convenience flag for the title field.
+--summary <summary>    Convenience flag for the progressSummary field (not "summary").
+--input / --input-file Supply the whole JSON object instead of convenience flags.
+Do not supply the same field in both JSON and convenience flags.
+
+If this turn already owns an existing root Matter, the command returns that Matter
+with created:false and existing:true and does not create a duplicate. If the
+requested title or progressSummary differs from the existing Matter, the command
+exits non-zero with code MATTER_CONFLICT and leaves it unchanged. Inspect or update
+it with "agenteam matter get <id> --json" or "agenteam matter update <id>".`,
   mail: `agenteam mail — Read the user's connected mailboxes and save reply drafts
 
 Commands:
@@ -3665,11 +3682,16 @@ Removes a user-installed plugin (plugin:*, skill:*, mcp:*, tool:* or bare name).
 Protected 'agenteam' core and bundled official plugins cannot be removed.
 OpenClaw IM driver IDs are transparently forwarded to 'agenteam im-driver remove'.`,
 
-  'plugin/doctor': `agenteam plugin doctor [--agent <agentId>] [--json]
+  'plugin/doctor': `agenteam plugin doctor [--agent <agentId>] [--workspace <path>] [--json]
 
 Read-only diagnostic checking unified plugin readiness, missing config/env keys,
 4-runtime private projection directories (~/.agenteam/run/runtime-projections/),
-and any leftover legacy workspace symlinks.`,
+and any leftover legacy workspace symlinks.
+--agent <agentId> resolves that Agent's workspace projection key (ws-...), or a
+legacy agent-keyed projection when that is the one present. An unknown Agent exits
+non-zero with code AGENT_NOT_FOUND. If the selected projection directory is
+missing, the report is unhealthy (PROJECTION_MISSING, healthy:false).
+--workspace <path> inspects the projection key for an explicit workspace.`,
 
   'im-driver': `agenteam im-driver — Manage OpenClaw IM channel driver adapters (npm)
 
@@ -3725,19 +3747,44 @@ for OpenClaw IM channel drivers use 'agenteam im-driver --help'.`,
 Commands:
   list                            List all known runtimes + install status
   describe <runtime>              Show models + permission modes for a runtime
+  diagnose <runtime>              Inspect a runtime's live status (see runtime diagnose --help)
 
 Valid runtimes: ${RUNTIMES_ENUM_LINE}
+
+Diagnose support:
+  codex                           Full standalone app-server diagnostic
+  builtin, claude-code, antigravity
+                                  Best-effort live inspection; otherwise returns an
+                                  explicit unsupported-diagnostic error (supported:false)
 
 Examples:
   agenteam runtime list                       # which runtimes are installed?
   agenteam runtime list --json
   agenteam runtime describe codex             # models + permission modes for codex
+  agenteam runtime diagnose codex             # inspect a live Codex runtime
 
 Why this exists:
   'runtime describe' is the command to consult BEFORE choosing values for
   'task create-direct --runtime / --model / --permissionMode'. The help text
   for those flags intentionally does NOT list models or modes — values depend
   on which CLI you have installed and are dynamic. Use this command instead.`,
+
+  'runtime/diagnose': `agenteam runtime diagnose <runtime> [--workspacePath <path>] [--json]
+
+Read-only one-shot diagnostic for a runtime. Same as "agenteam diagnose runtime <runtime>".
+Support matrix:
+  codex       Supported: spawns a short-lived Codex app-server diagnostic (no thread created).
+  builtin     Best-effort Runtime inspection; otherwise exits non-zero with
+              supported:false ("Diagnostic not yet implemented").
+  claude-code Best-effort Runtime inspection; otherwise exits non-zero with supported:false.
+  antigravity Best-effort Runtime inspection; otherwise exits non-zero with supported:false.
+Use "agenteam runtime list" to see valid runtime names and installation status.`,
+
+  'diagnose/runtime': `agenteam diagnose runtime <runtime> [--workspacePath <path>] [--json]
+
+Alias for "agenteam runtime diagnose <runtime>". Run "agenteam runtime diagnose --help"
+for the support matrix: codex is fully supported; builtin, claude-code and antigravity
+are best-effort and otherwise return supported:false.`,
 
 
 
@@ -4463,12 +4510,14 @@ Commands:
 
 Tip: Unified plugin management (including skills) is available via 'agenteam plugin --help'.`,
 
-  'skill/list': `agenteam skill list — Discover installed skills
+  'skill/list': `agenteam skill list [--workspace <path>] [--verbose] [--json] — Discover installed skills
 
-Read-only. --workspace PATH selects the workspace to inspect; otherwise uses
-the current Session workspace. --verbose includes admission and runtime details;
---json returns the complete records in data. Use skill info <name> to inspect
-one skill before enabling or removing it.`,
+Read-only. --workspace PATH selects an existing workspace directory to inspect;
+otherwise uses the current Session workspace. A nonexistent --workspace exits
+non-zero with code WORKSPACE_NOT_FOUND. --verbose adds source, path and
+admission/model-invocation details in both human and --json output; --json
+returns the complete records in data. Use skill info <name> to inspect one skill
+before enabling or removing it.`,
   'skill/info': `agenteam skill info <name> — Inspect an installed skill
 
 Read-only. --scope user|project selects a scope; --workspace PATH selects the
@@ -4745,11 +4794,17 @@ NOTE
   IDENTITY.md files under <workspace>/employees/<id>/IDENTITY.md (never written
   into .claude/rules/). All 'agenteam session' commands remain 100% compatible.`,
 
-  'employee/list': `agenteam employee list [--team <teamId>] — List persistent Agents under Teams
+  'employee/list': `agenteam employee list [--team <teamId>] [--fields <list>] [--limit <n>] [--compact] [--json] — List persistent Agents under Teams
 
 OPTIONS
   --team <teamId>  Optional filter by owning Team ID
-  --json           Machine-readable Agent records`,
+  --fields <list>  Comma-separated projection: id,name,roleTitle,teamAgentId,activeSessionId,defaultTarget,createdAt,updatedAt
+  --limit <n>      Positive integer limit on returned Agents
+  --compact        Single-line JSON output
+  --json           Machine-readable Agent records
+
+--fields, --limit and --compact apply to both data and the compatibility
+employees array. Without --fields, data and employees carry full Agent records.`,
 
   'employee/show': `agenteam employee show <id> — Inspect one persistent Agent
 
@@ -5514,25 +5569,128 @@ export async function handleDispatch(route: string, input: Record<string, unknow
   return result.ok === true ? { success: true, data: result.data } : mgmtError(result, 'Dispatch rejected.');
 }
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+/**
+ * Mirrors Rust `matter::lifecycle::find` for the fields visible in the list
+ * projection. The host/list projection omits hostTrace, so chat matches use
+ * the explicit turnId; goal and legacy anchors match by their own IDs.
+ */
+function isExistingMatterForCreate(
+  row: Record<string, unknown>,
+  input: Record<string, unknown>,
+  sessionId: string,
+  turnId: string,
+): boolean {
+  if (row.revisionOfMatterId !== undefined && row.revisionOfMatterId !== null) return false;
+  for (const key of ['teamId', 'workspaceId'] as const) {
+    const requested = typeof input[key] === 'string' ? input[key] : undefined;
+    const stored = typeof row[key] === 'string' ? row[key] : undefined;
+    if (requested && stored && requested !== stored) return false;
+  }
+  const anchor = asRecord(row.sourceAnchor);
+  if (!anchor) return false;
+  const requestedAnchor = asRecord(input.sourceAnchor) ?? {};
+  if (requestedAnchor.sourceKind === 'manual' || anchor.sourceKind === 'manual') return false;
+  const anchorSession = typeof anchor.sessionId === 'string' ? anchor.sessionId : undefined;
+  const anchorTurn = typeof anchor.turnId === 'string' ? anchor.turnId : undefined;
+  const requestedGoal = typeof requestedAnchor.goalId === 'string' ? requestedAnchor.goalId : undefined;
+  const anchorGoal = typeof anchor.goalId === 'string' ? anchor.goalId : undefined;
+  const requestedLegacy = typeof requestedAnchor.legacyId === 'string' ? requestedAnchor.legacyId : undefined;
+  const anchorLegacy = typeof anchor.legacyId === 'string' ? anchor.legacyId : undefined;
+  if (requestedLegacy && anchorLegacy === requestedLegacy) return true;
+  if (anchorSession !== sessionId) return false;
+  if (requestedGoal && anchorGoal === requestedGoal) return true;
+  return anchor.sourceKind === 'chat' && anchorTurn === turnId;
+}
+
 export async function handleMatter(command: string, input: Record<string, unknown>): Promise<AdminResponse> {
   const engine = getSessionEngine();
   const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
   const turnId = engine.getExecutionTurnId();
   const origin = engine.getCurrentTurnOrigin?.();
+  const sessionId = engine.getCurrentSessionContext().sessionId;
   if (origin === 'im_group') {
     return { success: false, code: 'MATTER_FORBIDDEN', error: 'Matter access denied.' };
   }
-  if (!sidecarId || !engine.getCurrentSessionContext().sessionId || !turnId || !origin) {
+  if (!sidecarId || !sessionId || !turnId || !origin) {
     return { success: false, code: 'MATTER_SESSION_REQUIRED', error: 'An active session is required.' };
   }
   await flushPendingSessionActivityReports();
   if (turnId !== engine.getExecutionTurnId() || origin !== engine.getCurrentTurnOrigin?.()) {
     return { success: false, code: 'MATTER_TURN_CHANGED', error: 'The active turn changed.' };
   }
+
+  // `matter create` is idempotent per turn in Rust and returns the existing
+  // projection unchanged. Mark that outcome explicitly so callers never believe
+  // a new Matter was created, and refuse to silently discard a different title
+  // or progressSummary. Listing is best-effort: any failure falls through to
+  // the authoritative create call.
+  let existingForCreate: Record<string, unknown> | undefined;
+  if (command === 'create') {
+    try {
+      const listed = await managementApi('/api/matter/list', 'POST', { sidecarId, turnId, origin, input: {} }, {
+        sessionActivityToken: currentSessionActivityToken(),
+      });
+      if (listed.ok === true && Array.isArray(listed.data)) {
+        existingForCreate = (listed.data as unknown[])
+          .map(asRecord)
+          .find((row): row is Record<string, unknown> =>
+            row !== undefined && isExistingMatterForCreate(row, input, sessionId, turnId));
+      }
+    } catch {
+      existingForCreate = undefined;
+    }
+  }
+
+  if (existingForCreate) {
+    const existingId = typeof existingForCreate.id === 'string' ? existingForCreate.id : '';
+    const revision = typeof existingForCreate.revision === 'number' ? existingForCreate.revision : undefined;
+    const requestedTitle = typeof input.title === 'string' ? input.title : undefined;
+    const requestedSummary = typeof input.progressSummary === 'string' ? input.progressSummary : undefined;
+    const existingTitle = typeof existingForCreate.title === 'string' ? existingForCreate.title : '';
+    const existingSummary = typeof existingForCreate.progressSummary === 'string' ? existingForCreate.progressSummary : '';
+    const conflicts: string[] = [];
+    if (requestedTitle !== undefined && requestedTitle !== existingTitle) conflicts.push('title');
+    if (requestedSummary !== undefined && requestedSummary !== existingSummary) conflicts.push('progressSummary');
+    if (conflicts.length > 0) {
+      return {
+        success: false,
+        code: 'MATTER_CONFLICT',
+        error: `This turn already has Matter ${existingId} (revision ${revision ?? 'unknown'}), whose ${conflicts.join(' and ')} differs from the requested value.`,
+        suggestion: `Inspect it with "agenteam matter get ${existingId} --json" and update it with "agenteam matter update ${existingId} --expected-revision ${revision ?? '<revision>'}" instead of creating a new Matter.`,
+        existingMatterId: existingId,
+        data: {
+          created: false,
+          existing: true,
+          existingMatterId: existingId,
+          revision,
+          conflicts,
+        },
+      };
+    }
+  }
+
   const result = await managementApi('/api/matter/' + command, 'POST', { sidecarId, turnId, origin, input }, {
     sessionActivityToken: currentSessionActivityToken(),
   });
-  return result.ok === true ? { success: true, data: result.data } : mgmtError(result, 'Matter request failed.');
+  if (result.ok !== true) return mgmtError(result, 'Matter request failed.');
+  if (existingForCreate) {
+    const existingId = typeof existingForCreate.id === 'string' ? existingForCreate.id : '';
+    return {
+      success: true,
+      created: false,
+      existing: true,
+      existingMatterId: existingId,
+      hint: 'Existing Matter returned; no new Matter was created.',
+      data: result.data,
+    };
+  }
+  return { success: true, data: result.data };
 }
 
 export async function handleMail(
@@ -7873,9 +8031,26 @@ export async function handleUnifiedPluginDoctor(payload: {
   agentId?: string;
   workspacePath?: string;
 }): Promise<AdminResponse> {
+  const agentId = typeof payload.agentId === 'string' ? payload.agentId.trim() : '';
+  const workspacePath = typeof payload.workspacePath === 'string' ? payload.workspacePath.trim() : '';
+  if (agentId) {
+    const project = loadProjects().find((p) => p.agentId === agentId);
+    const config = loadConfig();
+    const agent = Array.isArray(config.agents)
+      ? config.agents.find((item) => item && typeof item === 'object' && item.id === agentId)
+      : undefined;
+    if (!project && !agent) {
+      return {
+        success: false,
+        code: 'AGENT_NOT_FOUND',
+        error: `Agent '${agentId}' was not found.`,
+        suggestion: 'Run "agenteam agent list --json" to find a valid agentId, or omit --agent to inspect all projections.',
+      };
+    }
+  }
   const report = diagnoseLiveUnifiedPlugins({
-    agentId: payload.agentId,
-    workspacePath: payload.workspacePath,
+    agentId: agentId || undefined,
+    workspacePath: workspacePath || undefined,
   });
   return {
     success: true,
@@ -8015,14 +8190,58 @@ export async function handleCcPluginToggle(payload: {
 // Skill handlers (thin wrappers over /api/skill/* self-loopback)
 // ---------------------------------------------------------------------------
 
-export async function handleSkillList(payload: { workspacePath?: string } = {}): Promise<AdminResponse> {
-  const workspacePath = payload.workspacePath ?? getCurrentWorkspacePath();
+function enrichSkillListRecord(skill: Record<string, unknown>): Record<string, unknown> {
+  const systemOwned = skill.systemOwned === true;
+  const scope = typeof skill.scope === 'string' ? skill.scope : 'user';
+  const source = systemOwned ? 'system' : scope === 'project' ? 'project' : 'user';
+  const enabled = skill.enabled !== false;
+  const modelInvocable = skill.disableModelInvocation !== true;
+  return {
+    ...skill,
+    source,
+    admission: {
+      state: enabled ? 'enabled' : 'disabled',
+      modelInvocable,
+      required: skill.required === true,
+      systemOwned,
+    },
+  };
+}
+
+export async function handleSkillList(payload: { workspacePath?: string; verbose?: boolean } = {}): Promise<AdminResponse> {
+  const explicitWorkspace = payload.workspacePath;
+  if (explicitWorkspace !== undefined) {
+    const trimmed = typeof explicitWorkspace === 'string' ? explicitWorkspace.trim() : '';
+    let directoryExists = false;
+    if (trimmed && existsSync(trimmed)) {
+      try {
+        directoryExists = statSync(trimmed).isDirectory();
+      } catch {
+        directoryExists = false;
+      }
+    }
+    if (!trimmed || !directoryExists) {
+      return {
+        success: false,
+        code: 'WORKSPACE_NOT_FOUND',
+        error: trimmed
+          ? (existsSync(trimmed)
+            ? `Workspace path is not a directory: ${trimmed}`
+            : `Workspace directory does not exist: ${trimmed}`)
+          : 'Workspace path must be a non-empty directory.',
+        suggestion: 'Pass an existing directory to --workspace, or omit --workspace to use the current Session workspace.',
+      };
+    }
+  }
+  const workspacePath = explicitWorkspace !== undefined ? explicitWorkspace.trim() : getCurrentWorkspacePath();
   const { json } = await sidecarSelf(`/api/skills?scope=all${workspacePath ? `&agentDir=${encodeURIComponent(workspacePath)}` : ''}`);
   if (json.success) {
-    const skills = Array.isArray(json.skills) ? json.skills : [];
+    const skills = Array.isArray(json.skills)
+      ? json.skills as Array<Record<string, unknown>>
+      : [];
     return {
       success: true,
-      data: skills,
+      data: payload.verbose === true ? skills.map(enrichSkillListRecord) : skills,
     };
   }
   return {

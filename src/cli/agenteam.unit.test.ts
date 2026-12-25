@@ -3038,3 +3038,172 @@ describe('list --fields projection and validation (DEF-023)', () => {
     expect(validateInternalCliInvocation(taskCreated.positional, taskCreated.flags)?.code).toBe('ARGUMENT_INVALID');
   });
 });
+
+describe('QA CLI regression contracts', () => {
+  it('admits matter create --title/--summary convenience flags (BUG-007)', () => {
+    const parsed = parseArgs(['matter', 'create', '--title', 'Report', '--summary', 'Draft', '--json']);
+    expect(validateInternalCliInvocation(parsed.positional, parsed.flags)).toBeUndefined();
+    expect(buildRequestBody('matter', 'create', [], parsed.flags)).toEqual({
+      title: 'Report',
+      progressSummary: 'Draft',
+    });
+  });
+
+  it('projects and limits the employee/list compatibility employees array (BUG-008)', () => {
+    const employees = [
+      { id: 'emp-1', name: 'Alice', roleTitle: 'Lead', defaultTarget: 'chat', secretNote: 'first' },
+      { id: 'emp-2', name: 'Bob', roleTitle: 'QA', defaultTarget: 'chat', secretNote: 'second' },
+    ];
+    const response = { success: true, data: employees, employees };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const parsed = parseArgs(['employee', 'list', '--fields', 'id,name', '--limit', '1', '--compact']);
+      expect(validateInternalCliInvocation(parsed.positional, parsed.flags)).toBeUndefined();
+      printResult('employee', 'list', response, false, parsed.flags);
+      const payload = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+      expect(payload.data).toEqual([{ id: 'emp-1', name: 'Alice' }]);
+      expect(payload.employees).toEqual([{ id: 'emp-1', name: 'Alice' }]);
+      expect(payload.meta).toMatchObject({ totalCount: 2, returnedCount: 1, truncated: true });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('admits and forwards agent network-diagnose --network (BUG-010)', () => {
+    const parsed = parseArgs(['agent', 'network-diagnose', '--network', 'qa-offline-network', '--json']);
+    expect(validateInternalCliInvocation(parsed.positional, parsed.flags)).toBeUndefined();
+    expect(buildRequestBody('agent', 'network-diagnose', [], parsed.flags)).toEqual({
+      cursor: undefined,
+      limit: 100,
+      network: 'qa-offline-network',
+    });
+  });
+
+  it.each([
+    ['both body options', { body: 'hello', bodyFile: 'unused.md' }, /only one of --body or --body-file/],
+    ['an empty body', { body: '   ' }, /non-empty --body-file or --body/],
+    ['an oversized body', { body: 'x'.repeat(65537) }, /65536 byte limit/],
+  ])('reports %s for task comment as JSON with --json (BUG-012)', (_name, flags, message) => {
+    process.env.AGENTEAM_SESSION_ID = 'session-comment';
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as typeof process.exit);
+    try {
+      expect(() => buildRequestBody('task', 'comment', ['task-1'], { ...flags, json: true }))
+        .toThrow('process.exit(2)');
+      expect(err).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledTimes(1);
+      const payload = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(payload).toMatchObject({ success: false, code: 'ARGUMENT_INVALID' });
+      expect(payload.error).toMatch(message);
+    } finally {
+      log.mockRestore();
+      err.mockRestore();
+      exit.mockRestore();
+    }
+  });
+
+  it('reports task comment body-file read failures as JSON with --json (BUG-012)', () => {
+    process.env.AGENTEAM_SESSION_ID = 'session-comment';
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as typeof process.exit);
+    try {
+      expect(() => buildRequestBody('task', 'comment', ['task-1'], {
+        bodyFile: join(tmpdir(), 'agenteam-missing-comment-body.md'),
+        json: true,
+      })).toThrow('process.exit(');
+      expect(err).not.toHaveBeenCalled();
+      const payload = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(payload).toMatchObject({ success: false, code: 'FILE_READ_FAILED' });
+    } finally {
+      log.mockRestore();
+      err.mockRestore();
+      exit.mockRestore();
+    }
+  });
+
+  it('reports a missing AGENTEAM_SESSION_ID for task comment as JSON with --json (BUG-012)', () => {
+    delete process.env.AGENTEAM_SESSION_ID;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as typeof process.exit);
+    try {
+      expect(() => buildRequestBody('task', 'comment', ['task-1'], { body: 'hello', json: true }))
+        .toThrow('process.exit(2)');
+      expect(err).not.toHaveBeenCalled();
+      const payload = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(payload).toMatchObject({ success: false, code: 'TASK_COMMENT_SESSION_REQUIRED' });
+    } finally {
+      log.mockRestore();
+      err.mockRestore();
+      exit.mockRestore();
+    }
+  });
+
+  it('forwards --verbose on skill list and prints detailed verbose skill lines (BUG-013)', () => {
+    expect(buildRequestBody('skill', 'list', [], { workspace: '/tmp/ws', verbose: true })).toEqual({
+      workspacePath: '/tmp/ws',
+      verbose: true,
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const skill = {
+      name: 'manual-only',
+      folderName: 'manual-only',
+      scope: 'project',
+      effectiveScope: 'project',
+      enabled: false,
+      path: '/tmp/ws/.claude/skills/manual-only/SKILL.md',
+      source: 'project',
+      admission: { state: 'disabled', modelInvocable: false },
+      description: 'Manual skill',
+    };
+    try {
+      printSkillList([skill], { verbose: true });
+      const verboseText = log.mock.calls.flat().join('\n');
+      expect(verboseText).toContain('Source: project');
+      expect(verboseText).toContain('Path: /tmp/ws/.claude/skills/manual-only/SKILL.md');
+      expect(verboseText).toContain('Admission: disabled; model invocation: unavailable');
+      log.mockClear();
+      printSkillList([skill]);
+      const defaultText = log.mock.calls.flat().join('\n');
+      expect(defaultText).not.toContain('Source: project');
+      expect(defaultText).not.toContain('Admission: disabled');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('prints a clear human notice when matter create returns an existing Matter (BUG-002)', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      printResult('matter', 'create', {
+        success: true,
+        created: false,
+        existing: true,
+        data: { id: 'matter-existing', title: 'Original title', revision: 2 },
+      }, false);
+      const text = log.mock.calls.flat().join('\n');
+      expect(text).toContain('matter-existing');
+      expect(text).toContain('already exists');
+      expect(text).toContain('no new Matter');
+      log.mockClear();
+      printResult('matter', 'create', {
+        success: true,
+        created: false,
+        existing: true,
+        data: { id: 'matter-existing' },
+      }, true);
+      const payload = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+      expect(payload).toMatchObject({ success: true, created: false, existing: true });
+    } finally {
+      log.mockRestore();
+    }
+  });
+});

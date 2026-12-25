@@ -1298,10 +1298,51 @@ export function diagnoseLiveUnifiedPlugins(options?: {
   const rootDir = join(agenteamDir, 'run', 'runtime-projections');
   const rootExists = existsSync(rootDir);
   const entries: RuntimeProjectionDirectoryHealth[] = [];
+  let workspaceToInspect = options?.workspacePath?.trim() || undefined;
 
   if (options?.agentId || options?.workspacePath) {
-    const key = deriveWorkspaceProjectionKey(options.workspacePath ?? '', options.agentId);
-    entries.push(inspectProjectionEntry(key, getPrivateRuntimeProjectionDir(key, agenteamDir)));
+    if (!workspaceToInspect && options?.agentId) {
+      try {
+        workspaceToInspect = loadProjects().find((p) => p.agentId === options.agentId)?.path;
+      } catch {
+        workspaceToInspect = undefined;
+      }
+    }
+    // Agent selection must resolve to the workspace-keyed projection the app
+    // actually writes (ws-<hash>). Retain the legacy agent-keyed projection as
+    // a fallback for existing deployments/tests that still carry it.
+    const candidateKeys: string[] = [];
+    if (workspaceToInspect) {
+      candidateKeys.push(deriveWorkspaceProjectionKey(workspaceToInspect));
+      if (options.agentId) {
+        const legacyKey = deriveWorkspaceProjectionKey(workspaceToInspect, options.agentId);
+        if (!candidateKeys.includes(legacyKey)) candidateKeys.push(legacyKey);
+      }
+    } else if (options.agentId) {
+      candidateKeys.push(deriveWorkspaceProjectionKey('', options.agentId));
+    }
+    let selected: RuntimeProjectionDirectoryHealth | undefined;
+    for (const key of candidateKeys) {
+      const entry = inspectProjectionEntry(key, getPrivateRuntimeProjectionDir(key, agenteamDir));
+      if (entry.exists) {
+        selected = entry;
+        break;
+      }
+      selected ??= entry;
+    }
+    if (selected) {
+      entries.push(selected);
+      if (!selected.exists) {
+        issues.push({
+          severity: 'error',
+          code: 'PROJECTION_MISSING',
+          message: `Selected runtime projection '${selected.key}' was not found at ${selected.path}`,
+          suggestion: options.agentId
+            ? `Start a session for Agent '${options.agentId}' to build its projection, or verify its workspace path.`
+            : 'Verify --workspace points to the intended workspace, then start a session to build its projection.',
+        });
+      }
+    }
   } else if (rootExists) {
     try {
       for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
@@ -1314,14 +1355,6 @@ export function diagnoseLiveUnifiedPlugins(options?: {
   }
 
   let legacyWorkspaceSymlinkCount = 0;
-  let workspaceToInspect = options?.workspacePath;
-  if (!workspaceToInspect && options?.agentId) {
-    try {
-      workspaceToInspect = loadProjects().find((p) => p.agentId === options.agentId)?.path;
-    } catch {
-      workspaceToInspect = undefined;
-    }
-  }
   if (workspaceToInspect) {
     const managedSkillsRoot = join(agenteamDir, 'skills');
     const wsSkillsDir = join(workspaceToInspect, '.claude', 'skills');

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isOpenClawImDriverSpec, IM_DRIVER_MIGRATION_HINT } from '../../shared/imDriverSniffer';
 import { AGENTEAM_SYSTEM_PLUGIN_ID, OFFICIAL_BROWSER_PLUGIN_ID } from '../../shared/unifiedPlugin';
 import { classifySidecarRequest } from '../sidecar-composition';
+import { deriveWorkspaceProjectionKey } from '../utils/project-user-config-sync';
 
 const mgmtMock = vi.hoisted(() => ({
   managementApi: vi.fn(),
@@ -319,5 +320,80 @@ describe('ISS-003 PR-4: unified plugin CLI server handlers & IM driver sniffer',
     expect(classifySidecarRequest(new Request('http://127.0.0.1:31415/api/plugins/unified/toggle', { method: 'POST' }))).toBe('common');
     expect(classifySidecarRequest(new Request('http://127.0.0.1:31415/api/admin/im-driver/list', { method: 'POST' }))).toBe('common');
     expect(classifySidecarRequest(new Request('http://127.0.0.1:31415/api/admin/plugin/doctor', { method: 'POST' }))).toBe('common');
+  });
+
+  it('resolves plugin doctor --agent to the workspace projection key (BUG-009)', async () => {
+    const key = deriveWorkspaceProjectionKey(workspaceDir);
+    const projDir = join(agenteamDir, 'run', 'runtime-projections', key);
+    mkdirSync(join(projDir, 'claude-bundle'), { recursive: true });
+    mkdirSync(join(projDir, 'skills', 'custom-global'), { recursive: true });
+    mkdirSync(join(projDir, 'commands'), { recursive: true });
+    writeFileSync(join(projDir, 'mcp.json'), '{}', 'utf8');
+
+    const res = await handleUnifiedPluginDoctor({ agentId: 'agent-alpha' });
+    expect(res.success).toBe(true);
+    const report = res.data as {
+      healthy: boolean;
+      projections: { entries: Array<{ key: string; exists: boolean; hasClaudeBundle: boolean; skillCount: number }> };
+    };
+    expect(report.healthy).toBe(true);
+    expect(report.projections.entries[0]).toMatchObject({
+      key,
+      exists: true,
+      hasClaudeBundle: true,
+      skillCount: 1,
+    });
+  });
+
+  it('rejects an unknown plugin doctor --agent with a structured error (BUG-009)', async () => {
+    const res = await handleUnifiedPluginDoctor({ agentId: 'bogus-agent' });
+    expect(res).toMatchObject({
+      success: false,
+      code: 'AGENT_NOT_FOUND',
+    });
+    expect(String(res.error)).toContain('bogus-agent');
+    expect(String(res.suggestion)).toContain('agent list');
+  });
+
+  it('reports an unhealthy doctor result when the selected agent projection is missing (BUG-009)', async () => {
+    const workspaceBeta = join(homeDir, 'workspace-beta');
+    mkdirSync(workspaceBeta, { recursive: true });
+    mkdirSync(join(agenteamDir, 'run', 'runtime-projections'), { recursive: true });
+    writeFileSync(
+      join(agenteamDir, 'config.json'),
+      JSON.stringify({
+        agents: [
+          { id: 'agent-alpha', name: 'Alpha', enabled: true, channels: [] },
+          { id: 'agent-beta', name: 'Beta', enabled: true, channels: [] },
+        ],
+        mcpServers: [],
+        mcpEnabledServers: [],
+      }),
+      'utf8',
+    );
+    writeFileSync(
+      join(agenteamDir, 'projects.json'),
+      JSON.stringify([
+        { id: 'proj-alpha', agentId: 'agent-alpha', name: 'Alpha', path: workspaceDir },
+        { id: 'proj-beta', agentId: 'agent-beta', name: 'Beta', path: workspaceBeta },
+      ]),
+      'utf8',
+    );
+
+    const res = await handleUnifiedPluginDoctor({ agentId: 'agent-beta' });
+    expect(res.success).toBe(true);
+    const report = res.data as {
+      healthy: boolean;
+      projections: { entries: Array<{ key: string; exists: boolean }> };
+      issues: Array<{ severity: string; code: string }>;
+    };
+    expect(report.healthy).toBe(false);
+    expect(report.projections.entries[0]).toMatchObject({
+      key: deriveWorkspaceProjectionKey(workspaceBeta),
+      exists: false,
+    });
+    expect(report.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ severity: 'error', code: 'PROJECTION_MISSING' }),
+    ]));
   });
 });

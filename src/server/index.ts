@@ -1738,7 +1738,7 @@ async function routeAdminApi(
     });
 
   // Skill commands
-  if (route === 'skill/list') return await api.handleSkillList(payload as { workspacePath?: string });
+  if (route === 'skill/list') return await api.handleSkillList(payload as { workspacePath?: string; verbose?: boolean });
   if (route === 'skill/info')
     return await api.handleSkillInfo(
       payload as Parameters<typeof api.handleSkillInfo>[0],
