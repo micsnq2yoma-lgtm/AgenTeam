@@ -1335,4 +1335,181 @@ describe('actions.applySessionMetadata', () => {
             expect(tauriCoreMocks.invoke).toHaveBeenCalledWith('cmd_all_agents_status');
         });
     });
+
+    it('keeps isLoading=false during forced background revalidation of an already-loaded empty workspace (#67)', async () => {
+        const initialFetch = deferred<SessionMetadata[]>();
+        const forcedRevalidation = deferred<SessionMetadata[]>();
+        sessionClientMocks.getSessions
+            .mockReturnValueOnce(initialFetch.promise)
+            .mockReturnValueOnce(forcedRevalidation.promise);
+
+        const loadingTransitions: boolean[] = [];
+        const unsubscribe = subscribePassive(() => {
+            const state = getSnapshot().workspaceSessionStates.get('/work/empty-team');
+            if (state) loadingTransitions.push(state.isLoading);
+        });
+
+        try {
+            // 1. Cold first load transitions isLoading: true -> false
+            ensureWorkspaceSessions(['/work/empty-team']);
+            expect(getSnapshot().workspaceSessionStates.get('/work/empty-team')).toEqual({
+                isLoading: true,
+                error: null,
+            });
+
+            initialFetch.resolve([]);
+            await vi.waitFor(() => {
+                expect(getSnapshot().workspaceSessionStates.get('/work/empty-team')).toEqual({
+                    isLoading: false,
+                    error: null,
+                });
+            });
+
+            // 2. Subsequent forced revalidation must stay silent (isLoading stays false throughout)
+            loadingTransitions.length = 0;
+            ensureWorkspaceSessions(['/work/empty-team'], true);
+            expect(getSnapshot().workspaceSessionStates.get('/work/empty-team')?.isLoading).toBe(false);
+
+            forcedRevalidation.resolve([]);
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(loadingTransitions.every((flag) => flag === false)).toBe(true);
+            expect(getSnapshot().workspaceSessionStates.get('/work/empty-team')).toEqual({
+                isLoading: false,
+                error: null,
+            });
+        } finally {
+            unsubscribe();
+        }
+    });
+
+    it('does not flicker isLoading back to true for an empty workspace on global session:metadata-changed invalidation (#67)', async () => {
+        browserMocks.isTauri = true;
+        const firstLoad = deferred<SessionMetadata[]>();
+        const invalidationLoad = deferred<SessionMetadata[]>();
+        let calls = 0;
+        sessionClientMocks.getSessions.mockImplementation(() => {
+            calls += 1;
+            if (calls === 1) return firstLoad.promise;
+            return invalidationLoad.promise;
+        });
+
+        setSidebarWorkspaceSessionDemand(['/work/daily-chat']);
+        firstLoad.resolve([]);
+        await vi.waitFor(() => {
+            expect(getSnapshot().workspaceSessionStates.get('/work/daily-chat')).toEqual({
+                isLoading: false,
+                error: null,
+            });
+        });
+
+        const observedLoading: boolean[] = [];
+        const unsubscribe = subscribePassive(() => {
+            const st = getSnapshot().workspaceSessionStates.get('/work/daily-chat');
+            if (st) observedLoading.push(st.isLoading);
+        });
+
+        try {
+            await vi.waitFor(() => {
+                expect(tauriListenMocks.handlers.get('session:metadata-changed')?.size).toBeGreaterThan(0);
+            });
+            observedLoading.length = 0;
+
+            // Unrelated team triggers global metadata invalidation (empty agentDirs clears loadedWorkspaceSessionKeys)
+            for (const handler of tauriListenMocks.handlers.get('session:metadata-changed') ?? []) {
+                handler({ payload: {} });
+            }
+
+            expect(getSnapshot().workspaceSessionStates.get('/work/daily-chat')?.isLoading).toBe(false);
+            invalidationLoad.resolve([]);
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(observedLoading.every((flag) => flag === false)).toBe(true);
+        } finally {
+            unsubscribe();
+        }
+    });
+
+    it('keeps isLoading=false for an already-loaded empty workspace when active subscriber triggers full refreshSessionsNow (#67)', async () => {
+        browserMocks.isTauri = true;
+        vi.stubGlobal('window', {
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+        });
+        sessionClientMocks.getSessions.mockResolvedValue([]);
+
+        setSidebarWorkspaceSessionDemand(['/work/empty-active']);
+        const unsubscribe = subscribe(() => undefined);
+        try {
+            await vi.waitFor(() => {
+                expect(getSnapshot().workspaceSessionStates.get('/work/empty-active')).toEqual({
+                    isLoading: false,
+                    error: null,
+                });
+                expect(tauriListenMocks.handlers.get('session:metadata-changed')?.size).toBeGreaterThan(0);
+            });
+
+            // Now park the next full refresh behind a deferred promise to observe intermediate loading state
+            const revalidationFull = deferred<SessionMetadata[]>();
+            sessionClientMocks.getSessions.mockReturnValueOnce(revalidationFull.promise);
+
+            // Global metadata invalidation clears loadedWorkspaceSessionKeys and triggers refreshSessionsNow -> beginFullSessionAuthority
+            const observedLoading: boolean[] = [];
+            const unsubWatch = subscribePassive(() => {
+                const st = getSnapshot().workspaceSessionStates.get('/work/empty-active');
+                if (st) observedLoading.push(st.isLoading);
+            });
+            try {
+                for (const handler of tauriListenMocks.handlers.get('session:metadata-changed') ?? []) {
+                    handler({ payload: {} });
+                }
+                expect(getSnapshot().workspaceSessionStates.get('/work/empty-active')?.isLoading).toBe(false);
+                revalidationFull.resolve([]);
+                await Promise.resolve();
+                await Promise.resolve();
+                expect(observedLoading.every((flag) => flag === false)).toBe(true);
+            } finally {
+                unsubWatch();
+            }
+        } finally {
+            unsubscribe();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('still shows isLoading=true -> false when explicitly retrying a workspace in error state (#67)', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const retryFetch = deferred<SessionMetadata[]>();
+        sessionClientMocks.getSessions
+            .mockRejectedValueOnce(new Error('network blip'))
+            .mockReturnValueOnce(retryFetch.promise);
+
+        try {
+            ensureWorkspaceSessions(['/work/retry-empty']);
+            await vi.waitFor(() => {
+                expect(getSnapshot().workspaceSessionStates.get('/work/retry-empty')?.error).toBeTruthy();
+                expect(getSnapshot().workspaceSessionStates.get('/work/retry-empty')?.isLoading).toBe(false);
+            });
+
+            // Explicit retry from error state must restore loading feedback and clear error
+            ensureWorkspaceSessions(['/work/retry-empty'], true);
+            expect(getSnapshot().workspaceSessionStates.get('/work/retry-empty')).toEqual({
+                isLoading: true,
+                error: null,
+            });
+
+            retryFetch.resolve([]);
+            await vi.waitFor(() => {
+                expect(getSnapshot().workspaceSessionStates.get('/work/retry-empty')).toEqual({
+                    isLoading: false,
+                    error: null,
+                });
+            });
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
 });
