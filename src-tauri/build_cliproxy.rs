@@ -1,7 +1,6 @@
 // Required context: specs/tech_docs/managed_cliproxy.md (bundled baseline versus online policy).
 //! Build inputs have a stricter source pin than runtime updates. Reuse the
 //! resource signature trust root; verify the exact bundled target and bytes.
-use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf};
 
 pub fn verify_bundle(app_version: &str) {
@@ -81,15 +80,33 @@ pub fn verify_bundle(app_version: &str) {
         artifact["files"][executable].is_string() && artifact["files"]["LICENSE"].is_string(),
         "CLIProxy executable/license records"
     );
-    let archive = read("artifact.zip", 128 * 1024 * 1024);
-    assert_eq!(
-        artifact["size"].as_u64(),
-        Some(archive.len() as u64),
-        "CLIProxy bundle size"
+    assert!(
+        matches!(artifact["size"].as_u64(), Some(1..=134_217_728)),
+        "CLIProxy artifact size must be within 1..=128 MiB"
+    );
+    let sha256 = artifact["sha256"]
+        .as_str()
+        .expect("CLIProxy artifact sha256");
+    assert!(
+        sha256.len() == 64
+            && sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "CLIProxy artifact sha256 must be 64 lowercase hex chars"
+    );
+    let version = component["version"]
+        .as_str()
+        .expect("CLIProxy component version");
+    let expected_url = format!(
+        "https://download.agenteamhub.com/components/cliproxy/{version}-{platform}-{sha256}.zip"
     );
     assert_eq!(
-        artifact["sha256"].as_str(),
-        Some(format!("{:x}", Sha256::digest(&archive)).as_str()),
-        "CLIProxy bundle hash"
+        artifact["url"].as_str(),
+        Some(expected_url.as_str()),
+        "CLIProxy artifact download URL must match immutable first-party pin"
+    );
+    assert!(
+        !root.join("artifact.zip").exists(),
+        "CLIProxy bundle must not include artifact.zip; component is downloaded on demand"
     );
 }

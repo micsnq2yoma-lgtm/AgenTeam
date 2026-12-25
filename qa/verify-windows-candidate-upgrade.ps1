@@ -244,8 +244,8 @@ $configJson = @{ upgradeQaMarker = $configMarker } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText($configFile, $configJson, [System.Text.UTF8Encoding]::new($false))
 
 # Check real /UPDATE overlays, including retired paths outside the candidate file table.
-$obsolete = @('integrated-runtimes/dsh', 'speech-inference', 'myagents-document-worker.exe', 'tsx-runtime', 'node_modules/playwright')
-foreach ($tree in 'shared','cli','document-processing','node_modules/@playwright/mcp','node_modules/playwright-core') {
+$obsolete = @('integrated-runtimes/dsh', 'speech-inference', 'myagents-document-worker.exe', 'tsx-runtime', 'node_modules/playwright', 'cliproxy/artifact.zip')
+foreach ($tree in 'shared','cli','document-processing','node_modules/@playwright/mcp','node_modules/playwright-core','cliproxy') {
     $folder = Join-Path $target $tree
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $folder 'obsolete-upgrade-probe.txt') -Value 'obsolete'
@@ -266,7 +266,7 @@ foreach ($relative in $obsolete) {
 }
 if (Get-ChildItem -LiteralPath $target -Force -Filter '.agenteam_bak_*') { throw 'Uncommitted installation backup' }
 
-foreach ($resource in 'cliproxy/artifact.zip','server-dist.js','nodejs/node.exe','cli/agenteam.cjs','document-processing','claude-agent-sdk/claude.exe','legal') {
+foreach ($resource in 'cliproxy/manifest-v1.json','cliproxy/manifest-v1.json.sig','server-dist.js','nodejs/node.exe','cli/agenteam.cjs','document-processing','claude-agent-sdk/claude.exe','legal') {
     if (!(Test-Path -LiteralPath (Join-Path $target $resource))) { throw "Missing installed resource $resource" }
 }
 

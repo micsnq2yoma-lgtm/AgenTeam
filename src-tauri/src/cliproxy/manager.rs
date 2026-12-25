@@ -2688,15 +2688,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_existing_account_selects_the_bundled_upgrade_offline() {
+    async fn an_existing_account_selects_the_bundled_upgrade_on_demand() {
+        use std::sync::atomic::Ordering;
         let fixture = Fixture::new().await;
         let manager = &fixture.manager;
         let bundle = &manager.components.bundled;
         let resources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/cliproxy");
         std::fs::create_dir_all(bundle).unwrap();
-        for name in ["manifest-v1.json", "manifest-v1.json.sig", "artifact.zip"] {
+        assert!(!resources.join("artifact.zip").exists());
+        for name in ["manifest-v1.json", "manifest-v1.json.sig"] {
             std::fs::copy(resources.join(name), bundle.join(name)).unwrap();
         }
+        let (zip_bytes, artifact) =
+            super::super::component::tests::test_zip_artifact(fixture.directory.path());
+        let (url, hits) =
+            super::super::component::tests::spawn_test_http_server(vec![(200, zip_bytes)]).await;
+        manager
+            .components
+            .set_test_artifact_override(Some(super::super::component::TestArtifactOverride {
+                artifact,
+                download_url: url,
+            }));
         let account = AccountRef::candidate();
         let auth = manager.store.create_account(&account.id).unwrap();
         let marker = auth.join("upgrade-test-marker");
@@ -2704,12 +2716,13 @@ mod tests {
         manager.state.lock().await.accounts.active = Some(account);
         manager.components.state.lock().await.current = Some(fixture.installed.clone());
 
-        // The second lookup goes through the persisted pending candidate.
+        // First lookup downloads on demand; second lookup reuses the persisted pending candidate.
         for _ in 0..2 {
             let selected = manager.selected(false).await.unwrap();
             assert!(selected.component().unwrap().matches_bundled_source());
             assert!(manager.components.executable(&selected).is_ok());
         }
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
         assert_eq!(std::fs::read(&marker).unwrap(), b"existing account");
     }
 

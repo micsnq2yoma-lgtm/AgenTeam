@@ -116,7 +116,7 @@ Rust 构建与运行时共用 `src-tauri/src/cliproxy_policy.rs` 的门槛选择
 | 已安装事实 | `Installed` 保存签名原文、来源、选中的 `minAppVersion`。读取 current/previous/pending 时按保存的门槛找回原条目，不能随当前 App 版本重新选择。 |
 | 全局 controls | 签名的 providerMode、revocations 与单调 policyRevision，独立于是否有适用 release。资源不适用不能遮蔽明确停用/撤销。 |
 
-实际执行目录为 `<data>/runtimes/cliproxy/<version>/<platform>/<artifact-digest>/`。随包资源先校验并安装到该目录；相同摘要的已有文件直接复用。配置与 key 位于 `<data>/providers/cliproxy/antigravity-sub/run/<instance-generation>/`，凭据保存在独立 `accounts/<opaque-id>/auth`。
+实际执行目录为 `<data>/runtimes/cliproxy/<version>/<platform>/<artifact-digest>/`。安装包仅随包分发签名信任锚（`cliproxy/manifest-v1.json` 与 `cliproxy/manifest-v1.json.sig`），不内嵌 `artifact.zip`。首次使用 Antigravity 订阅且本机无对应摘要的可执行文件时，运行时按签名清单中的官方 `url` 按需下载、校验大小与 SHA-256 后解压安装到该目录；相同摘要的已有文件直接复用且零下载。配置与 key 位于 `<data>/providers/cliproxy/antigravity-sub/run/<instance-generation>/`，凭据保存在独立 `accounts/<opaque-id>/auth`。
 
 原版还可以在 `auth-dir` 内创建 `kv.db`（本地 bbolt KV 缓存），它不是 OAuth 账号 JSON。该文件随原版管理、随账号目录清理，不能把它当成已登录证明，也不能在仍有 writer 时单独删除。无账号的原生合同测试允许此文件，同时检查权限与测试秘密/拒绝请求正文未落盘。
 
@@ -208,7 +208,7 @@ node scripts/publish-cliproxy-component.mjs /tmp/cliproxy-update/distribution --
 
 脚本核对线上当前策略不会被回退或丢失，上传本地新增 immutable ZIP，验证全部引用的线上 bytes，再更新清单及签名。站点没有 CDN 缓存层；最后必须确认公开清单、签名和预期内容一致。命令失败不能宣称已发布；保留输出目录与日志定位具体阶段，不直接重打同版本 ZIP。
 
-如需更新随包基线，先确保 immutable ZIP 已在线发布，再更新 source lock，并把完整签名清单及签名复制到 `.github/cliproxy/`；普通 prepare/build 会自行下载对应产物。尚未发布的本地组件验收可以显式指定 distribution。只发布线上更新时不用改这些客户端构建输入。
+如需更新随包基线，先确保 immutable ZIP 已在线发布，再更新 source lock，并把完整签名清单及签名复制到 `.github/cliproxy/`；普通 prepare/build 只校验并随包放置签名清单与签名，不再下载或打包 `artifact.zip`。尚未发布的本地组件验收可以显式指定 distribution（仍会在构建前校验本地归档完整性，不落盘 `artifact.zip`）。只发布线上更新时不用改这些客户端构建输入。
 
 ```sh
 AGENTEAM_CLIPROXY_DISTRIBUTION_DIR=/path/to/distribution ./build_dev.sh --build-only
