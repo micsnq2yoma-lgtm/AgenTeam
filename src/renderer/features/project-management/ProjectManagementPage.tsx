@@ -805,7 +805,7 @@ export default function ProjectManagementPage({
       {/* Main column */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Top bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--paper-elevated)] px-6 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--page-header-surface)] px-6 py-3.5">
           <div className="flex items-center gap-3">
             <h1 className="text-base font-semibold text-[var(--ink)]">{t('matter.pageTitle')}</h1>
             <div className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--paper-inset)] p-0.5">

@@ -783,16 +783,20 @@ describe('production Theme contrast', () => {
         rule.walkDecls('border-color', decl => { composerBorder = decl.value.trim(); });
       }
     });
-    // Non-court themes stay on --paper-elevated for meeting surfaces (not overridden by warm fallback).
+    // Non-court themes stay on --paper-elevated for meeting & page-header surfaces (not overridden by warm fallback).
     expect(baseDecls.get('--meeting-surface')).toBe('var(--paper-elevated)');
     expect(baseDecls.get('--meeting-surface-a0')).toBe('var(--paper-elevated-a0)');
+    expect(baseDecls.get('--page-header-surface')).toBe('var(--paper-elevated)');
     expect(warmLight.has('--meeting-surface')).toBe(false);
     expect(warmDark.has('--meeting-surface')).toBe(false);
+    expect(warmLight.has('--page-header-surface')).toBe(false);
+    expect(warmDark.has('--page-header-surface')).toBe(false);
 
     expect(decls.get('--chat-surface')).toBe('var(--paper)');
     expect(decls.get('--chat-surface-a0')).toBe('var(--paper-a0)');
     expect(decls.get('--meeting-surface')).toBe('var(--paper)');
     expect(decls.get('--meeting-surface-a0')).toBe('var(--paper-a0)');
+    expect(decls.get('--page-header-surface')).toBe('var(--paper)');
     expect(decls.get('--workspace-panel-bg')).toBe('var(--paper)');
     expect(decls.get('--brand-mark-lead')).toBe('#4a7ae0');
     expect(decls.get('--agent-avatar-lead')).toBe('var(--accent)');

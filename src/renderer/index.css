@@ -2281,6 +2281,7 @@ pre code {
   --chat-surface-a0: var(--paper-elevated-a0);
   --meeting-surface: var(--paper-elevated);
   --meeting-surface-a0: var(--paper-elevated-a0);
+  --page-header-surface: var(--paper-elevated);
   --workspace-panel-bg: var(--paper-elevated);
   --accent-text: var(--accent);
   --user-bubble-bg: color-mix(in srgb, var(--ink) 5%, var(--paper));
@@ -4437,6 +4438,7 @@ html[data-theme-id='court'] {
   --chat-surface-a0: var(--paper-a0);
   --meeting-surface: var(--paper);
   --meeting-surface-a0: var(--paper-a0);
+  --page-header-surface: var(--paper);
   --workspace-panel-bg: var(--paper);
   --brand-mark-lead: #4a7ae0;
   --agent-avatar-lead: var(--accent);
