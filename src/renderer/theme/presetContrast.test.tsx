@@ -794,7 +794,7 @@ describe('production Theme contrast', () => {
     expect(decls.get('--meeting-surface')).toBe('var(--paper)');
     expect(decls.get('--meeting-surface-a0')).toBe('var(--paper-a0)');
     expect(decls.get('--workspace-panel-bg')).toBe('var(--paper)');
-    expect(decls.get('--brand-mark-lead')).toBe('var(--accent)');
+    expect(decls.get('--brand-mark-lead')).toBe('#4a7ae0');
     expect(decls.get('--agent-avatar-lead')).toBe('var(--accent)');
     expect(composerBorder).toBe('var(--line)');
     expect(lightDecls.get('--file-icon-git')).toBe('#122b68');

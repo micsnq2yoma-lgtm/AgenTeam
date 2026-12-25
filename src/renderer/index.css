@@ -4436,7 +4436,7 @@ html[data-theme-id='court'] {
   --meeting-surface: var(--paper);
   --meeting-surface-a0: var(--paper-a0);
   --workspace-panel-bg: var(--paper);
-  --brand-mark-lead: var(--accent);
+  --brand-mark-lead: #4a7ae0;
   --agent-avatar-lead: var(--accent);
 }
 
