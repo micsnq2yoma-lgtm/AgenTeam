@@ -15,6 +15,7 @@ import { CloseIcon, ShieldCheckIcon, TeamIcon } from '@/components/icons';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { isProviderAvailable } from '@/config/configService';
 import { updateEmployee } from '@/config/services/employeeService';
+import { suggestUniqueProjectDisplayName } from '../../../shared/projectDisplayName';
 import { useConfig } from '@/hooks/useConfig';
 import {
   createDraftMembersFromTemplate, createExtraDraftMember,
@@ -60,6 +61,7 @@ export function PeerReviewSetupCard({
 }: PeerReviewSetupCardProps) {
   const { t, i18n } = useTranslation('chat');
   const {
+    projects,
     apiKeys = {},
     providerVerifyStatus = {},
     addProject,
@@ -152,7 +154,10 @@ export function PeerReviewSetupCard({
       const result = await provisionTeamFromTemplate({
         template,
         destPath,
-        displayName: locale === 'zh-CN' ? '顾问团队' : 'Advisory Team',
+        displayName: suggestUniqueProjectDisplayName(
+          Array.isArray(projects) ? projects : [],
+          locale === 'zh-CN' ? '顾问团队' : 'Advisory Team',
+        ),
         teamMd: prompts.teamMd[locale],
         soulMd: prompts.soulMd[locale],
         memoryMd: prompts.memoryMd[locale],

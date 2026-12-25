@@ -148,9 +148,9 @@ export function usePeerReviewComposer(
   const candidates = useMemo(
     () =>
       resolveAdvisoryTeamCandidates({
-        projects,
-        agents: agents ?? [],
-        employees,
+        projects: Array.isArray(projects) ? projects : [],
+        agents: Array.isArray(agents) ? agents : [],
+        employees: Array.isArray(employees) ? employees : [],
       }),
     [agents, employees, projects],
   );

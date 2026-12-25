@@ -8,7 +8,8 @@ import type { AdvisoryTeamCandidate } from './peerReviewConfig';
 /** Re-read the active target at dispatch time. Do not silently add new seats. */
 export async function snapshotReviewTeam(team: AdvisoryTeamCandidate) {
   const [all, sessions] = await Promise.all([listEmployees(), getSessions(team.workspacePath)]);
-  const active = new Map(sessions.map(s => [s.id, s]));
+  if (!Array.isArray(all)) throw new Error();
+  const active = new Map((Array.isArray(sessions) ? sessions : []).map(s => [s.id, s]));
   const employees = team.employees.map(previous => {
     const e = all.find(item => item.id === previous.id && item.teamAgentId === previous.teamAgentId);
     if (!e?.coordinatorGuardrails?.forbidDirectCodeWrites) throw new Error();

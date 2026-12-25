@@ -158,7 +158,12 @@ export function resolveAdvisoryTeamCandidates(params: {
   employees: readonly EmployeeRecord[];
   activeSessionsById?: ReadonlyMap<string, SessionTargetSource> | Record<string, SessionTargetSource>;
 }): AdvisoryTeamCandidate[] {
-  const { projects, agents, employees, activeSessionsById } = params;
+  const projects: readonly Project[] = Array.isArray(params.projects) ? params.projects : [];
+  const agents: readonly AgentConfig[] = Array.isArray(params.agents) ? params.agents : [];
+  const employees: readonly EmployeeRecord[] = Array.isArray(params.employees) ? params.employees : [];
+  const sessions = params.activeSessionsById;
+  const activeSessionsById = sessions && typeof sessions === 'object' && !Array.isArray(sessions)
+    ? sessions : undefined;
   const agentsById = new Map(agents.map((a) => [a.id, a]));
   const candidates: AdvisoryTeamCandidate[] = [];
 

@@ -5,14 +5,14 @@ import { i18n } from '@/i18n';
 import { reviewRun } from './peerReviewTestData';
 import { PeerReviewToggle, useReviewComposer } from './ReviewComposer';
 import { PeerReviewProgressBar } from './PeerReviewProgressBar';
-import { resetPeerReviewPreferencesForTest, evaluatePeerReviewSend, resolvePeerReviewStopAction } from './peerReviewConfig';
+import { resolveAdvisoryTeamCandidates, resetPeerReviewPreferencesForTest, evaluatePeerReviewSend, resolvePeerReviewStopAction } from './peerReviewConfig';
 import { peerReviewRunStore } from './peerReviewRunStore';
 
 const send = vi.fn();
 const start = vi.fn();
 const stop = vi.fn();
 vi.mock('@/hooks/useConfig', () => ({ useConfig: () => ({
-  projects: [{ id: 'team', path: '/team', name: 'Advisory' }], config: { agents: [] },
+  projects: [{ id: 'team', path: '/team', name: 'Advisory', displayName: '顾问团队' }], config: { agents: [] },
 }) }));
 vi.mock('@/config/services/employeeService', () => ({
   subscribeEmployees: () => () => undefined,
@@ -100,5 +100,11 @@ it('creates a persistent team with two reviewers without rendering their prompts
   expect(screen.queryByRole('textbox')).toBeNull();
   fireEvent.click(screen.getByText('创建顾问团队并开启'));
   await waitFor(() => expect(provisionTeamFromTemplate).toHaveBeenCalledOnce());
+  expect(vi.mocked(provisionTeamFromTemplate).mock.calls[0][0].displayName).toBe('顾问团队-2');
   expect(vi.mocked(provisionTeamFromTemplate).mock.calls[0][0].members).toHaveLength(3);
+});
+
+it.each(['projects', 'agents', 'employees'])('handles malformed %s without crashing the chat', key => {
+  const input = { projects: [{ id: 'team' }], agents: [], employees: [], [key]: {} };
+  expect(resolveAdvisoryTeamCandidates(input as unknown as Parameters<typeof resolveAdvisoryTeamCandidates>[0])).toEqual([]);
 });
