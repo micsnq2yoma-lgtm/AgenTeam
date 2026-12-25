@@ -32,6 +32,7 @@ pub(crate) enum TurnOriginKind {
     ImGroup,
     Automation,
     SessionInbox,
+    PeerReview,
     Unknown,
 }
 

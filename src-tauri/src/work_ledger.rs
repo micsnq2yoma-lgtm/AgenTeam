@@ -42,6 +42,7 @@ pub enum WorkOrigin {
     SessionInbox,
     Channel,
     Automation,
+    PeerReview,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +199,9 @@ pub fn decide_resume_action(
     if item.state.is_settled() {
         return ResumeAction::SkipSettled;
     }
+    if matches!(item.origin, WorkOrigin::PeerReview) {
+        return ResumeAction::WaitForUser;
+    }
     if matches!(item.state, WorkItemState::WaitingForUser) {
         return ResumeAction::WaitForUser;
     }
@@ -220,6 +224,7 @@ pub fn decide_resume_action(
         (_, WorkItemKind::TaskFiring { .. }) => ResumeAction::ReplayTask,
         (_, WorkItemKind::GoalRun { .. }) => ResumeAction::ResumeGoal,
         (WorkOrigin::Channel, _) => ResumeAction::NotifyChannelOnly,
+        (WorkOrigin::PeerReview, _) => ResumeAction::WaitForUser,
         (WorkOrigin::Desktop | WorkOrigin::SessionInbox | WorkOrigin::Automation, _) => {
             ResumeAction::ResumeModel
         }

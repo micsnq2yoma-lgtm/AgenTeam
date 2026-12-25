@@ -37,6 +37,7 @@ mod knowledge;
 mod literature;
 mod mail;
 pub(crate) mod matter;
+pub(crate) mod peer_review;
 mod task_notifications;
 use channel_messaging::{channel_context_handler, send_channel_message_handler};
 
@@ -198,6 +199,9 @@ fn work_origin_from_turn_origin(
         ) => crate::work_ledger::WorkOrigin::Channel,
         Some(crate::session_activity::TurnOriginKind::Automation) => {
             crate::work_ledger::WorkOrigin::Automation
+        }
+        Some(crate::session_activity::TurnOriginKind::PeerReview) => {
+            crate::work_ledger::WorkOrigin::PeerReview
         }
         _ => crate::work_ledger::WorkOrigin::Desktop,
     }
@@ -981,6 +985,10 @@ fn build_management_router() -> Router {
             post(literature::literature_secrets_migrate_handler)
                 .layer(DefaultBodyLimit::max(1024)),
         )
+        // ISS-041 Wave 3A: Host-authoritative PeerReviewRun state machine &
+        // `host-run` result Sink (guarded by `require_internal_cli_request` +
+        // `egress_restricted_response`).
+        .merge(peer_review::routes())
         // Bridge messages carry base64-encoded media attachments (images/files).
         // Default axum 2MB limit is too small — raise to 50MB for this API.
         .layer(DefaultBodyLimit::max(50 * 1024 * 1024))
@@ -7025,6 +7033,7 @@ fn mint_checked(
         Some(TurnOriginKind::Desktop) => return Err("desktop_unattended"),
         Some(TurnOriginKind::SessionInbox) => return Err("delegation_hop_limit"),
         Some(TurnOriginKind::Automation) => return Err("automation_cannot_delegate"),
+        Some(TurnOriginKind::PeerReview) => return Err("peer_review_cannot_delegate"),
         _ => return Err("delegation_not_minted_origin_unknown"),
     };
     let origin_team_agent_id = resolve_team_agent_id(&caller.workspace_path)

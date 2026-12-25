@@ -26,6 +26,7 @@ export type OriginSurface =
   | 'space_issue_delivery'
   | 'session_send'
   | 'session_reply'
+  | 'peer_review'
   | 'unknown';
 
 export type RegisteredAgentSessionOrigin = {
@@ -89,6 +90,7 @@ const ORIGIN_SURFACES: readonly OriginSurface[] = [
   'space_issue_delivery',
   'session_send',
   'session_reply',
+  'peer_review',
   'unknown',
 ];
 
@@ -101,6 +103,11 @@ export function isOriginKind(value: unknown): value is OriginKind {
 
 export function isOriginSurface(value: unknown): value is OriginSurface {
   return typeof value === 'string' && ORIGIN_SURFACE_SET.has(value);
+}
+
+export function isPeerReviewOrigin(origin: unknown): boolean {
+  if (!origin || typeof origin !== 'object') return false;
+  return (origin as { surface?: unknown }).surface === 'peer_review';
 }
 
 export function normalizeSessionOrigin(value: unknown): SessionOrigin | undefined {

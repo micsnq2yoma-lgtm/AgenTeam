@@ -392,7 +392,7 @@ jobs:
           & $testExecutable 'updater::'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $allSuiteResults = @()
-          foreach ($suite in @('workspace_path::', 'mail_service::commands::consent::tests::', 'management_api::mail::tests::', 'resource_download::', 'cliproxy::')) {
+          foreach ($suite in @('workspace_path::', 'mail_service::commands::consent::tests::', 'management_api::mail::tests::', 'resource_download::', 'cliproxy::', 'peer_review::')) {
             & $testExecutable $suite --format pretty --color never | Tee-Object -Variable suiteResults
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (-not ($suiteResults -match '^test result: ok\. [1-9][0-9]* passed; 0 failed;')) {
@@ -403,7 +403,9 @@ jobs:
           foreach ($required in @(
             'test management_api::mail::tests::canonical_workspace_mail_delegation_round_trip ... ok',
             'test cliproxy::component::tests::tampered_or_oversized_on_demand_download_is_rejected_with_artifact_integrity ... ok',
-            'test cliproxy::component::tests::bundled_manifest_without_archive_downloads_on_demand_and_activates ... ok'
+            'test cliproxy::component::tests::bundled_manifest_without_archive_downloads_on_demand_and_activates ... ok',
+            'test peer_review::tests::startup_recovery_converges_in_flight_to_wait_for_user_with_zero_reruns ... ok',
+            'test peer_review::tests::http_management_routes_enforce_internal_token_and_safe_run_id ... ok'
           )) {
             if ($allSuiteResults -notcontains $required) {
               throw "Missing passing Windows test: $required"

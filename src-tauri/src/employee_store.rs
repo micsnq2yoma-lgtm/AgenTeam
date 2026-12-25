@@ -1096,7 +1096,7 @@ pub(crate) fn group_peer_ids(data_dir: &Path, sessions: &[Value]) -> HashSet<Str
     groups
 }
 
-fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
+pub(crate) fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
     if session
         .get("materializationState")
         .and_then(Value::as_str)
@@ -1104,7 +1104,9 @@ fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
     {
         return true;
     }
-    if crate::session_visibility::is_hidden_or_ephemeral(session) {
+    if crate::session_visibility::is_hidden_or_ephemeral(session)
+        || crate::session_visibility::is_peer_review_session(session)
+    {
         return true;
     }
     if matches!(

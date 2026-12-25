@@ -16,5 +16,6 @@
   "turnId": null,
   "transcriptState": null,
   "messageKind": null,
-  "meetingMeta": null
+  "meetingMeta": null,
+  "peerReviewCard": null
 }
