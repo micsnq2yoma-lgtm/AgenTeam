@@ -1,6 +1,8 @@
 name: AgenTeam macOS release
 # Independent macOS Apple Silicon (aarch64) release workflow on the free
-# `macos-15` public runner pool. Completely decoupled from the Windows
+# `macos-26` public runner pool (Xcode 26 / macOS 26 SDK, required by
+# apple-metal v0.8.8's MTLSamplerReductionMode / lodBias Swift bridge).
+# Completely decoupled from the Windows
 # `release.yml` pipeline and `releases/latest.json`:
 #   - Manual-only (`workflow_dispatch`) so Windows tag releases never queue
 #     behind or share a run with macOS builds.
@@ -51,7 +53,7 @@ jobs:
   macos_arm64_unsigned:
     if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.mode == 'unsigned_internal' || (inputs.mode == 'auto' && github.ref_type != 'tag'))
     name: macOS arm64 unsigned internal DMG
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 360
     concurrency:
       group: agenteam-release-macos-unsigned-${{ inputs.ref_tag || github.ref_name }}
@@ -77,6 +79,20 @@ jobs:
         with:
           ref: ${{ inputs.ref_tag || github.ref_name }}
           persist-credentials: false
+      - name: Verify macOS 26 SDK toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          echo "Active developer dir: $(xcode-select -p)"
+          echo "Xcode: $(xcodebuild -version | awk 'NR==1 {print $1, $2}')"
+          SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          SDK_MAJOR="${SDK_VERSION%%.*}"
+          echo "macOS SDK: ${SDK_VERSION}"
+          if [ "${SDK_MAJOR}" -lt 26 ]; then
+            echo "ERROR: macOS 26 SDK or newer is required (apple-metal v0.8.8 uses MTLSamplerReductionMode and lodBias), got ${SDK_VERSION}" >&2
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -202,7 +218,7 @@ jobs:
   macos_arm64_signed:
     if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.mode == 'signed_notarized' || (inputs.mode == 'auto' && github.ref_type == 'tag'))
     name: macOS arm64 signed & notarized
-    runs-on: macos-15
+    runs-on: macos-26
     environment: agenteam-signing
     outputs:
       artifact_ready: ${{ steps.signing_gate.outputs.signing_ready }}
@@ -280,6 +296,21 @@ jobs:
         with:
           ref: ${{ inputs.ref_tag || github.ref_name }}
           persist-credentials: false
+      - name: Verify macOS 26 SDK toolchain
+        if: steps.signing_gate.outputs.signing_ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          echo "Active developer dir: $(xcode-select -p)"
+          echo "Xcode: $(xcodebuild -version | awk 'NR==1 {print $1, $2}')"
+          SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          SDK_MAJOR="${SDK_VERSION%%.*}"
+          echo "macOS SDK: ${SDK_VERSION}"
+          if [ "${SDK_MAJOR}" -lt 26 ]; then
+            echo "ERROR: macOS 26 SDK or newer is required (apple-metal v0.8.8 uses MTLSamplerReductionMode and lodBias), got ${SDK_VERSION}" >&2
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         if: steps.signing_gate.outputs.signing_ready == 'true'
         with:

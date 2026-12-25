@@ -235,15 +235,29 @@ test('ISS-017 macOS release workflows are decoupled from release.yml and uphold 
   assert.equal(macosWorkflow.permissions.contents, 'read');
   assert.equal(macosWorkflow.concurrency.group, 'agenteam-release-macos-${{ inputs.ref_tag || github.ref_name }}');
   assert.equal(macosWorkflow.concurrency['cancel-in-progress'], false);
-  assert.doesNotMatch(macosWorkflowText, /macos-26|self-hosted/i);
+  assert.doesNotMatch(macosWorkflowText, /self-hosted/i);
+  assert.doesNotMatch(
+    macosWorkflowText,
+    /runs-on:\s*macos-15(?:\s|$)/,
+    'release-macos.yml must not run on macos-15 (Xcode 16 / macOS 15 SDK lacks MTLSamplerReductionMode required by apple-metal v0.8.8)'
+  );
   assert.deepEqual(Object.keys(macosWorkflow.jobs), ['macos_arm64_unsigned', 'macos_arm64_signed', 'publish_macos_r2']);
   assert.equal(macosWorkflow.jobs.prepare, undefined, 'no shared prepare job may force agenteam-signing on unsigned runs');
   assert.doesNotMatch(macosWorkflowText, /needs\.prepare/);
 
-  // Both build tracks run on the free macos-15 public pool with queue headroom
+  // Both build tracks run on the free macos-26 public pool (Xcode 26 / macOS 26 SDK,
+  // required by apple-metal v0.8.8) with queue headroom, and fail fast if the SDK drifts
   for (const jobId of ['macos_arm64_unsigned', 'macos_arm64_signed']) {
-    assert.equal(macosWorkflow.jobs[jobId]['runs-on'], 'macos-15');
+    assert.equal(macosWorkflow.jobs[jobId]['runs-on'], 'macos-26');
     assert.equal(macosWorkflow.jobs[jobId]['timeout-minutes'], 360);
+    const sdkStep = macosWorkflow.jobs[jobId].steps.find(
+      step => step.name === 'Verify macOS 26 SDK toolchain'
+    );
+    assert.ok(sdkStep, `${jobId} must verify the active Xcode / macOS 26 SDK before building`);
+    assert.match(sdkStep.run, /xcodebuild -version/);
+    assert.match(sdkStep.run, /xcrun --sdk macosx --show-sdk-version/);
+    assert.match(sdkStep.run, /SDK_MAJOR\}?" -lt 26/);
+    assert.match(sdkStep.run, /exit 1/);
   }
 
   // Unsigned internal track is physically decoupled from agenteam-signing:
