@@ -21,6 +21,10 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import type { RuntimeType } from '../../../shared/types/runtime';
 import { isProjectArchived, isProjectVisibleToUser, type ModelAliases } from '../../../shared/config-types';
 import { executionTargetFromLegacyMetadata } from '../../../shared/executionTarget';
+import {
+  formatFallbackModelDisplayName,
+  resolveProviderModelDisplayName,
+} from '@/utils/modelDisplayName';
 import type { MeetingTeamDirectoryEntry } from '../../../shared/meetingMentions';
 import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import type {
@@ -221,12 +225,11 @@ export default function MeetingPage({ meetingSessionId, title, onOpenSession }: 
     const globalModelId =
       config.defaultModelSelection?.model
       ?? globalProvider?.models[0]?.model;
-    const globalModelRecord = globalProvider?.models.find((m) => m.model === globalModelId);
     return {
       provider: globalProvider,
       providerId: globalProvider?.id,
       model: globalModelId,
-      label: globalModelRecord?.modelName || globalModelId || '跟随全局',
+      label: resolveProviderModelDisplayName(globalProvider, globalModelId, '跟随全局'),
     };
   }, [config.defaultModelSelection, config.defaultProviderId, providers, visibleProviders]);
 
@@ -291,7 +294,8 @@ export default function MeetingPage({ meetingSessionId, title, onOpenSession }: 
     for (const project of projects) {
       if (!project.agentId) continue;
       const agent = config ? getAgentById(config, project.agentId) : undefined;
-      const modelName = agent?.model || project.model || '';
+      const rawModel = agent?.model || project.model || '';
+      const modelName = rawModel ? formatFallbackModelDisplayName(rawModel, agent?.runtime) : '';
       if (modelName) {
         map.set(project.agentId, modelName);
       }
