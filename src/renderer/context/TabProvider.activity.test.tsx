@@ -4418,4 +4418,166 @@ describe('TabProvider question receipts and Task history ownership', () => {
     emit('chat:init', { sessionId, sessionState: 'idle' });
     expect(get().queuedMessages).toEqual([]);
   });
+
+  it('DEF-028: preserves live chat:agent-error and clears sending loading when initial restore overtakes dispatch_failed retraction', async () => {
+    const sessionId = 'session-def028-restore-race';
+    const requestId = 'req-def028-1';
+    let resolveSessionGet!: (response: Response) => void;
+    let resolveSend!: (response: Response) => void;
+
+    tauriHarness.proxyFetch.mockImplementation((url, init) => {
+      const target = String(url);
+      if (target.includes(`/sessions/${sessionId}`) && (!init?.method || init.method === 'GET')) {
+        return new Promise<Response>((resolve) => {
+          resolveSessionGet = resolve;
+        });
+      }
+      if (target.endsWith('/chat/send') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true })));
+    });
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+
+    // 1. User sends a desktop message first (matches real-device log L3823),
+    //    then SSE chat:init triggers an in-flight initial persisted restore (L3830-3832).
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = get().sendMessage(
+        'CC-FULLAGENCY Claude Code bypassPermissions test',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        requestId,
+      );
+    });
+    await waitFor(() => expect(resolveSend).toBeTypeOf('function'));
+    expect(get().isLoading).toBe(true);
+
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'idle', snapshotRevision: 1 });
+    await waitFor(() => expect(resolveSessionGet).toBeTypeOf('function'));
+
+    // 2. Sidecar fails closed before spawning CLI: emits live-revisioned
+    //    chat:messages-retracted (buffered while restoring) and unrevisioned chat:agent-error.
+    emit(
+      'chat:messages-retracted',
+      {
+        messageIds: ['user-def028-1'],
+        clientRequestIds: [requestId],
+        retractedStreamingTail: false,
+        cause: 'dispatch_failed',
+      },
+      { sessionId, liveRevision: 2 },
+    );
+    const denialError =
+      'COORDINATOR_WRITE_DENIED: select read-only mode or delegate via agenteam employee send.';
+    emit('chat:agent-error', { message: denialError, userMessageId: 'user-def028-1' });
+
+    // 3. 1ms later, the in-flight initial restore returns empty snapshot at revision >= 2.
+    await act(async () => {
+      resolveSessionGet(
+        new Response(
+          JSON.stringify({
+            success: true,
+            session: {
+              id: sessionId,
+              agentDir: '/tmp/workspace',
+              runtime: 'claude-code',
+              transcriptFormat: 2,
+              snapshotRevision: 2,
+              liveSessionState: 'idle',
+              messages: [],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+    await act(async () => {
+      resolveSend(new Response(JSON.stringify({ success: true })));
+      await sendPromise;
+    });
+
+    // Must NOT clear the just-received agentError, and must NOT stay stuck in "thinking"/loading.
+    expect(get().agentError).toBe(denialError);
+    expect(get().isLoading).toBe(false);
+    expect(get().sessionState).toBe('idle');
+    expect(
+      get().messages.some((m) => m.deliveryStatus === 'sending'),
+    ).toBe(false);
+  });
+
+  it('DEF-028: clears in-flight optimistic sending loading immediately on chat:agent-error before /chat/send HTTP settles', async () => {
+    const sessionId = 'session-def028-agent-error-clears-sending';
+    const requestId = 'req-def028-2';
+    let resolveSend!: (response: Response) => void;
+
+    tauriHarness.proxyFetch.mockImplementation((url, init) => {
+      if (String(url).endsWith('/chat/send') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          resolveSend = resolve;
+        });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true })));
+    });
+
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'idle' });
+
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = get().sendMessage(
+        'Will fail closed immediately',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        requestId,
+      );
+    });
+    await waitFor(() => expect(resolveSend).toBeTypeOf('function'));
+    expect(get().isLoading).toBe(true);
+
+    emit('chat:agent-error', {
+      message: 'COORDINATOR_WRITE_DENIED: select read-only mode or delegate via agenteam employee send.',
+    });
+
+    expect(get().isLoading).toBe(false);
+    expect(get().sessionState).toBe('idle');
+    expect(get().messages.some((m) => m.deliveryStatus === 'sending')).toBe(false);
+
+    await act(async () => {
+      resolveSend(new Response(JSON.stringify({ success: true })));
+      await sendPromise;
+    });
+    expect(get().isLoading).toBe(false);
+  });
 });

@@ -1077,6 +1077,7 @@
     "agentError": {
       "title": "AI 调用失败：",
       "antigravityQuotaExhausted": "Antigravity 额度已用尽",
+      "coordinatorWriteDenied": "当前智能体已启用只读护栏，禁止在非只读模式下直接写入代码。请切换为只读/规划模式，或通过 agenteam employee send 委派给执行智能体。",
       "imageTooLargePrefix": "工具截图超过模型处理限制，",
       "rewindAction": "点击时间回溯到之前",
       "resend": "重新发送"

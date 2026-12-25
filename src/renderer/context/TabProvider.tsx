@@ -1605,6 +1605,10 @@ export default function TabProvider({
   const [runtimeDiagnostics, setRuntimeDiagnostics] =
     useState<RuntimeDiagnostics | null>(null);
   const [agentError, setAgentErrorState] = useState<string | null>(null);
+  // Track which liveRevisionFence restoreToken was active when a live
+  // chat:agent-error arrived so an in-flight initial persisted restore that
+  // settles milliseconds later cannot wipe out the newly received error.
+  const agentErrorRestoreTokenRef = useRef<number | null>(null);
   const [agentErrorUserMessageId, rawSetAgentErrorUserMessageId] = useState<
     string | null
   >(null);
@@ -1620,6 +1624,9 @@ export default function TabProvider({
   }, []);
   const setAgentError = useCallback(
     (value: SetStateAction<string | null>) => {
+      if (value === null) {
+        agentErrorRestoreTokenRef.current = null;
+      }
       setAgentErrorUserMessageId(null);
       setAgentErrorState(value);
     },
@@ -5064,6 +5071,26 @@ export default function TabProvider({
           if (payload?.message) {
             if (payload.message === NATIVE_RESUME_BOUNDARY_MESSAGE) toast?.error(payload.message);
             recoverStreamingUi('failed');
+            // Converge any optimistic desktop sending rows to failed immediately
+            // so `isLoading` (which includes `deliveryStatus === 'sending'`) cannot
+            // stay stuck in "thinking…" if chat:agent-error arrives before the
+            // /chat/send HTTP response or while chat:messages-retracted is fenced.
+            const currentPending = pendingDesktopMessagesRef.current;
+            if (currentPending.some((row) => row.deliveryStatus === 'sending')) {
+              const nextPending = currentPending.map((row) => {
+                if (row.deliveryStatus !== 'sending') return row;
+                const reqId = row.metadata?.clientRequestId;
+                if (reqId) retractedClientRequestIdsRef.current.add(reqId);
+                return {
+                  ...row,
+                  deliveryStatus: 'failed' as const,
+                  deliveryUnconfirmed: false,
+                };
+              });
+              setPendingDesktopMessages(nextPending);
+              pendingAttachmentsRef.current = null;
+            }
+            agentErrorRestoreTokenRef.current = liveRevisionFenceRef.current.restoreToken;
             setAgentError(payload.message);
             setAgentErrorUserMessageId(payload.userMessageId ?? null);
           }
@@ -7719,10 +7746,21 @@ export default function TabProvider({
           return false;
         }
 
+        const snapshotRevision = response.session.snapshotRevision ?? 0;
+        // Buffered chat:messages-retracted events with liveRevision <= snapshotRevision
+        // are already reflected in the restored server history, so completeLiveRevisionRestore
+        // omits them from `replay`. Capture them first so client-only optimistic state
+        // (pendingDesktopMessages / retractedClientRequestIdsRef / lastDispatchFailedDraft)
+        // still reconciles cleanly when the restore settles.
+        const coveredBufferedRetractions = liveRevisionFenceRef.current.buffered.filter(
+          (event) =>
+            event.eventName === 'chat:messages-retracted' &&
+            event.liveRevision <= snapshotRevision,
+        );
         const restoreCompletion = completeLiveRevisionRestore(
           liveRevisionFenceRef.current,
           restoreToken,
-          response.session.snapshotRevision ?? 0,
+          snapshotRevision,
         );
         if (restoreCompletion.stale) return false;
         if (restoreCompletion.needsResync) {
@@ -7880,7 +7918,9 @@ export default function TabProvider({
           setSdkSlashCommands([]);
           setSystemStatus(null);
           setSystemNotice(null);
-          setAgentError(null);
+          if (agentErrorRestoreTokenRef.current !== restoreToken) {
+            setAgentError(null);
+          }
           setLastTerminalReason(null);
           setRuntimeDiagnostics(null);
           currentSessionIdRef.current = targetSessionId;
@@ -7913,6 +7953,9 @@ export default function TabProvider({
           connectionGeneration,
           error: null,
         });
+        for (const event of coveredBufferedRetractions) {
+          applySseEvent(event.eventName, event.data);
+        }
         for (const event of restoreCompletion.replay) {
           applySseEvent(event.eventName, event.data);
         }

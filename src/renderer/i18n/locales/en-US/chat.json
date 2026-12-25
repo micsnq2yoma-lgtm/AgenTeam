@@ -1077,6 +1077,7 @@
     "agentError": {
       "title": "AI call failed: ",
       "antigravityQuotaExhausted": "Antigravity quota exhausted",
+      "coordinatorWriteDenied": "Read-only guardrail is enabled for this agent and blocks direct code writes outside read-only mode. Switch to Plan / read-only mode, or delegate via agenteam employee send.",
       "imageTooLargePrefix": "The tool screenshot exceeds the model limit. ",
       "rewindAction": "Rewind to before this turn",
       "resend": "Resend"
