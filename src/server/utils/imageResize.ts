@@ -58,7 +58,7 @@ type SharpFactory = (input: Buffer | Uint8Array, options?: SharpOptions) => Shar
 let cachedSharp: SharpFactory | null = null;
 let sharpLoadError: Error | null = null;
 
-function loadSharp(): SharpFactory {
+export function loadSharp(): SharpFactory {
   if (cachedSharp) return cachedSharp;
   if (sharpLoadError) throw sharpLoadError;
   const entry = getBundledSharpEntryPoint();

@@ -1,5 +1,12 @@
+import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionMessage } from '../types/session';
+
+// Simulate production esbuild bundle where bare `import('sharp')` fails because
+// `@img/sharp-<triple>/sharp.node` cannot resolve relative to `server-dist.js`.
+vi.mock('sharp', () => {
+  throw new Error('Cannot find native sharp.node from bundled server-dist.js');
+});
 import type { ResolvedImagePayload } from './types';
 import {
   ANTIGRAVITY_INLINE_MEDIA_EXCEEDED_USER_MESSAGE,
@@ -216,5 +223,42 @@ describe('media-budget-guard', () => {
     // Current user message should appear only ONCE (not repeated inside excerpt)
     expect(prompt.split('现在给出优化建议').length - 1).toBe(1);
     expect(prompt).not.toContain('data:image/');
+  });
+
+  it('aggressive fallback compression uses bundled loadSharp() instead of bare import("sharp") (ISS-043 2B)', async () => {
+    const nodeRequire = createRequire(import.meta.url);
+    const realSharp = nodeRequire('sharp') as typeof import('sharp');
+    // Build a real 1200x1200 PNG (under resizeImageIfNeeded's 1568px & 3.75MB thresholds,
+    // so pass-1 leaves it unchanged and pass-2 `compressImageAggressively` MUST execute).
+    const width = 1200;
+    const height = 1200;
+    const rawRgb = Buffer.alloc(width * height * 3);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * 3;
+        rawRgb[idx] = (x * 7 + y * 3) & 0xff;
+        rawRgb[idx + 1] = (x * 5 + y * 11) & 0xff;
+        rawRgb[idx + 2] = (x * 13 + y * 17) & 0xff;
+      }
+    }
+    const pngBuf = await realSharp(rawRgb, { raw: { width, height, channels: 3 } })
+      .png({ compressionLevel: 1 })
+      .toBuffer();
+
+    const bigImg: ResolvedImagePayload = {
+      name: 'huge.png',
+      mimeType: 'image/png',
+      data: pngBuf.toString('base64'),
+    };
+    // Budget smaller than PNG, larger than aggressive 1024px q=65 JPEG
+    const maxTotalBytes = Math.floor(pngBuf.length / 2);
+
+    const result = await prepareAntigravityImagesWithinBudget([bigImg], {
+      maxTotalBytes,
+    });
+
+    expect(result).toHaveLength(1);
+    expect(result[0].mimeType).toBe('image/jpeg');
+    expect(estimateBase64ByteLength(result[0].data)).toBeLessThanOrEqual(maxTotalBytes);
   });
 });

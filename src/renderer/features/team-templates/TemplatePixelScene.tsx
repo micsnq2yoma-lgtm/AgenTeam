@@ -11,8 +11,8 @@
  */
 
 import { memo, useEffect, useRef } from 'react';
-import { characterFrame, type Pixel, type PixelAction } from '@/features/team-office/pixel/characters';
-import type { ModelFamily } from '@/features/team-office/pixel/types';
+import { characterFrame, type Pixel, type PixelAction } from './pixel/characters';
+import type { ModelFamily } from './pixel/types';
 import type { TeamTemplateId } from './builtinTemplates';
 
 interface TemplatePixelSceneProps {

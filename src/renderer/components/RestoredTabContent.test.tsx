@@ -108,7 +108,6 @@ function bindings(overrides: Partial<BuiltinTabBindings> = {}): BuiltinTabBindin
       onRouteConsumed: vi.fn(),
     },
     agentnetwork: { onOpenSettings: vi.fn() },
-    teamoffice: { onOpenEmployee: vi.fn(), onHireEmployee: vi.fn() },
     meeting: { onOpenSession: vi.fn() },
     projectmanagement: { onOpenSession: vi.fn(), onOpenWorkspace: vi.fn() },
     bots: null,

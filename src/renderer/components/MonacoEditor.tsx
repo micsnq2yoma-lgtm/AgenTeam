@@ -18,7 +18,7 @@ import {
   SearchIcon,
   TextSelectIcon,
 } from '@/components/icons';
-import * as monaco from 'monaco-editor';
+import monaco from './monacoCurated';
 import { retainFocusOnMouseDown } from '@/utils/focusRetention';
 import {
     closestMonacoFindButton,

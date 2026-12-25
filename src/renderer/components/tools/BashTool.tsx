@@ -9,7 +9,7 @@ import {
 import { useId, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { SyntaxHighlighter } from '../markdown/prismLight';
 
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
 import { useBackgroundTaskTerminalStatus } from '@/hooks/useBackgroundTaskTerminalStatus';

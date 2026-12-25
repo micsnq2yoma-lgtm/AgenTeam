@@ -10,8 +10,8 @@ const prism = vi.hoisted(() => ({
   renders: 0,
 }));
 
-vi.mock('react-syntax-highlighter', () => ({
-  Prism: ({ language, children }: { language: string; children: string }) => {
+vi.mock('react-syntax-highlighter', () => {
+  const renderMockPrism = ({ language, children }: { language: string; children: string }) => {
     prism.languages.push(language);
     prism.renders += 1;
     return (
@@ -19,8 +19,13 @@ vi.mock('react-syntax-highlighter', () => ({
         {children}
       </pre>
     );
-  },
-}));
+  };
+  return {
+    Prism: renderMockPrism,
+    PrismLight: renderMockPrism,
+    createElement: () => null,
+  };
+});
 
 import CodeBlock, { STREAMING_HIGHLIGHT_IDLE_MS } from './CodeBlock';
 

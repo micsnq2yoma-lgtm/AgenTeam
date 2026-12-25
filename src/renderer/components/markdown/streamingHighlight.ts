@@ -1,7 +1,6 @@
 import { createElement, Fragment } from 'react';
-import { refractor } from 'refractor/all';
 import type { RootContent } from 'hast';
-import { createElement as createSyntaxElement, type SyntaxHighlighterProps } from 'react-syntax-highlighter';
+import { createSyntaxElement, refractor, type SyntaxHighlighterProps } from './prismLight';
 
 type Renderer = NonNullable<SyntaxHighlighterProps['renderer']>;
 type Cut = { index: number; line: number };

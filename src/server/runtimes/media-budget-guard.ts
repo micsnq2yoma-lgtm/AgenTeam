@@ -27,7 +27,7 @@ import {
 } from '../../shared/sessionContinuation';
 import { projectSessionTextMessage } from '../session-text-message';
 import type { SessionMessage } from '../types/session';
-import { resizeImageIfNeeded } from '../utils/imageResize';
+import { loadSharp, resizeImageIfNeeded } from '../utils/imageResize';
 import type { ResolvedImagePayload } from './types';
 
 /** Hard per-request inline media limit enforced by Antigravity CLI (24 MiB). */
@@ -316,8 +316,7 @@ async function compressImageAggressively(
   image: ResolvedImagePayload,
 ): Promise<ResolvedImagePayload> {
   try {
-    const sharpMod = await import('sharp');
-    const sharp = sharpMod.default;
+    const sharp = loadSharp();
     const raw = Buffer.from(image.data, 'base64');
     const compressed = await sharp(raw)
       .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
