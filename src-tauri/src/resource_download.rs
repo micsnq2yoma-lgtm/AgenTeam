@@ -15,13 +15,16 @@ pub(crate) enum DownloadError {
     Http(u16),
     Transport(String),
     SizeLimit,
+    Integrity(String),
     Storage(String),
 }
 impl std::fmt::Display for DownloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Http(status) => write!(f, "[resource-download] HTTP {status}"),
-            Self::Transport(message) | Self::Storage(message) => f.write_str(message),
+            Self::Transport(message) | Self::Integrity(message) | Self::Storage(message) => {
+                f.write_str(message)
+            }
             Self::SizeLimit => f.write_str("[resource-download] Artifact exceeded max size"),
         }
     }
@@ -202,7 +205,8 @@ impl Partial {
         &mut self,
         r: &Response,
         expected: Option<u64>,
-    ) -> io::Result<(Action, Option<u64>)> {
+    ) -> Result<(Action, Option<u64>), DownloadError> {
+        let storage = |e: io::Error| DownloadError::Storage(e.to_string());
         let status = r.status().as_u16();
         let range = header(r, CONTENT_RANGE)
             .and_then(|s| s.split_once(' '))
@@ -220,11 +224,15 @@ impl Partial {
         if r.headers().contains_key(CONTENT_ENCODING)
             && header(r, CONTENT_ENCODING) != Some("identity")
         {
-            return Err(invalid());
+            return Err(DownloadError::Integrity(
+                "Unexpected artifact content encoding".into(),
+            ));
         }
         let len = r.content_length();
         if status == 206 {
-            let old = self.state.as_ref().ok_or_else(invalid)?;
+            let old = self.state.as_ref().ok_or_else(|| {
+                DownloadError::Integrity("Unexpected 206 response without partial state".into())
+            })?;
             let total = old.total;
             let key = if old.validator.starts_with('"') {
                 ETAG
@@ -239,18 +247,30 @@ impl Partial {
                 self.reset();
                 return Ok((Action::Restart, None));
             }
-            self.file = Some(OpenOptions::new().append(true).open(&self.path)?);
+            self.file = Some(
+                OpenOptions::new()
+                    .append(true)
+                    .open(&self.path)
+                    .map_err(storage)?,
+            );
             return Ok((Action::Stream, Some(total)));
         }
         if status != 200 || r.headers().contains_key(CONTENT_RANGE) {
-            return Err(invalid());
+            return Err(DownloadError::Integrity(
+                "Unexpected HTTP response for artifact".into(),
+            ));
         }
         self.reset();
-        let total = expected.or(len);
-        if total.is_some_and(|n| n > self.limit) || expected.zip(len).is_some_and(|(a, b)| a != b) {
-            return Err(invalid());
+        if len.is_some_and(|n| n > self.limit) || expected.is_some_and(|n| n > self.limit) {
+            return Err(DownloadError::SizeLimit);
         }
-        self.file = Some(File::create_new(&self.path)?);
+        if expected.zip(len).is_some_and(|(a, b)| a != b) {
+            return Err(DownloadError::Integrity(
+                "Artifact content length mismatch".into(),
+            ));
+        }
+        let total = expected.or(len);
+        self.file = Some(File::create_new(&self.path).map_err(storage)?);
         if let (Some(total), Some(v)) = (total, validator(r)) {
             self.state = Some(Record {
                 url_sha256: self.identity.clone(),
@@ -275,23 +295,28 @@ impl Partial {
         }
         Ok(())
     }
-    pub(crate) fn write(&mut self, b: &[u8]) -> io::Result<()> {
+    pub(crate) fn write(&mut self, b: &[u8]) -> Result<(), DownloadError> {
+        let storage = |e: io::Error| DownloadError::Storage(e.to_string());
         let next = self
             .written
             .checked_add(b.len() as u64)
-            .ok_or_else(invalid)?;
+            .ok_or(DownloadError::SizeLimit)?;
         if next > self.limit || self.state.as_ref().is_some_and(|r| next > r.total) {
             self.reset();
-            return Err(invalid());
+            return Err(DownloadError::SizeLimit);
         }
-        self.file.as_mut().ok_or_else(invalid)?.write_all(b)?;
+        self.file
+            .as_mut()
+            .ok_or_else(|| DownloadError::Storage("Partial download file is not open".into()))?
+            .write_all(b)
+            .map_err(storage)?;
         self.written = next;
         if self
             .state
             .as_ref()
             .is_some_and(|r| r.written == 0 || next - r.written >= 1024 * 1024 || next == r.total)
         {
-            self.checkpoint()?
+            self.checkpoint().map_err(storage)?;
         }
         Ok(())
     }
@@ -356,12 +381,13 @@ pub(crate) async fn download_to_file_with_hash(
                 .send()
                 .await
                 .map_err(|e| DownloadError::Transport(e.without_url().to_string()))?;
-            validate(response.url().as_str()).map_err(DownloadError::Storage)?;
+            validate(response.url().as_str()).map_err(DownloadError::Integrity)?;
             match response.status().as_u16() {
                 200 | 206 | 416 => {}
                 s => return Err(DownloadError::Http(s)),
             }
-            let (action, total) = part.accept(&response, size).map_err(storage)?;
+            let declared_content_length = response.content_length();
+            let (action, total) = part.accept(&response, size)?;
             if action == Action::Restart {
                 continue;
             }
@@ -372,11 +398,17 @@ pub(crate) async fn download_to_file_with_hash(
                     .await
                     .map_err(|e| DownloadError::Transport(e.without_url().to_string()))?
                 {
-                    part.write(&chunk).map_err(storage)?;
+                    part.write(&chunk)?;
                     on_progress(part.written, total);
                 }
             }
             if total.is_some_and(|n| n != part.written) {
+                if declared_content_length.is_none() && size.is_some_and(|n| n != part.written) {
+                    part.reset();
+                    return Err(DownloadError::Integrity(
+                        "Artifact size mismatch".into(),
+                    ));
+                }
                 return Err(DownloadError::Transport(
                     "Incomplete artifact stream".into(),
                 ));
@@ -387,7 +419,7 @@ pub(crate) async fn download_to_file_with_hash(
                 if action == Action::Complete && attempt == 0 {
                     continue;
                 }
-                return Err(DownloadError::Storage("Artifact SHA-256 mismatch".into()));
+                return Err(DownloadError::Integrity("Artifact SHA-256 mismatch".into()));
             }
             part.publish(path).map_err(storage)?;
             return Ok((part.written, digest));
@@ -550,7 +582,7 @@ mod resume_tests {
         );
         assert!(req.contains("if-range: \"v1\""));
         if tamper {
-            assert!(result.is_err());
+            assert!(matches!(result, Err(DownloadError::Integrity(_))));
             assert!(!dest.exists())
         } else {
             result.unwrap();

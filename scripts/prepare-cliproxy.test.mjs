@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, cpSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, cpSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -28,51 +28,35 @@ function fixture(t) {
   return root;
 }
 for (const platform of Object.keys(source.platforms)) {
-  test(`clean ${platform} build downloads pinned bytes and warm build is offline`, async t => {
+  test(`clean ${platform} build stages signed trust anchors offline without artifact.zip and removes stale archive`, async t => {
     const repoRoot = fixture(t); let calls = 0;
+    const out = join(repoRoot, 'src-tauri/resources/cliproxy');
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, 'artifact.zip'), 'stale-archive');
     const options = { repoRoot, platform, distributionDir: '', fetchImpl: async () => { calls++; return new Response(bytes); } };
     await prepareCliproxy(options);
-    assert.equal(calls, 1);
-    const out = join(repoRoot, 'src-tauri/resources/cliproxy');
-    assert.deepEqual(readFileSync(join(out, 'artifact.zip')), bytes);
-    rmSync(out, { recursive: true });
-    await prepareCliproxy({ ...options, fetchImpl: () => { throw new Error('offline'); } });
-    assert.deepEqual(readFileSync(join(out, 'artifact.zip')), bytes);
-    const cached = join(repoRoot, 'src-tauri/resources/cliproxy-cache/artifacts', `${sha256}.zip`);
-    writeFileSync(cached, 'corrupt');
-    await prepareCliproxy(options);
-    assert.equal(calls, 2);
+    assert.equal(calls, 0);
+    assert.equal(existsSync(join(out, 'manifest-v1.json')), true);
+    assert.equal(existsSync(join(out, 'manifest-v1.json.sig')), true);
+    assert.equal(existsSync(join(out, 'artifact.zip')), false);
   });
 }
-test('download failure does not replace staged bundle; next attempt can succeed', async t => {
-  const repoRoot = fixture(t); const platform = 'win32-x64';
-  const out = join(repoRoot, 'src-tauri/resources/cliproxy'); mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, 'artifact.zip'), 'previous');
-  await assert.rejects(prepareCliproxy({ repoRoot, platform, distributionDir: '', fetchImpl: async () => new Response('bad') }), /integrity|size/);
-  assert.equal(readFileSync(join(out, 'artifact.zip'), 'utf8'), 'previous');
-  await prepareCliproxy({ repoRoot, platform, distributionDir: '', fetchImpl: async () => new Response(bytes) });
-  assert.deepEqual(readFileSync(join(out, 'artifact.zip')), bytes);
-});
-test('explicit distribution is offline and never silently falls back to network', async t => {
+test('explicit distribution is offline, validates local archive fail-closed, and never writes artifact.zip', async t => {
   const repoRoot = fixture(t); const distributionDir = join(repoRoot, 'custom distribution');
   cpSync(join(repoRoot, '.github/cliproxy'), distributionDir, { recursive: true });
+  const out = join(repoRoot, 'src-tauri/resources/cliproxy');
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'artifact.zip'), 'stale-archive');
   const options = { repoRoot, platform: 'win32-x64', distributionDir, fetchImpl: () => { throw new Error('unexpected network'); } };
   await assert.rejects(prepareCliproxy(options), /ENOENT/);
+  assert.equal(readFileSync(join(out, 'artifact.zip'), 'utf8'), 'stale-archive');
   const name = `${source.version}-win32-x64-${sha256}.zip`;
+  writeFileSync(join(distributionDir, name), 'bad');
+  await assert.rejects(prepareCliproxy(options), /integrity|size/);
+  assert.equal(readFileSync(join(out, 'artifact.zip'), 'utf8'), 'stale-archive');
   writeFileSync(join(distributionDir, name), bytes);
   await prepareCliproxy(options);
-  writeFileSync(join(distributionDir, name), 'bad');
-  await assert.rejects(prepareCliproxy(options), /integrity/);
-});
-
-test('one invocation recovers from a transient response and caches only the successful payload', async t => {
-  const repoRoot = fixture(t);
-  let calls = 0;
-  await prepareCliproxy({ repoRoot, platform: 'win32-x64', fetchImpl: async () => {
-    calls++;
-    return calls === 1 ? new Response('busy', { status: 503 }) : new Response(bytes);
-  } });
-  assert.equal(calls, 2);
-  await prepareCliproxy({ repoRoot, platform: 'win32-x64', fetchImpl: async () => { throw new Error('must use cache'); } });
-  assert.deepEqual(readFileSync(join(repoRoot, 'src-tauri/resources/cliproxy/artifact.zip')), bytes);
+  assert.equal(existsSync(join(out, 'manifest-v1.json')), true);
+  assert.equal(existsSync(join(out, 'manifest-v1.json.sig')), true);
+  assert.equal(existsSync(join(out, 'artifact.zip')), false);
 });

@@ -10,7 +10,8 @@ $root = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 $targets = @(
     'integrated-runtimes\dsh', 'speech-inference', 'myagents-document-worker.exe', 'tsx-runtime',
     'node_modules\@playwright\mcp', 'node_modules\playwright', 'node_modules\playwright-core',
-    'shared', 'cli', 'document-processing', 'nodejs', 'bundled-skills', 'bundled-agents', 'bundled-workspaces'
+    'shared', 'cli', 'document-processing', 'nodejs', 'bundled-skills', 'bundled-agents', 'bundled-workspaces',
+    'cliproxy'
 )
 
 function Assert-PlainPath([string]$Path) {

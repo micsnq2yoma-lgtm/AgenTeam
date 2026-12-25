@@ -1,8 +1,8 @@
 // Required context: specs/tech_docs/managed_cliproxy.md.
 // Setup, local builds and CI consume the same signed repository snapshot.
 // Publication/signing is a separate operation; these bytes are never executed.
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { downloadBuildResource } from './build-resource-download.mjs';
@@ -43,7 +43,6 @@ export async function prepareCliproxy({
   platform = `${process.platform}-${process.arch}`,
   repoRoot = repo,
   distributionDir = process.env.AGENTEAM_CLIPROXY_DISTRIBUTION_DIR,
-  fetchImpl,
 } = {}) {
   // CLIProxy has no Linux distribution; the Rust target gate agrees.
   if (['linux-x64', 'linux-arm64'].includes(platform)) return;
@@ -56,36 +55,20 @@ export async function prepareCliproxy({
   const artifact = bundledArtifact(JSON.parse(manifest),
     JSON.parse(readFileSync(join(repoRoot, 'src/shared/managed-cliproxy-source.json'))),
     JSON.parse(readFileSync(join(repoRoot, 'package.json'))), platform);
-  let bytes;
   if (distributionDir) {
     // An explicit local distribution is authoritative and offline. Never mask
-    // its missing/corrupt inputs by downloading a different distribution.
-    bytes = readFileSync(join(snapshot, basename(new URL(artifact.url).pathname)));
+    // its missing/corrupt inputs by skipping local archive verification.
+    const bytes = readFileSync(join(snapshot, basename(new URL(artifact.url).pathname)));
     if (!validArtifact(bytes, artifact)) throw new Error('CLIProxy distribution artifact integrity mismatch');
-  } else {
-    const cache = join(repoRoot, 'src-tauri/resources/cliproxy-cache/artifacts', `${artifact.sha256}.zip`);
-    bytes = existsSync(cache) ? readFileSync(cache) : null;
-    if (!bytes || !validArtifact(bytes, artifact)) {
-      console.log(`[resource:cliproxy ${platform}] MISS: downloading pinned CLIProxy ${artifact.sha256.slice(0, 12)}…`);
-      bytes = await fetchArtifact(artifact, fetchImpl);
-      mkdirSync(dirname(cache), { recursive: true });
-      const temporary = `${cache}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temporary, bytes, { flag: 'wx' });
-        renameSync(temporary, cache);
-      } finally { rmSync(temporary, { force: true }); }
-    } else {
-      console.log(`[resource:cliproxy ${platform}] HIT: verified artifact hash`);
-    }
   }
   const out = join(repoRoot, 'src-tauri/resources/cliproxy');
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'manifest-v1.json'), manifest);
   writeFileSync(join(out, 'manifest-v1.json.sig'), signature);
-  writeFileSync(join(out, 'artifact.zip'), bytes);
+  rmSync(join(out, 'artifact.zip'), { force: true });
   // build_cliproxy.rs verifies the signature with the existing trust root
-  // before compilation. Preparation needs neither private keys nor minisign.
-  console.log(`Prepared signed ${platform} CLIProxy build inputs`);
+  // before compilation. Runtime downloads the signed artifact on demand.
+  console.log(`Prepared signed ${platform} CLIProxy manifest inputs (on-demand download)`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

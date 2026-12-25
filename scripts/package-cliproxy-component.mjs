@@ -171,7 +171,7 @@ function packageManifest(args) {
   console.log(`Signed ${manifest.controls.providerMode} manifest for ${records.map(r => r.platform).join(', ')}`);
 }
 
-function stageBundle(args) {
+export function stageBundle(args) {
   if (!args.from || !args.platform) throw new Error('stage requires --from <signed distribution directory> and --platform');
   const from = resolve(args.from);
   const manifestBytes = readFileSync(join(from, 'manifest-v1.json'));
@@ -189,10 +189,10 @@ function stageBundle(args) {
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'manifest-v1.json'), manifestBytes);
   writeFileSync(join(out, 'manifest-v1.json.sig'), signature);
-  writeFileSync(join(out, 'artifact.zip'), archive);
+  rmSync(join(out, 'artifact.zip'), { force: true });
   // Cryptographic verification uses the same Rust verifier at build and
   // execution; this script never introduces another signing trust root.
-  console.log(`Staged ${args.platform} CLIProxy bundle`);
+  console.log(`Staged ${args.platform} CLIProxy manifest trust anchors`);
 }
 
 function main() {

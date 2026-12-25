@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { checkArchive, validateApproval } from './package-cliproxy-component.mjs';
+import { checkArchive, stageBundle, validateApproval } from './package-cliproxy-component.mjs';
 import { assertPublicationRevision, publicationPlan } from './publish-cliproxy-component.mjs';
 import { compareVersions, selectRelease, selectBundledRelease, mergeReleases } from './cliproxy-release-policy.mjs';
 import { bundledArtifact, fetchArtifact } from './prepare-cliproxy.mjs';
@@ -130,4 +132,28 @@ test('component versions remain immutable across new floors and replaced histori
   assert.throws(() => publicationPlan(next, () => null), /immutable/);
   next.releases[0] = release('0.4.17', '7.3.0');
   assert.throws(() => assertPublicationRevision(old, next), /immutable/);
+});
+
+test('stageBundle validates distribution archive and stages only manifest trust anchors without artifact.zip', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agenteam-cliproxy-stage-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const from = join(dir, 'dist');
+  const out = join(dir, 'out');
+  mkdirSync(from, { recursive: true });
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'artifact.zip'), 'stale-archive');
+
+  const manifest = validateApproval(approval(), [record('win32-x64')]);
+  const filename = `${source.version}-win32-x64-${sha256}.zip`;
+  writeFileSync(join(from, 'manifest-v1.json'), JSON.stringify(manifest));
+  writeFileSync(join(from, 'manifest-v1.json.sig'), 'sig');
+
+  writeFileSync(join(from, filename), Buffer.from('tampered'));
+  assert.throws(() => stageBundle({ from, out, platform: 'win32-x64' }), /size|digest|integrity/i);
+
+  writeFileSync(join(from, filename), bytes);
+  stageBundle({ from, out, platform: 'win32-x64' });
+  assert.equal(existsSync(join(out, 'manifest-v1.json')), true);
+  assert.equal(existsSync(join(out, 'manifest-v1.json.sig')), true);
+  assert.equal(existsSync(join(out, 'artifact.zip')), false);
 });

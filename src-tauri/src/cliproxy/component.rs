@@ -109,6 +109,13 @@ pub(super) struct Update {
     pub error: Option<Error>,
 }
 
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) struct TestArtifactOverride {
+    pub artifact: Artifact,
+    pub download_url: String,
+}
+
 pub(super) struct ComponentStore {
     pub state: Mutex<State>,
     pub update: std::sync::Mutex<Update>,
@@ -118,6 +125,8 @@ pub(super) struct ComponentStore {
     pub state_path: PathBuf,
     pub app_version: String,
     pub sdk_version: String,
+    #[cfg(test)]
+    pub test_artifact_override: std::sync::Mutex<Option<TestArtifactOverride>>,
 }
 
 struct StagingDirectory(PathBuf);
@@ -163,7 +172,25 @@ impl ComponentStore {
             state_path,
             app_version,
             sdk_version,
+            #[cfg(test)]
+            test_artifact_override: std::sync::Mutex::new(None),
         })
+    }
+    #[cfg(test)]
+    pub fn set_test_artifact_override(&self, override_val: Option<TestArtifactOverride>) {
+        *self.test_artifact_override.lock().unwrap() = override_val;
+    }
+    fn resolved_artifact(
+        &self,
+        component: &Component,
+        platform: &str,
+    ) -> Result<(Artifact, String, bool)> {
+        let verified = component.artifact(platform, &self.app_version)?;
+        #[cfg(test)]
+        if let Some(ov) = self.test_artifact_override.lock().unwrap().clone() {
+            return Ok((ov.artifact, ov.download_url, true));
+        }
+        Ok((verified.clone(), verified.url.clone(), false))
     }
     pub fn bundled_approval(&self) -> Result<SignedManifest> {
         let json_path = self.bundled.join("manifest-v1.json");
@@ -248,7 +275,7 @@ impl ComponentStore {
     pub fn directory(&self, installed: &Installed) -> Result<PathBuf> {
         let component = installed.component()?;
         let platform = manifest::platform().ok_or_else(Error::contract)?;
-        let artifact = component.artifact(platform, &self.app_version)?;
+        let (artifact, _, _) = self.resolved_artifact(&component, platform)?;
         Ok(self
             .root
             .join(&component.version)
@@ -257,11 +284,10 @@ impl ComponentStore {
     }
     pub fn executable(&self, installed: &Installed) -> Result<PathBuf> {
         let component = installed.component()?;
-        let artifact = component.artifact(
-            manifest::platform().ok_or_else(Error::contract)?,
-            &self.app_version)?;
+        let platform = manifest::platform().ok_or_else(Error::contract)?;
+        let (artifact, _, _) = self.resolved_artifact(&component, platform)?;
         let directory = self.directory(installed)?;
-        validate_installed(&directory, artifact)?;
+        validate_installed(&directory, &artifact)?;
         Ok(directory.join(&artifact.executable))
     }
     pub async fn begin_attempt(&self, installed: &Installed, manual: bool) -> Result<()> {
@@ -393,10 +419,21 @@ impl ComponentStore {
                 }
                 retained.insert(
                     self.root
-                        .join(component.version)
+                        .join(&component.version)
                         .join(platform)
                         .join(&artifact.sha256),
                 );
+            }
+            #[cfg(test)]
+            if let Some(ov) = self.test_artifact_override.lock().unwrap().as_ref() {
+                if manifest::digest_valid(&ov.artifact.sha256) {
+                    retained.insert(
+                        self.root
+                            .join(&component.version)
+                            .join(platform)
+                            .join(&ov.artifact.sha256),
+                    );
+                }
             }
         }
         if !self.root.exists() {
@@ -475,9 +512,8 @@ impl ComponentStore {
             return Err(Error::cancelled());
         }
         let component = installed.component()?;
-        let artifact = component.artifact(
-            manifest::platform().ok_or_else(Error::contract)?,
-            &self.app_version)?;
+        let platform = manifest::platform().ok_or_else(Error::contract)?;
+        let (artifact, download_url, use_local_http) = self.resolved_artifact(&component, platform)?;
         let destination = self.directory(installed)?;
         if self.executable(installed).is_ok() {
             if !manual && self.failed_attempt(installed).await? {
@@ -492,19 +528,38 @@ impl ComponentStore {
         let _stage = StagingDirectory(stage.clone());
         let archive = stage.join("artifact.zip");
         let result = async {
-            if installed.source == "bundled" {
-                if fs::metadata(self.bundled.join("artifact.zip")).map_err(|_| Error::storage())?.len() != artifact.size {
-                    return Err(Error::new("artifact_integrity", "内置组件大小与批准记录不符"));
+            let need_download = if installed.source == "bundled" {
+                let bundled_archive = self.bundled.join("artifact.zip");
+                match fs::symlink_metadata(&bundled_archive) {
+                    Ok(meta) => {
+                        if !meta.is_file() || meta.file_type().is_symlink() {
+                            return Err(Error::new("artifact_integrity", "内置组件文件类型无效"));
+                        }
+                        if meta.len() != artifact.size {
+                            return Err(Error::new("artifact_integrity", "内置组件大小与批准记录不符"));
+                        }
+                        fs::copy(&bundled_archive, &archive)
+                            .map_err(|_| Error::new("bundled_missing", "内置模型组件不完整"))?;
+                        false
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+                    Err(_) => return Err(Error::storage()),
                 }
-                fs::copy(self.bundled.join("artifact.zip"), &archive).map_err(|_| Error::new("bundled_missing", "内置模型组件不完整"))?;
             } else {
+                true
+            };
+            if need_download {
                 self.set_update("downloading", Some(component.version.clone()), None);
-                let client = external_client(crate::resource_download::RESOURCE_DOWNLOAD_TIMEOUT)?;
+                let client = if use_local_http {
+                    crate::local_http::json_client(crate::resource_download::RESOURCE_DOWNLOAD_TIMEOUT)
+                } else {
+                    external_client(crate::resource_download::RESOURCE_DOWNLOAD_TIMEOUT)?
+                };
                 let downloaded = tokio::select! {
                     _ = cancelled.changed() => { self.clear_attempt(installed).await?; return Err(Error::cancelled()); },
                     result = crate::resource_download::download_to_file_with_hash(&client,
                     crate::resource_download::Artifact {
-                        url: &artifact.url, path: &archive, resume_dir: &self.root,
+                        url: &download_url, path: &archive, resume_dir: &self.root,
                         max_bytes: artifact.size, size: Some(artifact.size), sha256: &artifact.sha256,
                     }, crate::resource_download::RESOURCE_DOWNLOAD_TIMEOUT, |_| Ok(()), |done, total| {
                         if let Ok(mut update) = self.update.lock() { update.downloaded_bytes = Some(done); update.total_bytes = total; }
@@ -513,13 +568,24 @@ impl ComponentStore {
                 if let Err(error) = downloaded {
                     match error {
                         crate::resource_download::DownloadError::Transport(_) | crate::resource_download::DownloadError::Http(_) => {
-                            // Only transport failures are automatically retryable.
-                            let mut state = self.state.lock().await; let mut next = state.clone();
-                            next.attempts.remove(&installed.identity(&self.app_version, &self.sdk_version)?);
-                            self.persist_state(&mut state, next)?;
-                            return Err(Error::new("update_network", "组件下载失败，继续使用本机版本"));
+                            // Only transport/HTTP failures are automatically retryable.
+                            let has_current = {
+                                let mut state = self.state.lock().await;
+                                let has_current = state.current.is_some();
+                                let mut next = state.clone();
+                                next.attempts.remove(&installed.identity(&self.app_version, &self.sdk_version)?);
+                                self.persist_state(&mut state, next)?;
+                                has_current
+                            };
+                            let message = if has_current {
+                                "组件下载失败，继续使用本机版本"
+                            } else {
+                                "模型组件下载失败，请检查网络连接后重试"
+                            };
+                            return Err(Error::new("update_network", message));
                         }
                         crate::resource_download::DownloadError::SizeLimit => return Err(Error::new("artifact_integrity", "组件文件超出批准大小，已拒绝安装")),
+                        crate::resource_download::DownloadError::Integrity(_) => return Err(Error::new("artifact_integrity", "组件文件校验失败，已拒绝安装")),
                         crate::resource_download::DownloadError::Storage(_) => return Err(Error::storage()),
                     }
                 }
@@ -529,7 +595,7 @@ impl ComponentStore {
                 return Err(Error::new("artifact_integrity", "组件文件校验失败，已拒绝安装"));
             }
             let payload = stage.join("payload"); private_dir(&payload)?;
-            extract(&archive, &payload, artifact)?;
+            extract(&archive, &payload, &artifact)?;
             private_dir(destination.parent().ok_or_else(Error::storage)?)?;
             crate::durable_fs::rename_directory_noreplace(&payload, &destination).map_err(|_| Error::storage())?;
             crate::durable_fs::sync_directory(destination.parent().ok_or_else(Error::storage)?).map_err(|_| Error::storage())?;
@@ -582,6 +648,7 @@ fn manifest_download_error(
         DownloadError::Http(status) => ("http", *status),
         DownloadError::Transport(_) => ("transport", 0),
         DownloadError::SizeLimit => ("size", 0),
+        DownloadError::Integrity(_) => ("integrity", 0),
         DownloadError::Storage(_) => ("storage", 0),
     };
     // The transport error may contain proxy credentials or URLs. Log only
@@ -597,7 +664,7 @@ fn manifest_download_error(
             "update_unpublished",
             "组件更新清单尚未发布，当前继续使用本机版本。",
         ),
-        DownloadError::SizeLimit => {
+        DownloadError::SizeLimit | DownloadError::Integrity(_) => {
             Error::new("update_invalid", "组件更新清单无效，当前继续使用本机版本。")
         }
         _ => Error::new("update_network", "暂时无法检查组件更新，继续使用本机版本"),
@@ -703,7 +770,7 @@ fn extract(archive: &Path, destination: &Path, artifact: &Artifact) -> Result<()
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     #[test]
     fn unpublished_update_is_distinct_from_transport_failure_without_exposing_details() {
         use crate::resource_download::DownloadError;
@@ -717,6 +784,10 @@ mod tests {
         assert!(!transport.message.contains("private proxy details"));
         assert_eq!(
             super::manifest_download_error("manifest", DownloadError::SizeLimit).code,
+            "update_invalid"
+        );
+        assert_eq!(
+            super::manifest_download_error("manifest", DownloadError::Integrity("mismatch".into())).code,
             "update_invalid"
         );
     }
@@ -906,5 +977,297 @@ mod tests {
         private_dir(&destination).unwrap();
         assert!(extract(&archive, &destination, &artifact).is_err());
         assert!(!temp.path().join("escape").exists());
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
+    pub(crate) fn test_zip_artifact(dir: &Path) -> (Vec<u8>, Artifact) {
+        let platform = manifest::platform().unwrap();
+        let executable = if platform == "win32-x64" {
+            "cli-proxy-api.exe"
+        } else {
+            "cli-proxy-api"
+        };
+        let zip_path = dir.join("synthetic-artifact.zip");
+        let mut files = std::collections::BTreeMap::new();
+        let mut zip = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+        for (name, content) in [(executable, b"fake-binary-bytes".as_slice()), ("LICENSE", b"MIT".as_slice())] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content).unwrap();
+            files.insert(name.to_owned(), format!("{:x}", Sha256::digest(content)));
+        }
+        zip.finish().unwrap();
+        let bytes = fs::read(&zip_path).unwrap();
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        let artifact = Artifact {
+            url: format!("https://download.agenteamhub.com/components/cliproxy/7.2.158-{platform}-{sha256}.zip"),
+            size: bytes.len() as u64,
+            sha256,
+            source_sha256: "0".repeat(64),
+            files,
+            executable: executable.to_owned(),
+        };
+        (bytes, artifact)
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
+    pub(crate) async fn spawn_test_http_server(
+        responses: Vec<(u16, Vec<u8>)>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/artifact.zip", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&hits);
+        tauri::async_runtime::spawn(async move {
+            for (status, body) in responses {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                hits_clone.fetch_add(1, Ordering::SeqCst);
+                let reason = match status {
+                    200 => "OK",
+                    500 => "Internal Server Error",
+                    _ => "Error",
+                };
+                let header = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        (url, hits)
+    }
+
+    #[tokio::test]
+    #[cfg(any(
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
+    async fn bundled_manifest_without_archive_downloads_on_demand_and_activates() {
+        use std::sync::atomic::Ordering;
+        let temp = tempfile::tempdir().unwrap();
+        let bundle = temp.path().join("bundle");
+        fs::create_dir_all(&bundle).unwrap();
+        let approval = signed_fixture();
+        fs::write(bundle.join("manifest-v1.json"), &approval.json).unwrap();
+        fs::write(bundle.join("manifest-v1.json.sig"), &approval.signature).unwrap();
+        assert!(!bundle.join("artifact.zip").exists());
+
+        let (zip_bytes, artifact) = test_zip_artifact(temp.path());
+        let (url, hits) = spawn_test_http_server(vec![(200, zip_bytes)]).await;
+
+        let store = ComponentStore::new(
+            temp.path(),
+            bundle,
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .unwrap();
+        store.set_test_artifact_override(Some(TestArtifactOverride {
+            artifact,
+            download_url: url,
+        }));
+        store.ingest_controls(&approval, "bundled").await.unwrap();
+        let installed = Installed {
+            min_app_version: "0.4.17".to_owned(),
+            approval,
+            source: "bundled".to_owned(),
+        };
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        store.install(&installed, false, rx).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        store.activate(&installed).await.unwrap();
+        assert!(store.executable(&installed).is_ok());
+        assert!(store.state.lock().await.current.is_some());
+    }
+
+    #[tokio::test]
+    #[cfg(any(
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
+    async fn existing_valid_installed_component_is_reused_without_download() {
+        use std::sync::atomic::Ordering;
+        let temp = tempfile::tempdir().unwrap();
+        let bundle = temp.path().join("bundle");
+        fs::create_dir_all(&bundle).unwrap();
+        let approval = signed_fixture();
+        fs::write(bundle.join("manifest-v1.json"), &approval.json).unwrap();
+        fs::write(bundle.join("manifest-v1.json.sig"), &approval.signature).unwrap();
+
+        let (zip_bytes, artifact) = test_zip_artifact(temp.path());
+        let (url, hits) = spawn_test_http_server(vec![(200, zip_bytes.clone())]).await;
+
+        let store = ComponentStore::new(
+            temp.path(),
+            bundle,
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .unwrap();
+        store.set_test_artifact_override(Some(TestArtifactOverride {
+            artifact: artifact.clone(),
+            download_url: url,
+        }));
+        store.ingest_controls(&approval, "bundled").await.unwrap();
+        let installed = Installed {
+            min_app_version: "0.4.17".to_owned(),
+            approval,
+            source: "bundled".to_owned(),
+        };
+        // Pre-populate a valid installed directory on disk before calling install().
+        let dest = store.directory(&installed).unwrap();
+        private_dir(&dest).unwrap();
+        let archive_path = temp.path().join("preinstalled.zip");
+        fs::write(&archive_path, &zip_bytes).unwrap();
+        extract(&archive_path, &dest, &artifact).unwrap();
+
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        store.install(&installed, false, rx).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "valid installed component must not trigger download");
+        assert!(store.executable(&installed).is_ok());
+    }
+
+    #[tokio::test]
+    #[cfg(any(
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
+    async fn tampered_or_oversized_on_demand_download_is_rejected_with_artifact_integrity() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundle = temp.path().join("bundle");
+        fs::create_dir_all(&bundle).unwrap();
+        let approval = signed_fixture();
+        let (zip_bytes, artifact) = test_zip_artifact(temp.path());
+
+        // Case 1: same-length tampered bytes
+        let mut tampered = zip_bytes.clone();
+        tampered[0] ^= 0xff;
+        let (url1, _) = spawn_test_http_server(vec![(200, tampered)]).await;
+        let store1 = ComponentStore::new(
+            temp.path().join("case1").as_path(),
+            bundle.clone(),
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .unwrap();
+        store1.set_test_artifact_override(Some(TestArtifactOverride {
+            artifact: artifact.clone(),
+            download_url: url1,
+        }));
+        let installed = Installed {
+            min_app_version: "0.4.17".to_owned(),
+            approval: approval.clone(),
+            source: "bundled".to_owned(),
+        };
+        let (_tx1, rx1) = tokio::sync::watch::channel(false);
+        let err1 = store1.install(&installed, false, rx1).await.unwrap_err();
+        assert_eq!(err1.code, "artifact_integrity");
+        assert!(!store1.directory(&installed).unwrap().exists());
+
+        // Case 2: oversized bytes
+        let mut oversized = zip_bytes;
+        oversized.push(0x42);
+        let (url2, _) = spawn_test_http_server(vec![(200, oversized)]).await;
+        let store2 = ComponentStore::new(
+            temp.path().join("case2").as_path(),
+            bundle,
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .unwrap();
+        store2.set_test_artifact_override(Some(TestArtifactOverride {
+            artifact,
+            download_url: url2,
+        }));
+        let (_tx2, rx2) = tokio::sync::watch::channel(false);
+        let err2 = store2.install(&installed, false, rx2).await.unwrap_err();
+        assert_eq!(err2.code, "artifact_integrity");
+        assert!(!store2.directory(&installed).unwrap().exists());
+    }
+
+    #[tokio::test]
+    #[cfg(any(
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64")),
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
+    async fn network_failure_clears_attempt_and_subsequent_retry_succeeds_without_manual() {
+        use std::sync::atomic::Ordering;
+        let temp = tempfile::tempdir().unwrap();
+        let bundle = temp.path().join("bundle");
+        fs::create_dir_all(&bundle).unwrap();
+        let approval = signed_fixture();
+        let (zip_bytes, artifact) = test_zip_artifact(temp.path());
+        let (url, hits) = spawn_test_http_server(vec![
+            (500, b"upstream error".to_vec()),
+            (200, zip_bytes),
+        ])
+        .await;
+
+        let store = ComponentStore::new(
+            temp.path(),
+            bundle,
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .unwrap();
+        store.set_test_artifact_override(Some(TestArtifactOverride {
+            artifact,
+            download_url: url,
+        }));
+        let installed = Installed {
+            min_app_version: "0.4.17".to_owned(),
+            approval,
+            source: "bundled".to_owned(),
+        };
+
+        let (_tx1, rx1) = tokio::sync::watch::channel(false);
+        let err = store.install(&installed, false, rx1).await.unwrap_err();
+        assert_eq!(err.code, "update_network");
+        assert_eq!(err.message, "模型组件下载失败，请检查网络连接后重试");
+        assert!(
+            !store.failed_attempt(&installed).await.unwrap(),
+            "network failure must clear failed attempt marker so retry is not locked"
+        );
+
+        let (_tx2, rx2) = tokio::sync::watch::channel(false);
+        store.install(&installed, false, rx2).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert!(store.executable(&installed).is_ok());
+
+        // When a local current component already exists, network failure reports the keep-local message.
+        let (url_existing, _) = spawn_test_http_server(vec![(500, b"upstream error".to_vec())]).await;
+        let store_with_current = ComponentStore::new(
+            temp.path().join("with-current").as_path(),
+            temp.path().join("bundle"),
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .unwrap();
+        store_with_current.set_test_artifact_override(Some(TestArtifactOverride {
+            artifact: store.test_artifact_override.lock().unwrap().clone().unwrap().artifact,
+            download_url: url_existing,
+        }));
+        store_with_current.state.lock().await.current = Some(installed.clone());
+        let (_tx3, rx3) = tokio::sync::watch::channel(false);
+        let err_existing = store_with_current.install(&installed, false, rx3).await.unwrap_err();
+        assert_eq!(err_existing.code, "update_network");
+        assert_eq!(err_existing.message, "组件下载失败，继续使用本机版本");
+        assert!(!store_with_current.failed_attempt(&installed).await.unwrap());
     }
 }

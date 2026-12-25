@@ -211,7 +211,7 @@ test('Windows upgrade transaction rejects junctions, restores old trees and remo
     put(join(target, 'shared/old'), 'original');
     run('Prepare', 1);
     for (const name of ['AgenTeam.exe', 'uninstall.exe', 'myagents-document-worker.exe', 'integrated-runtimes/dsh/old',
-      'node_modules/@playwright/mcp/old', 'speech-inference/old', 'cliproxy/keep']) put(join(target, name), 'keep');
+      'node_modules/@playwright/mcp/old', 'speech-inference/old', 'cliproxy/artifact.zip', 'keep-root.txt']) put(join(target, name), 'keep');
     for (const name of ['nodejs', 'bundled-skills', 'bundled-agents', 'bundled-workspaces']) {
       put(join(target, name, 'obsolete'), 'original');
     }
@@ -219,7 +219,7 @@ test('Windows upgrade transaction rejects junctions, restores old trees and remo
     cpSync(compileFixture(t).installer, join(target, 'AgenTeam.exe'));
     const outside = join(root, 'outside');
     put(join(outside, 'sentinel'), 'safe');
-    for (const name of ['cli', 'shared/nested', 'node_modules/playwright']) {
+    for (const name of ['cli', 'shared/nested', 'node_modules/playwright', 'cliproxy/nested']) {
       const link = join(target, name);
       symlinkSync(outside, link, 'junction');
       try { run('Prepare', 1); } finally { unlinkSync(link); }
@@ -232,23 +232,30 @@ test('Windows upgrade transaction rejects junctions, restores old trees and remo
     unlinkSync(collision);
     run('Prepare');
     assert.ok(!existsSync(join(target, 'shared/old')));
+    assert.ok(!existsSync(join(target, 'cliproxy/artifact.zip')));
     put(join(target, 'shared/partial'), 'partial');
+    put(join(target, 'cliproxy/partial'), 'partial');
     run('Rollback');
     assert.equal(readFileSync(join(target, 'shared/old'), 'utf8'), 'original');
     assert.ok(!existsSync(join(target, 'shared/partial')));
+    assert.equal(readFileSync(join(target, 'cliproxy/artifact.zip'), 'utf8'), 'keep');
+    assert.ok(!existsSync(join(target, 'cliproxy/partial')));
     run('Prepare');
     put(join(target, 'shared/new'), 'new');
+    put(join(target, 'cliproxy/manifest-v1.json'), '{}');
     run('Commit');
     for (const name of ['shared/old', 'speech-inference', 'integrated-runtimes/dsh', 'myagents-document-worker.exe',
-      'node_modules/@playwright/mcp/old']) assert.ok(!existsSync(join(target, name)), name);
-    assert.ok(existsSync(join(target, 'cliproxy/keep')));
+      'node_modules/@playwright/mcp/old', 'cliproxy/artifact.zip']) assert.ok(!existsSync(join(target, name)), name);
+    assert.ok(existsSync(join(target, 'cliproxy/manifest-v1.json')));
+    assert.ok(existsSync(join(target, 'keep-root.txt')));
     assert.ok(existsSync(join(target, 'shared/new')));
     for (const name of ['nodejs', 'bundled-skills', 'bundled-agents', 'bundled-workspaces']) {
       assert.ok(!existsSync(join(target, name, 'obsolete')));
     }
     run('Uninstall');
     assert.ok(!existsSync(join(target, 'shared')));
-    assert.ok(existsSync(join(target, 'cliproxy/keep')));
+    assert.ok(!existsSync(join(target, 'cliproxy')));
+    assert.ok(existsSync(join(target, 'keep-root.txt')));
     assert.ok(!readdirSync(target).some(name => name.startsWith('.agenteam_bak_')));
   });
 

@@ -391,15 +391,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $testExecutable 'updater::'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($suite in @('workspace_path::', 'mail_service::commands::consent::tests::', 'management_api::mail::tests::')) {
+          $allSuiteResults = @()
+          foreach ($suite in @('workspace_path::', 'mail_service::commands::consent::tests::', 'management_api::mail::tests::', 'resource_download::', 'cliproxy::')) {
             & $testExecutable $suite --format pretty --color never | Tee-Object -Variable suiteResults
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (-not ($suiteResults -match '^test result: ok\. [1-9][0-9]* passed; 0 failed;')) {
               throw "Expected a nonempty passing $suite suite"
             }
+            $allSuiteResults += $suiteResults
           }
-          if ($suiteResults -notcontains 'test management_api::mail::tests::canonical_workspace_mail_delegation_round_trip ... ok') {
-            throw 'Missing real mail delegation round trip'
+          foreach ($required in @(
+            'test management_api::mail::tests::canonical_workspace_mail_delegation_round_trip ... ok',
+            'test cliproxy::component::tests::tampered_or_oversized_on_demand_download_is_rejected_with_artifact_integrity ... ok',
+            'test cliproxy::component::tests::bundled_manifest_without_archive_downloads_on_demand_and_activates ... ok'
+          )) {
+            if ($allSuiteResults -notcontains $required) {
+              throw "Missing passing Windows test: $required"
+            }
           }
           & $testExecutable 'document_processing::' --format pretty --color never | Tee-Object -Variable documentResults
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
