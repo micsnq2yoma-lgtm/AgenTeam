@@ -1435,7 +1435,9 @@ class AntigravitySession implements RuntimeProcess {
   getEffectivePermissionMode() {
     return this.skipPermissions || (this.permissionMode === ANTIGRAVITY_FULL_ACCESS && this.requestedPermissionMode === ANTIGRAVITY_FULL_ACCESS)
       ? ANTIGRAVITY_FULL_ACCESS
-      : this.selectedOption("mode") || this.permissionMode || getDefaultRuntimePermissionMode("antigravity");
+      : this.enforceReadOnlyGuardrail && this.permissionMode
+        ? this.permissionMode
+        : this.selectedOption("mode") || this.permissionMode || getDefaultRuntimePermissionMode("antigravity");
   }
   requiresPermissionModeRestart(_mode: string | undefined) {
     // Official `agy` is always launched without `--dangerously-skip-permissions`;
