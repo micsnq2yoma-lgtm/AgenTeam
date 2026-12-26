@@ -98,3 +98,32 @@ export function canAutoReadbackWithoutConfirmation(
   }
   return AUTO_READBACK_PERMISSION_MODES.has(params.permissionMode);
 }
+
+export interface ManagedReadbackCanUseToolInput {
+  mcpCheckAllowed: boolean;
+  sessionOriginSurface?: string;
+  permissionMode: string;
+  toolName: string;
+  mcpServer?: { name?: string };
+}
+
+/**
+ * Shared production decision entry invoked by `agent-session.ts`'s `canUseTool`
+ * callback (after `checkMcpToolPermission` & `peerReviewToolDenial`).
+ */
+export function shouldAutoAllowManagedReadbackInCanUseTool(
+  input: ManagedReadbackCanUseToolInput,
+): boolean {
+  if (!input.mcpCheckAllowed) {
+    return false;
+  }
+  if (input.sessionOriginSurface === 'peer_review') {
+    return false;
+  }
+  return canAutoReadbackWithoutConfirmation({
+    permissionMode: input.permissionMode,
+    isManagedBrowserMcpEnabled: true,
+    toolName: input.toolName,
+    mcpServerId: input.mcpServer?.name,
+  });
+}

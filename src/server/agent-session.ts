@@ -88,7 +88,7 @@ import {
 } from './utils/inflight-terminal';
 import { isSmartAutoSafeBashCommand } from './utils/smart-auto-policy';
 import { shouldBlockToolInPlanMode, planModeDenyMessage, isPlanModeInEffect, PLAN_MODE_READONLY_TOOLS, PLAN_MODE_HOST_INTERACTION_TOOLS, applyPermissionModeSelection, computePlanExitState, computeRestoredPlanState } from './utils/plan-mode-gate';
-import { canAutoReadbackWithoutConfirmation } from './utils/managed-readback-policy';
+import { shouldAutoAllowManagedReadbackInCanUseTool } from './utils/managed-readback-policy';
 import { planRetraction } from './utils/message-retraction';
 import type { TransientProviderTextRetryDecision } from './session-core/turn-result-policy';
 import { diagnoseSdkSubprocessFailure } from './utils/sdk-subprocess-diagnostics';
@@ -12537,12 +12537,12 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         // plan/auto/smartAuto/fullAgency after `checkMcpToolPermission` passed,
         // without widening permissions to any sibling or third-party MCP tools.
         if (
-          currentSessionOrigin?.surface !== 'peer_review' &&
-          canAutoReadbackWithoutConfirmation({
+          shouldAutoAllowManagedReadbackInCanUseTool({
+            mcpCheckAllowed: mcpCheck.allowed,
+            sessionOriginSurface: currentSessionOrigin?.surface,
             permissionMode: configState.currentPermissionMode,
-            isManagedBrowserMcpEnabled: true,
             toolName,
-            mcpServerId: options.mcpServer?.name,
+            mcpServer: options.mcpServer,
           })
         ) {
           console.log(`[permission] managed browser readback auto-allowed: ${toolName}`);

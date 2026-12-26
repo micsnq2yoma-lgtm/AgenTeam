@@ -112,12 +112,15 @@ export function isPlanModeInEffect(localMode: string, hookMode: string | undefin
  * Decide whether a PreToolUse hook should DENY a tool because the session is in
  * plan mode.
  *
- * Returns `true` (block) for any tool that is neither a plan-mode read-only tool
- * nor a control-transfer tool — i.e. every write / side-effecting tool (Bash,
- * Edit, Write, MultiEdit, NotebookEdit, Task, WebFetch, WebSearch, Skill, all
- * `mcp__*` tools, the `agenteam` CLI, …). Returns `false` (allow normal flow)
- * when not in plan mode, for the read-only allowlist, and for control-transfer
- * tools.
+ * Returns `true` (block) for any tool that is neither a plan-mode read-only tool,
+ * a control-transfer tool, nor the exact managed browser readback tool matched by
+ * `isTrustedManagedReadbackTool` (`mcp__<managed-browser>__result_read`) — i.e.
+ * every write / side-effecting tool (Bash, Edit, Write, MultiEdit, NotebookEdit,
+ * Task, WebFetch, WebSearch, Skill, all other `mcp__*` tools including sibling
+ * `browser_snapshot` / `browser_click` and third-party servers, the `agenteam`
+ * CLI, …). Returns `false` (allow normal flow) when not in plan mode, for the
+ * read-only allowlist, for control-transfer tools, and for trusted managed
+ * browser `result_read`.
  *
  * `mode` is typed as `string` so this leaf module carries no dependency on
  * agent-session.ts's `PermissionMode` union; only the `'plan'` literal matters.

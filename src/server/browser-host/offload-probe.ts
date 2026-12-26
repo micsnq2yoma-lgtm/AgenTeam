@@ -15,8 +15,19 @@ export const OFFLOAD_STOP_LOSS_DEFAULT_MIN_CALLS = 20;
 export const OFFLOAD_STOP_LOSS_DEFAULT_MIN_SAVINGS_RATIO = 0.15;
 const MAX_TRACKED_PROBE_SESSIONS = 256;
 
-const ACTION_LINKED_SNAPSHOT_RE =
-  /(?:-\s*Page Snapshot\b|\[[^\]]*snapshot[^\]]*\]\([^)]+\)|\.(?:ya?ml|md)\))/i;
+const PAGE_SNAPSHOT_HEADER_RE = /-\s+Page Snapshot\b/i;
+const SNAPSHOT_FILE_EXT_RE = /\.(?:ya?ml|md)\)/i;
+// Character classes exclude `[`, `]`, `(`, `)`, `\r`, `\n` with explicit bounded quantifiers
+// so matching is strictly O(n) with zero catastrophic backtracking (ReDoS-proof).
+const SNAPSHOT_MD_LINK_RE = /\[[^[\]\r\n]{0,200}snapshot[^[\]\r\n]{0,200}\]\([^()\r\n]{1,400}\)/i;
+
+export function hasActionLinkedSnapshotMarker(text: string): boolean {
+  return (
+    PAGE_SNAPSHOT_HEADER_RE.test(text) ||
+    SNAPSHOT_FILE_EXT_RE.test(text) ||
+    SNAPSHOT_MD_LINK_RE.test(text)
+  );
+}
 
 export type BrowserSnapshotKind =
   | 'explicit_full_snapshot'
@@ -102,7 +113,10 @@ function emptySummary(): BrowserOffloadSummary {
   };
 }
 
-function inspectMcpToolResult(result: unknown): {
+function inspectMcpToolResult(
+  result: unknown,
+  checkLinkedMarker: boolean,
+): {
   isError: boolean;
   contentBlockCount: number;
   hasNonTextBlock: boolean;
@@ -136,7 +150,7 @@ function inspectMcpToolResult(result: unknown): {
     const item = rawItem as { type?: unknown; text?: unknown; resource?: { text?: unknown } };
     if (item.type === 'text' && typeof item.text === 'string') {
       utf8Bytes += Buffer.byteLength(item.text, 'utf-8');
-      if (!hasLinkedSnapshotMarker && ACTION_LINKED_SNAPSHOT_RE.test(item.text)) {
+      if (checkLinkedMarker && !hasLinkedSnapshotMarker && hasActionLinkedSnapshotMarker(item.text)) {
         hasLinkedSnapshotMarker = true;
       }
       continue;
@@ -144,7 +158,7 @@ function inspectMcpToolResult(result: unknown): {
     hasNonTextBlock = true;
     if (item.type === 'resource' && item.resource && typeof item.resource.text === 'string') {
       utf8Bytes += Buffer.byteLength(item.resource.text, 'utf-8');
-      if (!hasLinkedSnapshotMarker && ACTION_LINKED_SNAPSHOT_RE.test(item.resource.text)) {
+      if (checkLinkedMarker && !hasLinkedSnapshotMarker && hasActionLinkedSnapshotMarker(item.resource.text)) {
         hasLinkedSnapshotMarker = true;
       }
     }
@@ -211,7 +225,8 @@ export class BrowserOffloadProbe {
       return null;
     }
 
-    const inspected = inspectMcpToolResult(input.result);
+    const checkLinkedMarker = input.toolName !== 'browser_snapshot';
+    const inspected = inspectMcpToolResult(input.result, checkLinkedMarker);
     const snapshotKind = classifySnapshotKind(
       input.toolName,
       input.hasFilenameArg,

@@ -475,20 +475,25 @@ export class PlaywrightBrowserHost {
             result: { ...message.result, tools: message.result.tools.filter(tool => tool.name !== 'browser_install') },
           };
         }
-        // ISS-047 PR 2: Default-off measurement-only probe. Never mutates `message`.
+        // ISS-047 PR 2: Default-off measurement-only probe. Never mutates `message`
+        // and must never disrupt MCP transport delivery even on unexpected errors.
         if (
           this.offloadProbe.enabled &&
           request?.method === 'tools/call' &&
           request.toolName &&
           'result' in message
         ) {
-          this.offloadProbe.observeToolResult({
-            productSessionId: connection.binding.productSessionId,
-            toolName: request.toolName,
-            hasFilenameArg: request.hasFilenameArg === true,
-            result: message.result,
-            durationMs: request.startedAtMs !== undefined ? Date.now() - request.startedAtMs : 0,
-          });
+          try {
+            this.offloadProbe.observeToolResult({
+              productSessionId: connection.binding.productSessionId,
+              toolName: request.toolName,
+              hasFilenameArg: request.hasFilenameArg === true,
+              result: message.result,
+              durationMs: request.startedAtMs !== undefined ? Date.now() - request.startedAtMs : 0,
+            });
+          } catch {
+            // Measurement probe must never disrupt MCP transport.
+          }
         }
       }
       await send(message, options);
@@ -514,15 +519,19 @@ export class PlaywrightBrowserHost {
         let hasFilenameArg: boolean | undefined;
         let startedAtMs: number | undefined;
         if (this.offloadProbe.enabled && message.method === 'tools/call') {
-          toolName = typeof message.params?.name === 'string' ? message.params.name : undefined;
-          const rawArgs =
-            message.params?.arguments &&
-            typeof message.params.arguments === 'object' &&
-            !Array.isArray(message.params.arguments)
-              ? (message.params.arguments as Record<string, unknown>)
-              : undefined;
-          hasFilenameArg = typeof rawArgs?.filename === 'string' && rawArgs.filename.trim().length > 0;
-          startedAtMs = Date.now();
+          try {
+            toolName = typeof message.params?.name === 'string' ? message.params.name : undefined;
+            const rawArgs =
+              message.params?.arguments &&
+              typeof message.params.arguments === 'object' &&
+              !Array.isArray(message.params.arguments)
+                ? (message.params.arguments as Record<string, unknown>)
+                : undefined;
+            hasFilenameArg = typeof rawArgs?.filename === 'string' && rawArgs.filename.trim().length > 0;
+            startedAtMs = Date.now();
+          } catch {
+            // Measurement probe parameter extraction must never disrupt MCP transport.
+          }
         }
         pending.set(message.id, { method: message.method, acquisition, toolName, hasFilenameArg, startedAtMs });
         // Notifications can follow this request in the same batch, before
