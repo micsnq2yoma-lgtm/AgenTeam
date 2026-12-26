@@ -1,7 +1,9 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { isPeerReviewOrigin, type SessionOrigin } from '../../shared/session-origin';
 import type { EmployeeRecord } from '../../shared/types/employee';
 import type { RuntimeType } from '../../shared/types/runtime';
+import { getSessionMetadata } from '../SessionStore';
 import { readEmployeesStoreStrict, resolveEmployeesFilePath } from './employee-store';
 
 interface Context {
@@ -11,28 +13,54 @@ interface Context {
   workspacePath?: string;
   cwd?: string;
   runtime?: RuntimeType;
+  origin?: SessionOrigin;
+  forceForbidDirectCodeWrites?: boolean;
 }
 
 // Scope fallback to the exact roster and session. Successful reads, including
 // an explicit disable, always supersede the previous policy.
 const lastPolicy = new Map<string, NonNullable<EmployeeRecord['coordinatorGuardrails']>>();
 
+function isPeerReviewGuardedContext(ctx: Context): boolean {
+  if (ctx.forceForbidDirectCodeWrites === true || isPeerReviewOrigin(ctx.origin)) {
+    return true;
+  }
+  if (ctx.sessionId) {
+    try {
+      const meta = getSessionMetadata(ctx.sessionId);
+      if (isPeerReviewOrigin(meta?.origin)) {
+        return true;
+      }
+    } catch {
+      // Ignore metadata lookup errors; fail-closed fallback applies when origin/flag is present.
+    }
+  }
+  return false;
+}
+
 function policyFor(ctx: Context) {
-  if (!ctx.employeeId && !ctx.sessionId) return;
+  const peerReviewGuarded = isPeerReviewGuardedContext(ctx);
+  if (!ctx.employeeId && !ctx.sessionId) {
+    return peerReviewGuarded ? { forbidDirectCodeWrites: true } : undefined;
+  }
   const path = resolveEmployeesFilePath(ctx);
   const key = JSON.stringify([path, ctx.sessionId || ctx.employeeId]);
+  let basePolicy: EmployeeRecord['coordinatorGuardrails'] | undefined;
   try {
     if (lastPolicy.has(key)) lstatSync(path); // missing roster also counts as a read failure
     const { employees } = readEmployeesStoreStrict(ctx);
     const employee = (ctx.employeeId && employees.find(item => item.id === ctx.employeeId))
       || employees.find(item => item.activeSessionId === ctx.sessionId || (!!ctx.sessionId && item.archivedSessionIds.includes(ctx.sessionId)));
-    const policy = employee?.coordinatorGuardrails;
-    if (policy) lastPolicy.set(key, policy);
+    basePolicy = employee?.coordinatorGuardrails;
+    if (basePolicy) lastPolicy.set(key, basePolicy);
     else lastPolicy.delete(key);
-    return policy;
   } catch {
-    return lastPolicy.get(key);
+    basePolicy = lastPolicy.get(key);
   }
+  if (peerReviewGuarded) {
+    return { ...basePolicy, forbidDirectCodeWrites: true };
+  }
+  return basePolicy;
 }
 
 const ANTIGRAVITY_GUARDRAIL_ENFORCED_MODES = new Set<string>([
