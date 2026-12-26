@@ -725,3 +725,14 @@ it.each([
     stylesheetText: `${agenTeamWarmTheme.stylesheetText}\n${selector} [data-global-sidebar-footer-actions], ${selector} .launcher-composer-band { --dock-idle-bg: red; }`,
   })).toThrow('unsupported or unscoped selector');
 });
+
+it.each(['--ink: red', 'color: red', '--sidebar-footer-active-bg: red'])(
+  'rejects an extra declaration in the shared Warm palette: %s',
+  extra => {
+    const stylesheetText = agenTeamWarmTheme.stylesheetText.replace(
+      '--sidebar-footer-active-bg:', `${extra}; --sidebar-footer-active-bg:`,
+    );
+    expect(() => validateThemeDefinition({ ...agenTeamWarmTheme, stylesheetText }))
+      .toThrow('unsupported or unscoped selector');
+  },
+);

@@ -240,7 +240,7 @@ describe('production Theme contrast', () => {
       expect(values.get('--selected-bg'), surface).toBe('#ffffff');
       if (surface.includes('sidebar')) {
         expect(values.get('--sidebar-footer-hover-bg')).toBe('var(--hover-bg)');
-        expect(values.get('--sidebar-footer-active-bg')).toBe('var(--selected-bg)');
+        expect(values.has('--sidebar-footer-active-bg')).toBe(false);
       }
     }
     expect(tokens.get('--hover-bg')).not.toBe('#ffffff');
@@ -865,6 +865,27 @@ it.each(['light', 'dark'] as const)('isolates Warm footer colors and maintains A
     expect(rule.selectors).toEqual([`${scope} [data-global-sidebar-footer-actions]`, `${scope} .launcher-composer-band`]);
     colors.set(declaration.prop, declaration.value);
   });
+  const light = scheme === 'light';
+  const shared = new Map<string, string>();
+  parse(css).walkDecls(/^--sidebar-footer-active-/, decl => {
+    const rule = decl.parent;
+    if (rule?.type !== 'rule') throw new Error('Missing shared palette scope');
+    expect(rule.selector).toMatch(/^html\[data-theme-id='agenteam-warm'\]\[data-color-scheme='(light|dark)'\]$/);
+    if (rule.selector === scope) shared.set(decl.prop, decl.value);
+  });
+  expect(Object.fromEntries(shared)).toEqual({
+    '--sidebar-footer-active-bg': light ? '#f2cfb9' : '#593523',
+    '--sidebar-footer-active-border': light ? '#bd7753' : '#ce835c',
+    '--sidebar-footer-active-ink': light ? '#73331e' : '#ffe0ca',
+    '--sidebar-footer-active-shadow': light ? '0 2px 6px rgb(112 55 26 / 10%)' : '0 2px 6px rgb(13 7 4 / 32%)',
+  });
+  for (const [local, key] of Object.entries({
+    '--dock-active-bg': 'bg', '--dock-active-edge': 'border', '--dock-active-ink': 'ink', '--dock-shadow': 'shadow',
+  })) {
+    const token = `--sidebar-footer-active-${key}`;
+    expect(colors.get(local)).toBe(`var(${token})`);
+    colors.set(local, shared.get(token)!);
+  }
   const fills = ['idle', 'hover', 'active'].map(state => {
     const fill = colors.get(`--dock-${state}-bg`)!;
     const ink = colors.get(`--dock-${state}-ink`)!;
@@ -903,4 +924,24 @@ it('binds Warm footer states to the launcher, island and rail', () => {
   for (const state of [':active', 'data-island-open', 'data-island-active', 'aria-expanded', 'aria-current']) {
     expect(bindings.get('var(--dock-active-bg)')).toContain(state);
   }
+});
+
+it('keeps the neutral active palette on the document for controls outside the sidebar', () => {
+  const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+  const declarations: string[] = [];
+  css.walkDecls(/^--sidebar-footer-active-/, decl => {
+    const rule = decl.parent;
+    if (rule?.type !== 'rule') throw new Error('Missing document scope');
+    declarations.push(`${rule.selector} ${decl.prop}: ${decl.value}`);
+  });
+  expect(declarations).toEqual([
+    ':root --sidebar-footer-active-bg: color-mix(in srgb, var(--ink) 10%, var(--paper-inset))',
+    ':root --sidebar-footer-active-border: color-mix(in srgb, var(--ink) 12%, var(--line-strong))',
+    ':root --sidebar-footer-active-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 10%, transparent)',
+    ':root --sidebar-footer-active-ink: var(--ink)',
+    "html[data-color-scheme='dark'] --sidebar-footer-active-bg: color-mix(in srgb, var(--ink) 11%, var(--paper-elevated))",
+    "html[data-color-scheme='dark'] --sidebar-footer-active-border: color-mix(in srgb, var(--ink) 16%, var(--line-strong))",
+    "html[data-color-scheme='dark'] --sidebar-footer-active-shadow: 0 2px 10px color-mix(in srgb, var(--paper-inset) 80%, transparent)",
+    "html[data-color-scheme='dark'] --sidebar-footer-active-ink: var(--ink)",
+  ]);
 });

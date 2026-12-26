@@ -18,6 +18,7 @@ import {
   containsStructuralBrace,
   containsTopLevelSemicolon,
   decodeCssEscapes,
+  isSharedActivePalette,
   parseThemeStylesheet,
   selectorListContainsExact,
   selectorListExactlyMatches,
@@ -143,6 +144,7 @@ function assertStylesheetSelectorScope(blocks: readonly ThemeCssBlock[], definit
 
   const invalidBlock = blocks.find(block => (
     !block.prelude.trim().startsWith('@')
+    && !(definition.id === CANONICAL_THEME_ID && isSharedActivePalette(block))
     && !allowedSelectorLists.some(selectors => selectorListExactlyMatches(block.prelude, selectors))
   ));
   if (invalidBlock) {

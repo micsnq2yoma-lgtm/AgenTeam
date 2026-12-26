@@ -3752,7 +3752,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const islandCss = indexCss.slice(islandSectionStart, islandSectionEnd);
     expect(islandCss).toContain('--sidebar-footer-ctrl-bg:');
     expect(islandCss).toContain('--sidebar-footer-hover-bg:');
-    expect(islandCss).toContain('--sidebar-footer-active-bg:');
+    expect(islandCss).not.toContain('--sidebar-footer-active-bg:');
     expect(islandCss).toContain("html[data-color-scheme='dark'] .sidebar-dynamic-island");
     expect(islandCss).not.toContain('--button-dark-bg');
 
@@ -3774,9 +3774,6 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       '--sidebar-footer-hover-bg',
       '--sidebar-footer-hover-border',
       '--sidebar-footer-hover-shadow',
-      '--sidebar-footer-active-bg',
-      '--sidebar-footer-active-border',
-      '--sidebar-footer-active-shadow',
     ] as const;
 
     for (const block of [lightBlock, darkBlock]) {
@@ -3785,6 +3782,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
         expect(match, `missing ${token}`).not.toBeNull();
         expect(match![1], `${token} must use neutral gray instead of --accent`).not.toMatch(/var\(--accent/);
       }
+    }
+
+    for (const token of ['bg', 'border', 'shadow', 'ink']) {
+      expect(islandCss).toContain(`var(--sidebar-footer-active-${token})`);
     }
 
     // Account avatar hover/open halo and all footer island active/hover rules must stay neutral gray.
