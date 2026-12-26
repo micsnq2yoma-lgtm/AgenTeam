@@ -2733,7 +2733,7 @@ describe('GlobalSidebar rail flyout', () => {
       ...meetingTab, id: `tab-${sessionId}`, view: 'chat', agentDir: '/work/project-one', sessionId,
     }) as unknown as Tab;
 
-    it('emphasizes the title and puts the dot beside the time until the row is read', () => {
+    it('signals completed-unread with the dot alone and keeps the title at normal weight until the row is read', () => {
       seed();
       mocks.activity = new Map([['done', 'completed']]);
       const view = renderSidebar();
@@ -2744,7 +2744,10 @@ describe('GlobalSidebar rail flyout', () => {
       expect(dot('done')!.closest('[data-global-sidebar-session-date-text]')).not.toBeNull();
       expect(dot('done')!.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
       const title = () => row('done').querySelector('[data-global-sidebar-session-title]');
-      expect(title()).toHaveClass('font-semibold', 'text-[var(--ink)]');
+      // Completed-unread rows keep the same normal weight (and ink) as any other inactive session.
+      expect(title()).not.toHaveClass('font-semibold');
+      expect(title()).not.toHaveClass('text-[var(--ink)]');
+      expect(row('done')).toHaveClass('text-[var(--ink-secondary)]');
       expect(dot('other')).toBeNull();
 
       mocks.activity = new Map();
