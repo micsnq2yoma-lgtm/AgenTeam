@@ -6,7 +6,7 @@ import { ChevronRightIcon } from '@/components/icons';
 import { useFileAction } from '@/context/FileActionContext';
 import type { Message } from '@/types/chat';
 import { isHtmlFile } from '@/utils/htmlPreviewSandbox';
-import { isUserFacingTurnArtifact } from '@/utils/turnArtifactFilter';
+import { visibleTurnArtifacts } from '@/utils/turnArtifactFilter';
 import { deriveTurnFileEdits, type TurnFileEditItem } from '@/utils/turnFileEdits';
 import { resolveFileActionTarget } from '@/utils/workspaceFileLinks';
 
@@ -41,8 +41,7 @@ export function TurnArtifactCards({
   const workspacePath = fileAction?.workspacePath;
   const [expanded, setExpanded] = useState(false);
   const files = useMemo(
-    () => (deriveTurnFileEdits(content, workspacePath)?.files ?? [])
-      .filter((file) => file.status !== 'deleted' && isUserFacingTurnArtifact(file.displayPath))
+    () => visibleTurnArtifacts(deriveTurnFileEdits(content, workspacePath)?.files ?? [])
       .map((file) => ({ file, name: basenameOf(file.displayPath) }))
       .sort((left, right) => readingOrder(left.name) - readingOrder(right.name)),
     [content, workspacePath],
