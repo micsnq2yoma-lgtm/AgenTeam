@@ -8,7 +8,7 @@
 //! - Drives five-state visual snapshots (`observing`, `acting`, `handover`,
 //!   `emergency_stopped`, `hidden`) over `companion-overlay:state`.
 //! - Coordinates capture avoidance (`capture_start` -> native hide,
-//!   `capture_end` -> restore) and smooth 3s idle wind-down (cancelled if
+//!   `capture_end` -> restore) and smooth 12s idle wind-down (cancelled if
 //!   another desktop step arrives in the meantime).
 //! - Enforces fail-closed emergency stop from Host Tray, Host Main UI, or
 //!   session-scoped Global Emergency Hotkey (`CmdOrCtrl+Alt+Shift+Escape`).
@@ -25,7 +25,7 @@ use tauri::{AppHandle, Runtime};
 
 /// Default settle delay before hiding the companion overlay after a desktop
 /// control step finishes, preventing flicker across consecutive steps.
-pub const DEFAULT_IDLE_HIDE_DELAY: Duration = Duration::from_secs(3);
+pub const DEFAULT_IDLE_HIDE_DELAY: Duration = Duration::from_secs(12);
 
 /// Activity phase reported by Sidecar (`cuse` bridge) or managed desktop control.
 /// Strictly zero plaintext, window titles, keystrokes, or screenshots.
@@ -1058,6 +1058,41 @@ mod tests {
             coord.inner.lock().expect("lock").hotkey_active,
             "CaptureEnd must re-arm emergency-stop hotkey after idle hide"
         );
+
+        coord.shutdown::<tauri::Wry>(None);
+    }
+
+    #[test]
+    fn default_idle_hide_delay_is_widened_while_capture_and_emergency_stop_stay_immediate() {
+        assert!(
+            DEFAULT_IDLE_HIDE_DELAY >= Duration::from_secs(10)
+                && DEFAULT_IDLE_HIDE_DELAY <= Duration::from_secs(15),
+            "DEFAULT_IDLE_HIDE_DELAY must be within 10..=15s, got {:?}",
+            DEFAULT_IDLE_HIDE_DELAY
+        );
+        assert_eq!(DEFAULT_IDLE_HIDE_DELAY, Duration::from_secs(12));
+
+        // Even with the 12s idle wind-down delay, CaptureStart and EmergencyStop
+        // must hide immediately without waiting for the idle timer.
+        let coord = DesktopControlCoordinator::default();
+        let _ = coord.report_activity::<tauri::Wry>(None, req(DesktopControlActivityPhase::Acting));
+
+        let started = std::time::Instant::now();
+        let cap =
+            coord.report_activity::<tauri::Wry>(None, req(DesktopControlActivityPhase::CaptureStart));
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(cap.phase, DesktopControlPhase::Hidden);
+        assert!(!cap.overlay_active);
+
+        let _ =
+            coord.report_activity::<tauri::Wry>(None, req(DesktopControlActivityPhase::CaptureEnd));
+        let stop_started = std::time::Instant::now();
+        let stopped =
+            coord.emergency_stop::<tauri::Wry>(None, CompanionStopSource::GlobalEmergencyHotkey);
+        assert!(stop_started.elapsed() < Duration::from_millis(500));
+        assert!(stopped.emergency_stopped);
+        assert!(!stopped.overlay_active);
+        assert_eq!(stopped.phase, DesktopControlPhase::EmergencyStopped);
 
         coord.shutdown::<tauri::Wry>(None);
     }
