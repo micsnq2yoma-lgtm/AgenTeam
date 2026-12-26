@@ -3438,6 +3438,7 @@ mod win32_dwm_visibility_tests {
                 .shadow(false)
                 .focused(false)
                 .visible(false)
+                .scroll_bar_style(crate::webview_policy::scroll_bar_style())
                 .data_directory(udf_path)
                 .on_page_load(move |_w, payload| {
                     if matches!(payload.event(), PageLoadEvent::Finished) {
