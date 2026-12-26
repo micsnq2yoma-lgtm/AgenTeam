@@ -100,14 +100,21 @@ describe('TurnArtifactCards', () => {
     else expect(screen.queryByTestId('turn-artifacts')).toBeNull();
   });
 
-  it('only suppresses helper scripts alongside a preview or template', () => {
+  it('omits memory and orchestration writes alongside user documents and code', () => {
+    const paths = ['report.html', 'docs/notes.md', 'memory/today.md', 'workspace/impl-brief.md', 'src/renderer/App.tsx'];
+    render(<TurnArtifactCards content={paths.map((path) => tool('Write', path))} />);
+    expect(cards().map((node) => node.title)).toEqual(['report.html', 'docs/notes.md', 'src/renderer/App.tsx']);
+    ['report.html', 'notes.md', 'App.tsx'].forEach((name) => expect(screen.getByText(name)).toBeVisible());
+  });
+
+  it('suppresses helper scripts even without a sibling preview or template', () => {
     const names = [
       'src/build.mjs', 'src/check.js', 'out/PREVIEW.HTML', 'out/BUILD.JS',
       'out/check.js', 'out/verify.mjs', 'out/screenshot.mjs', 'out/rebuild.js',
     ];
     render(<TurnArtifactCards content={names.map((name) => tool('Write', name))} />);
     expect(cards().map((node) => node.title)).toEqual([
-      'out/PREVIEW.HTML', 'out/rebuild.js', 'src/build.mjs', 'src/check.js',
+      'out/PREVIEW.HTML', 'out/rebuild.js',
     ]);
   });
 
