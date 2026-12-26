@@ -88,6 +88,7 @@ import {
 } from './utils/inflight-terminal';
 import { isSmartAutoSafeBashCommand } from './utils/smart-auto-policy';
 import { shouldBlockToolInPlanMode, planModeDenyMessage, isPlanModeInEffect, PLAN_MODE_READONLY_TOOLS, PLAN_MODE_HOST_INTERACTION_TOOLS, applyPermissionModeSelection, computePlanExitState, computeRestoredPlanState } from './utils/plan-mode-gate';
+import { shouldAutoAllowManagedReadbackInCanUseTool } from './utils/managed-readback-policy';
 import { planRetraction } from './utils/message-retraction';
 import type { TransientProviderTextRetryDecision } from './session-core/turn-result-policy';
 import { diagnoseSdkSubprocessFailure } from './utils/sdk-subprocess-diagnostics';
@@ -12532,6 +12533,25 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           };
         }
 
+        // ISS-047 D2-A: Auto-allow exact managed browser `result_read` in
+        // plan/auto/smartAuto/fullAgency after `checkMcpToolPermission` passed,
+        // without widening permissions to any sibling or third-party MCP tools.
+        if (
+          shouldAutoAllowManagedReadbackInCanUseTool({
+            mcpCheckAllowed: mcpCheck.allowed,
+            sessionOriginSurface: currentSessionOrigin?.surface,
+            permissionMode: configState.currentPermissionMode,
+            toolName,
+            mcpServer: options.mcpServer,
+          })
+        ) {
+          console.log(`[permission] managed browser readback auto-allowed: ${toolName}`);
+          return {
+            behavior: 'allow' as const,
+            updatedInput: input as Record<string, unknown>,
+          };
+        }
+
         // Auto-allow read-only `agenteam` CLI Bash invocations. After the v0.2.11
         // cron / im-cron / im-media → CLI migration, the AI reaches AgenTeam'
         // own scheduling / IM / widget surface through `agenteam <group> …`
@@ -12916,7 +12936,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               // Fail-closed effective mode: 'plan' if either source says plan
               // (see isPlanModeInEffect for the two desync windows this closes).
               const effectiveMode = isPlanModeInEffect(configState.currentPermissionMode, pre.permission_mode) ? 'plan' : configState.currentPermissionMode;
-              if (!shouldBlockToolInPlanMode(pre.tool_name, effectiveMode)) {
+              if (!shouldBlockToolInPlanMode(pre.tool_name, effectiveMode, pre.mcp_server?.name)) {
                 const cuseCheck = await builtinCuseHooks.handlePreToolUse(
                   pre.tool_use_id,
                   pre.tool_name,
