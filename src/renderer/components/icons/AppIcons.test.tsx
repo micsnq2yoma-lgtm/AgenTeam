@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Scale as LucideScale } from 'lucide';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
@@ -33,12 +34,20 @@ describe('AppIcons', () => {
       const svg = container.querySelector('svg')!;
       const expectedViewBox = name === 'PluginIcon'
         ? '0 0 256 256'
-        : ['SettingsIcon', 'InfinityIcon', 'TablerBoltIcon', 'MemoryBrainIcon', 'ComposerChevronUpIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
+        : ['SettingsIcon', 'ScaleIcon', 'InfinityIcon', 'TablerBoltIcon', 'MemoryBrainIcon', 'ComposerChevronUpIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
       expect(svg, name).toHaveAttribute('viewBox', expectedViewBox);
       expect(svg.getAttribute('class'), name).toMatch(/^app-icon app-icon-[a-z0-9-]+$/);
       expect(svg.children.length, name).toBeGreaterThan(0);
       unmount();
     }
+  });
+
+  it('uses the official Lucide scale geometry for peer review', () => {
+    const { container } = render(<Icons.ScaleIcon />);
+    const paths = container.querySelectorAll('.app-icon-scale path');
+    expect(Array.from(paths, path => path.getAttribute('d'))).toEqual(
+      LucideScale.map(([, attrs]) => attrs.d),
+    );
   });
 
   it('keeps the former lucide prop contract for size, stroke and fill', () => {

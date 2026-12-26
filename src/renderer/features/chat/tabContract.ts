@@ -23,6 +23,7 @@ export interface InitialMessageCron {
 
 /** Launcher-to-Chat first-turn handoff. Security: provider ids only, no keys. */
 export interface InitialMessage {
+  peerReview?: { teamId: string; roundMode: import('../../../shared/types/peer-review').PeerReviewRoundMode };
   clientRequestId?: string;
   discussionId?: string;
   primaryContext?: import("../../../shared/agentMentions").DesktopPrimaryContext;

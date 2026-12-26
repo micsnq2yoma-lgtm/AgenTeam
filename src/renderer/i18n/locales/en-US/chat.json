@@ -1453,6 +1453,9 @@
       "heterogeneous_multi_model": "Different model families"
     },
     "toggle": {
+      "off": "Turn off review",
+      "oneshot": "This turn", "locked": "Pinned", "running": "Reviewing",
+      "advisor": "{{vendor}} advisor",
       "pin": "Keep on",
       "unpin": "Stop keeping on",
       "attachments": "Reviews don't support attachments yet. Remove them to send",
@@ -1482,6 +1485,7 @@
       "noTeam": "No advisory team to link"
     },
     "drawer": {
+      "add": "Add seat",
       "title": "Configure advisory team",
       "seats": "Seats",
       "builtin": "The review process is managed by the system.",

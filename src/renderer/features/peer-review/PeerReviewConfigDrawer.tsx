@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { updateSession } from '@/api/sessionClient';
+import { createExtraDraftMember, getBuiltinTeamTemplate } from '../team-templates/builtinTemplates';
+import { buildEmployeeDefaultTarget, provisionEmployeeSession } from '../team-templates/templateProvisioner';
+import { ADVISORY_TEAM_COORDINATOR_GUARDRAILS, ADVISORY_TEAM_TEMPLATE_ID, resolveAdvisoryTeamReadOnlyPermissionMode } from '../../../shared/advisoryTeamPolicy';
+import type { RuntimeType } from '../../../shared/types/runtime';
+import { deleteSession, updateSession } from '@/api/sessionClient';
 import type { PeerReviewRoundMode } from '../../../shared/types/peer-review';
 
 import { CloseIcon, SlidersIcon } from '@/components/icons';
 import { isProviderAvailable } from '@/config/configService';
-import { updateEmployee } from '@/config/services/employeeService';
+import { createEmployee, updateEmployee } from '@/config/services/employeeService';
 import { useConfig } from '@/hooks/useConfig';
 import type { TemplateMemberDraft } from '@/features/team-templates/builtinTemplates';
 import { MemberModelPicker } from '@/features/team-templates/TemplateConfigView';
@@ -23,6 +27,7 @@ export interface PeerReviewConfigDrawerProps {
   roundMode: PeerReviewRoundMode;
   onRoundModeChange: (next: PeerReviewRoundMode) => void;
   onSwitchTeam?: () => void;
+  onPickerOpen?: (open: boolean) => void;
   onClose: () => void;
 }
 
@@ -30,11 +35,12 @@ interface SeatEditState {
   employeeId: string;
   draft: TemplateMemberDraft;
   dirty: boolean;
+  isNew?: boolean;
 }
 
 /**
  * Lightweight configuration drawer for a linked advisory team.
- * Strictly scopes edits to seat model, reasoning effort, and round count.
+ * New seats use an isolated read-only session and the advisory guardrails.
  * Hard invariant: NEVER renders default review prompts.
  */
 export function PeerReviewConfigDrawer({
@@ -42,9 +48,10 @@ export function PeerReviewConfigDrawer({
   roundMode,
   onRoundModeChange,
   onSwitchTeam,
+  onPickerOpen,
   onClose,
 }: PeerReviewConfigDrawerProps) {
-  const { t } = useTranslation('chat');
+  const { t, i18n } = useTranslation('chat');
   const { apiKeys = {}, providerVerifyStatus = {} } = useConfig();
   const catalogs = useTemplateModelCatalogs(true);
 
@@ -90,7 +97,7 @@ export function PeerReviewConfigDrawer({
     setSaving(true);
     setError(null);
     try {
-      const dirtySeats = seats.filter((item) => item.dirty);
+      const dirtySeats = seats.filter((item) => item.dirty && !item.isNew);
       await Promise.all(
         dirtySeats.map(async item => {
           const { runtime, providerId, model, reasoningEffort } = item.draft;
@@ -103,6 +110,25 @@ export function PeerReviewConfigDrawer({
           await updateEmployee(item.employeeId, { defaultTarget });
         }),
       );
+      const added = seats.find(item => item.isNew);
+      if (added) {
+        const { name, runtime, providerId, model, reasoningEffort, roleTitle } = added.draft;
+        const session = await provisionEmployeeSession({
+          agentDir: candidate.workspacePath, name, runtime, providerId, model, reasoningEffort,
+          permissionMode: 'plan', advisoryReadOnly: true,
+        });
+        try {
+          await createEmployee({
+            name, roleTitle, teamAgentId: candidate.teamId, activeSessionId: session.id,
+            defaultTarget: buildEmployeeDefaultTarget(added.draft),
+            coordinatorGuardrails: ADVISORY_TEAM_COORDINATOR_GUARDRAILS,
+            permissionMode: resolveAdvisoryTeamReadOnlyPermissionMode(runtime as RuntimeType),
+          });
+        } catch (error) {
+          await deleteSession(session.id);
+          throw error;
+        }
+      }
       onRoundModeChange(localRoundMode);
       onClose();
     } catch (err) {
@@ -116,7 +142,7 @@ export function PeerReviewConfigDrawer({
     <section
       aria-label={t('peerReview.drawer.title')}
       data-testid="peer-review-config-drawer"
-      className="mb-2 rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 text-sm text-[var(--ink)] shadow-sm"
+      className="bg-[var(--paper-elevated)] p-3.5 text-sm text-[var(--ink)] shadow-sm"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-medium">
@@ -148,14 +174,25 @@ export function PeerReviewConfigDrawer({
       </div>
 
       <div className="mt-3 space-y-2">
-        <div className="text-xs text-[var(--ink-muted)]">{t('peerReview.drawer.seats')}</div>
+        <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
+          {t('peerReview.drawer.seats')}
+          <button type="button" className="text-[var(--accent)] disabled:opacity-50"
+            disabled={saving || seats.some(item => item.isNew)}
+            onClick={() => {
+              const draft = createExtraDraftMember(getBuiltinTeamTemplate(ADVISORY_TEAM_TEMPLATE_ID),
+                seats.map(item => item.draft), catalogs.defaultModelSelection, i18n.language);
+              setSeats([...seats, { employeeId: draft.localId, draft, dirty: true, isNew: true }]);
+            }}>
+            + {t('peerReview.drawer.add')}
+          </button>
+        </div>
         {seats.map((seat) => (
           <div
             key={seat.employeeId}
             className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] px-3 py-2"
           >
-            <span className="text-xs font-medium text-[var(--ink)]">{seat.draft.name}</span>
-            <MemberModelPicker
+            <span className="w-2/5 truncate text-xs font-medium text-[var(--ink)]">{seat.draft.name}</span>
+            <MemberModelPicker onOpenChange={onPickerOpen}
               member={seat.draft}
               availableProviders={availableProviders}
               runtimeDetections={catalogs.runtimeDetections}

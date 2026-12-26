@@ -64,6 +64,8 @@ import type {
 import { useResolvedTheme } from '@/theme';
 
 interface BrandSectionProps {
+  reviewEntry?: React.ReactNode;
+  reviewPanel?: React.ReactNode;
   // Workspace
   projects: Project[];
   selectedProject: Project | null;
@@ -184,7 +186,7 @@ export default memo(function BrandSection({
   onSelectWorkspace,
   onAddFolder,
   onSetDefaultWorkspace,
-  onSend,
+  reviewEntry, reviewPanel, onSend,
   recordingBusy = false,
   attachmentSessionId,
   isStarting,
@@ -561,6 +563,8 @@ export default memo(function BrandSection({
               {...(canAcceptFileDrop ? htmlFileDragHandlers : {})}
             >
               <SimpleChatInput
+                reviewPanel={!stagedCron && reviewPanel}
+                toolbarSuffix={stagedCron ? undefined : reviewEntry}
                 ref={inputRef}
                 mode="launcher"
                 active={canAcceptFileDrop}
