@@ -219,6 +219,20 @@ export async function purgeRetiredProviderConfig(): Promise<void> {
     });
 }
 
+// Inspect project history only while the installation is unclassified. Once
+// seeded, an explicit pending/completed flag survives later project creation.
+async function readStartupOnboardingState(config: Partial<AppConfig> | null) {
+    const raw = config as Record<string, unknown> | null;
+    if (typeof config?.themeOnboardingCompleted === 'boolean' || hasExistingUserConfig(raw)) {
+        return resolveLoadedThemeOnboardingState(raw);
+    }
+    const existingProjects = await loadProjects().catch(() => []);
+    const userHistoryProjects = existingProjects.filter(
+        (project) => !isSystemPresetProject(project) && !isDefaultAssistantWorkspacePath(project.path),
+    );
+    return resolveLoadedThemeOnboardingState(raw, userHistoryProjects.length);
+}
+
 export async function ensureManagedCodexProviderDevGateDefault(): Promise<void> {
     if (isBrowserDevMode()) {
         let latest: Partial<AppConfig> = {};
@@ -245,20 +259,20 @@ export async function ensureManagedCodexProviderDevGateDefault(): Promise<void> 
         const configPath = await join(dir, CONFIG_FILE);
         const rawLatest = await safeLoadJson<Partial<AppConfig>>(configPath, isValidAppConfig);
         const latest = rawLatest ?? {};
-        if (Object.prototype.hasOwnProperty.call(latest, 'managedCodexProviderDevGate')) {
-            return;
-        }
+        const hasGate = Object.prototype.hasOwnProperty.call(latest, 'managedCodexProviderDevGate');
+        const needsSeed = latest.themeOnboardingCompleted === undefined
+            && (await readStartupOnboardingState(latest)).isFreshInstall;
+        if (hasGate && !needsSeed) return;
         const normalized = normalizeThemeConfigRecord(latest);
-        const isUnseededFresh = !rawLatest || !hasExistingUserConfig(rawLatest as unknown as Record<string, unknown>);
         await safeWriteJson(configPath, {
             ...normalized,
-            ...(isUnseededFresh ? {
+            ...(needsSeed ? {
                 themeId: FIRST_RUN_THEME_ID,
                 appearanceMode: FIRST_RUN_APPEARANCE_MODE,
                 themeSelectionExplicit: false,
                 themeOnboardingCompleted: false,
             } : {}),
-            managedCodexProviderDevGate: true,
+            managedCodexProviderDevGate: latest.managedCodexProviderDevGate ?? true,
         });
     });
 }
@@ -292,10 +306,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
 
         const loaded = await safeLoadJson<AppConfig>(configPath, isValidAppConfig);
         if (loaded) {
-            const onboardingState = resolveLoadedThemeOnboardingState(
-                loaded as unknown as Record<string, unknown>,
-                0,
-            );
+            const onboardingState = await readStartupOnboardingState(loaded);
             migrateUiLanguageField(loaded);
             migrateModelCatalogRefreshField(loaded);
             migrateUiFontSizeField(loaded);
@@ -310,7 +321,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
             );
             if (onboardingState.isFreshInstall && !migrated.themeSelectionExplicit) {
                 migrated.themeId = onboardingState.defaultThemeId;
-                if (!('appearanceMode' in (loaded as unknown as Record<string, unknown>))) {
+                if (loaded.themeOnboardingCompleted === undefined || !('appearanceMode' in loaded)) {
                     migrated.appearanceMode = onboardingState.defaultAppearanceMode;
                 }
             }
@@ -335,11 +346,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
             const merged = normalizeDeveloperSettings({ ...dynamicDefault, ...migrated });
             return omitNativeConfig(migrateImBotConfig(merged));
         }
-        const existingProjects = await loadProjects().catch(() => []);
-        const userHistoryProjects = existingProjects.filter(
-            (project) => !isSystemPresetProject(project) && !isDefaultAssistantWorkspacePath(project.path),
-        );
-        const freshState = resolveLoadedThemeOnboardingState(null, userHistoryProjects.length);
+        const freshState = await readStartupOnboardingState(null);
         const normalizedFresh = normalizeLoadedConfig(dynamicDefault);
         return {
             ...normalizedFresh,
