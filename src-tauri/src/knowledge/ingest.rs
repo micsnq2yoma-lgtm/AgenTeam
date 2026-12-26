@@ -410,8 +410,11 @@ impl KnowledgeIngestManager {
         self.shutdown_with_timeout(Duration::from_secs(30))
     }
 
-    /// Reopen the ingestion queue if an in-app update aborts after shutdown.
+    /// Reopen the ingestion queue and embedding stage if an in-app update aborts after shutdown.
     pub fn reopen(&self) {
+        if let Some(stage) = &self.embedding {
+            stage.reopen();
+        }
         if let Ok(mut queue) = self.queue() {
             queue.closed = false;
         }

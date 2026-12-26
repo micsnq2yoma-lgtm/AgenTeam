@@ -671,8 +671,8 @@ async fn recover_runtime_after_aborted_update(
             crate::sidecar::restore_global_sidecar_desired(state, "aborted-update-recovery")
         {
             crate::ulog_warn!(
-                "[updater] Failed to restore global sidecar intent after aborted update: {}",
-                err
+                "[updater] Failed to restore global sidecar intent after aborted update reason={}",
+                shutdown_failure_reason(&err)
             );
         }
 
@@ -695,8 +695,8 @@ async fn recover_runtime_after_aborted_update(
             }
             Ok(Err(err)) => {
                 crate::ulog_warn!(
-                    "[updater] Failed to restart global sidecar after aborted update (monitor will retry): {}",
-                    err
+                    "[updater] Failed to restart global sidecar after aborted update (monitor will retry) reason={}",
+                    shutdown_failure_reason(&err)
                 );
             }
             Err(join_err) => {

@@ -232,6 +232,15 @@ impl EmbeddingStage {
         }
     }
 
+    /// Re-enable online embedding tasks if an in-app update aborts after shutdown.
+    pub fn reopen(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.source_cancels.clear();
+            guard.kb_cancels.clear();
+        }
+        self.closed.store(false, Ordering::Release);
+    }
+
     pub fn cancel_source(&self, kb_id: &str, source_id: &str) {
         if let Ok(mut guard) = self.inner.lock() {
             if let Some(flag) = guard
@@ -302,6 +311,20 @@ impl EmbeddingStage {
         self.closed.load(Ordering::Acquire)
             || source_cancel.load(Ordering::Acquire)
             || kb_cancel.is_some_and(|c| c.load(Ordering::Acquire))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_cancelled_for_test(
+        &self,
+        source_cancel: &AtomicBool,
+        kb_cancel: Option<&AtomicBool>,
+    ) -> bool {
+        self.is_cancelled(source_cancel, kb_cancel)
     }
 
     /// Snapshot progress for one source, computing live fallback from Store + VectorIndex

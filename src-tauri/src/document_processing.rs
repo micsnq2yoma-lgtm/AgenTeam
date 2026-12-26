@@ -956,7 +956,21 @@ impl DocumentProcessingManager {
     /// Re-enable accepting document conversions if an in-app update aborts after shutdown.
     pub fn reopen(&self) {
         if let Ok(mut state) = self.state.lock() {
-            state.accepting = true;
+            let still_running = match state.running.as_ref() {
+                Some(running) => match running.child.lock() {
+                    Ok(mut child) => !matches!(child.try_wait(), Ok(Some(_))),
+                    Err(_) => true,
+                },
+                None => false,
+            };
+            if !still_running {
+                state.running = None;
+                state.accepting = true;
+            } else {
+                crate::ulog_warn!(
+                    "[document] reopen deferred: previous worker handle has not exited yet"
+                );
+            }
         }
     }
 

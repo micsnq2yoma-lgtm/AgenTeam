@@ -332,12 +332,31 @@ pub fn shutdown_for_update_verified<R: Runtime>(
 
 /// Re-establish standing demand for the canonical Global Sidecar after an
 /// aborted update rollback. Callers MUST drop `UpdateShutdownGuard` first so
-/// lifecycle birth admission is open again.
+/// lifecycle admission is no longer in `UpdateShutdown` (and not `AppExit`).
+/// Intentionally does not gate on transient egress verification windows:
+/// actual process spawns in `start_global_sidecar` still enforce egress.
 pub fn restore_global_sidecar_desired(
     manager: &ManagedSidecarManager,
     source: &str,
 ) -> Result<(), String> {
-    let _permit = begin_lifecycle_spawn_permit()?;
+    {
+        let gate = LIFECYCLE_QUIESCE
+            .state
+            .lock()
+            .map_err(|_| "UPDATE_SHUTDOWN_GATE_POISONED".to_string())?;
+        match gate.admission {
+            CreationAdmission::UpdateShutdown => {
+                return Err(
+                    "UPDATE_SHUTDOWN_ALREADY_IN_PROGRESS: drop UpdateShutdownGuard before restoring global sidecar"
+                        .to_string(),
+                );
+            }
+            CreationAdmission::AppExit => {
+                return Err("App exit shutdown is in progress".to_string());
+            }
+            CreationAdmission::Open | CreationAdmission::BusinessParked { .. } => {}
+        }
+    }
     let mut guard = manager
         .lock()
         .map_err(|_| "sidecar manager lock poisoned".to_string())?;
