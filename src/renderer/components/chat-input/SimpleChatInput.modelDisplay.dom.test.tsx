@@ -103,6 +103,47 @@ describe('Model trigger button display name consistency', () => {
     await i18n.changeLanguage('zh-CN');
   });
 
+  it.each([undefined, 'claude-sonnet-4-6'])('uses the Codex vendor despite builtin model %s', selectedModel => {
+    renderChatInput({
+      runtime: 'codex', usesExternalRuntimeControls: true, provider: builtinProvider, selectedModel,
+      runtimeModels: [{ value: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', isDefault: true }],
+      onModelChange: vi.fn(),
+    });
+    const trigger = screen.getByTitle('切换模型');
+    expect(trigger.querySelector('[data-vendor]')).toHaveAttribute('data-vendor', 'openai');
+    expect(trigger).toHaveTextContent('GPT-6.3-Astra');
+  });
+
+  it.each([
+    ['codex', 'Codex CLI', 'Codex subscription', 'Anthropic', 'openai'],
+    ['claude-code', 'Claude Code', 'Anthropic', 'Codex subscription', 'claude'],
+  ] as const)('keeps only the active %s CLI and unrelated subscriptions', (runtime, cli, duplicate, other, vendor) => {
+    const codex = {
+      ...builtinProvider, id: 'codex-sub', name: 'Codex subscription', vendor: 'OpenAI',
+      runtimeReady: true, primaryModel: 'gpt-6.1-sol', models: [{ model: 'gpt-6.1-sol', modelName: 'GPT-6.1-Sol', modelSeries: 'codex' }],
+    };
+    const onBuiltinModelSelect = vi.fn();
+    renderChatInput({
+      runtime, usesExternalRuntimeControls: true, providers: [builtinProvider, codex],
+      providerVerifyStatus: { 'anthropic-sub': { status: 'valid', verifiedAt: '2026-01-01' } },
+      runtimeModels: runtime === 'codex'
+        ? [{ value: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', isDefault: true }]
+        : CC_MODELS,
+      onModelChange: vi.fn(), onBuiltinModelSelect,
+    });
+    const trigger = screen.getByTitle('切换模型');
+    expect(trigger.querySelector('[data-vendor]')).toHaveAttribute('data-vendor', vendor);
+    fireEvent.click(trigger);
+    expect(screen.getByTitle(cli)).toBeInTheDocument();
+    expect(screen.getByTitle(other)).toBeInTheDocument();
+    expect(screen.queryByTitle(duplicate)).toBeNull();
+    fireEvent.click(screen.getByTitle(cli));
+    if (runtime === 'codex') {
+      fireEvent.click(within(document.querySelector<HTMLElement>('[data-model-list]')!).getByText('GPT-6.3-Astra'));
+      expect(onBuiltinModelSelect).toHaveBeenCalledWith({ providerId: 'codex-cli', model: 'gpt-6.3-astra' });
+    }
+  });
+
   it('closes the mode menu and navigates to the default mode without an agent settings callback', () => {
     const open = vi.fn();
     window.addEventListener(CUSTOM_EVENTS.OPEN_SETTINGS, open);
@@ -134,6 +175,7 @@ describe('Model trigger button display name consistency', () => {
     });
 
     expect(screen.getByText('Gemini 4 Neon')).toBeInTheDocument();
+    expect(screen.getByTitle('切换模型').querySelector('[data-vendor]')).toHaveAttribute('data-vendor', 'gemini');
     expect(screen.queryByText(/gemini-4-neon/i)).not.toBeInTheDocument();
   });
 

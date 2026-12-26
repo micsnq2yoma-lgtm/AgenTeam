@@ -25,7 +25,7 @@ import Tip from '@/components/Tip';
 import { useEgressSendBlocked } from '@/components/EgressRestriction';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { ModelVendorIcon, resolveProviderIconHint } from '@/components/ModelVendorIcon';
+import { ModelVendorIcon, resolveModelVendor, resolveProviderIconHint } from '@/components/ModelVendorIcon';
 import {
   ChatModelPickerPopover,
   formatReasoningEffortLabel,
@@ -34,7 +34,7 @@ import {
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import { type PermissionMode, PERMISSION_MODES, type Provider, type ProviderVerifyStatus } from '@/config/types';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
-import { isProjectArchived, isProjectVisibleToUser } from '../../../shared/config-types';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID, isProjectArchived, isProjectVisibleToUser } from '../../../shared/config-types';
 import { resolveTeamDisplayName } from '../../../shared/projectDisplayName';
 import { useConfigData } from '@/config/useConfigData';
 import { resolveEnterKeyAction, sendKeyHint } from '@/utils/chatSendKey';
@@ -768,6 +768,13 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   }, []);
   // Derive current model ID from prop or provider default — no hardcoded fallback
   // Get display name for current model (runtime-aware, 100% aligned with model list casing)
+  // A builtin selection may outlive a CLI switch. Respect catalog hits and
+  // custom IDs, but don't let another runtime's stale ID mask the CLI default.
+  const cliVendor = !isExternalRuntime || isAntigravityActive ? undefined
+    : runtime === 'codex' ? 'openai' : runtime === 'claude-code' ? 'claude' : undefined;
+  const cliSelection = cliVendor && selectedModel && !findRuntimeModel(runtimeModels, selectedModel, runtime)
+    && resolveModelVendor(selectedModel) === (cliVendor === 'openai' ? 'claude' : 'openai')
+    ? undefined : selectedModel;
   const currentModelName = isAntigravityActive
     ? resolveAntigravityModelDisplayName(
         antigravityModelsNormalized,
@@ -777,7 +784,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     : isExternalRuntime
       ? resolveRuntimeModelDisplayName(
           runtimeModels,
-          selectedModel,
+          cliSelection,
           t('input.modelDefault'),
           runtime,
         )
@@ -2384,13 +2391,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   modelId={
                     isAntigravityActive
                       ? (selectedModel ?? 'antigravity')
-                      : (selectedModel
-                        ?? currentModelId
-                        ?? (runtime === 'claude-code'
-                          ? 'claude'
-                          : runtime === 'codex'
-                            ? 'openai'
-                            : `${provider?.vendor ?? ''} ${provider?.name ?? ''}`))
+                      : (cliVendor ?? currentModelId ?? `${provider?.vendor ?? ''} ${provider?.name ?? ''}`)
                   }
                   modelName={currentModelName}
                   className="h-[15px] w-[15px] shrink-0 translate-y-0.5"
@@ -2462,8 +2463,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                         : 'openai';
                   resolvedSelectedGroupId = cliGroupId;
                   resolvedSelectedModelId =
-                    findRuntimeModel(normalizedCliModels, selectedModel, runtime)?.value
-                    ?? selectedModel
+                    findRuntimeModel(normalizedCliModels, cliSelection, runtime)?.value
+                    ?? cliSelection
                     ?? (runtime === 'antigravity'
                       ? normalizedCliModels.find(m => m.isCurrent ?? m.isDefault)?.value
                       : normalizedCliModels.find(m => m.isDefault)?.value);
@@ -2519,7 +2520,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     }),
                   }];
                 } else {
-                  groups = availableProviders.map(p => {
+                  // Keep other providers available for cross-runtime switches.
+                  const duplicateId = runtimeModels && cliVendor
+                    ? (runtime === 'codex' ? CODEX_SUBSCRIPTION_PROVIDER_ID : 'anthropic-sub')
+                    : undefined;
+                  groups = availableProviders.filter(p => p.id !== duplicateId).map(p => {
                     const runtimeBacked = isRuntimeBackedProvider(p);
                     const warning = isProviderWarning(p, apiKeys, providerVerifyStatus);
                     const vendorHint = resolveProviderIconHint(p);
@@ -2662,7 +2667,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     resolvedSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID
                       ? findAntigravityRuntimeModel(antigravityModelsNormalized, selectedModel)?.value ?? selectedModel
                       : isExternalRuntime
-                        ? findRuntimeModel(runtimeModels, selectedModel, runtime)?.value ?? selectedModel
+                        ? findRuntimeModel(runtimeModels, cliSelection, runtime)?.value ?? cliSelection
                         : currentModelId;
                 }
 
