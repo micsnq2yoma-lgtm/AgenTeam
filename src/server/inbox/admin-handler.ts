@@ -27,7 +27,6 @@ import {
   registerInboxRequest,
   resolveSessionOwnership,
 } from './delivery-guard';
-import { getSessionEngine } from '../session-engine';
 import type { InboxRequestRecord } from './delivery-guard';
 import { getSessionMetadata, getSessionData } from '../SessionStore';
 import type {
@@ -331,16 +330,7 @@ export async function handleAdminInbox(
     // Fail-open to let registerInboxRequest handle authoritative checks.
   }
 
-  let liveCallerTurnId: string | undefined = body.hierarchy?.callerTurnId;
-  if (!liveCallerTurnId && sourceKind === 'internal-session') {
-    try {
-      const engine = getSessionEngine() as { getExecutionTurnId?: () => string | null };
-      const tid = engine.getExecutionTurnId?.();
-      if (typeof tid === 'string' && tid.trim()) liveCallerTurnId = tid.trim();
-    } catch {
-      // Session engine may not be initialized in unit tests.
-    }
-  }
+  const liveCallerTurnId: string | undefined = body.hierarchy?.callerTurnId;
 
   // ISS-045 Wave 2: Unified server-side hierarchy dispatch admission (shared by
   // `employee send` and `session send`). Runs after ownership pre-check and

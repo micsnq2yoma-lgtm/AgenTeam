@@ -23,7 +23,6 @@ import { isLeaderEmployee } from '../../shared/leaderEmployee';
 import type { EmployeeTier } from '../../shared/types/employee';
 import type { InboxSourceKind } from '../inbox/types';
 import { managementApi } from '../utils/management-api-client';
-import { readLatestSessionResult, readSessionActivity } from '../session-observation';
 import {
   isSessionDeleted,
   readEmployeesStore,
@@ -509,12 +508,18 @@ export async function defaultInspectSessionHealth(
     let liveState: 'idle' | 'running' | 'waiting_user_action' = 'idle';
     if (process.env.AGENTEAM_MANAGEMENT_PORT?.trim()) {
       try {
-        const activity = await Promise.race([
-          readSessionActivity(sessionId),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_500)),
-        ]);
-        if (activity) {
-          liveState = activity.state;
+        const result = await managementApi(
+          '/api/session/text-page',
+          'POST',
+          { sessionId, projection: 'activity' },
+          { timeoutMs: 1_500 },
+        );
+        if (result.ok === true && result.active === true) {
+          const response = result.result as { success?: boolean; session?: { state?: string } } | undefined;
+          const st = response?.session?.state;
+          if (st === 'running' || st === 'waiting_user_action' || st === 'idle') {
+            liveState = st;
+          }
         }
       } catch {
         // Fall through to persisted inspection.
@@ -524,20 +529,10 @@ export async function defaultInspectSessionHealth(
       return liveState;
     }
 
-    // Check persisted transcript / latest result when not actively running.
+    // Check persisted transcript when not actively running.
     const diskTerminal = inspectPersistedLatestTerminalStatus(sessionId, options);
     if (diskTerminal === 'error' || diskTerminal === 'stopped') {
       return diskTerminal;
-    }
-    if (!options?.homeDir) {
-      try {
-        const latest = await readLatestSessionResult(sessionId);
-        if (latest.terminalStatus === 'error' || latest.terminalStatus === 'stopped') {
-          return latest.terminalStatus;
-        }
-      } catch {
-        // ignore
-      }
     }
 
     const requestHealth = inspectPersistedUnhealthyRequestState(sessionId, options);

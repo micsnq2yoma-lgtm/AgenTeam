@@ -1549,40 +1549,44 @@ pub(super) struct HierarchySyncRequest {
 pub(super) async fn hierarchy_query(
     Json(req): Json<HierarchyQueryRequest>,
 ) -> (StatusCode, HeaderMap, Json<Value>) {
-    match crate::matter::ipc::hierarchy_query(
+    let (status, body) = match crate::matter::ipc::hierarchy_query(
         req.team_id.trim(),
         req.matter_id.as_deref(),
         req.caller_session_id.trim(),
         req.caller_turn_id.as_deref(),
     ) {
-        Ok(data) => no_store_json(StatusCode::OK, json!({ "ok": true, "data": data })),
-        Err(error) => no_store_json(
+        Ok(data) => (StatusCode::OK, json!({ "ok": true, "data": data })),
+        Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({ "ok": false, "error": error }),
         ),
-    }
+    };
+    let (headers, json) = no_store_json(body);
+    (status, headers, json)
 }
 
 pub(super) async fn hierarchy_sync(
     Json(req): Json<HierarchySyncRequest>,
 ) -> (StatusCode, HeaderMap, Json<Value>) {
-    match crate::matter::ipc::hierarchy_sync(
+    let (status, body) = match crate::matter::ipc::hierarchy_sync(
         req.team_id.trim(),
         req.matter_id.trim(),
         req.owner_employee_id,
         req.direct_bypass,
         req.dispatch_stats,
     ) {
-        Ok(data) => no_store_json(StatusCode::OK, json!({ "ok": true, "data": data })),
+        Ok(data) => (StatusCode::OK, json!({ "ok": true, "data": data })),
         Err(error) => {
             let status = if error == "Matter not found" {
                 StatusCode::NOT_FOUND
             } else {
                 StatusCode::BAD_REQUEST
             };
-            no_store_json(status, json!({ "ok": false, "error": error }))
+            (status, json!({ "ok": false, "error": error }))
         }
-    }
+    };
+    let (headers, json) = no_store_json(body);
+    (status, headers, json)
 }
 
 #[cfg(test)]

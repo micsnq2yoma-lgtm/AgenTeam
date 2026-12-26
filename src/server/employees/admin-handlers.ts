@@ -1594,7 +1594,7 @@ export async function handleEmployeeUpdate(
       ...(payload.reasoningEffort !== undefined ? { reasoningEffort: payload.reasoningEffort } : {}),
       ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
     },
-    { requireAtLeastOne: true },
+    { requireAtLeastOne: payload.tier === undefined },
   );
   if (!parsedOverrides.ok) {
     return {
