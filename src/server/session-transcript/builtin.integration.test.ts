@@ -3721,3 +3721,155 @@ it.each(['rules', 'permission', 'identity', 'native rules'] as const)('guards bu
   await closeQuery();
   expect(await send()).toEqual(refreshed);
 });
+
+it('keeps live session busy across background-task completion handoff into autonomous continuation turn', async () => {
+  const workspace = join(state.home, 'bg-continuation-workspace');
+  await mkdir(workspace);
+  const meta = await store.createSession(workspace, { runtime: 'builtin' });
+  const { createBuiltinSessionEngine } = await import('../session-engine/builtin-adapter');
+  const engine = createBuiltinSessionEngine();
+
+  let releaseHandoffGap!: () => void;
+  const handoffGapGate = new Promise<void>(resolve => { releaseHandoffGap = resolve; });
+  let enteredHandoffGap!: () => void;
+  const handoffGapEntered = new Promise<void>(resolve => { enteredHandoffGap = resolve; });
+
+  let releaseContinuationTurn!: () => void;
+  const continuationTurnGate = new Promise<void>(resolve => { releaseContinuationTurn = resolve; });
+  let enteredContinuationTurn!: () => void;
+  const continuationTurnEntered = new Promise<void>(resolve => { enteredContinuationTurn = resolve; });
+
+  let releaseClose!: () => void;
+  const closeGate = new Promise<void>(resolve => { releaseClose = resolve; });
+
+  state.query.mockImplementationOnce((args: { prompt: AsyncIterable<unknown>; options: { sessionId?: string; resume?: string } }) => {
+    const promptIter = args.prompt[Symbol.asyncIterator]();
+    const sid = args.options.sessionId ?? args.options.resume ?? meta.id;
+    async function* stream() {
+      const firstInput = await promptIter.next();
+      if (firstInput.done) return;
+      // Turn 1: spawns an SDK background task and ends foreground turn
+      yield { type: 'system', subtype: 'init', session_id: sid, uuid: randomUUID(), model: 'claude-sonnet', tools: [], mcp_servers: [] };
+      yield { type: 'system', subtype: 'task_started', task_id: 'bg-1', run_id: 'run-1', tool_use_id: 'tu-bg-1', description: 'subagent' };
+      yield {
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [{ task_id: 'bg-1', task_type: 'local_agent', description: 'subagent', ambient: false }],
+      };
+      yield {
+        type: 'assistant',
+        uuid: randomUUID(),
+        session_id: sid,
+        parent_tool_use_id: null,
+        message: { id: 'resp-1', role: 'assistant', model: 'claude-sonnet', content: [{ type: 'text', text: 'Started background task' }], usage: { input_tokens: 1, output_tokens: 1 } },
+      };
+      yield {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: 'Started background task',
+        duration_ms: 10,
+        duration_api_ms: 10,
+        num_turns: 1,
+        total_cost_usd: 0,
+        usage: { input_tokens: 1, output_tokens: 1 },
+        permission_denials: [],
+        session_id: sid,
+        uuid: randomUUID(),
+      };
+
+      // Wait briefly so turn 1 settles to sessionState='idle' while background work stays active
+      await new Promise(resolve => setTimeout(resolve, 20));
+
+      // Background task completes; SDK clears background_tasks_changed before emitting session_state_changed:running
+      yield { type: 'system', subtype: 'task_updated', task_id: 'bg-1', run_id: 'run-1', patch: { status: 'completed' } };
+      yield { type: 'system', subtype: 'task_notification', task_id: 'bg-1', run_id: 'run-1', status: 'completed', summary: 'done' };
+      yield { type: 'system', subtype: 'background_tasks_changed', tasks: [] };
+
+      // Pause inside the ~6ms handoff window between background_tasks_changed([]) and session_state_changed(running)
+      await new Promise(resolve => setTimeout(resolve, 10));
+      enteredHandoffGap();
+      await handoffGapGate;
+
+      // SDK autonomously starts continuation turn from internal task-notification queue
+      yield { type: 'system', subtype: 'session_state_changed', state: 'running' };
+      yield { type: 'system', subtype: 'init', session_id: sid, uuid: randomUUID(), model: 'claude-sonnet', tools: [], mcp_servers: [] };
+      await new Promise(resolve => setTimeout(resolve, 10));
+      enteredContinuationTurn();
+      await continuationTurnGate;
+
+      yield {
+        type: 'assistant',
+        uuid: randomUUID(),
+        session_id: sid,
+        parent_tool_use_id: null,
+        message: { id: 'resp-2', role: 'assistant', model: 'claude-sonnet', content: [{ type: 'text', text: 'Background continuation complete' }], usage: { input_tokens: 2, output_tokens: 2 } },
+      };
+      yield {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: 'Background continuation complete',
+        duration_ms: 15,
+        duration_api_ms: 15,
+        num_turns: 1,
+        total_cost_usd: 0,
+        usage: { input_tokens: 2, output_tokens: 2 },
+        permission_denials: [],
+        session_id: sid,
+        uuid: randomUUID(),
+      };
+      yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
+
+      await closeGate;
+    }
+    const gen = stream();
+    return Object.assign(gen, {
+      initializationResult: vi.fn(async () => ({ commands: [] })),
+      interrupt: vi.fn(async () => undefined),
+      close: vi.fn(() => { releaseClose(); }),
+      applyFlagSettings: vi.fn(async () => undefined),
+      setModel: vi.fn(async () => undefined),
+      setPermissionMode: vi.fn(async () => undefined),
+      setMcpServers: vi.fn(async () => undefined),
+      rewindFiles: state.rewindFiles,
+      supportedCommands: vi.fn(async () => []),
+      supportedModels: vi.fn(async () => []),
+      mcpServerStatus: vi.fn(async () => []),
+    });
+  });
+
+  try {
+    await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+    await agent.enqueueUserMessage('run background job', [], undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, { channelDelivery: NO_CHANNEL_DELIVERY });
+
+    // 1. Inside the handoff gap after background_tasks_changed([]) and before session_state_changed(running),
+    // live state MUST remain busy (isBusy || hasBackgroundWork === true) so Rust never parks the sidecar into linger.
+    await handoffGapEntered;
+    const gapState = engine.getLiveSessionState();
+    expect(gapState.isBusy || gapState.hasBackgroundWork === true).toBe(true);
+    releaseHandoffGap();
+
+    // 2. Once SDK emits session_state_changed(running) for the autonomous continuation turn,
+    // sessionState MUST transition to 'running' and isBusy MUST be true.
+    await continuationTurnEntered;
+    const runningState = engine.getLiveSessionState();
+    expect(runningState.sessionState).toBe('running');
+    expect(runningState.isBusy).toBe(true);
+    releaseContinuationTurn();
+
+    // 3. After the continuation turn finishes with result + session_state_changed(idle),
+    // sessionState MUST settle back to 'idle' with isBusy=false and hasBackgroundWork=false.
+    await vi.waitFor(() => {
+      const settled = engine.getLiveSessionState();
+      expect(settled.sessionState).toBe('idle');
+      expect(settled.isBusy).toBe(false);
+      expect(settled.hasBackgroundWork).toBe(false);
+    }, { timeout: 5000 });
+  } finally {
+    releaseHandoffGap();
+    releaseContinuationTurn();
+    releaseClose();
+  }
+});

@@ -69,6 +69,11 @@ const queryBackgroundTasks = new Map<Query, Map<string, QueryBackgroundTask>>();
 // Activity is a replace-level SDK fact; task edge records also contain foreground
 // and ambient tasks and remain independently owned for presentation/cleanup.
 let queryHasBackgroundWork = false;
+const BACKGROUND_CONTINUATION_HOLD_MS = 2_000;
+let pendingBackgroundContinuation: {
+  query: Query;
+  timer: ReturnType<typeof setTimeout>;
+} | null = null;
 let isProcessing = false;
 let abortRequested = false;
 let sessionTerminationPromise: Promise<void> | null = null;
@@ -108,8 +113,12 @@ function replaceQuerySession(session: Query | null): void {
     });
   }
   querySession = session;
-  runtimeActivityChanged();
+  if (pendingBackgroundContinuation) {
+    clearTimeout(pendingBackgroundContinuation.timer);
+    pendingBackgroundContinuation = null;
+  }
   queryHasBackgroundWork = false;
+  runtimeActivityChanged();
   queryGeneration += 1;
   console.log(`[builtin-input] phase=query-replaced generation=${queryGeneration} previousQuery=${previousQuery !== null} query=${session !== null}`);
   queryMcpPrewarmOwner = null;
@@ -358,6 +367,45 @@ export function replaceQueryBackgroundActivity(
   if (querySession !== query) return;
   queryHasBackgroundWork = tasks.some(task => task.ambient !== true);
   runtimeActivityChanged();
+}
+
+export function armQueryBackgroundContinuation(
+  query: Query | null,
+  options?: { timeoutMs?: number; onExpire?: () => void },
+): boolean {
+  if (!query || querySession !== query) return false;
+  const wasArmed = pendingBackgroundContinuation?.query === query;
+  if (pendingBackgroundContinuation) {
+    clearTimeout(pendingBackgroundContinuation.timer);
+    pendingBackgroundContinuation = null;
+  }
+  const timeoutMs = options?.timeoutMs ?? BACKGROUND_CONTINUATION_HOLD_MS;
+  const entry: { query: Query; timer: ReturnType<typeof setTimeout> } = {
+    query,
+    timer: setTimeout(() => {
+      if (pendingBackgroundContinuation !== entry) return;
+      pendingBackgroundContinuation = null;
+      runtimeActivityChanged();
+      options?.onExpire?.();
+    }, timeoutMs),
+  };
+  entry.timer.unref?.();
+  pendingBackgroundContinuation = entry;
+  if (!wasArmed) runtimeActivityChanged();
+  return true;
+}
+
+export function clearQueryBackgroundContinuation(query: Query | null = querySession): boolean {
+  if (!pendingBackgroundContinuation) return false;
+  if (query !== null && pendingBackgroundContinuation.query !== query) return false;
+  clearTimeout(pendingBackgroundContinuation.timer);
+  pendingBackgroundContinuation = null;
+  runtimeActivityChanged();
+  return true;
+}
+
+export function hasQueryBackgroundContinuation(query: Query | null = querySession): boolean {
+  return query !== null && querySession === query && pendingBackgroundContinuation?.query === query;
 }
 
 export function hasQueryBackgroundWork(query: Query | null = querySession): boolean {
@@ -848,6 +896,10 @@ export function resetLifecycleForTest(): void {
   queryMcpPrewarmOwner = null;
   queryMcpMutationOwner = null;
   queryBackgroundTasks.clear();
+  if (pendingBackgroundContinuation) {
+    clearTimeout(pendingBackgroundContinuation.timer);
+    pendingBackgroundContinuation = null;
+  }
   queryHasBackgroundWork = false;
   isProcessing = false;
   abortRequested = false;
