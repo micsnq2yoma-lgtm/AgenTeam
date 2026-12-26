@@ -1,3 +1,4 @@
+import { LiteratureCards } from '@/features/literature/LiteratureHost';
 import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion';
 import {
   AlertIcon,
@@ -618,6 +619,7 @@ const VirtuosoFooter = memo(function VirtuosoFooter({
   return (
     <div className="w-full px-4">
       <div className="mx-auto w-full max-w-3xl">
+        <LiteratureCards />
         {pendingPermission && onPermissionDecision && (
         <div className="py-2">
           <PermissionPrompt

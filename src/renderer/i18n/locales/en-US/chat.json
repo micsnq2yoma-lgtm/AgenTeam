@@ -422,6 +422,8 @@
     },
     "directory": {
       "tabs": {
+        "files": "Files",
+        "library": "Library",
         "label": "Project panel",
         "workspace": "Workspace",
         "team": "Team Board"

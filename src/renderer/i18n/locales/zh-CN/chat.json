@@ -422,6 +422,8 @@
     },
     "directory": {
       "tabs": {
+        "files": "文件树",
+        "library": "文献库",
         "label": "项目面板",
         "workspace": "工作区",
         "team": "团队看板"

@@ -11,6 +11,7 @@ vi.mock('@/api/apiFetch', () => ({
 }));
 
 import {
+  skipLiteratureJobLogin,
   cancelLiteratureJob,
   confirmLiteratureJob,
   createLiteratureJob,
@@ -25,6 +26,11 @@ describe('literatureV2 Sidecar API client contract', () => {
     vi.clearAllMocks();
     mocks.apiGetJson.mockResolvedValue({ success: true });
     mocks.apiPostJson.mockResolvedValue({ success: true });
+  });
+
+  it('skips only pending logins using the dedicated action', async () => {
+    await skipLiteratureJobLogin('job/a');
+    expect(mocks.apiPostJson).toHaveBeenCalledWith('/api/plugins/literature/jobs/job%2Fa/skip-login', {});
   });
 
   it('calls POST /api/plugins/literature/jobs/:id/resume with aligned resume options', async () => {

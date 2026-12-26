@@ -137,7 +137,7 @@ export function LiteraturePaperReader({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <button
+          <button disabled={!onAskPaper}
             type="button"
             data-testid="literature-ask-paper-btn"
             onClick={() => onAskPaper?.(paper)}
@@ -163,7 +163,7 @@ export function LiteraturePaperReader({
                 role="menu"
                 className="absolute right-0 top-full z-20 mt-1 flex min-w-[168px] flex-col gap-0.5 rounded-xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] p-1 shadow-md"
               >
-                <button
+                <button disabled={!onCopyBibtex}
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -175,7 +175,7 @@ export function LiteraturePaperReader({
                   <CopyIcon className="h-3.5 w-3.5" />
                   <span>复制 BibTeX 引用</span>
                 </button>
-                <button
+                <button disabled={!onCopyRis}
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -187,7 +187,7 @@ export function LiteraturePaperReader({
                   <CopyIcon className="h-3.5 w-3.5" />
                   <span>复制 RIS 引用</span>
                 </button>
-                <button
+                <button disabled={!onAddToKnowledgeBase}
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -199,7 +199,7 @@ export function LiteraturePaperReader({
                   <FolderIcon className="h-3.5 w-3.5" />
                   <span>加入知识库</span>
                 </button>
-                <button
+                <button disabled={!onOpenExternal}
                   type="button"
                   role="menuitem"
                   onClick={() => {

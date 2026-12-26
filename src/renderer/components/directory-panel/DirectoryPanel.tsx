@@ -1,3 +1,4 @@
+import { LiteraturePane, useLiterature } from '@/features/literature/LiteratureHost';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import type { FilePreviewHandle } from '../FilePreviewModal';
 import {
@@ -356,8 +357,14 @@ const DirectoryPanel = memo(
     const panelRef = useRef<HTMLDivElement>(null);
     const [panelTab, setPanelTab] = useState<DirectoryPanelTab>('workspace');
     // A file drag needs the tree as its drop target, so it uncovers the workspace.
+    const literature = useLiterature();
+    const request = literature?.view;
+    useEffect(() => {
+      if (request) setPanelTab('library');
+    }, [request]);
+    const showLibrary = panelTab === 'library' && !!literature?.available && !isTauriDragActive;
     const showTeamBoard = panelTab === 'team' && !isTauriDragActive;
-    const searchVisible = isSearchMode && !showTeamBoard;
+    const searchVisible = isSearchMode && !showTeamBoard && !showLibrary;
 
     // Detect narrow mode (when panel becomes full width, i.e. stacked layout)
     useEffect(() => {
@@ -1554,7 +1561,7 @@ const DirectoryPanel = memo(
     useEffect(() => {
       const handlePaste = async (e: ClipboardEvent) => {
         // Never write into a folder the board is covering.
-        if (showTeamBoard) return;
+        if (showTeamBoard || showLibrary) return;
         // Check if DirectoryPanel is focused or its children
         if (
           !panelRef.current?.contains(document.activeElement) &&
@@ -1658,7 +1665,7 @@ const DirectoryPanel = memo(
 
       document.addEventListener("paste", handlePaste);
       return () => document.removeEventListener("paste", handlePaste);
-    }, [selectedNodes, handleExternalFileDrop, toast, copyShortcut, showTeamBoard]);
+    }, [selectedNodes, handleExternalFileDrop, toast, copyShortcut, showTeamBoard, showLibrary]);
 
     const handleOpenInFinder = async (path: string) => {
       try {
@@ -3131,11 +3138,12 @@ const DirectoryPanel = memo(
             {/* Inset divider: header → folder info */}
             <div className="shrink-0 border-b border-[var(--line-subtle)]" />
 
-            <DirectoryPanelTabs value={showTeamBoard ? 'team' : 'workspace'} onChange={setPanelTab} />
+            <DirectoryPanelTabs value={showTeamBoard ? 'team' : showLibrary ? 'library' : 'workspace'} onChange={setPanelTab} />
 
             {/* The workspace stays laid out behind the board so tree expansion,
                 selection and scroll position survive switching tabs. */}
             <div className="relative flex min-h-0 flex-1 flex-col">
+            {showLibrary && <LiteraturePane />}
             {showTeamBoard && (
               <div className="absolute inset-0">
                 <TeamBoard
@@ -3147,8 +3155,8 @@ const DirectoryPanel = memo(
               </div>
             )}
             <div
-              inert={showTeamBoard}
-              className={`flex min-h-0 flex-1 flex-col ${showTeamBoard ? "invisible" : ""}`}
+              inert={showTeamBoard || showLibrary}
+              className={`flex min-h-0 flex-1 flex-col ${showTeamBoard || showLibrary ? "invisible" : ""}`}
             >
             {/* Folder header OR Search Input */}
             {isSearchMode ? (
