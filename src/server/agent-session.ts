@@ -12542,7 +12542,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             permissionMode: configState.currentPermissionMode,
             isManagedBrowserMcpEnabled: true,
             toolName,
-            mcpServerId: options.mcpServer,
+            mcpServerId: options.mcpServer?.name,
           })
         ) {
           console.log(`[permission] managed browser readback auto-allowed: ${toolName}`);
@@ -12936,7 +12936,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               // Fail-closed effective mode: 'plan' if either source says plan
               // (see isPlanModeInEffect for the two desync windows this closes).
               const effectiveMode = isPlanModeInEffect(configState.currentPermissionMode, pre.permission_mode) ? 'plan' : configState.currentPermissionMode;
-              if (!shouldBlockToolInPlanMode(pre.tool_name, effectiveMode, pre.mcp_server)) {
+              if (!shouldBlockToolInPlanMode(pre.tool_name, effectiveMode, pre.mcp_server?.name)) {
                 const cuseCheck = await builtinCuseHooks.handlePreToolUse(
                   pre.tool_use_id,
                   pre.tool_name,
