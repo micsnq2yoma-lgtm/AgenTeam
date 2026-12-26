@@ -3698,8 +3698,7 @@ function WaitingActivityDot() {
   );
 }
 
-function CompletedUnreadDot({ className = '', ...props }: {
-  className?: string;
+function CompletedUnreadDot(props: {
   'data-workspace-completed-dot'?: 'true';
   'data-session-status-dot'?: 'completed';
 }) {
@@ -3711,7 +3710,7 @@ function CompletedUnreadDot({ className = '', ...props }: {
       role="img"
       aria-label={label}
       title={label}
-      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success)] ${className}`}
+      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success)]"
     />
   );
 }
@@ -4110,7 +4109,7 @@ function SessionRow({
           </span>
         )}
         {completedUnread && capsule && (
-          <span className="global-sidebar-session-idle-tail ml-auto inline-flex shrink-0">
+          <span className="global-sidebar-session-idle-tail ml-auto inline-flex shrink-0 items-center">
             <CompletedUnreadDot data-session-status-dot="completed" />
           </span>
         )}
@@ -4129,11 +4128,11 @@ function SessionRow({
             </span>
           ) : (
             <span
-              className={`inline-block whitespace-nowrap text-right ${getSidebarTailMinWidthClass(locale)}`}
+              className={`inline-flex items-center justify-end gap-1.5 whitespace-nowrap text-right ${getSidebarTailMinWidthClass(locale)}`}
               data-global-sidebar-session-date-text
             >
-              {completedUnread && <CompletedUnreadDot data-session-status-dot="completed" className="mr-1 align-middle" />}
-              {formatTime(session.lastActiveAt, new Date(), locale)}
+              {completedUnread && <CompletedUnreadDot data-session-status-dot="completed" />}
+              <span>{formatTime(session.lastActiveAt, new Date(), locale)}</span>
             </span>
           )}
         </span>}

@@ -2400,7 +2400,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSession).toHaveClass('w-full', 'gap-1.5');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-date]')).toHaveClass('ml-auto');
     const dateText = firstSessionRow?.querySelector('[data-global-sidebar-session-date-text]');
-    expect(dateText).toHaveClass('inline-block', 'whitespace-nowrap', 'text-right', 'min-w-[3.25em]');
+    expect(dateText).toHaveClass('inline-flex', 'items-center', 'justify-end', 'gap-1.5', 'whitespace-nowrap', 'text-right', 'min-w-[3.25em]');
     const actionOverlay = firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]');
     expect(actionOverlay).not.toHaveClass('absolute');
     expect(actionOverlay).toHaveClass('shrink-0', 'items-center');
@@ -2733,6 +2733,27 @@ describe('GlobalSidebar rail flyout', () => {
       ...meetingTab, id: `tab-${sessionId}`, view: 'chat', agentDir: '/work/project-one', sessionId,
     }) as unknown as Tab;
 
+    it('centers the completed dot and timestamp together without shifting ordinary dates', () => {
+      seed();
+      mocks.activity = new Map([['done', 'completed']]);
+      renderSidebar();
+      expandAllTeamCards();
+      for (const title of ['done', 'other']) {
+        const date = row(title).querySelector('[data-global-sidebar-session-date-text]')!;
+        expect(date).toHaveClass('inline-flex', 'items-center', 'justify-end', 'gap-1.5', 'whitespace-nowrap', 'text-right');
+        expect(date).not.toHaveClass('inline-block');
+        expect(date).not.toHaveClass('align-middle');
+        expect(date.lastElementChild).toHaveTextContent(/\S/);
+        if (title === 'done') {
+          expect(date.firstElementChild).toBe(dot(title));
+          expect(dot(title)).not.toHaveClass('align-middle');
+          expect(dot(title)).not.toHaveClass('mr-1');
+        } else {
+          expect(dot(title)).toBeNull();
+        }
+      }
+    });
+
     it('signals completed-unread with the dot alone and keeps the title at normal weight until the row is read', () => {
       seed();
       mocks.activity = new Map([['done', 'completed']]);
@@ -2793,7 +2814,7 @@ describe('GlobalSidebar rail flyout', () => {
       mocks.activity = new Map([['done', 'completed']]);
       const { view, headerDot } = renderCollapsed();
       expect(headerDot()).toHaveClass('h-1.5', 'w-1.5', 'rounded-full', 'bg-[var(--success)]');
-      expect(headerDot()!.closest('[data-global-sidebar-workspace-activity]')).not.toBeNull();
+      expect(headerDot()!.closest('[data-global-sidebar-workspace-activity]')).toHaveClass('flex', 'items-center');
       for (const status of ['running', 'waiting_for_user'] as const) {
         mocks.activity = new Map<string, SessionActivity>([['done', 'completed'], ['other', status]]);
         view.rerender(sidebar());
@@ -2983,7 +3004,10 @@ describe('GlobalSidebar rail flyout', () => {
     const favRow = screen.getByText('Fav').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(favRow.querySelector('[data-global-sidebar-session-date]')).not.toHaveClass('pr-8');
     expect(favRow.querySelector('[data-global-sidebar-session-date-text]')).toHaveClass(
-      'inline-block',
+      'inline-flex',
+      'items-center',
+      'justify-end',
+      'gap-1.5',
       'whitespace-nowrap',
       'text-right',
       'min-w-[3.25em]',
