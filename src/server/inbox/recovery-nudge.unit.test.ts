@@ -9,7 +9,11 @@ import {
   type TargetInFlightSafetySnapshot,
 } from './recovery-nudge';
 import { deliverInboxReply } from './reply-deliver';
-import { readInboxRequestRecord, registerPendingInboxRequest } from './delivery-guard';
+import {
+  markInboxRequestDispatched,
+  readInboxRequestRecord,
+  registerInboxRequest,
+} from './delivery-guard';
 import type { InboxTurnMeta, PendingInboxMessage } from './types';
 
 const IDLE_SAFE: TargetInFlightSafetySnapshot = {
@@ -191,14 +195,14 @@ describe('deliverInboxReply production recovery-nudge wiring', () => {
 
     try {
       const reqId = 'req-wiring-watchdog-ok';
-      registerPendingInboxRequest({
+      registerInboxRequest({
         messageId: reqId,
         fromSessionId: 'session-caller',
         toSessionId: 'session-worker',
         sourceKind: 'internal-session',
         replyBack: true,
-        state: 'awaiting_reply',
       });
+      markInboxRequestDispatched(reqId, 'accepted');
 
       const firstDelivered = await deliverInboxReply(
         'session-worker',
@@ -259,14 +263,14 @@ describe('deliverInboxReply production recovery-nudge wiring', () => {
 
     try {
       const reqId = 'req-wiring-empty-exhausted';
-      registerPendingInboxRequest({
+      registerInboxRequest({
         messageId: reqId,
         fromSessionId: 'session-caller',
         toSessionId: 'session-worker',
         sourceKind: 'internal-session',
         replyBack: true,
-        state: 'awaiting_reply',
       });
+      markInboxRequestDispatched(reqId, 'accepted');
 
       // 1st empty reply -> nudge self once.
       const first = await deliverInboxReply(
@@ -320,14 +324,14 @@ describe('deliverInboxReply production recovery-nudge wiring', () => {
 
     try {
       const reqId = 'req-wiring-failsafe';
-      registerPendingInboxRequest({
+      registerInboxRequest({
         messageId: reqId,
         fromSessionId: 'session-caller',
         toSessionId: 'session-worker',
         sourceKind: 'internal-session',
         replyBack: true,
-        state: 'awaiting_reply',
       });
+      markInboxRequestDispatched(reqId, 'accepted');
 
       const result = await deliverInboxReply(
         'session-worker',

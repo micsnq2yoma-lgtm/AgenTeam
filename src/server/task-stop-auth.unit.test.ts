@@ -19,15 +19,11 @@ describe('ISS-045 P1-2 handleTaskStop caller authentication boundary', () => {
       scheduleStopped: true,
       currentTurnPreserved: false,
     });
-    setCronTaskContext({
-      taskId: 'task-1',
-      sessionId: 'sess-active',
-      queueId: 'queue-active-42',
-    });
+    setCronTaskContext('task-1', false, 'sess-active', 'queue-active-42');
   });
 
   afterEach(() => {
-    setCronTaskContext({ taskId: null, sessionId: null, queueId: null });
+    setCronTaskContext(null, false, 'sess-active');
   });
 
   it('forwards callerSessionId and callerExecutionId ONLY for verified internal same-session caller', async () => {
