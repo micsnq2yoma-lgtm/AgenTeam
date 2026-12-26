@@ -953,6 +953,13 @@ impl DocumentProcessingManager {
         Ok(())
     }
 
+    /// Re-enable accepting document conversions if an in-app update aborts after shutdown.
+    pub fn reopen(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.accepting = true;
+        }
+    }
+
     fn is_running_generation(&self, job_id: &str, generation: u64) -> bool {
         self.state
             .lock()
