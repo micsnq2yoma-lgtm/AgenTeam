@@ -58,6 +58,26 @@ describe('Antigravity tool presentation', () => {
     ]);
   });
 
+  it('normalizes Windows drive paths that arrive with a leading slash', () => {
+    const { toolName, input } = presentAntigravityTool({
+      toolCallId: 'win-edit', kind: 'edit',
+      locations: [{ path: '/C:/Users/me/work/dispatch.txt' }],
+      content: [
+        { type: 'diff', path: '/C:/Users/me/work/dispatch.txt', oldText: 'a\n', newText: 'b\n' },
+      ],
+    });
+    expect(toolName).toBe('Edit');
+    expect(input.file_path).toBe('C:/Users/me/work/dispatch.txt');
+    expect(input.changes).toEqual([
+      expect.objectContaining({ path: 'C:/Users/me/work/dispatch.txt', kind: 'update' }),
+    ]);
+    // POSIX paths are untouched.
+    expect(presentAntigravityTool({
+      toolCallId: 'posix-read', name: 'read_file',
+      locations: [{ path: '/home/me/notes.md' }],
+    })).toMatchObject({ toolName: 'Read', input: { file_path: '/home/me/notes.md' } });
+  });
+
   it('keeps ACP resource links structured and embedded media out of result text', () => {
     const search = antigravityToolResult({
       toolCallId: 'search', status: 'completed',

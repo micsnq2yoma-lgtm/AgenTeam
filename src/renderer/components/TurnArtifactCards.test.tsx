@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import type { ContentBlock, ToolUseSimple } from '@/types/chat';
 
-const mocks = vi.hoisted(() => ({ openFileTarget: vi.fn() }));
+const mocks = vi.hoisted(() => ({ openFileTarget: vi.fn(), workspacePath: '/workspace' }));
 vi.mock('@/context/FileActionContext', () => ({
   useFileAction: () => ({
-    workspacePath: '/workspace',
+    workspacePath: mocks.workspacePath,
     openFileTarget: mocks.openFileTarget,
     openFileTargetMenu: vi.fn(),
   }),
@@ -38,6 +38,7 @@ const cards = () => within(screen.getByTestId('turn-artifacts')).getAllByRole('b
 describe('TurnArtifactCards', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.workspacePath = '/workspace';
     await i18n.changeLanguage('zh-CN');
   });
 
@@ -81,8 +82,7 @@ describe('TurnArtifactCards', () => {
     );
   });
 
-  it('ignores unfinished and failed writes, and renders nothing without files', () => {
-    const { container } = render(
+  it('ignores unfinished and failed writes, and renders nothing without files', () => {    const { container } = render(
       <TurnArtifactCards
         content={[
           { type: 'text', text: '没有文件' },
@@ -92,6 +92,29 @@ describe('TurnArtifactCards', () => {
       />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('resolves Antigravity Windows drive paths that carry a leading slash', () => {
+    mocks.workspacePath = 'C:\\Users\\me\\work';
+    render(
+      <TurnArtifactCards
+        content={[
+          tool('Edit', '/C:/Users/me/work/dispatch.txt'),
+          tool('Write', '/D:/other/a.txt'),
+        ]}
+      />,
+    );
+    const card = (title: string) => cards().find((node) => node.title === title)!;
+    fireEvent.click(card('dispatch.txt'));
+    expect(mocks.openFileTarget).toHaveBeenLastCalledWith(
+      { scope: 'workspace', path: 'dispatch.txt' },
+      { displayPath: 'dispatch.txt' },
+    );
+    fireEvent.click(card('D:/other/a.txt'));
+    expect(mocks.openFileTarget).toHaveBeenLastCalledWith(
+      { scope: 'local', path: 'D:/other/a.txt' },
+      { displayPath: 'D:/other/a.txt' },
+    );
   });
 
   it('stays compact for a large turn and expands on request', () => {
