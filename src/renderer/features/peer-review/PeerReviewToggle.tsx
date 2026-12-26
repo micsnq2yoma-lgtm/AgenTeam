@@ -21,6 +21,7 @@ export function PeerReviewToggle({ review, disabled, validate }: {
   const [menu, setMenu] = useState(false);
   const { armed, pinned, setupOpen, drawerOpen, activeExecutingRun } = review;
   const state = activeExecutingRun ? 'running' : !armed ? 'off' : pinned ? 'locked' : 'oneshot';
+  const label = state === "off" ? t("peerReview.name") : `${t("peerReview.name")} · ${t(`peerReview.toggle.${state}`)}`;
   const Icon = activeExecutingRun ? LoaderIcon : armed ? ShieldCheckIcon : ShieldIcon;
   const blocked = disabled || !!activeExecutingRun;
   const panel = setupOpen || drawerOpen;
@@ -56,16 +57,16 @@ export function PeerReviewToggle({ review, disabled, validate }: {
           : state === 'locked' ? 'border-[var(--accent-border-strong)] bg-[var(--accent-warm-muted)] text-[var(--accent-text)]'
           : 'border-[var(--accent-border)] bg-[var(--accent-warm-subtle)] text-[var(--accent-text)]'
       }`}>
-      <button ref={main} type="button" aria-pressed={armed} disabled={blocked}
+      <button ref={main} type="button" aria-label={label} aria-pressed={armed} disabled={blocked}
         onClick={() => {
           if (validate && !validate()) return;
           if (panel) return close();
           setMenu(false);
           review.toggleArmed();
         }}
-        className={`flex h-[30px] items-center gap-1.5 rounded-l-[7px] pl-2 pr-1.5 text-sm hover:bg-[var(--hover-bg)] ${state === 'off' ? 'font-medium' : 'font-semibold'}`}>
-        <Icon className={activeExecutingRun ? 'size-4 animate-spin motion-reduce:animate-none' : 'size-4'} />
-        {t('peerReview.name')}{state !== 'off' && ` · ${t(`peerReview.toggle.${state}`)}`}
+        className={`flex h-[30px] items-center gap-1.5 rounded-l-[7px] px-2 text-sm transition-colors hover:bg-[var(--hover-bg)] ${state === 'off' ? 'font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]' : 'font-semibold text-[var(--accent-text)]'}`}>
+        <Icon className={activeExecutingRun ? 'h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none' : 'h-4 w-4 shrink-0'} />
+        <span className="toolbar-label whitespace-nowrap">{label}</span>
       </button>
       <button ref={arrow} type="button" aria-label={t('peerReview.toggle.options')} aria-haspopup="menu"
         aria-expanded={menu} disabled={blocked} onClick={() => {

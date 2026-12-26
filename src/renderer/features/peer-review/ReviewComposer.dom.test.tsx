@@ -145,7 +145,7 @@ it('portals configuration and dismisses the split menu', async () => {
   fireEvent.keyDown(document, {key:'Escape'});
   fireEvent.click(arrow);
   fireEvent.click(screen.getByRole('menuitem',{name:'关闭'}));
-  expect(screen.getByText('多模型评审')).toHaveAttribute('aria-pressed','false');
+  expect(screen.getByRole('button', { name: '多模型评审' })).toHaveAttribute('aria-pressed','false');
 });
 
 it('starts a launcher one-shot on the materialized owner even with local toggle off', async () => {
@@ -177,4 +177,12 @@ it('blocks running reviews and renders the running indicator', () => {
   expect(trigger).toBeDisabled();
   expect(trigger.closest('[data-state]')).toHaveAttribute('data-state', 'running');
   expect(screen.getByLabelText('多模型评审模式选项')).toBeDisabled();
+});
+
+it('matches the idle permission and plugin toolbar typography, spacing and icon size', () => {
+  render(<Harness />);
+  const trigger = screen.getByRole('button', { name: '多模型评审', pressed: false });
+  expect(trigger).toHaveClass('h-[30px]', 'items-center', 'gap-1.5', 'px-2', 'text-sm', 'font-medium', 'text-[var(--ink-muted)]');
+  expect(trigger.querySelector('svg')).toHaveClass('h-4', 'w-4', 'shrink-0');
+  expect(trigger.querySelector('.toolbar-label')).toHaveTextContent('多模型评审');
 });
