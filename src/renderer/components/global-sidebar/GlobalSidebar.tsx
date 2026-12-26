@@ -4092,13 +4092,7 @@ function SessionRow({
           contentIsTruncated={displayTitle !== fullTitle}
           delayMs={1_000}
           className={`global-sidebar-label min-w-[44px] flex-1 truncate text-sm ${
-            active || waiting
-              ? 'font-semibold'
-              : completedUnread
-                ? 'font-semibold text-[var(--ink)]'
-                : isLeader
-                  ? 'font-medium'
-                  : ''
+            active || waiting ? 'font-semibold' : isLeader ? 'font-medium' : ''
           }`}
           data-global-sidebar-session-title
         />
