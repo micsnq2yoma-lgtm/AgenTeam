@@ -33,6 +33,7 @@ import {
 import type { AgentConfig } from '../../shared/types/agent';
 import { resolveInheritedAgentPermissionMode } from '../../shared/runtimeBirthFields';
 import {
+  coerceModelForRuntime,
   isRuntimePermissionMode,
   VALID_RUNTIMES,
   type RuntimeSource,
@@ -48,6 +49,7 @@ import {
 import { handleAdminSessionStart } from '../inbox/start-admin-handler';
 import { resolveEmployeePersona } from '../runtimes/workspace-instructions';
 import { deleteSession, saveSessionMetadata, updateSessionMetadata } from '../SessionStore';
+import type { SessionMetadata } from '../types/session';
 import {
   agentWorkspaceIdentityFailure,
   registerWorkspaceAgent,

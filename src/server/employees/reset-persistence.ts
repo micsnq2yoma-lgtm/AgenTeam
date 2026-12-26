@@ -103,28 +103,13 @@ export async function persistReset(
 ) {
   const previousSessionId = employee.activeSessionId;
   const expected = resolveResetTarget({}, metadata);
-  // ISS-045 Wave 1: when a legacy employee lacks defaultTarget, self-heal and
-  // persist canonical ExecutionTarget fields (never write serde alias duplicates
-  // alongside canonical fields in shared employees.json).
-  const canonicalDefaultTarget = employee.defaultTarget
-    ? {
-        ...employee.defaultTarget,
-        runtime: expected.runtime,
-        model: expected.model,
-      }
-    : {
-        executor: expected.activeTarget.executor,
-        providerId: expected.activeTarget.providerId,
-        modelId: expected.activeTarget.modelId,
-        reasoningEffort: expected.activeTarget.reasoningEffort,
-        ...(expected.activeTarget.runtimeSource !== undefined
-          ? { runtimeSource: expected.activeTarget.runtimeSource }
-          : {}),
-      };
+  // Match the employee store's canonical aliases when the input came from
+  // Rust with only executor/modelId. The writer adds runtime/model on save.
   const next = {
     ...employee,
-    defaultTarget: canonicalDefaultTarget,
-    permissionMode: employee.permissionMode ?? expected.permissionMode,
+    ...(employee.defaultTarget ? { defaultTarget: {
+      ...employee.defaultTarget, runtime: expected.runtime, model: expected.model,
+    } } : {}),
     activeSessionId: metadata.id, updatedAt: new Date().toISOString(),
     archivedSessionIds: [...employee.archivedSessionIds, previousSessionId],
   };
@@ -165,7 +150,27 @@ export async function persistReset(
       throw new Error('Published session does not match the reset target.');
     }
     readResetSession(employee, metadata.agentDir, deps);
-    checkedRoster(next, deps);
+    const verifiedStore = checkedRoster(next, deps);
+    // ISS-045 Wave 1: after session publication and roster verification succeed,
+    // self-heal legacy employees lacking defaultTarget by persisting canonical
+    // ExecutionTarget & permissionMode (without touching pre-publication rollback).
+    if (!employee.defaultTarget) {
+      const healed: EmployeeRecord = {
+        ...next,
+        defaultTarget: {
+          executor: expected.activeTarget.executor,
+          providerId: expected.activeTarget.providerId,
+          modelId: expected.activeTarget.modelId,
+          reasoningEffort: expected.activeTarget.reasoningEffort,
+          ...(expected.activeTarget.runtimeSource !== undefined
+            ? { runtimeSource: expected.activeTarget.runtimeSource }
+            : {}),
+        },
+        permissionMode: employee.permissionMode ?? expected.permissionMode,
+      };
+      replace(verifiedStore, healed, deps);
+      return currentEmployee(readResetRoster(deps), employee.id);
+    }
     return next;
   } catch (error) {
     const activeOnError = getActiveSessionTranscript(next.activeSessionId);

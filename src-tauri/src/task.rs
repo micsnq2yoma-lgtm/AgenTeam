@@ -4178,7 +4178,8 @@ impl TaskStore {
         task_control: &crate::task_scheduler::TaskControlGuard,
         stop_options: &crate::task_scheduler::TaskStopOptions,
     ) -> Result<(Task, StatusTransition, crate::task_scheduler::TaskStopOutcome), String> {
-        self.commit_status(input, task_control, TransitionIntent::Normal).await
+        self.commit_status(input, task_control, TransitionIntent::Normal, stop_options)
+            .await
     }
 
     async fn commit_status(
@@ -4186,7 +4187,8 @@ impl TaskStore {
         input: TaskUpdateStatusInput,
         task_control: &crate::task_scheduler::TaskControlGuard,
         intent: TransitionIntent,
-    ) -> Result<(Task, StatusTransition), String> {
+        stop_options: &crate::task_scheduler::TaskStopOptions,
+    ) -> Result<(Task, StatusTransition, crate::task_scheduler::TaskStopOutcome), String> {
         // `Deleted` is reserved for `delete()`.
         if input.status == TaskStatus::Deleted {
             return Err(String::from(TaskOpError::invalid_transition(
