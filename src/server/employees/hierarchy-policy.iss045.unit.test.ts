@@ -411,7 +411,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
         revision: 1,
         operations: [
           {
-            kind: 'message-append',
+            kind: 'message-create',
             message: {
               id: 'asst-1',
               role: 'assistant',
@@ -487,7 +487,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
         revision: 1,
         operations: [
           {
-            kind: 'message-append',
+            kind: 'message-create',
             message: {
               id: 'ext-asst-1',
               role: 'assistant',
@@ -515,7 +515,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
         revision: 2,
         operations: [
           {
-            kind: 'message-append',
+            kind: 'message-create',
             message: {
               id: 'ext-asst-2',
               role: 'assistant',
@@ -535,19 +535,12 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     const { lead, workers } = seedHierarchicalTeam(homeDir);
     const prevDataDir = process.env.AGENTEAM_DATA_DIR;
     const prevPort = process.env.AGENTEAM_MANAGEMENT_PORT;
-    const queriedTurns: Array<string | undefined> = [];
 
     const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
       req.on('end', () => {
         const body = chunks.length ? (JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>) : {};
-        if (req.url === '/api/internal/matter/hierarchy-query') {
-          queriedTurns.push(body.callerTurnId as string | undefined);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true, data: { found: false } }));
-          return;
-        }
         if (req.url === '/api/inbox/deliver') {
           const msg = body.message as { messageId: string };
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -596,7 +589,11 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
       );
       expect(c3.status).toBe(409);
       expect(c3.response.error?.code).toBe('OWNER_REQUIRED');
-      expect(queriedTurns).toEqual(['turn-live-prod-1', 'turn-live-prod-1', 'turn-live-prod-1']);
+
+      const ledgerAfterTurn1 = readHierarchyLedger({ homeDir });
+      const turn1Key = `turn:${lead.teamAgentId}:turn-live-prod-1`;
+      expect(Object.keys(ledgerAfterTurn1.scopes)).toEqual([turn1Key]);
+      expect(ledgerAfterTurn1.scopes[turn1Key]?.dispatchedWorkers).toHaveLength(2);
 
       // Switching to next live turn 'turn-live-prod-2' resets per-turn scope -> allowed!
       currentTurnId = 'turn-live-prod-2';
@@ -606,7 +603,9 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
         'internal-session',
       );
       expect(nextTurnCall.status).toBe(200);
-      expect(queriedTurns[3]).toBe('turn-live-prod-2');
+      const ledgerAfterTurn2 = readHierarchyLedger({ homeDir });
+      const turn2Key = `turn:${lead.teamAgentId}:turn-live-prod-2`;
+      expect(ledgerAfterTurn2.scopes[turn2Key]?.dispatchedWorkers).toHaveLength(1);
     } finally {
       __resetRegisteredExecutionTurnIdForTest();
       if (prevDataDir === undefined) delete process.env.AGENTEAM_DATA_DIR;

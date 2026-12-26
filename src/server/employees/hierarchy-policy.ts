@@ -448,7 +448,7 @@ function inspectPersistedLatestTerminalStatus(
                 turnStatuses.set(op.turn.id, op.turn.status);
               }
               lastTurnId = op.turn.id;
-            } else if (op.kind === 'message-append' && op.message?.id) {
+            } else if ((op.kind === 'message-create' || op.kind === 'message-append') && op.message?.id) {
               messages.set(op.message.id, {
                 role: op.message.role,
                 terminalStatus: op.message.terminalStatus,
