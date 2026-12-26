@@ -70,49 +70,60 @@ function safeErrorMessage(error: unknown, userDir?: string): string {
   }
 }
 
-const scopedJobQueues = new Map<string, LiteratureJobQueueService>();
+interface ScopedQueueCacheEntry {
+  queue: LiteratureJobQueueService;
+  ledger: LiteratureLedgerService;
+  rateLimiter: GlobalLiteratureRateLimiter;
+  fetchImpl?: typeof fetch;
+}
+
+const scopedJobQueues = new Map<string, ScopedQueueCacheEntry>();
 
 function resolveRouteJobQueue(
   deps: LiteratureRouteDeps,
   ledger: LiteratureLedgerService,
   rateLimiter: GlobalLiteratureRateLimiter,
 ): LiteratureJobQueueService {
-  if (deps.jobQueue) {
-    if (deps.broadcast) {
-      deps.jobQueue.setOnBroadcast((event, payload) => deps.broadcast?.(event, payload));
-    }
-    return deps.jobQueue;
-  }
-
   const onBroadcast = deps.broadcast
     ? (event: 'literature:job-updated', payload: unknown) => deps.broadcast?.(event, payload)
     : undefined;
+
+  if (deps.jobQueue) {
+    deps.jobQueue.setOnBroadcast(onBroadcast);
+    return deps.jobQueue;
+  }
 
   const hasScopedOverride = Boolean(
     deps.userDir || deps.fetchImpl || deps.ledger || deps.rateLimiter,
   );
   if (hasScopedOverride) {
     const cacheKey = deps.userDir ?? '__default_scoped__';
-    let scoped = scopedJobQueues.get(cacheKey);
-    if (!scoped) {
+    let cached = scopedJobQueues.get(cacheKey);
+    if (
+      !cached
+      || cached.ledger !== ledger
+      || cached.rateLimiter !== rateLimiter
+      || cached.fetchImpl !== deps.fetchImpl
+    ) {
       const executor = createProductionLiteratureItemExecutor({
         userDir: deps.userDir,
         ledger,
         rateLimiter,
         fetchImpl: deps.fetchImpl,
       });
-      scoped = new LiteratureJobQueueService({
+      const queue = new LiteratureJobQueueService({
         userDir: deps.userDir,
         ledger,
         rateLimiter,
         executor,
         onBroadcast,
       });
-      scopedJobQueues.set(cacheKey, scoped);
-    } else if (onBroadcast) {
-      scoped.setOnBroadcast(onBroadcast);
+      cached = { queue, ledger, rateLimiter, fetchImpl: deps.fetchImpl };
+      scopedJobQueues.set(cacheKey, cached);
+    } else {
+      cached.queue.setOnBroadcast(onBroadcast);
     }
-    return scoped;
+    return cached.queue;
   }
 
   return getGlobalLiteratureJobQueue({ onBroadcast });

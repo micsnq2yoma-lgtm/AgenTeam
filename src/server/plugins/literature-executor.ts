@@ -14,7 +14,9 @@
  */
 
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import {
   getLiteratureFailureDisplay,
@@ -88,6 +90,130 @@ export interface ProductionLiteratureExecutorOptions {
 
 const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB safety cap
+const MAX_PROBE_BYTES = 64 * 1024; // 64 KiB cap for landing-page HTML probes
+const MAX_EXTERNAL_REDIRECTS = 5;
+
+class SsrfBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SsrfBlockedError';
+  }
+}
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a >= 224) return true; // Multicast / reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const cleaned = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (net.isIPv4(cleaned)) {
+    return isPrivateOrReservedIpv4(cleaned);
+  }
+  if (net.isIPv6(cleaned)) {
+    if (cleaned === '::1' || cleaned === '::') return true;
+    const mappedV4 = cleaned.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (mappedV4) return isPrivateOrReservedIpv4(mappedV4[1]);
+    if (/^(?:fc|fd)[0-9a-f]{2}:/.test(cleaned)) return true; // fc00::/7 unique local
+    if (/^fe[89ab][0-9a-f]:/.test(cleaned)) return true; // fe80::/10 link-local
+    return false;
+  }
+  return true;
+}
+
+function isForbiddenExternalHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase().replace(/\.$/, '');
+  if (!lower) return true;
+  if (
+    lower === 'localhost' ||
+    lower.endsWith('.localhost') ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+  // Reject IPv4, IPv6, bracketed IPv6, and integer/hex/octal IP obfuscations
+  const unbracketed = lower.replace(/^\[|\]$/g, '');
+  if (net.isIP(unbracketed) !== 0 || lower.includes(':')) return true;
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(lower)) return true;
+  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){1,3}$/i.test(lower)) {
+    return true;
+  }
+  // Require a public-style dotted hostname (reject single-label internal hostnames)
+  if (!lower.includes('.')) return true;
+  return false;
+}
+
+function validateSafeExternalUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new SsrfBlockedError('Invalid external URL');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new SsrfBlockedError(`Disallowed URL protocol: ${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new SsrfBlockedError('Embedded URL credentials are not allowed');
+  }
+  if (parsed.port && parsed.port !== '80' && parsed.port !== '443') {
+    throw new SsrfBlockedError(`Disallowed non-standard port: ${parsed.port}`);
+  }
+  if (isForbiddenExternalHost(parsed.hostname)) {
+    throw new SsrfBlockedError(`Disallowed target host: ${parsed.hostname}`);
+  }
+  return parsed;
+}
+
+async function readResponseBytesLimited(resp: Response, maxBytes: number): Promise<Buffer | null> {
+  const contentLengthRaw = resp.headers.get('content-length');
+  if (contentLengthRaw) {
+    const declared = Number(contentLengthRaw);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try {
+        await resp.body?.cancel();
+      } catch {
+        // ignore cancel failure
+      }
+      return null;
+    }
+  }
+  if (resp.body && typeof resp.body.getReader === 'function') {
+    const reader = resp.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return null;
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, total);
+  }
+  const arrBuf = await resp.arrayBuffer();
+  if (arrBuf.byteLength > maxBytes) return null;
+  return Buffer.from(arrBuf);
+}
 
 const DOI_RE = /\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/i;
 const PMCID_RE = /\b(PMC\d{4,10})\b/i;
@@ -186,7 +312,9 @@ function extractIdentifiers(item: LiteratureJobItem): ResolvedPaperMetadata {
     authors: item.authors ? [...item.authors] : undefined,
     year: item.year ?? undefined,
     journal: item.journal?.trim() || undefined,
-    publisher: item.publisher ? normalizePublisherKey(item.publisher) : undefined,
+    publisher: item.publisher
+      ? (inferPublisherFromText(item.publisher, landingUrl, doi) ?? normalizePublisherKey(item.publisher))
+      : undefined,
     landingUrl,
     oaPdfUrls: [],
   };
@@ -402,7 +530,7 @@ function pickMetadataFields(meta: ResolvedPaperMetadata): Partial<LiteratureItem
 }
 
 function isNetworkLikeError(error: unknown): boolean {
-  if (!error) return false;
+  if (!error || error instanceof SsrfBlockedError) return false;
   const classification = classifyLiteratureFailure({ error });
   return classification.code === 'network_offline';
 }
@@ -413,21 +541,43 @@ export function createProductionLiteratureItemExecutor(
   const userDir = options?.userDir;
   const ledger = options?.ledger ?? getGlobalLiteratureLedger();
   const rateLimiter = options?.rateLimiter ?? getGlobalLiteratureRateLimiter();
+  const usesCustomFetch = Boolean(options?.fetchImpl);
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
 
-  async function timedFetch(
-    url: string,
+  async function safeExternalFetch(
+    rawUrl: string,
     headers: Record<string, string>,
   ): Promise<Response> {
+    let currentUrl = validateSafeExternalUrl(rawUrl);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetchImpl(url, {
-        method: 'GET',
-        headers,
-        signal: controller.signal,
-      });
+      for (let hop = 0; hop <= MAX_EXTERNAL_REDIRECTS; hop += 1) {
+        if (!usesCustomFetch) {
+          const resolved = await dns.lookup(currentUrl.hostname, { all: true });
+          if (resolved.length === 0 || resolved.some((entry) => isPrivateOrReservedIp(entry.address))) {
+            throw new SsrfBlockedError(`Target host resolves to a private/reserved IP: ${currentUrl.hostname}`);
+          }
+        }
+        const resp = await fetchImpl(currentUrl.toString(), {
+          method: 'GET',
+          headers,
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        if (resp.status === 301 || resp.status === 302 || resp.status === 303 || resp.status === 307 || resp.status === 308) {
+          const location = resp.headers.get('location');
+          if (!location || hop === MAX_EXTERNAL_REDIRECTS) {
+            throw new SsrfBlockedError('Redirect limit exceeded or missing Location header');
+          }
+          const nextResolved = new URL(location, currentUrl).toString();
+          currentUrl = validateSafeExternalUrl(nextResolved);
+          continue;
+        }
+        return resp;
+      }
+      throw new SsrfBlockedError('Redirect limit exceeded');
     } finally {
       clearTimeout(timer);
     }
@@ -457,7 +607,7 @@ export function createProductionLiteratureItemExecutor(
       if (dedup.size >= 5) break;
       try {
         if (source === 'crossref') {
-          const resp = await timedFetch(
+          const resp = await safeExternalFetch(
             `https://api.crossref.org/works?query.title=${encodeURIComponent(queryText)}&rows=5`,
             { 'User-Agent': userAgent, Accept: 'application/json' },
           );
@@ -493,8 +643,62 @@ export function createProductionLiteratureItemExecutor(
               });
             }
           }
+        } else if (source === 'pubmed') {
+          const esearchResp = await safeExternalFetch(
+            `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&term=${encodeURIComponent(`${queryText}[Title]`)}&retmax=5`,
+            { 'User-Agent': userAgent, Accept: 'application/json' },
+          );
+          if (esearchResp.ok) {
+            const esearchData = (await esearchResp.json()) as {
+              esearchresult?: { idlist?: string[] };
+            };
+            const idList = (esearchData.esearchresult?.idlist ?? []).filter((id) => /^\d+$/.test(id)).slice(0, 5);
+            if (idList.length > 0) {
+              const esumResp = await safeExternalFetch(
+                `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${encodeURIComponent(idList.join(','))}`,
+                { 'User-Agent': userAgent, Accept: 'application/json' },
+              );
+              if (esumResp.ok) {
+                const esumData = (await esumResp.json()) as {
+                  result?: Record<string, {
+                    uid?: string;
+                    title?: string;
+                    pubdate?: string;
+                    fulljournalname?: string;
+                    authors?: Array<{ name?: string }>;
+                    articleids?: Array<{ idtype?: string; value?: string }>;
+                  }>;
+                };
+                for (const pmid of idList) {
+                  const row = esumData.result?.[pmid];
+                  if (!row) continue;
+                  const title = row.title?.replace(/\.$/, '').trim();
+                  if (!title) continue;
+                  const yearM = row.pubdate?.match(/\b(19|20)\d{2}\b/);
+                  const doiVal = row.articleids?.find((a) => a.idtype === 'doi')?.value;
+                  const pmcVal = row.articleids?.find((a) => a.idtype === 'pmc')?.value;
+                  const doi = cleanDoi(doiVal);
+                  const pmcid = cleanPmcid(pmcVal);
+                  const authors = (row.authors ?? [])
+                    .map((a) => a.name?.trim() || '')
+                    .filter(Boolean);
+                  addCandidate({
+                    id: doi ? `doi:${doi}` : `pmid:${pmid}`,
+                    title,
+                    authors,
+                    year: yearM ? Number(yearM[0]) : null,
+                    journal: row.fulljournalname?.trim(),
+                    doi,
+                    pmid,
+                    pmcid,
+                    landingUrl: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
+                  });
+                }
+              }
+            }
+          }
         } else if (source === 'europepmc') {
-          const resp = await timedFetch(
+          const resp = await safeExternalFetch(
             `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(`TITLE:"${queryText}"`)}&format=json&pageSize=5`,
             { 'User-Agent': userAgent, Accept: 'application/json' },
           );
@@ -534,7 +738,7 @@ export function createProductionLiteratureItemExecutor(
             }
           }
         } else if (source === 'arxiv') {
-          const resp = await timedFetch(
+          const resp = await safeExternalFetch(
             `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(`ti:"${queryText}"`)}&max_results=5`,
             { 'User-Agent': userAgent, Accept: 'application/atom+xml' },
           );
@@ -681,7 +885,7 @@ export function createProductionLiteratureItemExecutor(
     // Step 2: Enrich metadata & OA locations via free OpenAlex single-DOI lookup
     if (meta.doi) {
       try {
-        const oaResp = await timedFetch(
+        const oaResp = await safeExternalFetch(
           `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(meta.doi)}`,
           { 'User-Agent': userAgent, Accept: 'application/json' },
         );
@@ -844,8 +1048,13 @@ export function createProductionLiteratureItemExecutor(
         localPdfPath = atomicWriteBufferSafe(job.papersDir, `${safeStem}.pdf`, buffer);
         pdfSha256 = verdict.sha256 ?? crypto.createHash('sha256').update(buffer).digest('hex');
         pdfVerificationStatus = verdict.verificationState;
-        sourceTier = originLabel.tier;
-        sourceName = originLabel.name;
+        if (fulltextOrigin === 'pmc_jats' && localMdPath) {
+          sourceTier = 'pmc_jats';
+          sourceName = 'Europe PMC JATS XML + OA PDF';
+        } else {
+          sourceTier = originLabel.tier;
+          sourceName = originLabel.name;
+        }
         return { kind: 'accepted' };
       }
 
@@ -856,7 +1065,7 @@ export function createProductionLiteratureItemExecutor(
     if (meta.pmcid) {
       try {
         const jatsUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/${encodeURIComponent(meta.pmcid)}/fullTextXML`;
-        const jatsResp = await timedFetch(jatsUrl, {
+        const jatsResp = await safeExternalFetch(jatsUrl, {
           'User-Agent': userAgent,
           Accept: 'application/xml, text/xml',
         });
@@ -919,7 +1128,7 @@ export function createProductionLiteratureItemExecutor(
 
     if (oaUrls.length === 0 && meta.doi && sourcesPlan.unpaywallEnabled && isValidLiteratureContactEmail(config.email)) {
       try {
-        const upwResp = await timedFetch(
+        const upwResp = await safeExternalFetch(
           `https://api.unpaywall.org/v2/${encodeURIComponent(meta.doi)}?email=${encodeURIComponent(config.email!.trim())}`,
           { 'User-Agent': userAgent, Accept: 'application/json' },
         );
@@ -944,7 +1153,7 @@ export function createProductionLiteratureItemExecutor(
     for (const candidate of oaUrls) {
       if (localPdfPath) break;
       try {
-        const resp = await timedFetch(candidate.url, {
+        const resp = await safeExternalFetch(candidate.url, {
           'User-Agent': userAgent,
           Accept: 'application/pdf,*/*',
         });
@@ -964,16 +1173,16 @@ export function createProductionLiteratureItemExecutor(
         }
         if (resp.status === 401 || resp.status === 403) {
           lastHttpStatus = resp.status;
-          lastResponseText = (await resp.text().catch(() => '')).slice(0, 2000);
+          const errBuf = await readResponseBytesLimited(resp, MAX_PROBE_BYTES);
+          lastResponseText = (errBuf ? errBuf.toString('utf8') : '').slice(0, 2000);
           continue;
         }
         if (!resp.ok) {
           if (lastHttpStatus === undefined) lastHttpStatus = resp.status;
           continue;
         }
-        const arrBuf = await resp.arrayBuffer();
-        if (arrBuf.byteLength > MAX_DOWNLOAD_BYTES) continue;
-        const buf = Buffer.from(arrBuf);
+        const buf = await readResponseBytesLimited(resp, MAX_DOWNLOAD_BYTES);
+        if (!buf) continue;
         const contentType = resp.headers.get('content-type') ?? undefined;
         const handled = handleDownloadedPdf(buf, resp.status, contentType, {
           tier: 'open_access',
@@ -1004,7 +1213,10 @@ export function createProductionLiteratureItemExecutor(
         label: string;
       }> = [];
 
-      const inferredPub = meta.publisher || inferPublisherFromDoi(meta.doi);
+      const inferredPub =
+        inferPublisherFromText(meta.publisher, meta.landingUrl, meta.doi)
+        ?? meta.publisher
+        ?? inferPublisherFromDoi(meta.doi);
       if (sourcesPlan.tdmConfigured.elsevier && (!inferredPub || inferredPub === 'elsevier')) {
         tdmTargets.push({
           publisher: 'elsevier',
@@ -1133,7 +1345,7 @@ export function createProductionLiteratureItemExecutor(
     // Step 5: If no fulltext acquired yet and landingUrl exists, probe landingUrl once to distinguish paywall/login vs 429 vs offline
     if (meta.landingUrl && lastHttpStatus === undefined && !sawNetworkError) {
       try {
-        const probeResp = await timedFetch(meta.landingUrl, {
+        const probeResp = await safeExternalFetch(meta.landingUrl, {
           'User-Agent': userAgent,
           Accept: 'text/html,application/xhtml+xml,*/*',
         });
@@ -1152,7 +1364,8 @@ export function createProductionLiteratureItemExecutor(
           };
         }
         lastHttpStatus = probeResp.status;
-        lastResponseText = (await probeResp.text().catch(() => '')).slice(0, 2000);
+        const probeBuf = await readResponseBytesLimited(probeResp, MAX_PROBE_BYTES);
+        lastResponseText = (probeBuf ? probeBuf.toString('utf8') : '').slice(0, 2000);
       } catch (err) {
         if (isNetworkLikeError(err)) {
           sawNetworkError = true;
@@ -1172,8 +1385,8 @@ export function createProductionLiteratureItemExecutor(
       error: sawNetworkError ? lastNetworkError : undefined,
       httpStatus: lastHttpStatus,
       responseText: lastResponseText,
-      institutionConfigured: hasInstitutionConfig || lastHttpStatus === 403,
-      institutionLoggedIn: browserSessionReady,
+      institutionConfigured: hasInstitutionConfig,
+      institutionLoggedIn: hasInstitutionConfig && browserSessionReady,
     });
 
     if (classified.code === 'institution_login_needed') {

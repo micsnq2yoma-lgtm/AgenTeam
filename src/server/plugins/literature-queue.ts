@@ -29,6 +29,10 @@ import {
 } from '../../shared/literatureV2';
 import { getAgenTeamUserDir } from '../utils/project-user-config-sync';
 import {
+  collectLiteratureSecrets,
+  readLiteratureConfigInternal,
+} from './literature-config';
+import {
   getGlobalLiteratureLedger,
   resolvePapersDir,
   type LiteratureLedgerService,
@@ -38,6 +42,7 @@ import {
   normalizePublisherKey,
   type GlobalLiteratureRateLimiter,
 } from './literature-rate-limiter';
+import { scrubSecretsFromText } from './literature-security';
 import {
   createProductionLiteratureItemExecutor,
   type LiteratureItemExecutionOutcome,
@@ -122,6 +127,7 @@ function computeJobStatus(
 }
 
 export class LiteratureJobQueueService {
+  private readonly userDir: string;
   private readonly storePath: string;
   private readonly ledger: LiteratureLedgerService;
   private readonly rateLimiter: GlobalLiteratureRateLimiter;
@@ -140,6 +146,7 @@ export class LiteratureJobQueueService {
     onBroadcast?: LiteratureJobBroadcast;
   }) {
     const userDir = options?.userDir ?? getAgenTeamUserDir();
+    this.userDir = userDir;
     this.storePath = options?.storePath ?? path.join(userDir, 'plugins', 'literature', 'jobs.json');
     this.ledger = options?.ledger ?? getGlobalLiteratureLedger();
     this.rateLimiter = options?.rateLimiter ?? getGlobalLiteratureRateLimiter();
@@ -149,9 +156,7 @@ export class LiteratureJobQueueService {
   }
 
   setOnBroadcast(onBroadcast?: LiteratureJobBroadcast): void {
-    if (onBroadcast) {
-      this.onBroadcast = onBroadcast;
-    }
+    this.onBroadcast = onBroadcast;
   }
 
   async waitForIdle(jobId?: string): Promise<void> {
@@ -461,8 +466,7 @@ export class LiteratureJobQueueService {
 
     for (const item of job.items) {
       if (item.status !== 'login_needed') continue;
-      const publisherMatches =
-        !targetPublisher || !item.publisher || item.publisher === targetPublisher;
+      const publisherMatches = !targetPublisher || item.publisher === targetPublisher;
       if (!publisherMatches) continue;
       item.status = 'skipped';
       item.failureCode = undefined;
@@ -510,8 +514,7 @@ export class LiteratureJobQueueService {
     const nowIso = new Date().toISOString();
 
     for (const item of job.items) {
-      const publisherMatches =
-        !targetPublisher || !item.publisher || item.publisher === targetPublisher;
+      const publisherMatches = !targetPublisher || item.publisher === targetPublisher;
       if (!publisherMatches) continue;
 
       if (skipLogin && item.status === 'login_needed') {
@@ -705,12 +708,20 @@ export class LiteratureJobQueueService {
             nextItem.updatedAt = ts;
           } catch (error) {
             const ts = new Date().toISOString();
-            nextItem.status = 'failed';
-            nextItem.failureCode = 'network_offline';
-            nextItem.failureMessage =
+            const rawMessage =
               error instanceof Error && error.message
                 ? error.message
                 : getLiteratureFailureDisplay('network_offline').message;
+            let scrubbedMessage: string;
+            try {
+              const secrets = collectLiteratureSecrets(readLiteratureConfigInternal(this.userDir).config);
+              scrubbedMessage = scrubSecretsFromText(rawMessage, secrets);
+            } catch {
+              scrubbedMessage = scrubSecretsFromText(rawMessage);
+            }
+            nextItem.status = 'failed';
+            nextItem.failureCode = 'network_offline';
+            nextItem.failureMessage = scrubbedMessage;
             nextItem.updatedAt = ts;
           }
 

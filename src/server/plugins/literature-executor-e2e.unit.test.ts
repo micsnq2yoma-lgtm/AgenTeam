@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LiteratureJobCounts, LiteratureJobRecord } from '../../shared/literatureV2';
 import { writeLiteratureConfig } from './literature-config';
 import { LiteratureLedgerService, resolveLedgerIndexPath, resolveLibraryBibPath, resolvePapersDir } from './literature-ledger';
-import { LiteratureJobQueueService } from './literature-queue';
+import { getGlobalLiteratureJobQueue, LiteratureJobQueueService } from './literature-queue';
 import { GlobalLiteratureRateLimiter } from './literature-rate-limiter';
 import { handleLiteratureRoutes, type LiteratureRouteDeps } from './literature-routes';
 
@@ -424,6 +424,278 @@ describe('ISS-042 PR-C-backend: Production LiteratureItemExecutor & skip-login E
       // Zero plaintext secret leakage across all broadcasts and job snapshots
       expect(JSON.stringify(settled)).not.toContain(secretKey);
       expect(broadcastPayloads.join('\n')).not.toContain(secretKey);
+    } finally {
+      rmSync(userDir, { recursive: true, force: true });
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('P1-1: distinguishes zero-config plain 403 paywall (no_legal_free_fulltext) vs configured/login-wall 403 (login_needed) vs logged-in 403 (institution_not_subscribed)', async () => {
+    const userDirZero = mkdtempSync(join(tmpdir(), 'agenteam-lit-p11-zero-'));
+    const userDirInst = mkdtempSync(join(tmpdir(), 'agenteam-lit-p11-inst-'));
+    const userDirLoggedIn = mkdtempSync(join(tmpdir(), 'agenteam-lit-p11-logged-'));
+    const workspaceDir = mkdtempSync(join(tmpdir(), 'agenteam-lit-p11-ws-'));
+    try {
+      // Case A: zero-config user + residual browser-profile should still classify plain 403 as no_legal_free_fulltext (NOT login_needed / NOT institution_not_subscribed)
+      mkdirSync(join(userDirZero, 'plugins', 'literature', 'browser-profile'), { recursive: true });
+      writeFileSync(join(userDirZero, 'plugins', 'literature', 'browser-profile', 'cookies.db'), 'stale');
+
+      // Case B: configured institution, not logged in
+      writeLiteratureConfig({ institution: { schoolName: 'Test University' } }, userDirInst);
+
+      // Case C: configured institution + active browser session
+      writeLiteratureConfig({ institution: { schoolName: 'Test University' } }, userDirLoggedIn);
+      mkdirSync(join(userDirLoggedIn, 'plugins', 'literature', 'browser-profile'), { recursive: true });
+      writeFileSync(join(userDirLoggedIn, 'plugins', 'literature', 'browser-profile', 'cookies.db'), 'active');
+
+      const makeFetch = (): typeof fetch => vi.fn(async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('api.openalex.org/works/')) {
+          return new Response(JSON.stringify({
+            title: 'Subscription Only Article',
+            publication_year: 2025,
+            doi: 'https://doi.org/10.1000/sub.only.403',
+            primary_location: { landing_page_url: 'https://publisher.example.org/article/403' },
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url === 'https://publisher.example.org/article/403') {
+          return new Response('<html>Access denied: purchase article</html>', {
+            status: 403,
+            headers: { 'Content-Type': 'text/html' },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      });
+
+      // A. Zero-config + plain 403 -> failed (no_legal_free_fulltext), job completed (NOT waiting_user!)
+      const depsZero: LiteratureRouteDeps = {
+        userDir: userDirZero,
+        ledger: new LiteratureLedgerService(),
+        rateLimiter: new GlobalLiteratureRateLimiter(),
+        fetchImpl: makeFetch(),
+      };
+      const cA = await callRoute('POST', '/api/plugins/literature/jobs', depsZero, {
+        kind: 'single',
+        origin: 'user_specified',
+        workspaceDir,
+        items: [{ itemId: 'plain-403', rawQuery: '10.1000/sub.only.403', doi: '10.1000/sub.only.403' }],
+      });
+      const sA = await waitForJobSettled((cA.json.job as LiteratureJobRecord).jobId, depsZero);
+      expect(sA.job.status).toBe('completed');
+      expect(sA.job.items[0].status).toBe('failed');
+      expect(sA.job.items[0].failureCode).toBe('no_legal_free_fulltext');
+
+      // B. Configured institution + not logged in + 403 -> login_needed
+      const depsInst: LiteratureRouteDeps = {
+        userDir: userDirInst,
+        ledger: new LiteratureLedgerService(),
+        rateLimiter: new GlobalLiteratureRateLimiter(),
+        fetchImpl: makeFetch(),
+      };
+      const cB = await callRoute('POST', '/api/plugins/literature/jobs', depsInst, {
+        kind: 'single',
+        origin: 'user_specified',
+        workspaceDir,
+        items: [{ itemId: 'inst-403', rawQuery: '10.1000/sub.only.403', doi: '10.1000/sub.only.403' }],
+      });
+      const sB = await waitForJobSettled((cB.json.job as LiteratureJobRecord).jobId, depsInst);
+      expect(sB.job.status).toBe('waiting_user');
+      expect(sB.job.items[0].status).toBe('login_needed');
+      expect(sB.job.items[0].failureCode).toBe('institution_login_needed');
+
+      // C. Configured institution + logged in + 403 -> failed (institution_not_subscribed)
+      const depsLogged: LiteratureRouteDeps = {
+        userDir: userDirLoggedIn,
+        ledger: new LiteratureLedgerService(),
+        rateLimiter: new GlobalLiteratureRateLimiter(),
+        fetchImpl: makeFetch(),
+      };
+      const cC = await callRoute('POST', '/api/plugins/literature/jobs', depsLogged, {
+        kind: 'single',
+        origin: 'user_specified',
+        workspaceDir,
+        items: [{ itemId: 'logged-403', rawQuery: '10.1000/sub.only.403', doi: '10.1000/sub.only.403' }],
+      });
+      const sC = await waitForJobSettled((cC.json.job as LiteratureJobRecord).jobId, depsLogged);
+      expect(sC.job.status).toBe('completed');
+      expect(sC.job.items[0].status).toBe('failed');
+      expect(sC.job.items[0].failureCode).toBe('institution_not_subscribed');
+    } finally {
+      rmSync(userDirZero, { recursive: true, force: true });
+      rmSync(userDirInst, { recursive: true, force: true });
+      rmSync(userDirLoggedIn, { recursive: true, force: true });
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('P1-2: blocks direct SSRF targets (loopback, localhost, metadata IP, non-standard ports) and 302 redirects to loopback with zero forbidden fetch calls', async () => {
+    const userDir = mkdtempSync(join(tmpdir(), 'agenteam-lit-ssrf-user-'));
+    const workspaceDir = mkdtempSync(join(tmpdir(), 'agenteam-lit-ssrf-ws-'));
+    try {
+      const requestedUrls: string[] = [];
+      const fetchImpl: typeof fetch = vi.fn(async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        requestedUrls.push(url);
+
+        if (url.includes('api.openalex.org/works/') && decodeURIComponent(url).includes('10.1000/redirect.ssrf')) {
+          return new Response(JSON.stringify({
+            title: 'Redirect SSRF Test',
+            publication_year: 2025,
+            doi: 'https://doi.org/10.1000/redirect.ssrf',
+            best_oa_location: { pdf_url: 'https://oa.example.org/redirect-to-loopback.pdf' },
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url === 'https://oa.example.org/redirect-to-loopback.pdf') {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: 'http://127.0.0.1:9999/secret' },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      });
+
+      const deps: LiteratureRouteDeps = {
+        userDir,
+        ledger: new LiteratureLedgerService(),
+        rateLimiter: new GlobalLiteratureRateLimiter(),
+        fetchImpl,
+      };
+
+      const created = await callRoute('POST', '/api/plugins/literature/jobs', deps, {
+        kind: 'batch',
+        origin: 'user_specified',
+        workspaceDir,
+        items: [
+          { itemId: 'ssrf-loopback', rawQuery: '10.1000/ssrf.1', doi: '10.1000/ssrf.1', landingUrl: 'http://127.0.0.1:18080/admin' },
+          { itemId: 'ssrf-localhost', rawQuery: '10.1000/ssrf.2', doi: '10.1000/ssrf.2', landingUrl: 'http://localhost/secret' },
+          { itemId: 'ssrf-meta', rawQuery: '10.1000/ssrf.3', doi: '10.1000/ssrf.3', landingUrl: 'http://169.254.169.254/latest/meta-data' },
+          { itemId: 'ssrf-port', rawQuery: '10.1000/ssrf.4', doi: '10.1000/ssrf.4', landingUrl: 'https://example.org:8443/a.pdf' },
+          { itemId: 'ssrf-redirect', rawQuery: '10.1000/redirect.ssrf', doi: '10.1000/redirect.ssrf' },
+        ],
+      });
+      await waitForJobSettled((created.json.job as LiteratureJobRecord).jobId, deps);
+
+      const forbiddenHits = requestedUrls.filter(
+        (u) =>
+          u.includes('127.0.0.1') ||
+          u.includes('localhost') ||
+          u.includes('169.254.169.254') ||
+          u.includes(':8443'),
+      );
+      expect(forbiddenHits).toEqual([]);
+    } finally {
+      rmSync(userDir, { recursive: true, force: true });
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('P2-2 & P2-4 & P2-7: publisher-filtered skip-login does not skip items without publisher, catch path scrubs secrets, and journal alias maps to TDM publisher', async () => {
+    const userDir = mkdtempSync(join(tmpdir(), 'agenteam-lit-p2-user-'));
+    const workspaceDir = mkdtempSync(join(tmpdir(), 'agenteam-lit-p2-ws-'));
+    const secretKey = 'els-p2-secret-key-55443322';
+    try {
+      writeLiteratureConfig({ tdm: { elsevierApiKey: secretKey } }, userDir);
+      const ledger = new LiteratureLedgerService();
+      const rateLimiter = new GlobalLiteratureRateLimiter();
+
+      // P2-2 + P2-4 via direct queue
+      const queue = new LiteratureJobQueueService({
+        userDir,
+        ledger,
+        rateLimiter,
+        executor: async (_job, item) => {
+          if (item.itemId === 'boom') {
+            throw new Error(`unexpected failure with ${secretKey}`);
+          }
+          return { status: 'login_needed', failureCode: 'institution_login_needed', publisher: item.publisher };
+        },
+      });
+      const created = await queue.createJob({
+        kind: 'batch',
+        origin: 'user_specified',
+        workspaceDir,
+        items: [
+          { itemId: 'wiley-login', rawQuery: '10.1002/a', doi: '10.1002/a', publisher: 'wiley' },
+          { itemId: 'unknown-login', rawQuery: '10.1000/b', doi: '10.1000/b' },
+          { itemId: 'boom', rawQuery: '10.1000/c', doi: '10.1000/c' },
+        ],
+      });
+      await queue.waitForIdle(created.job.jobId);
+
+      // P2-4: secret scrubbed in uncaught executor error
+      const beforeSkip = queue.getJob(created.job.jobId)!;
+      expect(beforeSkip.job.items.find((i) => i.itemId === 'boom')?.failureMessage).not.toContain(secretKey);
+
+      // P2-2: skipping publisher='wiley' skips wiley-login ONLY, not unknown-login
+      const afterSkip = await queue.skipLoginNeededItems(created.job.jobId, { publisher: 'wiley' });
+      expect(afterSkip?.job.items.find((i) => i.itemId === 'wiley-login')?.status).toBe('skipped');
+      expect(afterSkip?.job.items.find((i) => i.itemId === 'unknown-login')?.status).toBe('login_needed');
+
+      // P2-3 (PubMed title search) + P2-7 (The Lancet -> elsevier TDM)
+      const lancetPdf = makeSyntheticPdf({
+        titleMeta: 'Lancet Randomized Study',
+        text: 'DOI 10.1016/j.lancet.2025.777 Lancet Randomized Study full article',
+      });
+      const pmFetch: typeof fetch = vi.fn(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi')) {
+          return new Response(JSON.stringify({ esearchresult: { idlist: ['40123456'] } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.includes('eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi')) {
+          return new Response(JSON.stringify({
+            result: {
+              uids: ['40123456'],
+              '40123456': {
+                uid: '40123456',
+                title: 'Lancet Randomized Study',
+                pubdate: '2025 Jan',
+                fulljournalname: 'The Lancet',
+                authors: [{ name: 'Wang Y' }],
+                articleids: [{ idtype: 'doi', value: '10.1016/j.lancet.2025.777' }],
+              },
+            },
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url.startsWith('https://api.elsevier.com/content/article/doi/')) {
+          const headers = new Headers(init?.headers);
+          if (headers.get('X-ELS-APIKey') === secretKey) {
+            return new Response(new Uint8Array(lancetPdf), {
+              status: 200,
+              headers: { 'Content-Type': 'application/pdf' },
+            });
+          }
+        }
+        return new Response('Not Found', { status: 404 });
+      });
+
+      writeLiteratureConfig(
+        { defaultDiscipline: 'medicine', tdm: { elsevierApiKey: secretKey } },
+        userDir,
+      );
+      const pmDeps: LiteratureRouteDeps = {
+        userDir,
+        ledger: new LiteratureLedgerService(),
+        rateLimiter: new GlobalLiteratureRateLimiter(),
+        fetchImpl: pmFetch,
+      };
+      const cPm = await callRoute('POST', '/api/plugins/literature/jobs', pmDeps, {
+        kind: 'single',
+        origin: 'user_specified',
+        workspaceDir,
+        items: [{ itemId: 'pm-lancet', rawQuery: 'Lancet Randomized Study', publisher: 'The Lancet' }],
+      });
+      const sPm = await waitForJobSettled((cPm.json.job as LiteratureJobRecord).jobId, pmDeps);
+      expect(sPm.job.status).toBe('completed');
+      expect(sPm.job.items[0].status).toBe('completed');
+      expect(sPm.job.items[0].doi).toBe('10.1016/j.lancet.2025.777');
+      expect(sPm.job.items[0].publisher).toBe('elsevier');
+
+      // P2-1: default getGlobalLiteratureJobQueue injects a production executor and updates broadcast cleanly
+      const globalQ = getGlobalLiteratureJobQueue();
+      expect(typeof (globalQ as unknown as { executor?: unknown }).executor).toBe('function');
     } finally {
       rmSync(userDir, { recursive: true, force: true });
       rmSync(workspaceDir, { recursive: true, force: true });
