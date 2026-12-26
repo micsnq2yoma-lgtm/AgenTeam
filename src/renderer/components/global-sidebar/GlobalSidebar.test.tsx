@@ -2692,8 +2692,9 @@ describe('GlobalSidebar rail flyout', () => {
       view.container.querySelector(`[data-global-sidebar-session-row][data-session-activity="${name}"]`)!;
 
     const runningRow = rowByActivity('running');
-    expect(runningRow.querySelector('[data-session-spinner]')).toBeNull();
-    expect(runningRow.querySelector('[data-global-sidebar-session-date] svg')).toBeNull();
+    const runningSpinner = runningRow.querySelector('[data-global-sidebar-session-date] [data-session-spinner]');
+    expect(runningSpinner).toBeInTheDocument();
+    expect(runningSpinner).toHaveClass('motion-safe:animate-spin');
     const waitRow = rowByActivity('waiting_for_user');
 
     expect(within(waitRow as HTMLElement).getByText(String(i18n.t('app:globalSidebar.activity.waitingLabel')))).toBeInTheDocument();
