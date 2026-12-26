@@ -34,6 +34,10 @@ fn attachments_root() -> Option<PathBuf> {
     agenteam_data_dir().map(|d| d.join("attachments"))
 }
 
+fn tool_attachments_root() -> Option<PathBuf> {
+    agenteam_data_dir().map(|d| d.join("generated").join("tool-attachments"))
+}
+
 fn mime_from_ext(path: &Path) -> &'static str {
     let ext = path
         .extension()
@@ -51,6 +55,8 @@ fn mime_from_ext(path: &Path) -> &'static str {
         "mp4" => "video/mp4",
         "webm" => "video/webm",
         "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "opus" | "ogg" => "audio/ogg",
         "wav" => "audio/wav",
         "pdf" => "application/pdf",
         "txt" | "log" | "md" => "text/plain; charset=utf-8",
@@ -396,6 +402,136 @@ fn session_sidecar_port<R: Runtime>(
     guard.get_session_port(session_id)
 }
 
+/// Matches Node `tool-attachments.ts::sanitizeSessionTurnSegment`:
+/// collapses each run of characters outside `[a-zA-Z0-9_-]` into a single `_`.
+fn sanitize_session_turn_segment(seg: &str) -> String {
+    let mut out = String::with_capacity(seg.len());
+    let mut prev_invalid = false;
+    for ch in seg.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch);
+            prev_invalid = false;
+        } else if !prev_invalid {
+            out.push('_');
+            prev_invalid = true;
+        }
+    }
+    out
+}
+
+fn empty_safe(status: StatusCode) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .body(Vec::new())
+        .unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
+fn build_disk_tool_attachment_response_from_root(
+    root: &Path,
+    session_id: &str,
+    turn_id: &str,
+    filename: &str,
+) -> Response<Vec<u8>> {
+    if has_unsafe_segment(session_id)
+        || has_unsafe_segment(turn_id)
+        || has_unsafe_segment(filename)
+    {
+        return empty_safe(StatusCode::NOT_FOUND);
+    }
+
+    let Ok(root_canonical) = root.canonicalize() else {
+        return empty_safe(StatusCode::NOT_FOUND);
+    };
+
+    let direct_candidate = root.join(session_id).join(turn_id).join(filename);
+    let canonical = match direct_candidate.canonicalize() {
+        Ok(path) => path,
+        Err(_) => {
+            let sanitized_sid = sanitize_session_turn_segment(session_id);
+            let sanitized_tid = sanitize_session_turn_segment(turn_id);
+            if (sanitized_sid == session_id && sanitized_tid == turn_id)
+                || has_unsafe_segment(&sanitized_sid)
+                || has_unsafe_segment(&sanitized_tid)
+            {
+                return empty_safe(StatusCode::NOT_FOUND);
+            }
+            let sanitized_candidate = root.join(&sanitized_sid).join(&sanitized_tid).join(filename);
+            match sanitized_candidate.canonicalize() {
+                Ok(path) => path,
+                Err(_) => return empty_safe(StatusCode::NOT_FOUND),
+            }
+        }
+    };
+
+    if !canonical.starts_with(&root_canonical) {
+        return empty_safe(StatusCode::FORBIDDEN);
+    }
+
+    match std::fs::metadata(&canonical) {
+        Ok(meta) if meta.is_file() => {}
+        _ => return empty_safe(StatusCode::NOT_FOUND),
+    }
+
+    let Ok(bytes) = std::fs::read(&canonical) else {
+        return empty_safe(StatusCode::NOT_FOUND);
+    };
+
+    let mime = mime_from_ext(&canonical);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", mime)
+        .header("Content-Length", bytes.len().to_string())
+        .header("Cache-Control", "public, max-age=31536000, immutable")
+        .header("Access-Control-Allow-Origin", "*")
+        .body(bytes)
+        .unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
+fn resolve_tool_attachment_response_with_root(
+    port: Option<u16>,
+    root: Option<&Path>,
+    session_id: &str,
+    turn_id: &str,
+    filename: &str,
+) -> Response<Vec<u8>> {
+    let fallback = || match root {
+        Some(root) => {
+            build_disk_tool_attachment_response_from_root(root, session_id, turn_id, filename)
+        }
+        None => empty_safe(StatusCode::NOT_FOUND),
+    };
+    match port {
+        Some(port) => {
+            let response = build_tool_attachment_response(port, session_id, turn_id, filename);
+            if response.status() == StatusCode::BAD_GATEWAY
+                || response.status() == StatusCode::NOT_FOUND
+            {
+                fallback()
+            } else {
+                response
+            }
+        }
+        None => fallback(),
+    }
+}
+
+fn resolve_tool_attachment_response(
+    port: Option<u16>,
+    session_id: &str,
+    turn_id: &str,
+    filename: &str,
+) -> Response<Vec<u8>> {
+    let root = tool_attachments_root();
+    resolve_tool_attachment_response_with_root(
+        port,
+        root.as_deref(),
+        session_id,
+        turn_id,
+        filename,
+    )
+}
+
 /// Async URI scheme handler. File I/O and loopback HTTP run on Tauri's pooled
 /// blocking executor so large reads never block the webview thread.
 pub fn handle<R: Runtime>(
@@ -429,12 +565,7 @@ pub fn handle<R: Runtime>(
     if let Some((session_id, turn_id, filename)) = extract_tool_attachment_segments(&uri_str) {
         let port = session_sidecar_port(&ctx, &session_id);
         tauri::async_runtime::spawn_blocking(move || {
-            let response = match port {
-                Some(port) => {
-                    build_tool_attachment_response(port, &session_id, &turn_id, &filename)
-                }
-                None => empty(StatusCode::NOT_FOUND),
-            };
+            let response = resolve_tool_attachment_response(port, &session_id, &turn_id, &filename);
             responder.respond(response);
         });
         return;
@@ -659,5 +790,213 @@ mod tests {
     fn percent_encodes_path_segment() {
         assert_eq!(percent_encode_path_segment("a b.png"), "a%20b.png");
         assert_eq!(percent_encode_path_segment("a+b.png"), "a%2Bb.png");
+    }
+
+    #[test]
+    fn cold_history_tool_attachment_serves_png_from_disk_when_no_sidecar() {
+        let root = tempdir().unwrap();
+        let file_dir = root.path().join("sess-cold-1").join("turn-1");
+        std::fs::create_dir_all(&file_dir).unwrap();
+        let png_bytes: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        std::fs::write(file_dir.join("chart.png"), &png_bytes).unwrap();
+
+        let response = resolve_tool_attachment_response_with_root(
+            None,
+            Some(root.path()),
+            "sess-cold-1",
+            "turn-1",
+            "chart.png",
+        );
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body(), &png_bytes);
+        assert_eq!(response.headers()["Content-Type"], "image/png");
+        assert_eq!(
+            response.headers()["Cache-Control"],
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(response.headers()["Access-Control-Allow-Origin"], "*");
+        assert_eq!(
+            response.headers()["Content-Length"],
+            png_bytes.len().to_string().as_str()
+        );
+    }
+
+    #[test]
+    fn cold_history_tool_attachment_falls_back_to_sanitized_segment_and_audio_mimes() {
+        let root = tempdir().unwrap();
+        let file_dir = root.path().join("sess_colon_1").join("turn_space_2");
+        std::fs::create_dir_all(&file_dir).unwrap();
+        std::fs::write(file_dir.join("clip.m4a"), b"m4a-data").unwrap();
+        std::fs::write(file_dir.join("voice.opus"), b"opus-data").unwrap();
+
+        let m4a_resp = build_disk_tool_attachment_response_from_root(
+            root.path(),
+            "sess::colon:1",
+            "turn space 2",
+            "clip.m4a",
+        );
+        assert_eq!(m4a_resp.status(), StatusCode::OK);
+        assert_eq!(m4a_resp.body(), b"m4a-data");
+        assert_eq!(m4a_resp.headers()["Content-Type"], "audio/mp4");
+
+        let opus_resp = build_disk_tool_attachment_response_from_root(
+            root.path(),
+            "sess::colon:1",
+            "turn space 2",
+            "voice.opus",
+        );
+        assert_eq!(opus_resp.status(), StatusCode::OK);
+        assert_eq!(opus_resp.body(), b"opus-data");
+        assert_eq!(opus_resp.headers()["Content-Type"], "audio/ogg");
+    }
+
+    #[test]
+    fn dead_sidecar_port_falls_back_to_disk_while_403_is_preserved() {
+        let root = tempdir().unwrap();
+        let file_dir = root.path().join("sess-fb").join("turn-fb");
+        std::fs::create_dir_all(&file_dir).unwrap();
+        std::fs::write(file_dir.join("img.png"), b"png-fallback").unwrap();
+
+        // Bind then drop to obtain an unreachable local port (causes 502 from sidecar proxy).
+        let closed_port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let fallback_resp = resolve_tool_attachment_response_with_root(
+            Some(closed_port),
+            Some(root.path()),
+            "sess-fb",
+            "turn-fb",
+            "img.png",
+        );
+        assert_eq!(fallback_resp.status(), StatusCode::OK);
+        assert_eq!(fallback_resp.body(), b"png-fallback");
+
+        // Spin up a one-shot HTTP server returning 403 Forbidden; must NOT bypass to disk.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let forbidden_port = listener.local_addr().unwrap().port();
+        let server_handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\nConnection: close\r\n\r\nforbidden",
+                );
+            }
+        });
+        let forbidden_resp = resolve_tool_attachment_response_with_root(
+            Some(forbidden_port),
+            Some(root.path()),
+            "sess-fb",
+            "turn-fb",
+            "img.png",
+        );
+        let _ = server_handle.join();
+        assert_eq!(forbidden_resp.status(), StatusCode::FORBIDDEN);
+
+        // Spin up a one-shot HTTP server returning 404 Not Found; should fall back to disk.
+        let not_found_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let not_found_port = not_found_listener.local_addr().unwrap().port();
+        let nf_handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = not_found_listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let nf_fallback_resp = resolve_tool_attachment_response_with_root(
+            Some(not_found_port),
+            Some(root.path()),
+            "sess-fb",
+            "turn-fb",
+            "img.png",
+        );
+        let _ = nf_handle.join();
+        assert_eq!(nf_fallback_resp.status(), StatusCode::OK);
+        assert_eq!(nf_fallback_resp.body(), b"png-fallback");
+    }
+
+    #[test]
+    fn disk_tool_attachment_rejects_unsafe_segments_missing_file_and_symlink_escape() {
+        let root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.png"), b"secret").unwrap();
+
+        // Unsafe segments
+        for (sid, tid, file) in [
+            ("..", "turn-1", "a.png"),
+            ("sess-1", "..", "a.png"),
+            ("sess-1", "turn-1", ".."),
+            ("sess-1", "turn-1", "sub\\a.png"),
+            ("", "turn-1", "a.png"),
+            ("sess-1", "turn-1", "a..b.png"),
+        ] {
+            let resp = build_disk_tool_attachment_response_from_root(root.path(), sid, tid, file);
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        }
+
+        // Missing file
+        let missing = build_disk_tool_attachment_response_from_root(
+            root.path(),
+            "sess-missing",
+            "turn-1",
+            "nope.png",
+        );
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        // Directory instead of file
+        let dir_target = root.path().join("sess-dir").join("turn-1").join("subdir.png");
+        std::fs::create_dir_all(&dir_target).unwrap();
+        let dir_resp = build_disk_tool_attachment_response_from_root(
+            root.path(),
+            "sess-dir",
+            "turn-1",
+            "subdir.png",
+        );
+        assert_eq!(dir_resp.status(), StatusCode::NOT_FOUND);
+
+        // Cross-directory junction / symlink escape -> 403 FORBIDDEN
+        let sess_dir = root.path().join("sess-escape");
+        std::fs::create_dir_all(&sess_dir).unwrap();
+        let escape_turn = sess_dir.join("turn-escape");
+
+        #[cfg(windows)]
+        {
+            let status = crate::process_cmd::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &escape_turn.to_string_lossy(),
+                    &outside.path().to_string_lossy(),
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J failed");
+            let escape_resp = build_disk_tool_attachment_response_from_root(
+                root.path(),
+                "sess-escape",
+                "turn-escape",
+                "secret.png",
+            );
+            // Always clean up junction before tempdir drops
+            let _ = std::fs::remove_dir(&escape_turn);
+            assert_eq!(escape_resp.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path(), &escape_turn).unwrap();
+            let escape_resp = build_disk_tool_attachment_response_from_root(
+                root.path(),
+                "sess-escape",
+                "turn-escape",
+                "secret.png",
+            );
+            assert_eq!(escape_resp.status(), StatusCode::FORBIDDEN);
+        }
     }
 }
