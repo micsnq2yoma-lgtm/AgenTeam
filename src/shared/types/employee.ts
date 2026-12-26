@@ -7,6 +7,12 @@
  * - Never introduce a bare `Team` interface/type.
  */
 
+export type EmployeeTier = 'lead' | 'coordinator' | 'executor';
+
+export function isEmployeeTier(value: unknown): value is EmployeeTier {
+  return value === 'lead' || value === 'coordinator' || value === 'executor';
+}
+
 export interface CoordinatorGuardrails {
   forbidDirectCodeWrites?: boolean;
   noWaitDispatch?: boolean;
@@ -43,6 +49,8 @@ export interface EmployeeRecord {
   name: string;
   /** Optional role title / responsibility label. */
   roleTitle?: string;
+  /** Optional persisted hierarchy pool tier (decoupled from forbidDirectCodeWrites). */
+  tier?: EmployeeTier;
   /** Optional per-employee default execution target (runtime/provider/model/reasoningEffort). */
   defaultTarget?: EmployeeDefaultTarget;
   /** Optional per-employee default permission mode. */
@@ -63,6 +71,7 @@ export interface CreateEmployeeInput {
   teamAgentId: string;
   name: string;
   roleTitle?: string;
+  tier?: EmployeeTier;
   defaultTarget?: EmployeeDefaultTarget;
   coordinatorGuardrails?: CoordinatorGuardrails;
   permissionMode?: string;
@@ -73,6 +82,7 @@ export interface CreateEmployeeInput {
 export interface UpdateEmployeePatch {
   name?: string;
   roleTitle?: string | null;
+  tier?: EmployeeTier | null;
   defaultTarget?: EmployeeDefaultTarget | null;
   coordinatorGuardrails?: CoordinatorGuardrails | null;
   permissionMode?: string | null;

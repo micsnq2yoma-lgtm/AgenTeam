@@ -1,4 +1,16 @@
-import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../shared/types/employee';
+import {
+  normalizeCoordinatorGuardrails,
+  type CoordinatorGuardrails,
+  type EmployeeTier,
+} from '../../shared/types/employee';
+import { isLeaderEmployee } from '../../shared/leaderEmployee';
+import {
+  analyzeTeamHierarchy,
+  buildFoldedFrontlinePoolSummary,
+  inspectPersistedSessionHealthSync,
+  readHierarchyLedger,
+  type SessionLiveHealth,
+} from './hierarchy-policy';
 import { applyAdvisoryTeamMemberDefaults } from '../peer-review/team-binding';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
@@ -446,11 +458,97 @@ export async function handleTeamShow(
 }
 
 export function handleEmployeeList(
-  payload: { teamId?: string; teamAgentId?: string } = {},
-  options?: EmployeeStoreOptions,
+  payload: {
+    teamId?: string;
+    teamAgentId?: string;
+    all?: boolean;
+    unfolded?: boolean;
+    fields?: string[];
+    limit?: number;
+  } = {},
+  options?: EmployeeStoreOptions & {
+    callerSessionId?: string;
+    sourceKind?: EmployeeAdminDeps['sourceKind'];
+    getSessionState?: (sessionId: string, employee: EmployeeRecord) => SessionLiveHealth;
+  },
 ): EmployeeAdminResult {
-  const teamAgentId = (payload.teamId ?? payload.teamAgentId ?? '').trim() || undefined;
-  const employees = listEmployees({ teamAgentId }, options);
+  const explicitTeamId = (payload.teamId ?? payload.teamAgentId ?? '').trim() || undefined;
+  const includeAll = payload.all === true;
+  const wantsUnfolded =
+    includeAll
+    || payload.unfolded === true
+    || (Array.isArray(payload.fields) && payload.fields.length > 0)
+    || typeof payload.limit === 'number';
+  const wantsArchivedIds =
+    includeAll
+    || (Array.isArray(payload.fields) && payload.fields.includes('archivedSessionIds'));
+
+  // Default same-team scoping & frontline folding ONLY for internal team callers
+  // when neither `--all` nor an explicit `--team` is passed.
+  if (
+    !includeAll
+    && !explicitTeamId
+    && options?.sourceKind === 'internal-session'
+    && options.callerSessionId
+  ) {
+    try {
+      const allEmployees = listEmployees({}, options);
+      const callerEmp = allEmployees.find((e) => e.activeSessionId === options.callerSessionId);
+      if (callerEmp?.teamAgentId) {
+        const teamEmployees = allEmployees.filter((e) => e.teamAgentId === callerEmp.teamAgentId);
+        const ledger = readHierarchyLedger(options);
+        const { isHierarchical, tiers, leads, coordinators, executors } = analyzeTeamHierarchy(
+          teamEmployees,
+          ledger,
+        );
+        const inspectHealth = (emp: EmployeeRecord): SessionLiveHealth =>
+          options.getSessionState
+            ? options.getSessionState(emp.activeSessionId, emp)
+            : inspectPersistedSessionHealthSync(emp.activeSessionId, emp, options);
+        const projectRow = (emp: EmployeeRecord): Record<string, unknown> => {
+          const base: Record<string, unknown> = { ...emp };
+          if (!wantsArchivedIds) {
+            delete base.archivedSessionIds;
+          }
+          return {
+            ...base,
+            tier: tiers.get(emp.id) ?? 'executor',
+            state: inspectHealth(emp),
+          };
+        };
+
+        if (isHierarchical && !wantsUnfolded) {
+          const visible = [...leads, ...coordinators].map(projectRow);
+          const executorStates = new Map<string, SessionLiveHealth>(
+            executors.map((e) => [e.id, inspectHealth(e)]),
+          );
+          const foldedPool = buildFoldedFrontlinePoolSummary(executors, executorStates);
+          return {
+            success: true,
+            teamId: callerEmp.teamAgentId,
+            data: visible,
+            employees: visible,
+            foldedPool,
+          };
+        }
+
+        const scoped = teamEmployees.map(projectRow);
+        return {
+          success: true,
+          teamId: callerEmp.teamAgentId,
+          data: scoped,
+          employees: scoped,
+        };
+      }
+    } catch (err) {
+      console.warn(
+        '[employee/list] fail-open to full list on hierarchy scope error:',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
+  const employees = listEmployees({ teamAgentId: explicitTeamId }, options);
   return {
     success: true,
     data: employees,
@@ -772,11 +870,25 @@ export async function handleEmployeeHire(
   });
 
   const nowIso = new Date().toISOString();
+  const rawTier = (payload as Record<string, unknown>).tier;
+  let explicitTier: EmployeeTier | undefined;
+  if (rawTier !== undefined) {
+    if (rawTier !== 'coordinator' && rawTier !== 'executor') {
+      return {
+        success: false,
+        code: 'ARGUMENT_INVALID',
+        error: 'employee hire --tier must be coordinator or executor.',
+      };
+    }
+    explicitTier = rawTier;
+  }
+
   const buildEmployeeRecord = (sessionId: string): EmployeeRecord => ({
     id: employeeId,
     teamAgentId: teamId,
     name,
     ...(roleTitle ? { roleTitle } : {}),
+    ...(explicitTier ? { tier: explicitTier } : {}),
     defaultTarget,
     ...(effectiveCoordinatorGuardrails ? { coordinatorGuardrails: effectiveCoordinatorGuardrails } : {}),
     ...(effectivePermissionMode
@@ -1030,6 +1142,14 @@ export async function handleEmployeeSend(
     replyBack?: boolean;
     resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
     messageId?: string;
+    matter?: string;
+    matterId?: string;
+    owner?: string;
+    ownerEmployeeId?: string;
+    reassignOwner?: string;
+    reassignOwnerEmployeeId?: string;
+    direct?: string;
+    directReason?: string;
   },
   deps: EmployeeAdminDeps,
 ): Promise<EmployeeAdminResult> {
@@ -1062,6 +1182,19 @@ export async function handleEmployeeSend(
     typeof payload.messageId === 'string' && payload.messageId.trim()
       ? payload.messageId.trim()
       : undefined;
+  const matterId = (payload.matter ?? payload.matterId ?? '').trim() || undefined;
+  const ownerEmployeeId = (payload.owner ?? payload.ownerEmployeeId ?? '').trim() || undefined;
+  const reassignOwnerEmployeeId = (payload.reassignOwner ?? payload.reassignOwnerEmployeeId ?? '').trim() || undefined;
+  const directReason = (payload.direct ?? payload.directReason ?? '').trim() || undefined;
+  const hierarchy =
+    matterId || ownerEmployeeId || reassignOwnerEmployeeId || directReason
+      ? {
+          ...(matterId ? { matterId } : {}),
+          ...(ownerEmployeeId ? { ownerEmployeeId } : {}),
+          ...(reassignOwnerEmployeeId ? { reassignOwnerEmployeeId } : {}),
+          ...(directReason ? { directReason } : {}),
+        }
+      : undefined;
   const sendFn = deps.sendInbox ?? handleAdminInbox;
   const delivered = await sendFn(
     deps.callerSessionId,
@@ -1071,6 +1204,7 @@ export async function handleEmployeeSend(
       expectedOwnerEmployeeId: employee.id,
       ...(messageId ? { messageId } : {}),
       ...(payload.resultMode ? { resultMode: payload.resultMode } : {}),
+      ...(hierarchy ? { hierarchy } : {}),
       replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
     },
     deps.sourceKind,
@@ -1209,6 +1343,7 @@ export interface EmployeeUpdatePayload extends Record<string, unknown> {
 const EMPLOYEE_UPDATE_ALLOWED_KEYS = new Set([
   'employeeId',
   'id',
+  'tier',
   'runtime',
   'providerId',
   'model',
@@ -1459,7 +1594,7 @@ export async function handleEmployeeUpdate(
       ...(payload.reasoningEffort !== undefined ? { reasoningEffort: payload.reasoningEffort } : {}),
       ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
     },
-    { requireAtLeastOne: true },
+    { requireAtLeastOne: payload.tier === undefined },
   );
   if (!parsedOverrides.ok) {
     return {
@@ -1589,6 +1724,51 @@ export async function handleEmployeeUpdate(
       code: 'cross_team_forbidden',
       error: `Caller team '${callerTeamId}' cannot update employee '${employeeId}' in team '${employee.teamAgentId}'.`,
     };
+  }
+
+  // P1-5: `--tier` update runs AFTER fail-closed cross-team guard, strictly
+  // allows ONLY `'coordinator' | 'executor'` (rejects `'lead'`), and requires
+  // same-team `lead` role for internal-session callers.
+  const rawTier = payload.tier;
+  if (rawTier !== undefined) {
+    if (rawTier !== 'coordinator' && rawTier !== 'executor') {
+      return {
+        success: false,
+        code: 'invalid_tier',
+        error: 'employee update --tier only accepts coordinator or executor.',
+      };
+    }
+    if (deps.sourceKind === 'internal-session') {
+      const callerEmp = callerEmployees.find((item) => item.activeSessionId.trim() === callerSid)
+        ?? callerEmployees[0];
+      if (!callerEmp || !isLeaderEmployee(callerEmp)) {
+        return {
+          success: false,
+          code: 'tier_update_forbidden',
+          error: 'Only the team lead may update employee tier.',
+        };
+      }
+    }
+    const hasOtherUpdates = [
+      'runtime',
+      'providerId',
+      'model',
+      'reasoningEffort',
+      'permissionMode',
+    ].some((k) => payload[k] !== undefined);
+    if (!hasOtherUpdates) {
+      const updated: EmployeeRecord = {
+        ...employee,
+        tier: rawTier as EmployeeTier,
+        updatedAt: new Date().toISOString(),
+      };
+      upsertEmployee(updated, { homeDir: deps.homeDir });
+      return {
+        success: true,
+        employeeId: updated.id,
+        employee: updated,
+      };
+    }
   }
 
   let registry: Awaited<ReturnType<typeof resolvePersistedAgentWorkspaceRegistry>>;

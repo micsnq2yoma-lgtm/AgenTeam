@@ -1846,3 +1846,135 @@ fn matter_attribution_projects_parallel_readonly_metrics_without_composite_score
     assert!(attr.get("compositeScore").is_none());
     assert!(attr.get("rank").is_none());
 }
+
+#[test]
+fn iss045_matter_owner_direct_bypasses_and_legacy_deserialization() {
+    let (dir, store) = fixture();
+    let created = store.execute("create", create(), None).unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["ownerEmployeeId"], "owner");
+    assert!(created.get("directBypasses").is_none());
+    assert!(created.get("dispatchStats").is_none());
+
+    // Update ownerEmployeeId + directBypasses + dispatchStats cleanly.
+    let updated = store
+        .execute(
+            "update",
+            json!({
+                "id": id,
+                "expectedRevision": created["revision"],
+                "patch": {
+                    "ownerEmployeeId": "emp-coord-2",
+                    "directBypasses": [{
+                        "atMs": 1798260000000i64,
+                        "callerSessionId": "sess-lead",
+                        "callerEmployeeId": "emp-lead",
+                        "targetEmployeeId": "emp-worker-1",
+                        "targetSessionId": "sess-worker-1",
+                        "reason": "urgent",
+                        "summary": "P0 hotfix"
+                    }],
+                    "dispatchStats": {
+                        "workItems": 3,
+                        "distinctWorkers": ["emp-worker-1", "emp-worker-2", "emp-worker-3"],
+                        "roundTrips": 4
+                    }
+                }
+            }),
+            None,
+        )
+        .unwrap();
+    assert_eq!(updated["ownerEmployeeId"], "emp-coord-2");
+    assert_eq!(updated["directBypasses"][0]["reason"], "urgent");
+    assert_eq!(updated["dispatchStats"]["workItems"], 3);
+
+    // Reopen from disk and verify persistence.
+    drop(store);
+    let reopened = MatterStore::open(dir.path()).unwrap();
+    let fetched = reopened.execute("get", json!({ "id": id }), None).unwrap();
+    assert_eq!(fetched["ownerEmployeeId"], "emp-coord-2");
+    assert_eq!(fetched["directBypasses"][0]["targetEmployeeId"], "emp-worker-1");
+    assert_eq!(fetched["dispatchStats"]["roundTrips"], 4);
+
+    // Legacy persisted MatterRecord JSON without directBypasses / dispatchStats
+    // still deserializes losslessly.
+    let raw_record = reopened
+        .lock()
+        .unwrap()
+        .snapshot
+        .records
+        .get(&id)
+        .unwrap()
+        .clone();
+    let mut legacy_val = serde_json::to_value(&raw_record).unwrap();
+    legacy_val.as_object_mut().unwrap().remove("directBypasses");
+    legacy_val.as_object_mut().unwrap().remove("dispatchStats");
+    let decoded: MatterRecord = serde_json::from_value(legacy_val).unwrap();
+    assert_eq!(decoded.owner_employee_id, "emp-coord-2");
+    assert!(decoded.direct_bypasses.is_empty());
+    assert!(decoded.dispatch_stats.is_none());
+}
+
+#[test]
+fn iss045_hierarchy_query_and_sync_single_writer_roundtrip() {
+    let (dir, store) = fixture();
+    let created = store.execute("create", create(), None).unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+
+    // 1. Explicit matter_id lookup succeeds for owning team and rejects cross-team.
+    let q_ok = store
+        .hierarchy_query("team", Some(&id), "s", None)
+        .unwrap();
+    assert_eq!(q_ok["found"], true);
+    assert_eq!(q_ok["matterId"], id);
+    assert_eq!(q_ok["ownerEmployeeId"], "owner");
+
+    let q_cross = store
+        .hierarchy_query("team-other", Some(&id), "s", None)
+        .unwrap();
+    assert_eq!(q_cross["found"], false);
+
+    // 2. Active (session_id, turn_id) implicit lookup matches the Matter.
+    let q_turn = store
+        .hierarchy_query("team", None, "s", Some("t"))
+        .unwrap();
+    assert_eq!(q_turn["found"], true);
+    assert_eq!(q_turn["matterId"], id);
+
+    // 3. Single-writer hierarchy_sync updates ownerEmployeeId, appends directBypass, and stores dispatchStats.
+    let synced = store
+        .hierarchy_sync(
+            "team",
+            &id,
+            Some("emp-coord-1".into()),
+            Some(json!({
+                "atMs": 1798260000123i64,
+                "callerSessionId": "s",
+                "callerEmployeeId": "emp-lead",
+                "targetEmployeeId": "emp-w-1",
+                "targetSessionId": "sess-w-1",
+                "reason": "urgent",
+                "summary": "P0 hotfix"
+            })),
+            Some(json!({
+                "workItems": 3,
+                "distinctWorkers": ["emp-w-1", "emp-w-2", "emp-w-3"],
+                "roundTrips": 3
+            })),
+        )
+        .unwrap();
+    assert_eq!(synced["ok"], true);
+    assert_eq!(synced["ownerEmployeeId"], "emp-coord-1");
+    assert_eq!(synced["directBypassCount"], 1);
+
+    // 4. Reopen MatterStore from disk and verify durable single-writer persistence.
+    drop(store);
+    let reopened = MatterStore::open(dir.path()).unwrap();
+    let after = reopened
+        .hierarchy_query("team", Some(&id), "s", None)
+        .unwrap();
+    assert_eq!(after["found"], true);
+    assert_eq!(after["ownerEmployeeId"], "emp-coord-1");
+    assert_eq!(after["directBypasses"][0]["reason"], "urgent");
+    assert_eq!(after["dispatchStats"]["workItems"], 3);
+}

@@ -24,7 +24,15 @@ import { getSessionMetadata, getSessionData } from '../SessionStore';
 import type { InboxTurnMeta, PendingInboxMessage, DeliverOutcome } from './types';
 import { deliverNetworkReturn } from '../agent-network/return';
 import { listPendingSessionWatches } from './watch-registry';
-import { buildReplyBody, materializeReplyBody, type MaterializedReply, type ReplyPayload } from './reply-body';
+import {
+  buildReplyBody,
+  COORDINATED_REPLY_MAX_BYTES,
+  materializeReplyBody,
+  type MaterializedReply,
+  type ReplyPayload,
+} from './reply-body';
+import { readEmployeesStore, resolveAgenTeamHomeDir } from '../employees/employee-store';
+import { analyzeTeamHierarchy, readHierarchyLedger } from '../employees/hierarchy-policy';
 import { settlePersistedInboxTurnMetas } from './turn-meta-store';
 import {
   checkReplyDelivery,
@@ -297,6 +305,32 @@ export async function deliverInboxReply(
   // Recovered metadata can predate admission checks. Never send a local reference remotely.
   if (inboxMeta.networkReturn && inboxMeta.resultMode !== undefined && inboxMeta.resultMode !== 'full') return false;
   if (!inboxMeta.networkReturn) {
+    let maxInlineBytes: number | undefined;
+    if (inboxMeta.resultMode === undefined) {
+      try {
+        const homeDir = resolveAgenTeamHomeDir();
+        const store = readEmployeesStore({ homeDir, readOnly: true });
+        const deletedIds = new Set(store.deletedEmployeeIds);
+        const active = store.employees.filter((e) => !deletedIds.has(e.id));
+        const sender = active.find((e) => e.activeSessionId === currentSessionId);
+        const receiver = active.find((e) => e.activeSessionId === inboxMeta.fromSessionId);
+        if (sender && receiver && sender.teamAgentId && sender.teamAgentId === receiver.teamAgentId) {
+          const teamEmps = active.filter((e) => e.teamAgentId === sender.teamAgentId);
+          const { isHierarchical, tiers } = analyzeTeamHierarchy(
+            teamEmps,
+            readHierarchyLedger({ homeDir }),
+          );
+          if (
+            isHierarchical
+            && (tiers.get(sender.id) === 'coordinator' || tiers.get(receiver.id) === 'coordinator' || tiers.get(receiver.id) === 'lead')
+          ) {
+            maxInlineBytes = COORDINATED_REPLY_MAX_BYTES;
+          }
+        }
+      } catch {
+        // Fail-open to default inline budget.
+      }
+    }
     try {
       materialized = await materializeReplyBody(fullText, {
         messageId,
@@ -304,6 +338,7 @@ export async function deliverInboxReply(
         status: failed ? 'error' : 'ok',
         turnId: payload.turnId,
         requestEventIds: [inboxMeta.originalMessageId],
+        ...(maxInlineBytes !== undefined ? { maxInlineBytes } : {}),
       });
     } catch {
       // Keep the request pending. Never downgrade a protected result to inline.

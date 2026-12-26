@@ -1973,7 +1973,20 @@ async function routeAdminApi(
   }
   if (route === 'employee/list') {
     const { handleEmployeeList } = await import('./employees/admin-handlers');
-    return handleEmployeeList(payload as { teamId?: string; teamAgentId?: string });
+    return handleEmployeeList(
+      payload as {
+        teamId?: string;
+        teamAgentId?: string;
+        all?: boolean;
+        unfolded?: boolean;
+        fields?: string[];
+        limit?: number;
+      },
+      {
+        callerSessionId: getRuntimeSessionIdForRequest(),
+        sourceKind,
+      },
+    );
   }
   if (route === 'employee/show') {
     const { handleEmployeeShow } = await import('./employees/admin-handlers');
@@ -2019,6 +2032,14 @@ async function routeAdminApi(
         replyBack?: boolean;
         resultMode?: import('../shared/inboxResultMode').InboxResultMode;
         messageId?: string;
+        matter?: string;
+        matterId?: string;
+        owner?: string;
+        ownerEmployeeId?: string;
+        reassignOwner?: string;
+        reassignOwnerEmployeeId?: string;
+        direct?: string;
+        directReason?: string;
       },
       {
         callerSessionId: getRuntimeSessionIdForRequest(),

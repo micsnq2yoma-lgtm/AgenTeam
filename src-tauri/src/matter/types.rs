@@ -162,6 +162,31 @@ pub(super) struct UndoStep {
     pub after: BTreeMap<String, Value>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MatterDirectBypass {
+    pub at_ms: i64,
+    pub caller_session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_employee_id: Option<String>,
+    pub target_employee_id: String,
+    pub target_session_id: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MatterDispatchStats {
+    #[serde(default)]
+    pub work_items: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distinct_workers: Vec<String>,
+    #[serde(default)]
+    pub round_trips: u32,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MatterRecord {
@@ -198,6 +223,10 @@ pub(super) struct MatterRecord {
     pub revision_of_matter_id: Option<String>,
     #[serde(default)]
     pub review_gate: ReviewGate,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_bypasses: Vec<MatterDirectBypass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_stats: Option<MatterDispatchStats>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

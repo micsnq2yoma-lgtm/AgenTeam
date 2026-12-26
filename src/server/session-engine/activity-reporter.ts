@@ -93,6 +93,26 @@ export function currentSessionActivityToken(): string | undefined {
   return activityToken;
 }
 
+let registeredExecutionTurnIdGetter: (() => string | undefined) | null = null;
+
+/**
+ * Read-only accessor for the currently registered SessionEngine's active
+ * execution turn ID. Avoids any circular import from inbox handlers back to
+ * `session-engine/index.ts`.
+ */
+export function getRegisteredExecutionTurnId(): string | undefined {
+  try {
+    const raw = registeredExecutionTurnIdGetter?.();
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function __resetRegisteredExecutionTurnIdForTest(): void {
+  registeredExecutionTurnIdGetter = null;
+}
+
 const TRANSITION_EVENTS = /^(?:chat:(?:status|message-complete|message-stopped|message-error)|(?:permission|ask-user-question|enter-plan-mode|exit-plan-mode):(?:request|expired))$/;
 
 export function createSessionActivityReporter(
@@ -111,6 +131,11 @@ export function createSessionActivityReporter(
   let retry: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = 250;
   let failedKey: string | undefined;
+
+  registeredExecutionTurnIdGetter = () => {
+    const engine = getEngine();
+    return engine.getExecutionTurnId?.() ?? engine.getCurrentTurnIdentity?.()?.queueId ?? undefined;
+  };
 
   const sampleNow = (force = false): void => {
     sampleValid = false;

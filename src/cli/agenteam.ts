@@ -1429,7 +1429,10 @@ export function printResult(
   }
   if (group === 'employee' && action === 'list') {
     const employees = Array.isArray(result.data) ? (result.data as Array<Record<string, unknown>>) : [];
-    if (employees.length === 0) {
+    const foldedPool = result.foldedPool as
+      | { count?: number; idle?: number; running?: number; hint?: string }
+      | undefined;
+    if (employees.length === 0 && !foldedPool) {
       console.log('No agents found.');
       return;
     }
@@ -1438,6 +1441,12 @@ export function printResult(
       const target = emp.defaultTarget as { executor?: string; modelId?: string } | undefined;
       const engine = target?.executor ? `  [${target.executor}${target.modelId ? `/${target.modelId}` : ''}]` : '';
       console.log(`  ${String(emp.id ?? '?')}  ${String(emp.name ?? '?')}${role}  team:${String(emp.teamAgentId ?? '?')}${engine}  session:${String(emp.activeSessionId ?? '?')}`);
+    }
+    if (foldedPool && typeof foldedPool.count === 'number' && foldedPool.count > 0) {
+      const idle = Number(foldedPool.idle ?? 0);
+      const running = Number(foldedPool.running ?? 0);
+      const hint = foldedPool.hint || 'Use --all to list all frontline seats';
+      console.log(`  [frontline pool folded] ${foldedPool.count} seats (idle: ${idle}, running: ${running}) — ${hint}`);
     }
     return;
   }
@@ -5546,7 +5555,12 @@ export function buildRequestBody(
             : typeof flags.teamAgentId === 'string' && flags.teamAgentId.trim()
               ? flags.teamAgentId.trim()
               : undefined;
-      return teamId ? { teamId } : {};
+      const unfolded = flags.fields !== undefined || flags.limit !== undefined;
+      return {
+        ...(teamId ? { teamId } : {}),
+        ...(flags.all === true ? { all: true } : {}),
+        ...(unfolded ? { unfolded: true } : {}),
+      };
     }
     if (action === 'show') {
       const employeeId = requirePositional(
@@ -5632,6 +5646,7 @@ export function buildRequestBody(
         teamId,
         name,
         ...(roleTitle ? { roleTitle } : {}),
+        ...(typeof flags.tier === 'string' && flags.tier.trim() ? { tier: flags.tier.trim() } : {}),
         ...(overrides.runtime ? { runtime: overrides.runtime } : {}),
         ...(overrides.providerId ? { providerId: overrides.providerId } : {}),
         ...(overrides.model ? { model: overrides.model } : {}),
@@ -5655,6 +5670,10 @@ export function buildRequestBody(
         employeeId,
         prompt: resolveSessionPromptText(flags, 'send'),
         ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
+        ...(typeof flags.matter === 'string' && flags.matter.trim() ? { matter: flags.matter.trim() } : {}),
+        ...(typeof flags.owner === 'string' && flags.owner.trim() ? { owner: flags.owner.trim() } : {}),
+        ...(typeof flags.reassignOwner === 'string' && flags.reassignOwner.trim() ? { reassignOwner: flags.reassignOwner.trim() } : {}),
+        ...(typeof flags.direct === 'string' && flags.direct.trim() ? { direct: flags.direct.trim() } : {}),
         replyBack: !flags.noReply,
       };
     }
@@ -5771,6 +5790,7 @@ export function buildRequestBody(
       const overrides = resolveSessionOverrideFlags(flags, 'employee update', true);
       return {
         employeeId: idCandidates[0],
+        ...(typeof flags.tier === 'string' && flags.tier.trim() ? { tier: flags.tier.trim() } : {}),
         ...(overrides.runtime !== undefined ? { runtime: overrides.runtime } : {}),
         ...(overrides.providerId !== undefined ? { providerId: overrides.providerId } : {}),
         ...(overrides.model !== undefined ? { model: overrides.model } : {}),
@@ -6738,6 +6758,10 @@ export function buildRequestBody(
         toSessionId,
         prompt: resolveSessionPromptText(flags, 'send'),
         ...(flags.resultMode ? { resultMode: flags.resultMode } : {}),
+        ...(typeof flags.matter === 'string' && flags.matter.trim() ? { matter: flags.matter.trim() } : {}),
+        ...(typeof flags.owner === 'string' && flags.owner.trim() ? { owner: flags.owner.trim() } : {}),
+        ...(typeof flags.reassignOwner === 'string' && flags.reassignOwner.trim() ? { reassignOwner: flags.reassignOwner.trim() } : {}),
+        ...(typeof flags.direct === 'string' && flags.direct.trim() ? { direct: flags.direct.trim() } : {}),
         replyBack: !flags.noReply,
       };
     }
