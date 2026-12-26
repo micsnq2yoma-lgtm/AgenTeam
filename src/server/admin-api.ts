@@ -10926,7 +10926,7 @@ export async function handleToolEnv(payload: {
 }
 
 // ---------------------------------------------------------------------------
-// Capability catalog (specs/handoff/capability_catalog/PROPOSAL.md)
+// Capability catalog
 // ---------------------------------------------------------------------------
 
 async function loadCapabilityContext(id?: string) {

@@ -1,6 +1,5 @@
 //! First-party download origin for signed runtime components.
 //!
-//! Required context: specs/handoff/upstream_cdn_migration.md §4.1.
 //! The host and roots are compiled in on purpose: making them configurable would
 //! open the component trust boundary. Each component keeps its own strict URL
 //! validation (HTTPS, exact host, no userinfo/port, path prefix, no encoding).

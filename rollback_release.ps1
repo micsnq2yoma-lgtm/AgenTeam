@@ -35,8 +35,8 @@ if (!$Yes -and $env:AGENTEAM_ROLLBACK_CONFIRM -ne '1') {
     }
 }
 
-& gh -R micsnq2yoma-lgtm/AgenTeam workflow run flip-r2-latest.yml --ref main -f "target_version=$version" -f "reason=$Reason"
+& gh -R yizhidianlu/AgenTeam workflow run flip-r2-latest.yml --ref main -f "target_version=$version" -f "reason=$Reason"
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to dispatch flip-r2-latest.yml (exit $LASTEXITCODE)"
 }
-Write-Host "Dispatched flip-r2-latest.yml for v$version. Monitor with: gh -R micsnq2yoma-lgtm/AgenTeam run list --workflow flip-r2-latest.yml"
+Write-Host "Dispatched flip-r2-latest.yml for v$version. Monitor with: gh -R yizhidianlu/AgenTeam run list --workflow flip-r2-latest.yml"

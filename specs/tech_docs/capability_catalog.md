@@ -1,6 +1,6 @@
 # 能力目录（可选外部工具）
 
-> 设计与分期见 [`specs/handoff/capability_catalog/PROPOSAL.md`](../handoff/capability_catalog/PROPOSAL.md)。本文记录第一期实现的当前事实与不变量；格式细节以 `src/shared/capability-catalog.ts` 的校验器和测试为准。
+> 本文记录第一期实现的当前事实与不变量；格式细节以 `src/shared/capability-catalog.ts` 的校验器和测试为准。
 
 ## 组成
 

@@ -7,7 +7,7 @@
  * (`McpServerDefinition.marketplacePlugin`). User-authored MCP servers keep
  * the ordinary permission flow.
  *
- * Policy (decided 2026-12-03, see specs/handoff/connector_catalog/PROPOSAL.md §8):
+ * Policy (decided 2026-12-03):
  * - read: auto-allowed in `auto` mode; normal flow elsewhere.
  * - write: normal confirmation (session "always allow" available); IM allowed.
  * - destructive: explicit confirmation on every call, also under fullAgency;

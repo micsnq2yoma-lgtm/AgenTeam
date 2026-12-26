@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   build_unsigned_dmg:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    if: github.repository == 'yizhidianlu/AgenTeam'
     name: Unsigned macOS DMG (${{ inputs.target || 'aarch64-apple-darwin' }})
     runs-on: macos-15
     timeout-minutes: 180

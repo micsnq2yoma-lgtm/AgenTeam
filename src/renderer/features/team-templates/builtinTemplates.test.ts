@@ -55,7 +55,7 @@ describe('builtinTemplates', () => {
 
           // Ensure prompts contain zero personal paths or private machine references.
           for (const text of [teamMd, soulMd, memoryMd, ...identities]) {
-            expect(text).not.toMatch(/C:\\Users\\|\/Users\/jielu|micsnq2yoma/i);
+            expect(text).not.toMatch(/C:\\Users\\|\/Users\/jielu|yizhidianlu/i);
           }
           for (const identity of identities) {
             const bytes = new TextEncoder().encode(identity).byteLength;

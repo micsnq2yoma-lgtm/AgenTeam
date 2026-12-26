@@ -4,8 +4,8 @@ version = "0.9.3"
 description = "AgenTeam — Focus Your Attention on Valuable Things."
 authors = ["AgenTeam contributors"]
 license = "AGPL-3.0-only"
-repository = "https://github.com/micsnq2yoma-lgtm/AgenTeam"
-homepage = "https://github.com/micsnq2yoma-lgtm/AgenTeam"
+repository = "https://github.com/yizhidianlu/AgenTeam"
+homepage = "https://github.com/yizhidianlu/AgenTeam"
 edition = "2021"
 # Protocol validation and the audited JWT dependency require Rust 1.88; the
 # pinned root toolchain remains the build authority. Windows paths that replace an

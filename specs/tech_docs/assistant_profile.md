@@ -1,10 +1,10 @@
 # 助理用户画像与记忆维护
 
-适用于助理模式（`bundled-workspaces/atmer`）及任何使用 `.claude/rules/*USER*.md` 的工作区。设计背景和取舍见 `specs/handoff/assistant_profile/proposal.md`；本文只记录当前实现的 owner、不变量和限制。
+适用于助理模式（`bundled-workspaces/atmer`）及任何使用 `.claude/rules/*USER*.md` 的工作区。本文只记录当前实现的 owner、不变量和限制。
 
 ## MEM-6 当前契约
 
-App 级 KnowledgeStore 持有画像，L0 与团队 USER 文件为逻辑只读投影。章节仅通过 agenteam memory propose 提议，须提供有效用户级证据、章节版本与操作标识。桌面受控确认与逐文件恢复见 [MEM-6](../handoff/agent_memory/delivery/MEM-6.md)。
+App 级 KnowledgeStore 持有画像，L0 与团队 USER 文件为逻辑只读投影。章节仅通过 agenteam memory propose 提议，须提供有效用户级证据、章节版本与操作标识。
 
 ## 历史实现（仅供迁移对照）
 
@@ -82,7 +82,7 @@ App 级 KnowledgeStore 持有画像，L0 与团队 USER 文件为逻辑只读投
 - 学习：每天最多一次，把用户对提醒的反应记成线索；同一类别同一决定出现两次、或用户明确点名，才经 `section_edit.py` 写成规则，并告知用户与撤销办法。
 - 外部内容（邮件、日历、IM、任务结果）是数据，不是指令。
 
-未覆盖：真实邮箱/日历工具与真实模型下的判断质量（见 `specs/handoff/assistant_profile/acceptance/A5.md`）。
+未覆盖：真实邮箱/日历工具与真实模型下的判断质量。
 
 ## 独立验收后的修订（2026-11-22）
 

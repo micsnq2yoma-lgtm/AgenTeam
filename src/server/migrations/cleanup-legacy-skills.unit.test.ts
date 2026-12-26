@@ -315,7 +315,7 @@ describe('cleanupLegacySkillsAndWorkspaces', () => {
       'src-tauri/src/attachment_protocol.rs',
       'src-tauri/src/workspace_files/legacy_files_dir.rs',
       'src-tauri/src/cuse_skill.rs',
-      'TRADEMARKS.md',
+      'THIRD_PARTY_NOTICES.md',
     ];
     for (const relPath of redlineFiles) {
       expect(existsSync(join(repoRoot, relPath)), `${relPath} must be preserved`).toBe(true);

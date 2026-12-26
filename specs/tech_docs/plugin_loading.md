@@ -129,7 +129,7 @@ SDK 0.3.277 起同名 command 可能同时返回内置与插件/项目来源。S
 
 连接器的工具分级、删除类逐次确认和工具变化隔离见 `specs/tech_docs/sdk_canUseTool_guide.md`「插件市场连接器」。`toolBaseline` 只由 Node 的 `src/server/connectors/tool-policy.ts` 写入；Renderer 的 MCP 写入路径通过 `preserveMcpOwnedFields` 保留它和 `marketplacePlugin`，换了 URL 才丢弃基线重新 TOFU。
 
-以后加入带 skills 的插件时，skills 部分交给 Plugin Store 安装，连接部分仍按上面投影到 MCP 配置，不要让 SDK 直接连接需要 OAuth 的插件 MCP。方案与待办见 `specs/handoff/connector_catalog/PROPOSAL.md` §7。
+以后加入带 skills 的插件时，skills 部分交给 Plugin Store 安装，连接部分仍按上面投影到 MCP 配置，不要让 SDK 直接连接需要 OAuth 的插件 MCP。
 
 ## 事件与失效
 

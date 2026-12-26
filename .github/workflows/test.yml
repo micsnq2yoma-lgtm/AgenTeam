@@ -35,6 +35,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run verify:no-myagents
+      - run: npm run verify:license
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run test:classification

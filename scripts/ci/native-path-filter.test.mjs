@@ -108,7 +108,7 @@ test('historical replay: cf43184ff (cancelled Rust) -> b59fed2c9 (pure frontend)
     ref: 'refs/heads/main',
     beforeSha: CF43184FF,
     headSha: B59FED2C9,
-    repository: 'micsnq2yoma-lgtm/AgenTeam',
+    repository: 'yizhidianlu/AgenTeam',
     currentRunId: '49504380910',
     githubToken: 'ghs_test',
     gitExec,
@@ -139,7 +139,7 @@ test('historical replay: cf43184ff (cancelled Rust) -> b59fed2c9 (pure frontend)
     ref: 'refs/heads/main',
     beforeSha: B59FED2C9,
     headSha: B51E00CF4,
-    repository: 'micsnq2yoma-lgtm/AgenTeam',
+    repository: 'yizhidianlu/AgenTeam',
     currentRunId: '49508207867',
     githubToken: 'ghs_test',
     gitExec,
@@ -203,7 +203,7 @@ test('skips macOS on pure frontend/docs main push with Verified Green Anchor and
     ref: 'refs/heads/main',
     beforeSha: ANCHOR,
     headSha: HEAD,
-    repository: 'micsnq2yoma-lgtm/AgenTeam',
+    repository: 'yizhidianlu/AgenTeam',
     currentRunId: '99999',
     githubToken: 'ghs_test',
     gitExec: (args) => {
@@ -268,7 +268,7 @@ test('fail-closed on zero SHA, force-push, API error, skipped-only anchor, empty
     ref: 'refs/heads/main',
     beforeSha: ZERO_SHA,
     headSha: HEAD,
-    repository: 'micsnq2yoma-lgtm/AgenTeam',
+    repository: 'yizhidianlu/AgenTeam',
     githubToken: 'ghs_test',
   });
   assert.equal(zeroRes.runMacos, true);
@@ -279,7 +279,7 @@ test('fail-closed on zero SHA, force-push, API error, skipped-only anchor, empty
     ref: 'refs/heads/main',
     beforeSha: BEFORE,
     headSha: HEAD,
-    repository: 'micsnq2yoma-lgtm/AgenTeam',
+    repository: 'yizhidianlu/AgenTeam',
     githubToken: 'ghs_test',
     gitExec: () => {
       throw new Error('not ancestor');
@@ -293,7 +293,7 @@ test('fail-closed on zero SHA, force-push, API error, skipped-only anchor, empty
     ref: 'refs/heads/main',
     beforeSha: BEFORE,
     headSha: HEAD,
-    repository: 'micsnq2yoma-lgtm/AgenTeam',
+    repository: 'yizhidianlu/AgenTeam',
     githubToken: 'ghs_test',
     gitExec: () => Buffer.alloc(0),
     fetchImpl: async () => makeJsonResponse(403, { message: 'forbidden' }),
@@ -306,7 +306,7 @@ test('fail-closed on zero SHA, force-push, API error, skipped-only anchor, empty
     ref: 'refs/heads/main',
     beforeSha: BEFORE,
     headSha: HEAD,
-    repository: 'micsnq2yoma-lgtm/AgenTeam',
+    repository: 'yizhidianlu/AgenTeam',
     githubToken: 'ghs_test',
     gitExec: () => Buffer.alloc(0),
     fetchImpl: async (url) => {

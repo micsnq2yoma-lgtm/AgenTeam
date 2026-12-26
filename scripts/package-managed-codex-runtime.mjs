@@ -335,7 +335,7 @@ function zipPackage(packageDir, zipPath) {
 
 function signFile(filePath, allowUnsigned, label) {
   if (!shouldSignManagedCodexPackage({ allowUnsigned })) return '';
-  // Component key, never the desktop updater key (specs/handoff/upstream_cdn_migration.md §2.2).
+  // Component key, never the desktop updater key .
   const key = process.env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY;
   if (!key) {
     throw new Error(`AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY is required to sign Managed Codex ${label}`);

@@ -1,6 +1,6 @@
 # AgenTeam — Desktop AI Agent
 
-内置 Claude Agent SDK，并支持外部 Runtime 的桌面端通用 Agent 产品。开源（AGPL-3.0-only）并提供单独商业授权；使用 Conventional Commits；不得提交密钥、令牌或用户隐私数据。
+内置 Claude Agent SDK，并支持外部 Runtime 的桌面端通用 Agent 产品。开源（AGPL-3.0-only）；使用 Conventional Commits；不得提交密钥、令牌或用户隐私数据。
 
 ## 这份自动加载文档的职责
 

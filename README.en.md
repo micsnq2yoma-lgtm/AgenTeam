@@ -12,7 +12,7 @@ Every folder is a team. You set the direction and make the calls; the team's Age
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Features](#features) · [What's new](#whats-new-in-v080) · [Memory](#memory-how-a-team-remembers-you) · [Development guide](DEVELOPMENT.md)
 
-[![stars](https://img.shields.io/github/stars/micsnq2yoma-lgtm/AgenTeam?style=flat&logo=github)](https://github.com/micsnq2yoma-lgtm/AgenTeam/stargazers) [![Tests](https://img.shields.io/github/actions/workflow/status/micsnq2yoma-lgtm/AgenTeam/test.yml?branch=main&label=tests)](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/workflows/test.yml) [![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) ![platform](https://img.shields.io/badge/platform-Windows%2010%2B%20%7C%20macOS%2013%2B-informational) ![node](https://img.shields.io/badge/node-%E2%89%A524.14-339933) ![built on](https://img.shields.io/badge/built%20on-MyAgents-orange)
+[![stars](https://img.shields.io/github/stars/yizhidianlu/AgenTeam?style=flat&logo=github)](https://github.com/yizhidianlu/AgenTeam/stargazers) [![Tests](https://img.shields.io/github/actions/workflow/status/yizhidianlu/AgenTeam/test.yml?branch=main&label=tests)](https://github.com/yizhidianlu/AgenTeam/actions/workflows/test.yml) [![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) ![platform](https://img.shields.io/badge/platform-Windows%2010%2B%20%7C%20macOS%2013%2B-informational) ![node](https://img.shields.io/badge/node-%E2%89%A524.14-339933)
 
 <img src="specs/assets/readme/agenteam-team-skins.png" width="860" alt="AgenTeam Agent Overview in the Modern office, Imperial court and Starship skins">
 
@@ -72,7 +72,7 @@ The sidebar lists **teams → Agents**. In the **Agent Overview**, each team han
 
 **Renamed**
 
-- The remaining internal MyAgents identifiers (environment variables, protocols, storage keys and more) are now AgenTeam, and old values are still read; `myagents_files` in your workspaces is renamed to `agenteam_files` automatically.
+- The remaining legacy internal identifiers (environment variables, protocols, storage keys and more) are now AgenTeam, and old values are still read; the legacy attachments folder in your workspaces is renamed to `agenteam_files` automatically.
 
 **Merged into main, not yet released**
 
@@ -124,7 +124,7 @@ Turn documents, PDFs and images into a searchable library: sources are converted
 You need Node.js 24.14+ and npm 11.15+ (see [package.json](package.json)). Native builds also need the Visual Studio C++ desktop workload with the Windows SDK, Rustup and CMake; see the [Windows build guide](specs/guides/windows_build_guide.md).
 
 ```powershell
-git clone https://github.com/micsnq2yoma-lgtm/AgenTeam.git
+git clone https://github.com/yizhidianlu/AgenTeam.git
 cd AgenTeam
 .\setup_windows.ps1     # prepare Node, dependencies and build resources (slow the first time, cached afterwards)
 npm run tauri:dev       # start the desktop dev build
@@ -181,17 +181,15 @@ App data lives in `~/.agenteam`.
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=micsnq2yoma-lgtm/AgenTeam&type=Date)](https://star-history.com/#micsnq2yoma-lgtm/AgenTeam&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=yizhidianlu/AgenTeam&type=Date)](https://star-history.com/#yizhidianlu/AgenTeam&Date)
 
 ## Acknowledgements
 
 AgenTeam stands on the shoulders of these projects; full third-party licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-- [MyAgents](https://github.com/hAcKlyc/MyAgents) (AGPL-3.0-only): upstream of the desktop app, Runtimes and task system
-- [AgenTeam pixel-office](https://github.com/micsnq2yoma-lgtm/Agent) (MIT): pixel employees and office
 - [claude-code-pixel-pet](https://github.com/zhizunbao-studio/claude-code-pixel-pet): the DeepSeek whale silhouette
 - Cormorant Garamond (SIL OFL 1.1): wordmark font
 
 ## License
 
-This repository keeps the upstream [GNU AGPL v3.0](LICENSE) (`AGPL-3.0-only`). If you distribute a modified version or offer one to users over a network, you must provide the corresponding source under the AGPL. See [LICENSING.md](LICENSING.md) and [COMMERCIAL-LICENSING.md](COMMERCIAL-LICENSING.md) for details, and the [acknowledgements](#acknowledgements) above for third-party components.
+This repository is licensed under the [GNU AGPL v3.0](LICENSE) (`AGPL-3.0-only`). If you distribute a modified version or offer one to users over a network, you must provide the corresponding source under the AGPL. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party components.

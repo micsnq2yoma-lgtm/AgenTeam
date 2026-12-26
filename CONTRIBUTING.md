@@ -1,4 +1,4 @@
-# Contributing to MyAgents
+# Contributing to AgenTeam
 
 [English](#english) | [中文](#中文)
 
@@ -8,7 +8,7 @@
 
 ## English
 
-Thank you for your interest in contributing to MyAgents! This document provides guidelines and instructions for contributing.
+Thank you for your interest in contributing to AgenTeam! This document provides guidelines and instructions for contributing.
 
 ### Code of Conduct
 
@@ -18,17 +18,17 @@ Please read and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 #### Reporting Bugs
 
-1. Check if the bug has already been reported in [Issues](https://github.com/hAcKlyc/MyAgents/issues)
+1. Check if the bug has already been reported in [Issues](https://github.com/yizhidianlu/AgenTeam/issues)
 2. If not, create a new issue with:
    - Clear, descriptive title
    - Steps to reproduce
    - Expected vs actual behavior
-   - MyAgents version, operating system version, and CPU architecture
+   - AgenTeam version, operating system version, and CPU architecture
    - Screenshots if applicable
 
 #### Suggesting Features
 
-1. Check existing [Issues](https://github.com/hAcKlyc/MyAgents/issues) for similar suggestions
+1. Check existing [Issues](https://github.com/yizhidianlu/AgenTeam/issues) for similar suggestions
 2. Create a new issue with the "Feature Request" label
 3. Describe the feature and its use case clearly
 
@@ -52,14 +52,13 @@ Please read and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 6. Push and create a Pull Request
 
 By submitting a contribution, you confirm that you created it or have the
-right to submit it, and that it may be distributed as part of MyAgents under
-the project's community license and separate commercial licenses. If a
-Contributor License Agreement is requested for your contribution, it must be
-completed before merge.
+right to submit it, and that it may be distributed as part of AgenTeam under
+the GNU AGPL v3.0 (`AGPL-3.0-only`). If a Contributor License Agreement is
+requested for your contribution, it must be completed before merge.
 
 Do not submit third-party code, prompts, assets, generated material, or other
-content unless its source and license are documented and compatible with both
-distribution paths. See [LICENSING.md](LICENSING.md).
+content unless its source and license are documented and compatible with
+`AGPL-3.0-only`. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ### Development Setup
 
@@ -67,8 +66,8 @@ See the [development guide](DEVELOPMENT.md#english) for prerequisites, Windows a
 
 ```bash
 # Clone your fork
-git clone https://github.com/YOUR_USERNAME/MyAgents.git
-cd MyAgents
+git clone https://github.com/YOUR_USERNAME/AgenTeam.git
+cd AgenTeam
 
 # Install dependencies
 ./setup.sh
@@ -80,7 +79,7 @@ cd MyAgents
 ### Project Structure
 
 ```
-MyAgents/
+AgenTeam/
 ├── src/
 │   ├── renderer/     # React frontend
 │   ├── server/       # Node.js backend (Sidecar)
@@ -98,7 +97,7 @@ MyAgents/
 
 ### Questions?
 
-Feel free to open an issue or reach out at myagents.io@gmail.com
+Feel free to open an issue or reach out at yizhidianlu@gmail.com
 
 ---
 
@@ -106,7 +105,7 @@ Feel free to open an issue or reach out at myagents.io@gmail.com
 
 ## 中文
 
-感谢您有兴趣为 MyAgents 做出贡献！本文档提供贡献指南和说明。
+感谢您有兴趣为 AgenTeam 做出贡献！本文档提供贡献指南和说明。
 
 ### 行为准则
 
@@ -116,17 +115,17 @@ Feel free to open an issue or reach out at myagents.io@gmail.com
 
 #### 报告 Bug
 
-1. 先在 [Issues](https://github.com/hAcKlyc/MyAgents/issues) 中检查是否已有相同报告
+1. 先在 [Issues](https://github.com/yizhidianlu/AgenTeam/issues) 中检查是否已有相同报告
 2. 如果没有，创建新 issue 并包含：
    - 清晰的标题
    - 复现步骤
    - 预期行为 vs 实际行为
-   - MyAgents 版本、操作系统版本、CPU 架构
+   - AgenTeam 版本、操作系统版本、CPU 架构
    - 相关截图
 
 #### 功能建议
 
-1. 先检查 [Issues](https://github.com/hAcKlyc/MyAgents/issues) 中是否有类似建议
+1. 先检查 [Issues](https://github.com/yizhidianlu/AgenTeam/issues) 中是否有类似建议
 2. 使用 "Feature Request" 标签创建新 issue
 3. 清晰描述功能及其使用场景
 
@@ -149,13 +148,13 @@ Feel free to open an issue or reach out at myagents.io@gmail.com
    - `chore:` 维护任务
 6. 推送并创建 Pull Request
 
-提交贡献即表示你确认该内容由你创作，或你拥有提交该内容的充分权利，并同意项目方可以在
-MyAgents 的社区许可证和单独商业许可证下分发该贡献。如果项目要求签署贡献者许可协议
+提交贡献即表示你确认该内容由你创作，或你拥有提交该内容的充分权利，并同意项目方依据
+GNU AGPL v3.0（`AGPL-3.0-only`）分发该贡献。如果项目要求签署贡献者许可协议
 （CLA），必须在合并前完成。
 
 请勿提交来源或授权不明确的第三方代码、Prompt、素材、生成内容或其他材料。引入第三方内容
-时必须记录来源和许可证，并确认其与两条发行路径兼容。参见
-[LICENSING.md](LICENSING.md)。
+时必须记录来源和许可证，并确认其与 `AGPL-3.0-only` 兼容。参见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ### 开发环境设置
 
@@ -163,8 +162,8 @@ MyAgents 的社区许可证和单独商业许可证下分发该贡献。如果�
 
 ```bash
 # 克隆你的 fork
-git clone https://github.com/YOUR_USERNAME/MyAgents.git
-cd MyAgents
+git clone https://github.com/YOUR_USERNAME/AgenTeam.git
+cd AgenTeam
 
 # 安装依赖
 ./setup.sh
@@ -176,7 +175,7 @@ cd MyAgents
 ### 项目结构
 
 ```
-MyAgents/
+AgenTeam/
 ├── src/
 │   ├── renderer/     # React 前端
 │   ├── server/       # Node.js 后端 (Sidecar)
@@ -194,4 +193,4 @@ MyAgents/
 
 ### 有问题？
 
-欢迎创建 issue 或发送邮件至 myagents.io@gmail.com
+欢迎创建 issue 或发送邮件至 yizhidianlu@gmail.com

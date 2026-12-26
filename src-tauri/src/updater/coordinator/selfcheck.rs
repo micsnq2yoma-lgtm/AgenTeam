@@ -13,7 +13,7 @@ pub fn run_updater_selfcheck(args: &[String]) -> Result<(), String> {
     if cfg!(debug_assertions)
         || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
         || std::env::var("RUNNER_OS").as_deref() != Ok("Windows")
-        || std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("micsnq2yoma-lgtm/AgenTeam")
+        || std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("yizhidianlu/AgenTeam")
     {
         return Err("requires a Windows Release runner".into());
     }

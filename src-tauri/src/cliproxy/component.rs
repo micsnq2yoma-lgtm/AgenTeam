@@ -77,7 +77,7 @@ pub(super) struct State {
 
 impl State {
     /// Drop records persisted before the component trust-root rotation.
-    /// Required context: specs/handoff/upstream_cdn_migration.md §2. Only
+    /// Only
     /// records naming the retired upstream key are removed; every other
     /// signature failure still fails closed. Account directories are untouched.
     fn retire_former_publisher_records(&mut self) -> bool {

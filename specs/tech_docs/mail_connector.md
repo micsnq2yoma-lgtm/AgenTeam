@@ -1,6 +1,6 @@
 # 邮箱连接器
 
-> 状态：M1 内核与接入面已完成（切片 1–5 内核；Management API、`agenteam mail` 命令组、官方工具 `mail`、设置页「邮箱账号」、系统技能 `agenteam-mail`）。未对真实 Google OAuth 验证。本文只描述**已经落地**的部分和已定的边界；还没做的明确标为"未实现"。计划与决策见 `specs/handoff/mail_assistant/PLAN.md`，接入面方案、审查与交付见同目录 `delivery/M1-surface-design.md`、`M1-surface-review.md`、`M1.md`。
+> 状态：M1 内核与接入面已完成（切片 1–5 内核；Management API、`agenteam mail` 命令组、官方工具 `mail`、设置页「邮箱账号」、系统技能 `agenteam-mail`）。未对真实 Google OAuth 验证。本文只描述**已经落地**的部分和已定的边界；还没做的明确标为"未实现"。
 
 ## 目标与边界
 

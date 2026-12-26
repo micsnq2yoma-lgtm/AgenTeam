@@ -126,7 +126,7 @@ function packageArtifact(args) {
 }
 
 function signManifest(path) {
-  // Component key, never the desktop updater key (specs/handoff/upstream_cdn_migration.md §2.2).
+  // Component key, never the desktop updater key .
   const privateKey = process.env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY;
   if (!privateKey) throw new Error('AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY is required; unsigned manifests cannot be staged');
   const keyFile = join(tmpdir(), `agenteam-cliproxy-signing-${randomUUID()}`);

@@ -12,7 +12,7 @@
 
 [快速开始](#快速开始) · [它怎么工作](#它怎么工作) · [功能](#功能) · [v0.8.0 变化](#v080-主要变化) · [记忆](#记忆团队怎么记住你) · [开发指引](DEVELOPMENT.md)
 
-[![stars](https://img.shields.io/github/stars/micsnq2yoma-lgtm/AgenTeam?style=flat&logo=github)](https://github.com/micsnq2yoma-lgtm/AgenTeam/stargazers) [![Tests](https://img.shields.io/github/actions/workflow/status/micsnq2yoma-lgtm/AgenTeam/test.yml?branch=main&label=tests)](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/workflows/test.yml) [![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) ![platform](https://img.shields.io/badge/platform-Windows%2010%2B%20%7C%20macOS%2013%2B-informational) ![node](https://img.shields.io/badge/node-%E2%89%A524.14-339933) ![built on](https://img.shields.io/badge/built%20on-MyAgents-orange)
+[![stars](https://img.shields.io/github/stars/yizhidianlu/AgenTeam?style=flat&logo=github)](https://github.com/yizhidianlu/AgenTeam/stargazers) [![Tests](https://img.shields.io/github/actions/workflow/status/yizhidianlu/AgenTeam/test.yml?branch=main&label=tests)](https://github.com/yizhidianlu/AgenTeam/actions/workflows/test.yml) [![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE) ![platform](https://img.shields.io/badge/platform-Windows%2010%2B%20%7C%20macOS%2013%2B-informational) ![node](https://img.shields.io/badge/node-%E2%89%A524.14-339933)
 
 <img src="specs/assets/readme/agenteam-team-skins.png" width="860" alt="AgenTeam 智能体团队：现代办公室、朝堂、星舰三套皮肤">
 
@@ -72,7 +72,7 @@
 
 **改名**
 
-- 剩余的 MyAgents 内部标识（环境变量、协议、存储键等）改为 AgenTeam，旧值仍能读取；工作区里的 `myagents_files` 会自动改名为 `agenteam_files`。
+- 剩余的旧版内部标识（环境变量、协议、存储键等）改为 AgenTeam，旧值仍能读取；工作区里的旧附件目录会自动改名为 `agenteam_files`。
 
 **已合入 main、尚未发版**
 
@@ -121,7 +121,7 @@ memory/topics/ · 日志      ← 按需读取，不占每轮上下文
 需要 Node.js 24.14+ 和 npm 11.15+（版本见 [package.json](package.json)）。原生构建还需要 Visual Studio C++ 桌面开发工具与 Windows SDK、Rustup 和 CMake，详见 [Windows 构建指南](specs/guides/windows_build_guide.md)。
 
 ```powershell
-git clone https://github.com/micsnq2yoma-lgtm/AgenTeam.git
+git clone https://github.com/yizhidianlu/AgenTeam.git
 cd AgenTeam
 .\setup_windows.ps1     # 准备 Node、依赖和构建资源（首次较慢，之后复用缓存）
 npm run tauri:dev       # 启动桌面开发版
@@ -178,17 +178,15 @@ macOS 用 `./setup.sh`，再 `./start_dev.sh`；Ubuntu 24.04 用 `./setup.sh` �
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=micsnq2yoma-lgtm/AgenTeam&type=Date)](https://star-history.com/#micsnq2yoma-lgtm/AgenTeam&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=yizhidianlu/AgenTeam&type=Date)](https://star-history.com/#yizhidianlu/AgenTeam&Date)
 
 ## 致谢
 
 AgenTeam 站在这些项目的肩膀上，完整的第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-- [MyAgents](https://github.com/hAcKlyc/MyAgents)（AGPL-3.0-only）：桌面应用、Runtime、任务系统的上游
-- [AgenTeam pixel-office](https://github.com/micsnq2yoma-lgtm/Agent)（MIT）：像素员工与办公室
 - [claude-code-pixel-pet](https://github.com/zhizunbao-studio/claude-code-pixel-pet)：DeepSeek 鲸鱼的轮廓
 - Cormorant Garamond（SIL OFL 1.1）：字标字体
 
 ## 许可
 
-本仓库沿用上游的 [GNU AGPL v3.0](LICENSE)（`AGPL-3.0-only`）。分发修改版或通过网络向用户提供修改版时，需要按 AGPL 提供对应源码。授权细节见 [LICENSING.md](LICENSING.md) 与 [COMMERCIAL-LICENSING.md](COMMERCIAL-LICENSING.md)，第三方组件见上方[致谢](#致谢)。
+本仓库以 [GNU AGPL v3.0](LICENSE)（`AGPL-3.0-only`）授权。分发修改版或通过网络向用户提供修改版时，需要按 AGPL 提供对应源码。第三方组件许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
