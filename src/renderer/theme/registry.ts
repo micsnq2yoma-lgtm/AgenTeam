@@ -18,7 +18,7 @@ import {
   containsStructuralBrace,
   containsTopLevelSemicolon,
   decodeCssEscapes,
-  isSharedActivePalette,
+  isPeerReviewActivePalette,
   parseThemeStylesheet,
   selectorListContainsExact,
   selectorListExactlyMatches,
@@ -121,9 +121,6 @@ function assertStylesheetSelectorScope(blocks: readonly ThemeCssBlock[], definit
   if (definition.id === CANONICAL_THEME_ID) {
     allowedSelectorLists.push([':root', themeRootSelector]);
     for (const scheme of ['light', 'dark'] as const) {
-      // Require both local palette consumers under the exact canonical scheme.
-      const scope = `${themeRootSelector}[data-color-scheme='${scheme}']`;
-      allowedSelectorLists.push([`${scope} [data-global-sidebar-footer-actions]`, `${scope} .launcher-composer-band`]);
       allowedSelectorLists.push([
         `html[data-color-scheme='${scheme}']`,
         `${themeRootSelector}[data-color-scheme='${scheme}']`,
@@ -144,7 +141,7 @@ function assertStylesheetSelectorScope(blocks: readonly ThemeCssBlock[], definit
 
   const invalidBlock = blocks.find(block => (
     !block.prelude.trim().startsWith('@')
-    && !(definition.id === CANONICAL_THEME_ID && isSharedActivePalette(block))
+    && !(definition.id === CANONICAL_THEME_ID && isPeerReviewActivePalette(block))
     && !allowedSelectorLists.some(selectors => selectorListExactlyMatches(block.prelude, selectors))
   ));
   if (invalidBlock) {

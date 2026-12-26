@@ -228,7 +228,7 @@ export function selectorListContainsExact(prelude: string, expectedSelector: str
 }
 
 /** Only this complete, flat palette may live outside the paired canonical fallback. */
-export function isSharedActivePalette(block: ThemeCssBlock): boolean {
+export function isPeerReviewActivePalette(block: ThemeCssBlock): boolean {
   const exactScheme = ['light', 'dark'].some(scheme => selectorListExactlyMatches(block.prelude, [
     `html[data-theme-id='${CANONICAL_THEME_ID}'][data-color-scheme='${scheme}']`,
   ]));
@@ -236,7 +236,7 @@ export function isSharedActivePalette(block: ThemeCssBlock): boolean {
   const remaining = new Set(['bg', 'border', 'shadow', 'ink']);
   for (const declaration of block.body.split(';')) {
     if (!declaration.trim()) continue;
-    const match = declaration.trim().match(/^--sidebar-footer-active-(bg|border|shadow|ink):\s*([^!;:{}\\]+)$/);
+    const match = declaration.trim().match(/^--peer-review-active-(bg|border|shadow|ink):\s*([^!;:{}\\]+)$/);
     if (!match || !match[2].trim() || !remaining.delete(match[1])) return false;
   }
   return remaining.size === 0;
@@ -248,9 +248,9 @@ export function collectContractBlocks(
   acceptedSelectorLists: readonly (readonly string[])[],
   path: string,
 ): ThemeCssBlock[] {
-  // Shared control colors must never supply a required fallback or adapter token.
+  // Peer review colors must never supply a required fallback or adapter token.
   const matchingBlocks = blocks.filter(block =>
-    selectorListContainsExact(block.prelude, targetSelector) && !isSharedActivePalette(block),
+    selectorListContainsExact(block.prelude, targetSelector) && !isPeerReviewActivePalette(block),
   );
   const unexpectedBlock = matchingBlocks.find(block => (
     !acceptedSelectorLists.some(selectors => selectorListExactlyMatches(block.prelude, selectors))

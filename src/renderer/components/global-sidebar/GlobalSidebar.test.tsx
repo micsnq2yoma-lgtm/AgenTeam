@@ -2013,7 +2013,7 @@ describe('GlobalSidebar rail flyout', () => {
       expect(action).toHaveClass('global-sidebar-nav-row');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
-    expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-lg', 'flex-1');
+    expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'flex-1');
 
     const activeRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const inactiveRow = screen.getByText('Project two').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
@@ -2027,7 +2027,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(inactiveTitle?.className).not.toContain('group-focus-within/workspace:font-medium');
     const settingsButton = screen.getByRole('button', { name: '设置' });
     expect(settingsButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
-    expect(settingsButton).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-lg');
+    expect(settingsButton).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]');
     expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
     const workspaceFade = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-fade]');
     expect(workspaceFade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-6');
@@ -3689,12 +3689,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(toolbarButtons).toHaveLength(3);
     for (const button of [accountBtn, pluginsBtn, settingsBtn]) {
       expect(button).toHaveAttribute('data-global-sidebar-footer-button');
-      expect(button).toHaveClass('h-[34px]', 'rounded-lg');
+      expect(button).toHaveClass('h-[34px]');
       expect(button).not.toHaveClass('rounded-full');
+      expect(button).not.toHaveClass('rounded-lg');
     }
 
     // Left (Account): scroll-reveal button showing signed-out "登录" label inside the scroll slot.
-    expect(accountBtn).toHaveClass('sidebar-island-account', 'rounded-lg');
+    expect(accountBtn).toHaveClass('sidebar-island-account');
     expect(accountBtn.querySelector('.border-dashed')).toBeNull();
     const scrollLabel = accountBtn.querySelector('[data-global-account-scroll-label]') as HTMLElement;
     expect(scrollLabel).not.toBeNull();
@@ -3726,7 +3727,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     }
 
     // Right (Settings): circular button with rotating gear icon and active indicator.
-    expect(settingsBtn).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-lg');
+    expect(settingsBtn).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]');
     expect(settingsBtn.querySelector('.app-icon-settings')).toHaveClass('sidebar-island-settings-icon');
     expect(settingsBtn).toHaveAttribute('aria-current', 'page');
     expect(settingsBtn).toHaveAttribute('data-island-active', 'true');
@@ -3765,7 +3766,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(pluginsBtn).toHaveAttribute('data-island-active', 'true');
     expect(settingsBtn).not.toHaveAttribute('data-island-active');
     for (const btn of [accountBtn, pluginsBtn, settingsBtn]) {
-      expect(btn).toHaveClass('h-[34px]', 'rounded-lg');
+      expect(btn).toHaveClass('h-[34px]');
     }
 
     const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');
@@ -3776,45 +3777,15 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
 
     const islandCss = indexCss.slice(islandSectionStart, islandSectionEnd);
     expect(islandCss).toContain('--sidebar-footer-ctrl-bg:');
-    expect(islandCss).toContain('--sidebar-footer-hover-bg:');
-    expect(islandCss).not.toContain('--sidebar-footer-active-bg:');
-    expect(islandCss).toContain("html[data-color-scheme='dark'] .sidebar-dynamic-island");
-    expect(islandCss).not.toContain('--button-dark-bg');
-
-    const extractRuleBlock = (selector: string) => {
-      const idx = islandCss.indexOf(selector);
-      expect(idx).toBeGreaterThanOrEqual(0);
-      const open = islandCss.indexOf('{', idx);
-      const close = islandCss.indexOf('}', open);
-      expect(open).toBeGreaterThan(idx);
-      expect(close).toBeGreaterThan(open);
-      return islandCss.slice(open + 1, close);
-    };
-
-    const lightBlock = extractRuleBlock('.global-sidebar,\n.sidebar-dynamic-island {');
-    const darkBlock = extractRuleBlock(
-      "html[data-color-scheme='dark'] .global-sidebar,\nhtml[data-color-scheme='dark'] .sidebar-dynamic-island {",
-    );
-    const footerStateTokens = [
-      '--sidebar-footer-hover-bg',
-      '--sidebar-footer-hover-border',
-      '--sidebar-footer-hover-shadow',
-    ] as const;
-
-    for (const block of [lightBlock, darkBlock]) {
-      for (const token of footerStateTokens) {
-        const match = block.match(new RegExp(`${token}:\\s*([^;]+);`));
-        expect(match, `missing ${token}`).not.toBeNull();
-        expect(match![1], `${token} must use neutral gray instead of --accent`).not.toMatch(/var\(--accent/);
-      }
-    }
-
-    for (const token of ['bg', 'border', 'shadow', 'ink']) {
-      expect(islandCss).toContain(`var(--sidebar-footer-active-${token})`);
-    }
-
-    // Account avatar hover/open halo and all footer island active/hover rules must stay neutral gray.
-    expect(islandCss).not.toMatch(/var\(--accent/);
+    expect(islandCss).toContain('border-radius: var(--radius-control)');
+    expect(islandCss).toContain('border: 1px solid transparent');
+    expect(islandCss).toContain('background: transparent');
+    expect(islandCss).toContain('box-shadow: none');
+    expect(islandCss).toContain('font-weight: 500');
+    expect(islandCss).toContain('260ms cubic-bezier(0.22, 1, 0.36, 1)');
+    expect(islandCss).toContain('140ms cubic-bezier(0.165, 0.84, 0.44, 1)');
+    expect(islandCss).not.toContain('--peer-review-');
+    expect(islandCss).not.toContain('transition: all');
   });
 
   it('keeps rail footer buttons stacked vertically without expanded toolbar framing', () => {

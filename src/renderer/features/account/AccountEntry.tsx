@@ -167,7 +167,7 @@ export default function AccountEntry({
   );
 
   const triggerClassName = isIsland
-    ? `sidebar-island-account global-sidebar-row relative inline-flex h-[34px] shrink-0 items-center overflow-hidden rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+    ? `sidebar-island-account global-sidebar-row relative inline-flex h-[34px] shrink-0 items-center overflow-hidden px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
         needsRelogin && !isOpen ? 'text-[var(--warning)]' : ''
       } disabled:cursor-wait`
     : isToolbar
@@ -210,7 +210,7 @@ export default function AccountEntry({
       </span>
       {isIsland && (
         <span
-          className="sidebar-island-account-label text-xs font-semibold"
+          className="sidebar-island-account-label"
           data-global-account-scroll-label
         >
           {primaryLabel}
