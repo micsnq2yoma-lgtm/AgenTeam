@@ -1,3 +1,15 @@
+/* ModelVendorIcon also supplies w-4/h-4. Keep each surface's intended size. */
+.peer-review-trigger .peer-review-seats [data-vendor] {
+  width: 14px;
+  height: 14px;
+}
+.peer-review-trigger[aria-pressed="false"]:not(:hover) {
+  color: color-mix(in srgb, var(--ink-muted) 80%, var(--ink));
+}
+.pr-card .sr label [data-vendor] {
+  width: 17px;
+  height: 17px;
+}
 .pr-panel {
   display: grid;
   max-height: 80vh;
@@ -37,12 +49,12 @@ html[data-color-scheme="dark"] :is(.pr-card, .pr-menu) {
   --cta: var(--accent);
   --cta-h: var(--accent);
   --thumb: var(--paper);
-  --mu: var(--ink-muted);
+  --mu: color-mix(in srgb, var(--ink-muted) 80%, var(--ink));
   --track: color-mix(in srgb, var(--ink) 8%, transparent);
   border-radius: 16px;
   padding: 0 16px 14px;
   font-size: 14px;
-  line-height: 1.4;
+  line-height: 1.5;
   min-width: 0;
   .hd {
     height: 48px;
@@ -210,6 +222,9 @@ html[data-color-scheme="dark"] :is(.pr-card, .pr-menu) {
     color: var(--ink-secondary);
     min-height: 45px;
   }
+  .sr input:not(:checked) ~ [data-vendor] {
+    opacity: 0.65;
+  }
   .sr:has(input:not(:checked)) b {
     color: var(--mu);
     font-weight: 400;
@@ -225,6 +240,11 @@ html[data-color-scheme="dark"] :is(.pr-card, .pr-menu) {
     align-items: center;
     max-width: 62%;
     min-width: 0;
+  }
+  .pr-pickers button span {
+    color: inherit;
+    font-weight: 400;
+    line-height: 1.5;
   }
   .pr-pickers > div {
     flex: none;

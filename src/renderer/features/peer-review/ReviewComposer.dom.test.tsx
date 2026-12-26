@@ -122,6 +122,7 @@ it('keeps review armed through menu and configuration changes', async () => {
   expect(trigger).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getAllByRole('menuitem')[0].querySelector('.app-icon-sliders-horizontal')).toBeTruthy();
   expect(screen.getAllByRole('menuitem').map(el => el.textContent)).toEqual(['配置顾问团队','切换团队','关闭']);
   expect(trigger).toHaveAttribute('aria-pressed', 'true');
   fireEvent.keyDown(document, {key:'Escape'});
@@ -261,4 +262,17 @@ it('saves the overlay selection independently of another team', async () => {
   await waitFor(() => expect(drawer).not.toBeInTheDocument());
   expect(JSON.parse(localStorage.getItem('agenteam.peerReview.preferences.v1')!).seatsByTeam)
     .toEqual({other:['x','y'],team:['1','2','3']});
+});
+
+it('keeps the conversation header outside the review overlay', async () => {
+  updatePeerReviewPreferences({linkedTeamId:'team', pinned:true});
+  const {container} = render(<main data-chat-conversation><header data-chat-header/><Harness/></main>);
+  vi.spyOn(container.querySelector('main')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(240,44,1200,856));
+  vi.spyOn(container.querySelector('header')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(240,44,1200,48));
+  const trigger = screen.getByRole('button',{name:/常驻/});
+  await waitFor(() => expect(trigger.querySelector('.peer-review-seats')).toBeTruthy());
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByText('配置顾问团队'));
+  const drawer = await screen.findByTestId('peer-review-config-drawer');
+  expect(drawer.parentElement).toHaveStyle({top:'92px',height:'808px',left:'240px',width:'1200px'});
 });

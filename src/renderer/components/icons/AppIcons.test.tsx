@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Scale as LucideScale } from 'lucide';
+import { Scale as LucideScale, SlidersHorizontal as LucideSlidersHorizontal } from 'lucide';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
@@ -34,7 +34,7 @@ describe('AppIcons', () => {
       const svg = container.querySelector('svg')!;
       const expectedViewBox = name === 'PluginIcon'
         ? '0 0 256 256'
-        : ['SettingsIcon', 'ScaleIcon', 'InfinityIcon', 'TablerBoltIcon', 'MemoryBrainIcon', 'ComposerChevronUpIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
+        : ['SettingsIcon', 'ScaleIcon', 'SlidersHorizontalIcon', 'InfinityIcon', 'TablerBoltIcon', 'MemoryBrainIcon', 'ComposerChevronUpIcon'].includes(name) ? '0 0 24 24' : '1.75 1.75 16.5 16.5';
       expect(svg, name).toHaveAttribute('viewBox', expectedViewBox);
       expect(svg.getAttribute('class'), name).toMatch(/^app-icon app-icon-[a-z0-9-]+$/);
       expect(svg.children.length, name).toBeGreaterThan(0);
@@ -47,6 +47,14 @@ describe('AppIcons', () => {
     const paths = container.querySelectorAll('.app-icon-scale path');
     expect(Array.from(paths, path => path.getAttribute('d'))).toEqual(
       LucideScale.map(([, attrs]) => attrs.d),
+    );
+  });
+
+  it('uses official Lucide horizontal sliders for review settings', () => {
+    const { container } = render(<Icons.SlidersHorizontalIcon />);
+    const paths = container.querySelectorAll('.app-icon-sliders-horizontal path');
+    expect(Array.from(paths, path => path.getAttribute('d'))).toEqual(
+      LucideSlidersHorizontal.map(([, attrs]) => attrs.d),
     );
   });
 

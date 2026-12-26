@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { selectedReviewIds, usePeerReviewPreferences } from './peerReviewConfig';
 import { moveMenuFocus } from './ReviewSelect';
 import './review.css';
 import { useTranslation } from 'react-i18next';
-import { CloseIcon, ScaleIcon, SlidersIcon, TeamIcon } from '@/components/icons';
+import { CloseIcon, ScaleIcon, SlidersHorizontalIcon, TeamIcon } from '@/components/icons';
 import { ModelVendorIcon, resolveModelVendor } from '@/components/ModelVendorIcon';
 import { Popover } from '@/components/ui/Popover';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
@@ -92,12 +92,26 @@ export function PeerReviewToggle({
     wasOpen.current = open;
   }, [open]);
   const [bounds, setBounds] = useState<DOMRect>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const area = trigger.current?.closest('[data-chat-conversation], main');
     if (!drawerOpen || !area) return;
-    const observer = new ResizeObserver(() => setBounds(area.getBoundingClientRect()));
+    const measure = () => {
+      const rect = area.getBoundingClientRect();
+      const header = area.querySelector(':scope > [data-chat-header]');
+      const top = Math.max(rect.top, header?.getBoundingClientRect().bottom ?? rect.top);
+      setBounds(new DOMRect(rect.left, top, rect.width, Math.max(0, rect.bottom - top)));
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(area);
-    return () => observer.disconnect();
+    const header = area.querySelector(':scope > [data-chat-header]');
+    if (header) observer.observe(header);
+    const children = new MutationObserver(measure);
+    children.observe(area, { childList: true });
+    measure();
+    return () => {
+      children.disconnect();
+      observer.disconnect();
+    };
   }, [drawerOpen]);
   const setup = (
     <Suspense fallback={null}>
@@ -185,7 +199,7 @@ export function PeerReviewToggle({
                   review.openDrawer();
                 }}
               >
-                <SlidersIcon className="size-4" />
+                <SlidersHorizontalIcon className="size-4" />
                 {t('peerReview.drawer.title')}
               </button>
               <button
