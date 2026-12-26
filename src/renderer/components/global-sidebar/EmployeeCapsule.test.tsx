@@ -29,7 +29,11 @@ it('renders a single actionable employee status or nothing', async () => {
     const spinner = button.querySelector('[data-session-spinner]');
     if (status === 'working') {
       expect(spinner).toBeInTheDocument();
-      expect(spinner).toHaveClass('motion-safe:animate-spin');
+      const progress = spinner?.querySelector('svg.app-icon-background-progress');
+      expect(progress).toHaveClass('animate-spin', 'motion-reduce:animate-none');
+      expect(progress).toHaveAttribute('width', '14');
+      expect(spinner).toHaveClass('h-5', 'w-5', 'shrink-0', 'items-center', 'justify-center', 'bg-[var(--paper-elevated)]');
+      expect(spinner).toHaveAttribute('aria-hidden', 'true');
     } else {
       expect(spinner).toBeNull();
     }
