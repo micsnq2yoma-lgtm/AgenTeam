@@ -99,6 +99,45 @@ describe("maybeSpill", () => {
     expect(ref.expiresAt).toBeGreaterThan(Date.now());
   });
 
+  it("caps preview strictly by UTF-8 byte budget without splitting CJK or emoji surrogate pairs (ISS-047)", async () => {
+    // 1. Multi-byte CJK: 200 Chinese chars = 600 UTF-8 bytes; previewBytes=30 must not expand to 90 bytes
+    const cjkValue = "中".repeat(200);
+    const cjkRef = (await maybeSpill(cjkValue, {
+      inlineMaxBytes: 64,
+      previewBytes: 30,
+      mimetype: "text/plain; charset=utf-8",
+    })) as LargeValueRef;
+    expect(cjkRef.kind).toBe("ref");
+    expect(Buffer.byteLength(cjkRef.preview, "utf-8")).toBeLessThanOrEqual(30);
+    expect(cjkRef.preview.isWellFormed()).toBe(true);
+    expect(cjkRef.preview).not.toContain("\uFFFD");
+
+    // 2. Surrogate pair crossing previewBytes boundary (UTF-16 index previewBytes-1 lands on high surrogate)
+    const previewBytes = 32;
+    const emojiBoundary = "A".repeat(previewBytes - 1) + "🚀🔥".repeat(500);
+    const emojiRef = (await maybeSpill(emojiBoundary, {
+      inlineMaxBytes: 64,
+      previewBytes,
+      mimetype: "text/plain; charset=utf-8",
+    })) as LargeValueRef;
+    expect(emojiRef.kind).toBe("ref");
+    expect(emojiRef.preview.isWellFormed()).toBe(true);
+    expect(emojiRef.preview).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(emojiRef.preview, "utf-8")).toBeLessThanOrEqual(previewBytes);
+
+    // 3. Uint8Array UTF-8 text cut in the middle of a multi-byte character must not emit trailing U+FFFD
+    const rawBytes = Buffer.from("A".repeat(29) + "中文🚀测试".repeat(100), "utf-8");
+    const bytesRef = (await maybeSpill(rawBytes, {
+      inlineMaxBytes: 64,
+      previewBytes: 31, // lands inside the 3-byte UTF-8 sequence for '中' (bytes 29..31)
+      mimetype: "text/plain; charset=utf-8",
+    })) as LargeValueRef;
+    expect(bytesRef.kind).toBe("ref");
+    expect(bytesRef.preview.isWellFormed()).toBe(true);
+    expect(bytesRef.preview).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(bytesRef.preview, "utf-8")).toBeLessThanOrEqual(31);
+  });
+
   it.each([
     ["body", ""],
     ["body part", ".part"],
