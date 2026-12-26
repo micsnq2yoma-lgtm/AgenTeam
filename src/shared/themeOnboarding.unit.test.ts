@@ -69,3 +69,24 @@ describe('themeOnboarding first-run vs existing-user detection', () => {
     expect(shouldShowFirstRunThemeOnboarding({})).toBe(false);
   });
 });
+
+describe('runtime preference migration on empty disk', () => {
+  const seed = {
+    agents: [], agentRuntimePreferenceSchemaVersion: 1,
+    themeId: DEFAULT_THEME_ID, appearanceMode: DEFAULT_APPEARANCE_MODE, themeSelectionExplicit: false,
+  };
+
+  it('recognizes only the empty migration signature without user history', () => {
+    expect(hasExistingUserConfig(seed)).toBe(false);
+    expect(hasExistingUserConfig({ ...seed, managedCodexProviderDevGate: true })).toBe(false);
+    expect(hasExistingUserConfig(seed, 1)).toBe(true);
+  });
+
+  it.each([
+    { agents: [{ id: 'employee' }] }, { agentRuntimePreferenceSchemaVersion: 2 },
+    { themeSelectionExplicit: true }, { themeOnboardingCompleted: true },
+    { uiLanguage: 'en-US' }, { providerApiKeys: {} }, { themeId: 'custom' }, { appearanceMode: 'dark' },
+  ])('preserves upgrade evidence %o', extra => {
+    expect(hasExistingUserConfig({ ...seed, ...extra })).toBe(true);
+  });
+});
