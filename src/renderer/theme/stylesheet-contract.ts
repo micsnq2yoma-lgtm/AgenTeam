@@ -193,6 +193,7 @@ function normalizeSelector(selector: string): string | null {
   if (
     /^html\[data-theme-id='[a-z0-9-]+'\](?:\[data-color-scheme='(?:light|dark)'\])?(?: \.(?:theme-product-wordmark|theme-launcher-hero-(?:title|slogan)))?$/.test(normalized)
     || /^html\[data-color-scheme='(?:light|dark)'\]$/.test(normalized)
+    || /^html\[data-theme-id='[a-z0-9-]+'\]\[data-color-scheme='(?:light|dark)'\] \[data-global-sidebar-footer-actions\]$/.test(normalized)
     || normalized === ':root'
     || /^\.(?:theme-product-wordmark|theme-launcher-hero-(?:title|slogan))$/.test(normalized)
   ) {

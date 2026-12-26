@@ -385,3 +385,32 @@ html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan {
   .theme-launcher-hero-slogan,
   html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan { font-size: 17px; }
 }
+
+/* Keep the footer palette local to the three controls in both sidebar modes. */
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-footer-actions] {
+  --dock-idle-bg: #fbf6ed;
+  --dock-idle-ink: #634d41;
+  --dock-idle-edge: #e6d9ca;
+  --dock-hover-bg: #f7e6d7;
+  --dock-hover-ink: #854329;
+  --dock-hover-edge: #deb49a;
+  --dock-active-bg: #f2cfb9;
+  --dock-active-ink: #73331e;
+  --dock-active-edge: #bd7753;
+  --dock-tile: #fff9ef;
+  --dock-shadow: 0 2px 6px rgb(112 55 26 / 10%);
+}
+
+html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sidebar-footer-actions] {
+  --dock-idle-bg: #29231f;
+  --dock-idle-ink: #e3d3c4;
+  --dock-idle-edge: #41362e;
+  --dock-hover-bg: #402e25;
+  --dock-hover-ink: #ffcfaf;
+  --dock-hover-edge: #80563e;
+  --dock-active-bg: #593523;
+  --dock-active-ink: #ffe0ca;
+  --dock-active-edge: #ce835c;
+  --dock-tile: #f5e6d4;
+  --dock-shadow: 0 2px 6px rgb(13 7 4 / 32%);
+}

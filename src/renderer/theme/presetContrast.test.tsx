@@ -851,3 +851,52 @@ it.each([
   expect(declarations.has('--tray-focus')).toBe(false);
   expect([...declarations.values()].join(' ')).not.toContain('var(--accent)');
 });
+
+it.each(['light', 'dark'] as const)('isolates Warm footer colors and maintains AA in %s', scheme => {
+  const css = readFileSync(resolve(import.meta.dirname, 'themes/agenteam-warm.css'), 'utf8');
+  const root = tokensFor(css, 'agenteam-warm', scheme);
+  const scope = `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}'] [data-global-sidebar-footer-actions]`;
+  const colors = new Map<string, string>();
+  parse(css).walkDecls(/^--dock-/, declaration => {
+    const rule = declaration.parent;
+    if (rule?.type !== 'rule') throw new Error('Expected a scoped footer declaration');
+    expect(rule.selector).toMatch(/^html\[data-theme-id='agenteam-warm'\]\[data-color-scheme='(light|dark)'\] \[data-global-sidebar-footer-actions\]$/);
+    if (rule.selector === scope) colors.set(declaration.prop, declaration.value);
+  });
+  const fills = ['idle', 'hover', 'active'].map(state => {
+    const fill = colors.get(`--dock-${state}-bg`)!;
+    const ink = colors.get(`--dock-${state}-ink`)!;
+    expect(fill).toMatch(/^#[\da-f]{6}$/i);
+    expect(ink).toMatch(/^#[\da-f]{6}$/i);
+    expect(contrast(ink, fill)).toBeGreaterThanOrEqual(4.5);
+    return fill;
+  });
+  expect(contrast(colors.get('--dock-active-ink')!, fills[0]!)).toBeGreaterThanOrEqual(4.5);
+  expect(new Set(fills).size).toBe(3);
+  expect(contrast(root.get('--accent')!, root.get('--global-sidebar-bg')!)).toBeGreaterThanOrEqual(3);
+});
+
+it('binds Warm footer states to the same three triggers in the island and rail', () => {
+  const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
+  const bindings = new Map<string, string>();
+  css.walkDecls(decl => {
+    if (!decl.value.includes('var(--dock-')) return;
+    const rule = decl.parent;
+    if (rule?.type !== 'rule') throw new Error('Missing footer state selector');
+    let scope = rule;
+    while (scope.parent?.type === 'rule') scope = scope.parent;
+    expect(scope.selectors).toEqual(['light', 'dark'].map(scheme =>
+      `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}'] [data-global-sidebar-footer-actions]`,
+    ));
+    if (decl.prop === 'background-color' && !rule.selector.includes('text-')) bindings.set(decl.value, rule.selector);
+  });
+  for (const trigger of ['global-account', 'global-sidebar-plugins', 'global-sidebar-settings']) {
+    expect(bindings.get('var(--dock-idle-bg)')).toContain(`[data-${trigger}-trigger]`);
+  }
+  for (const state of [':hover', ':focus-visible']) {
+    expect(bindings.get('var(--dock-hover-bg)')).toContain(state);
+  }
+  for (const state of [':active', 'data-island-open', 'data-island-active', 'aria-expanded', 'aria-current']) {
+    expect(bindings.get('var(--dock-active-bg)')).toContain(state);
+  }
+});

@@ -4057,6 +4057,45 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .sidebar-dynamic-
   --mode-slider-bg: var(--selected-bg);
 }
 
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-footer-actions],
+html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sidebar-footer-actions] {
+  & .global-sidebar-row:is([data-global-account-trigger], [data-global-sidebar-plugins-trigger], [data-global-sidebar-settings-trigger]) {
+    background-color: var(--dock-idle-bg);
+    border-color: var(--dock-idle-edge);
+    color: var(--dock-idle-ink);
+
+    &:is(:hover, :focus-visible) {
+      background-color: var(--dock-hover-bg);
+      border-color: var(--dock-hover-edge);
+      color: var(--dock-hover-ink);
+      box-shadow: var(--dock-shadow);
+    }
+
+    &:is(:active, [data-island-open='true'], [data-island-active='true'], [aria-expanded='true'], [aria-current='page']) {
+      background-color: var(--dock-active-bg);
+      border-color: var(--dock-active-edge);
+      color: var(--dock-active-ink);
+      box-shadow: var(--dock-shadow);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+  }
+
+  /* The initial avatar uses accent text on a translucent accent fill. */
+  & [data-global-account-trigger] [class~="text-[var(--accent)]"] {
+    color: var(--dock-active-ink);
+    background-color: var(--dock-idle-bg);
+  }
+
+  & .sidebar-island-plugin-tile {
+    background-color: var(--dock-tile);
+    border-color: var(--dock-tile);
+  }
+}
+
 html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .global-sidebar-resource-row[aria-current='page'],
 html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-session-row][aria-current='page']:is(:hover, :focus-within, [data-menu-open='true']) {
   --global-sidebar-row-bg: var(--selected-bg);

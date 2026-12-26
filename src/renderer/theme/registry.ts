@@ -120,6 +120,8 @@ function assertStylesheetSelectorScope(blocks: readonly ThemeCssBlock[], definit
   if (definition.id === CANONICAL_THEME_ID) {
     allowedSelectorLists.push([':root', themeRootSelector]);
     for (const scheme of ['light', 'dark'] as const) {
+      // Only the canonical footer may declare a local palette, never a generic fallback.
+      allowedSelectorLists.push([`${themeRootSelector}[data-color-scheme='${scheme}'] [data-global-sidebar-footer-actions]`]);
       allowedSelectorLists.push([
         `html[data-color-scheme='${scheme}']`,
         `${themeRootSelector}[data-color-scheme='${scheme}']`,

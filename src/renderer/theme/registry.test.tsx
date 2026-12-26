@@ -713,3 +713,15 @@ describe('ThemeRegistry', () => {
     expect(warn).toHaveBeenCalled();
   });
 });
+
+it.each([
+  "html[data-color-scheme='light']",
+  "html[data-theme-id='agenteam-warm']",
+  "html[data-theme-id='agenteam-light'][data-color-scheme='light']",
+  "html[data-theme-id='court'][data-color-scheme='dark']",
+])('rejects a Warm footer override under %s', selector => {
+  expect(() => validateThemeDefinition({
+    ...agenTeamWarmTheme,
+    stylesheetText: `${agenTeamWarmTheme.stylesheetText}\n${selector} [data-global-sidebar-footer-actions] { --dock-idle-bg: red; }`,
+  })).toThrow('unsupported or unscoped selector');
+});
