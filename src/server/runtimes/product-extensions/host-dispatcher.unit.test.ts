@@ -401,4 +401,43 @@ describe('Managed Codex Host tool dispatcher', () => {
 
     attached.hostToolDispatcher!.dispose('test complete');
   });
+
+  it('caps 500 x 1 KiB text blocks strictly within 256 KiB total UTF-8 budget (PR #628 R1)', async () => {
+    const blocks = Array.from({ length: 500 }, (_, i) => ({
+      type: 'text' as const,
+      text: `BLK_${i}_HEAD ` + 'k'.repeat(1000) + ` BLK_${i}_TAIL`,
+    }));
+
+    const server = new McpServer({ name: 'local-tools', version: '1.0.0' });
+    server.registerTool('many_small', { inputSchema: {} }, async () => ({
+      content: blocks,
+    }));
+    mocks.getBuiltinMcpInstance.mockReturnValue(Promise.resolve({
+      server: { type: 'sdk', name: 'local-tools', instance: server },
+    }));
+
+    const attached = await attachProductHostTools({
+      snapshot: snapshot(),
+      sessionId: 'session-iss047-many-small',
+      workspacePath: '/workspace',
+    });
+
+    const res = await attached.hostToolDispatcher!.dispatch(
+      call('agenteam__mcp__local-tools__many_small', {}),
+    );
+    expect(res.success).toBe(true);
+    expect(res.contentItems).toHaveLength(500);
+    const totalBytes = res.contentItems.reduce(
+      (sum, item) => sum + (item.type === 'text' ? Buffer.byteLength(item.text, 'utf-8') : 0),
+      0,
+    );
+    expect(totalBytes).toBeLessThanOrEqual(256 * 1024);
+    for (const item of res.contentItems) {
+      if (item.type === 'text') {
+        expect(item.text.isWellFormed()).toBe(true);
+      }
+    }
+
+    attached.hostToolDispatcher!.dispose('test complete');
+  });
 });

@@ -199,9 +199,14 @@ export function sliceUtf8Prefix(
       }
     }
   }
-  return new TextDecoder("utf-8", { fatal: false }).decode(
+  const decoded = new TextDecoder("utf-8", { fatal: false }).decode(
     input.subarray(0, end),
   );
+  // Invalid non-UTF-8 bytes decode into 3-byte U+FFFD replacement chars and can
+  // expand past `limit`; re-cap on the decoded string to preserve the hard bound.
+  return Buffer.byteLength(decoded, "utf-8") <= limit
+    ? decoded
+    : sliceUtf8Prefix(decoded, limit);
 }
 
 /**
@@ -241,16 +246,20 @@ export function sliceUtf8Suffix(
     return input.slice(i);
   }
 
-  if (input.byteLength <= limit) {
-    return new TextDecoder("utf-8", { fatal: false }).decode(input);
+  let start = input.byteLength <= limit ? 0 : input.byteLength - limit;
+  if (start > 0) {
+    while (start < input.byteLength && (input[start] & 0xc0) === 0x80) {
+      start += 1;
+    }
   }
-  let start = input.byteLength - limit;
-  while (start < input.byteLength && (input[start] & 0xc0) === 0x80) {
-    start += 1;
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(
+  const decoded = new TextDecoder("utf-8", { fatal: false }).decode(
     input.subarray(start),
   );
+  // Invalid non-UTF-8 bytes decode into 3-byte U+FFFD replacement chars and can
+  // expand past `limit`; re-cap on the decoded string to preserve the hard bound.
+  return Buffer.byteLength(decoded, "utf-8") <= limit
+    ? decoded
+    : sliceUtf8Suffix(decoded, limit);
 }
 
 function alignHeadToNewline(head: string): string {

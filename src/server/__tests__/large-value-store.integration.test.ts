@@ -34,6 +34,9 @@ import {
   clearSessionRefs,
   fetchRef,
   maybeSpill,
+  sliceUtf8Prefix,
+  sliceUtf8Suffix,
+  truncateUtf8HeadTail,
   type LargeValueRef,
 } from "../utils/large-value-store";
 
@@ -136,6 +139,66 @@ describe("maybeSpill", () => {
     expect(bytesRef.preview.isWellFormed()).toBe(true);
     expect(bytesRef.preview).not.toContain("\uFFFD");
     expect(Buffer.byteLength(bytesRef.preview, "utf-8")).toBeLessThanOrEqual(31);
+  });
+
+  it("caps invalid non-UTF-8 Uint8Array bytes strictly within maxBytes across prefix, suffix, and maybeSpill (PR #628 R1)", async () => {
+    // Exact R1 counterexamples where TextDecoder expands 1 invalid byte -> 3-byte U+FFFD
+    const p1 = sliceUtf8Prefix(new Uint8Array([0xff]), 1);
+    expect(Buffer.byteLength(p1, "utf-8")).toBeLessThanOrEqual(1);
+    expect(p1.isWellFormed()).toBe(true);
+
+    const p2 = sliceUtf8Prefix(new Uint8Array([90, 72, 0x97, 19]), 3);
+    expect(Buffer.byteLength(p2, "utf-8")).toBeLessThanOrEqual(3);
+    expect(p2.isWellFormed()).toBe(true);
+
+    const s1 = sliceUtf8Suffix(new Uint8Array([112, 79, 125, 216, 29, 231, 239]), 1);
+    expect(Buffer.byteLength(s1, "utf-8")).toBeLessThanOrEqual(1);
+    expect(s1.isWellFormed()).toBe(true);
+
+    // Short invalid Uint8Array where input.byteLength <= maxBytes still cannot expand past maxBytes
+    const s2 = sliceUtf8Suffix(new Uint8Array([0xff]), 1);
+    expect(Buffer.byteLength(s2, "utf-8")).toBeLessThanOrEqual(1);
+    expect(s2.isWellFormed()).toBe(true);
+
+    // maybeSpill with non-UTF-8 (e.g. GBK) bytes under text/plain must not expand preview > previewBytes
+    const nonUtf8Payload = new Uint8Array(512).fill(0xff);
+    const nonUtf8Ref = (await maybeSpill(nonUtf8Payload, {
+      inlineMaxBytes: 64,
+      previewBytes: 20,
+      mimetype: "text/plain",
+    })) as LargeValueRef;
+    expect(Buffer.byteLength(nonUtf8Ref.preview, "utf-8")).toBeLessThanOrEqual(20);
+    expect(nonUtf8Ref.preview.isWellFormed()).toBe(true);
+
+    // Deterministic pseudo-random byte fuzzing across prefix & suffix
+    let seed = 0x12345678;
+    const nextByte = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed & 0xff;
+    };
+    for (let trial = 0; trial < 40; trial += 1) {
+      const len = (trial % 25) + 1;
+      const buf = new Uint8Array(len);
+      for (let i = 0; i < len; i += 1) buf[i] = nextByte();
+      for (const maxBytes of [0, 1, 2, 3, 5, 11, len]) {
+        const pre = sliceUtf8Prefix(buf, maxBytes);
+        expect(Buffer.byteLength(pre, "utf-8")).toBeLessThanOrEqual(maxBytes);
+        expect(pre.isWellFormed()).toBe(true);
+        const suf = sliceUtf8Suffix(buf, maxBytes);
+        expect(Buffer.byteLength(suf, "utf-8")).toBeLessThanOrEqual(maxBytes);
+        expect(suf.isWellFormed()).toBe(true);
+      }
+    }
+  });
+
+  it("enforces strict maxBytes bound on truncateUtf8HeadTail for tiny thresholds 0/1/2/3/16", () => {
+    const sample = "HEADER_测试🚀\n" + "line-body-数据\n".repeat(40) + "TAIL_结束🔥";
+    for (const maxBytes of [0, 1, 2, 3, 16]) {
+      const res = truncateUtf8HeadTail(sample, { maxBytes });
+      expect(res.truncated).toBe(true);
+      expect(Buffer.byteLength(res.text, "utf-8")).toBeLessThanOrEqual(maxBytes);
+      expect(res.text.isWellFormed()).toBe(true);
+    }
   });
 
   it.each([
