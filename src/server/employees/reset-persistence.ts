@@ -103,13 +103,28 @@ export async function persistReset(
 ) {
   const previousSessionId = employee.activeSessionId;
   const expected = resolveResetTarget({}, metadata);
-  // Match the employee store's canonical aliases when the input came from
-  // Rust with only executor/modelId. The writer adds runtime/model on save.
+  // ISS-045 Wave 1: when a legacy employee lacks defaultTarget, self-heal and
+  // persist canonical ExecutionTarget fields (never write serde alias duplicates
+  // alongside canonical fields in shared employees.json).
+  const canonicalDefaultTarget = employee.defaultTarget
+    ? {
+        ...employee.defaultTarget,
+        runtime: expected.runtime,
+        model: expected.model,
+      }
+    : {
+        executor: expected.activeTarget.executor,
+        providerId: expected.activeTarget.providerId,
+        modelId: expected.activeTarget.modelId,
+        reasoningEffort: expected.activeTarget.reasoningEffort,
+        ...(expected.activeTarget.runtimeSource !== undefined
+          ? { runtimeSource: expected.activeTarget.runtimeSource }
+          : {}),
+      };
   const next = {
     ...employee,
-    ...(employee.defaultTarget ? { defaultTarget: {
-      ...employee.defaultTarget, runtime: expected.runtime, model: expected.model,
-    } } : {}),
+    defaultTarget: canonicalDefaultTarget,
+    permissionMode: employee.permissionMode ?? expected.permissionMode,
     activeSessionId: metadata.id, updatedAt: new Date().toISOString(),
     archivedSessionIds: [...employee.archivedSessionIds, previousSessionId],
   };

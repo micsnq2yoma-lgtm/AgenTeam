@@ -132,6 +132,10 @@ export async function deliverInboxReply(
   const messageId = randomUUID();
   const fullText = buildReplyBody(payload);
   const failed = !!payload.error || payload.terminalStatus === 'error' || payload.terminalStatus === 'stopped';
+  const isEmptyNeedsCheck =
+    !failed
+    && payload.text.trim().length === 0
+    && !(payload.attachmentHints && payload.attachmentHints.length > 0);
   // A remote network return may be consumed on another device, where a local
   // ref path is unreadable — keep those payloads inline so nothing is lost.
   let materialized: MaterializedReply = { text: fullText };
@@ -173,8 +177,10 @@ export async function deliverInboxReply(
       sourceLabel: fromLabel,
       targetSessionId: inboxMeta.fromSessionId,
       status: failed ? 'error' : 'ok',
-      terminalReason: failed ? payload.terminalStatus === 'stopped' ? 'stopped' : 'error' : 'completed',
-      errorCode: payload.error?.code,
+      terminalReason: isEmptyNeedsCheck
+        ? 'needs_check'
+        : (failed ? (payload.terminalStatus === 'stopped' ? 'stopped' : 'error') : 'completed'),
+      errorCode: payload.error?.code ?? (isEmptyNeedsCheck ? 'empty_response_needs_check' : undefined),
       createdAt,
       payload: text,
       ...(payload.turnId ? { turnId: payload.turnId } : {}),

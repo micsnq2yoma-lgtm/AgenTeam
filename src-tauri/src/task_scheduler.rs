@@ -60,12 +60,30 @@ pub struct TaskTriggerCheckNowResult {
     pub state: crate::task_trigger::TaskTriggerRuntimeState,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TaskStopOptions {
+    pub caller_session_id: Option<String>,
+    pub caller_execution_id: Option<String>,
+    pub abort_current_turn: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TaskStopOutcome {
+    pub schedule_stopped: bool,
+    pub current_turn_preserved: bool,
+}
+
 #[derive(Debug)]
 struct ActiveTaskExecution {
     scheduled_at: Option<i64>,
     notification_policy: Option<crate::task::NotificationConfig>,
     queue_id: String,
     canceled: bool,
+    /// ISS-045 Wave 1: set when the active turn stopped its own Task schedule
+    /// (verified caller session + exact execution queue_id match). Keeps the
+    /// active execution lease alive until the turn finishes naturally so
+    /// execution_count and run history settle cleanly without self-killing.
+    disarm_only: bool,
     session_id: Option<String>,
     pending_session_birth: Option<PendingSessionBirth>,
     state: TaskExecutionState,
@@ -867,12 +885,87 @@ impl TaskSchedulerController {
     pub(crate) async fn stop_with_control_held(
         &self,
         task_id: &str,
-        _control: &TaskControlGuard,
+        control: &TaskControlGuard,
     ) -> Result<(), String> {
+        self.stop_with_control_held_and_options(task_id, control, &TaskStopOptions::default())
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn stop_with_control_held_and_options(
+        &self,
+        task_id: &str,
+        _control: &TaskControlGuard,
+        options: &TaskStopOptions,
+    ) -> Result<TaskStopOutcome, String> {
+        // ISS-045 Wave 1: Self-Stop Disarm-Only.
+        // Only when BOTH authenticated callerSessionId AND exact active
+        // execution queue_id match (and abort_current_turn is false) do we
+        // preserve the in-flight turn & its execution lease while disarming
+        // future ticks immediately.
+        let self_stop_disarm = if !options.abort_current_turn {
+            match (
+                options.caller_session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                options.caller_execution_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            ) {
+                (Some(caller_session), Some(caller_exec)) => {
+                    let mut executions = self.executions.write().await;
+                    if let Some(execution) = executions.get_mut(task_id) {
+                        if !execution.canceled
+                            && execution.state == TaskExecutionState::Running
+                            && execution.detector.is_none()
+                            && execution.session_id.as_deref() == Some(caller_session)
+                            && execution.queue_id == caller_exec
+                        {
+                            execution.disarm_only = true;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
+
+        if self_stop_disarm {
+            let scheduler_handle = self.handles.write().await.remove(task_id);
+            if let Some(wakeup) = self.wakeups.write().await.remove(task_id) {
+                wakeup.notify_waiters();
+            }
+            if let Some(handle) = scheduler_handle {
+                handle.abort();
+            }
+            let app_handle = self.app_handle.read().await.clone();
+            if let Some(handle) = app_handle {
+                let _ = handle.emit(
+                    "cron:task-stopped",
+                    serde_json::json!({
+                        "taskId": task_id,
+                        "scheduleStopped": true,
+                        "currentTurnPreserved": true,
+                    }),
+                );
+            }
+            ulog_info!(
+                "[task-scheduler] self-stop disarm-only task={} (schedule stopped, current turn & lease preserved)",
+                task_id
+            );
+            return Ok(TaskStopOutcome {
+                schedule_stopped: true,
+                current_turn_preserved: true,
+            });
+        }
+
         let active = {
             let mut executions = self.executions.write().await;
             executions.get_mut(task_id).map(|execution| {
                 execution.canceled = true;
+                execution.disarm_only = false;
                 execution.state = TaskExecutionState::Stopping;
                 execution.error = None;
                 if let Some(detector) = execution.detector.as_ref() {
@@ -975,7 +1068,10 @@ impl TaskSchedulerController {
                 serde_json::json!({ "taskId": task_id }),
             );
         }
-        Ok(())
+        Ok(TaskStopOutcome {
+            schedule_stopped: true,
+            current_turn_preserved: false,
+        })
     }
 
     pub async fn trigger_now(&self, task_id: &str) -> Result<String, String> {
@@ -1627,6 +1723,7 @@ async fn claim_execution(executions: &ActiveExecutions, task_id: &str) -> Result
             notification_policy: None,
             queue_id: queue_id.clone(),
             canceled: false,
+            disarm_only: false,
             session_id: None,
             pending_session_birth: None,
             state: TaskExecutionState::Running,
@@ -1658,6 +1755,7 @@ async fn claim_execution_if_open(
             notification_policy: None,
             queue_id: queue_id.clone(),
             canceled: false,
+            disarm_only: false,
             session_id: None,
             pending_session_birth: None,
             state: TaskExecutionState::Running,
@@ -1709,6 +1807,7 @@ async fn claim_detector_invocation(
             notification_policy: None,
             queue_id: queue_id.clone(),
             canceled: false,
+            disarm_only: false,
             session_id: None,
             pending_session_birth: None,
             state: TaskExecutionState::Checking,
@@ -1748,6 +1847,7 @@ async fn claim_pending_activation(
             notification_policy: None,
             queue_id: queue_id.clone(),
             canceled: false,
+            disarm_only: false,
             session_id: None,
             pending_session_birth: None,
             state: TaskExecutionState::Running,
@@ -3409,6 +3509,9 @@ async fn run_one_claimed(
     let authorized = active.get(task_id).is_some_and(|execution| {
         execution_authorizes_terminal_settlement(execution, queue_id, termination_unconfirmed)
     });
+    let disarm_only = active
+        .get(task_id)
+        .is_some_and(|execution| execution.queue_id == queue_id && execution.disarm_only);
     let active_session_id = active
         .get(task_id)
         .and_then(|execution| execution.session_id.clone());
@@ -3420,7 +3523,7 @@ async fn run_one_claimed(
     // through the shared retry policy, but leaves the outbox entry available
     // for the next scheduled recovery.
     let activation_admitted = activation_turn_was_admitted(activation.as_ref(), outcome.as_ref());
-    let terminal = execution_terminal_transition(
+    let mut terminal = execution_terminal_transition(
         &task,
         trigger,
         activation.as_ref().map(|value| value.invocation_cause),
@@ -3428,6 +3531,14 @@ async fn run_one_claimed(
         outcome.as_ref(),
         preflight_failure_retryable,
     );
+    if disarm_only && terminal.as_ref().is_some_and(|t| t.status != TaskStatus::Done) {
+        terminal = None;
+    }
+    let expected_status = if disarm_only {
+        TaskStatus::Stopped
+    } else {
+        task.status
+    };
     let execution_commit = store
         .settle_execution_if_status(
             task_id,
@@ -3436,7 +3547,7 @@ async fn run_one_claimed(
                 .filter(|_| activation_admitted)
                 .map(|value| value.event.id.as_str()),
             trigger,
-            task.status,
+            expected_status,
             TaskExecutionSettlement {
                 result: outcome.as_ref().and_then(|o| o.output_text.clone()).unwrap_or_default(),
                 success: record.ok,
@@ -5488,6 +5599,7 @@ mod tests {
                 notification_policy: None,
                 queue_id: "queue-1".to_string(),
                 canceled: false,
+                disarm_only: false,
                 session_id: Some("session-1".to_string()),
                 pending_session_birth: None,
                 state: TaskExecutionState::Running,
@@ -6599,7 +6711,7 @@ mod tests {
         scheduler.executions.write().await.insert("parent".into(), ActiveTaskExecution {
             scheduled_at: None,
             notification_policy: Some(crate::task::NotificationConfig { desktop: false, im: Some(crate::task::notification::NotificationTarget::Off), events: Some(vec![]), ..Default::default() }),
-            queue_id: "q1".into(), canceled: false, session_id: Some("B".into()), pending_session_birth: None,
+            queue_id: "q1".into(), canceled: false, disarm_only: false, session_id: Some("B".into()), pending_session_birth: None,
             state: TaskExecutionState::Running, error: None, detector: None,
         });
         let policy = scheduler.notification_policy_for_execution("parent", "q1", "B").await.unwrap();
@@ -6628,6 +6740,136 @@ mod tests {
         scheduler.resume_after_egress_unpark().await;
         assert!(!scheduler.egress_parked.load(Ordering::SeqCst));
         assert!(!scheduler.shutting_down.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn self_stop_disarm_only_preserves_current_turn_and_lease_when_session_and_queue_match() {
+        let scheduler = TaskSchedulerController::new();
+        scheduler.executions.write().await.insert(
+            "task-self".into(),
+            ActiveTaskExecution {
+                scheduled_at: None,
+                notification_policy: None,
+                queue_id: "exec-q1".into(),
+                canceled: false,
+                disarm_only: false,
+                session_id: Some("sess-fixed-1".into()),
+                pending_session_birth: None,
+                state: TaskExecutionState::Running,
+                error: None,
+                detector: None,
+            },
+        );
+        let control = acquire_task_control("task-self").await;
+        let outcome = scheduler
+            .stop_with_control_held_and_options(
+                "task-self",
+                &control,
+                &TaskStopOptions {
+                    caller_session_id: Some("sess-fixed-1".into()),
+                    caller_execution_id: Some("exec-q1".into()),
+                    abort_current_turn: false,
+                },
+            )
+            .await
+            .expect("self-stop disarm-only must succeed without app handle or killing turn");
+        assert!(outcome.schedule_stopped);
+        assert!(outcome.current_turn_preserved);
+
+        let guard = scheduler.executions.read().await;
+        let exec = guard.get("task-self").expect("execution lease must be preserved");
+        assert!(exec.disarm_only);
+        assert!(!exec.canceled);
+        assert!(execution_authorizes_terminal_settlement(exec, "exec-q1", false));
+    }
+
+    #[tokio::test]
+    async fn stop_with_mismatched_session_or_queue_or_abort_flag_never_preserves_turn() {
+        for (label, opts) in [
+            (
+                "different session",
+                TaskStopOptions {
+                    caller_session_id: Some("sess-other".into()),
+                    caller_execution_id: Some("exec-q1".into()),
+                    abort_current_turn: false,
+                },
+            ),
+            (
+                "same session different task execution",
+                TaskStopOptions {
+                    caller_session_id: Some("sess-fixed-1".into()),
+                    caller_execution_id: Some("exec-other-task".into()),
+                    abort_current_turn: false,
+                },
+            ),
+            (
+                "explicit abort_current_turn",
+                TaskStopOptions {
+                    caller_session_id: Some("sess-fixed-1".into()),
+                    caller_execution_id: Some("exec-q1".into()),
+                    abort_current_turn: true,
+                },
+            ),
+            (
+                "UI/external stop without caller credentials",
+                TaskStopOptions::default(),
+            ),
+        ] {
+            let scheduler = TaskSchedulerController::new();
+            scheduler.executions.write().await.insert(
+                "task-ext".into(),
+                ActiveTaskExecution {
+                    scheduled_at: None,
+                    notification_policy: None,
+                    queue_id: "exec-q1".into(),
+                    canceled: false,
+                    disarm_only: false,
+                    session_id: Some("sess-fixed-1".into()),
+                    pending_session_birth: None,
+                    state: TaskExecutionState::Running,
+                    error: None,
+                    detector: None,
+                },
+            );
+            let control = acquire_task_control("task-ext").await;
+            let res = scheduler
+                .stop_with_control_held_and_options("task-ext", &control, &opts)
+                .await;
+            assert!(res.is_err(), "{label}: must enter hard-stop branch");
+            let guard = scheduler.executions.read().await;
+            let exec = guard.get("task-ext").unwrap();
+            assert!(exec.canceled, "{label}: must mark execution canceled");
+            assert!(!exec.disarm_only, "{label}: must not set disarm_only");
+        }
+    }
+
+    #[test]
+    fn single_activation_max_executions_one_transitions_to_done_after_first_success() {
+        let mut task = matrix_task(TaskExecutionMode::Recurring);
+        task.status = TaskStatus::Running;
+        task.execution_count = 0;
+        task.end_conditions = Some(crate::task::TaskEndConditions {
+            max_executions: Some(1),
+            ai_can_exit: true,
+            ..Default::default()
+        });
+        let ok_record = CronRunRecord {
+            ts: 1,
+            ok: true,
+            duration_ms: 100,
+            content: Some("done".into()),
+            error: None,
+        };
+        let transition = execution_terminal_transition(
+            &task,
+            TaskExecutionTrigger::Scheduled,
+            Some(DetectorInvocationCause::Scheduled),
+            &ok_record,
+            None,
+            None,
+        )
+        .expect("max_executions=1 must auto-complete on first successful activation");
+        assert_eq!(transition.status, TaskStatus::Done);
     }
 }
 

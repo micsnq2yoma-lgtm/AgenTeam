@@ -2773,6 +2773,12 @@ struct TaskIdRequest {
     actor: Option<task::TransitionActor>,
     #[serde(default)]
     source: Option<task::TransitionSource>,
+    #[serde(default)]
+    caller_session_id: Option<String>,
+    #[serde(default)]
+    caller_execution_id: Option<String>,
+    #[serde(default)]
+    abort_current_turn: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -4459,16 +4465,22 @@ async fn stop_cron_handler(Json(req): Json<TaskIdRequest>) -> Json<serde_json::V
         }
         return Json(serde_json::json!({ "ok": false, "error": e }));
     }
+    let stop_options = crate::task_scheduler::TaskStopOptions {
+        caller_session_id: req.caller_session_id.clone(),
+        caller_execution_id: req.caller_execution_id.clone(),
+        abort_current_turn: req.abort_current_turn,
+    };
     match manager
-        .stop_task_with_origin(
+        .stop_task_with_options(
             &req.task_id,
             Some("Stopped via admin CLI".to_string()),
             req.actor.unwrap_or(task::TransitionActor::User),
             req.source.or(Some(task::TransitionSource::Cli)),
+            &stop_options,
         )
         .await
     {
-        Ok(_) => {
+        Ok((_, stop_outcome)) => {
             let Some(store) = crate::task::get_task_store() else {
                 return Json(serde_json::json!({
                     "ok": false,
@@ -4481,10 +4493,13 @@ async fn stop_cron_handler(Json(req): Json<TaskIdRequest>) -> Json<serde_json::V
                     "error": format!("Task not found: {}", req.task_id),
                 }));
             };
-            Json(task_lifecycle_success_response(
+            let mut body = task_lifecycle_success_response(
                 task::project_task(task).await,
                 None,
-            ))
+            );
+            body["scheduleStopped"] = serde_json::json!(stop_outcome.schedule_stopped);
+            body["currentTurnPreserved"] = serde_json::json!(stop_outcome.current_turn_preserved);
+            Json(body)
         }
         Err(e) => Json(serde_json::json!({ "ok": false, "error": e })),
     }

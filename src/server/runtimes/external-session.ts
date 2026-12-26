@@ -2777,6 +2777,7 @@ function resetWatchdog(): void {
     );
     void stopExternalSession({
       reason: 'failure',
+      errorCode: 'watchdog_timeout',
       error: formatExternalWatchdogTimeoutError(minutes, firedDecision),
     });
   }, WATCHDOG_INTERVAL_MS);
@@ -8454,6 +8455,8 @@ async function recoverExternalTurnFromMediaBudgetOverflow(input: {
  */
 type ExternalStopOptions = {
   reason?: ExternalStopReason;
+  /** Structured machine-readable error code (e.g. 'watchdog_timeout'). */
+  errorCode?: string;
   /** The initiating failure, never the secondary process-kill error. */
   error?: string;
   preserveQueue?: boolean;
@@ -8729,17 +8732,19 @@ async function performExternalSessionStop(options?: ExternalStopOptions): Promis
     if (isFailure) fireExternalImCallback('error', buildImErrorPayload(failureMessage));
     else fireExternalImCallback('cancelled', buildImCancelledPayload());
     finalizeExternalActiveRequest('failed');
+    const effectiveErrorCode =
+      options?.errorCode ?? (isFailure ? 'turn_failed' : 'session_aborted');
     deliverExternalWatchError({
       turnId: stoppedExecutionTurnId,
       sessionId: getExternalLifecycleSessionId(),
       text: terminalText,
-      errorCode: isFailure ? 'turn_failed' : 'session_aborted',
+      errorCode: effectiveErrorCode,
       errorMessage: isFailure ? failureMessage : 'external runtime session was stopped before turn completed',
     });
     clearExternalInboxMetaOnRejection({
       turnId: stoppedExecutionTurnId,
       sessionId: getExternalLifecycleSessionId(),
-      errorCode: isFailure ? 'turn_failed' : 'session_aborted',
+      errorCode: effectiveErrorCode,
       errorMessage: isFailure ? failureMessage : 'external runtime session was stopped before turn completed',
     });
   }

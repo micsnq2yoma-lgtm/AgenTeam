@@ -90,7 +90,14 @@ import {
 } from './employee-store';
 
 import { currentEmployee, persistReset, readResetRoster, readResetSession, type ResetDependencies } from './reset-persistence';
-import { resolveResetTarget } from './reset-target';
+import {
+  buildEmployeeRepairCommand,
+  inferUnambiguousExternalProviderId,
+  readActualSessionReasoningEffortFromDisk,
+  ResetTargetResolutionError,
+  resolveResetTarget,
+  splitKnownCompositeModel,
+} from './reset-target';
 
 export interface EmployeeAdminResult extends Record<string, unknown> {
   success: boolean;
@@ -1128,7 +1135,7 @@ export async function handleEmployeeReset(
         return { success: false, code: 'team_not_found', error: 'Employee team unavailable.' };
       }
       const old = readResetSession(employee, identity.workspacePath, options);
-      const target = resolveResetTarget(employee, old);
+      const target = resolveResetTarget(employee, old, { employeeId, homeDir: deps.homeDir });
       const managed = target.activeTarget.executor === 'managed-codex';
       if (managed && (!registry.config || !isManagedCodexProviderReady(registry.config))) {
         return { success: false, code: 'invalid_provider_id', error: 'Managed Codex is unavailable.' };
@@ -1171,6 +1178,15 @@ export async function handleEmployeeReset(
       }
     }
   } catch (error) {
+    if (error instanceof ResetTargetResolutionError) {
+      return {
+        success: false,
+        code: 'RESET_FAILED',
+        error: error.message,
+        ...(error.missingFields.length > 0 ? { missingFields: error.missingFields } : {}),
+        ...(error.repairCommand ? { repairCommand: error.repairCommand } : {}),
+      } as EmployeeAdminResult;
+    }
     return {
       success: false, code: 'RESET_FAILED',
       error: error instanceof Error ? error.message : 'Employee reset failed.',
@@ -1609,15 +1625,115 @@ export async function handleEmployeeUpdate(
       error: inspectedTarget.error,
     };
   }
-  const existingTarget = inspectedTarget.target;
-  // Seam (pending 01): defaultTarget backfill / refusal policy for legacy records
-  // without a persisted target is not frozen. Fail closed until 01 rules on it.
+  let existingTarget = inspectedTarget.target;
+  // ISS-045 Wave 1: allow `employee update` to backfill/create a canonical
+  // defaultTarget for legacy employees lacking one, combining explicit caller
+  // flags with unambiguous current-session execution records (strictly never
+  // guessing builtin provider or reasoningEffort='medium').
+  let legacyBackfillPermissionMode: string | undefined;
   if (!existingTarget) {
-    return {
-      success: false,
-      code: 'default_target_missing',
-      error: `Employee '${employeeId}' has no persisted defaultTarget; awaiting 01 backfill/refusal contract.`,
+    let legacySession: Partial<SessionMetadata> = {};
+    try {
+      legacySession = readResetSession(employee, identity.workspacePath, { homeDir: deps.homeDir });
+    } catch {
+      legacySession = {};
+    }
+    const candidateRuntime =
+      parsedOverrides.overrides.runtime
+      ?? (legacySession.runtime as RuntimeType | undefined);
+    const candidateRuntimeSource = legacySession.runtimeSource;
+    const candidateProviderId =
+      parsedOverrides.overrides.providerId
+      ?? legacySession.providerId
+      ?? inferUnambiguousExternalProviderId(candidateRuntime, candidateRuntimeSource);
+    const rawCandidateModel =
+      parsedOverrides.overrides.model
+      ?? legacySession.model;
+    const composite = splitKnownCompositeModel(rawCandidateModel);
+    const explicitSessionEffort =
+      typeof legacySession.reasoningEffort === 'string'
+      && legacySession.reasoningEffort.trim()
+      && legacySession.reasoningEffort.trim().toLowerCase() !== 'default'
+        ? legacySession.reasoningEffort.trim()
+        : undefined;
+    const candidateEffortExplicit = parsedOverrides.overrides.reasoningEffort ?? explicitSessionEffort;
+    if (
+      composite
+      && candidateEffortExplicit
+      && candidateEffortExplicit.toLowerCase() !== composite.reasoningEffort.toLowerCase()
+    ) {
+      return {
+        success: false,
+        code: 'invalid_reasoning_effort',
+        error: `Model '${rawCandidateModel}' conflicts with reasoningEffort '${candidateEffortExplicit}'.`,
+      };
+    }
+    let candidateEffort = candidateEffortExplicit;
+    if (!candidateEffort && candidateRuntime) {
+      candidateEffort = readActualSessionReasoningEffortFromDisk(
+        legacySession.id ?? employee.activeSessionId,
+        candidateRuntime,
+        deps.homeDir,
+      );
+    }
+    if (!candidateEffort && composite) {
+      candidateEffort = composite.reasoningEffort;
+    }
+    const candidateModel =
+      composite && candidateRuntime && coerceModelForRuntime(composite.model, candidateRuntime)
+        ? composite.model
+        : rawCandidateModel;
+    const candidatePermissionMode =
+      parsedOverrides.overrides.permissionMode
+      ?? employee.permissionMode
+      ?? legacySession.permissionMode;
+
+    const missingFields: string[] = [];
+    if (!candidateRuntime) missingFields.push('runtime');
+    if (!candidateProviderId) missingFields.push('providerId');
+    if (!candidateModel) missingFields.push('model');
+    if (!candidateEffort || candidateEffort.trim().toLowerCase() === 'default') {
+      missingFields.push('reasoningEffort');
+    }
+    if (!candidatePermissionMode) missingFields.push('permissionMode');
+
+    if (missingFields.length > 0) {
+      const repairCommand = buildEmployeeRepairCommand(employeeId, {
+        runtime: candidateRuntime,
+        providerId: candidateProviderId,
+        model: candidateModel,
+        reasoningEffort:
+          candidateEffort && candidateEffort.trim().toLowerCase() !== 'default'
+            ? candidateEffort
+            : undefined,
+        permissionMode: candidatePermissionMode,
+      });
+      return {
+        success: false,
+        code: 'default_target_missing',
+        error: `Employee '${employeeId}' has no persisted defaultTarget; missing required fields: ${missingFields.join(', ')}. Repair with: ${repairCommand}`,
+        missingFields,
+        repairCommand,
+      } as EmployeeAdminResult;
+    }
+
+    const bootstrapped = executionTargetFromLegacyMetadata({
+      runtime: candidateRuntime!,
+      runtimeSource: candidateRuntimeSource,
+      providerId: candidateProviderId!,
+      model: candidateModel!,
+      reasoningEffort: candidateEffort!,
+    });
+    const canonicalProj = legacyRuntimeForExecutor(bootstrapped.executor);
+    existingTarget = {
+      executor: bootstrapped.executor,
+      runtime: canonicalProj.runtime,
+      runtimeSource: canonicalProj.runtimeSource,
+      providerId: bootstrapped.providerId,
+      model: bootstrapped.modelId,
+      reasoningEffort: candidateEffort!,
     };
+    legacyBackfillPermissionMode = candidatePermissionMode;
   }
 
   const baseRuntime: RuntimeType = legacyRuntimeForExecutor(existingTarget.executor).runtime;
@@ -1802,12 +1918,15 @@ export async function handleEmployeeUpdate(
       employee.id,
       {
         defaultTarget: nextDefaultTarget,
-        // Only persist an explicitly requested permission change; never project an
-        // implicit runtime-change permission rewrite the caller did not ask for.
+        // Only persist an explicitly requested permission change (or legacy
+        // defaultTarget backfill permissionMode); never project an implicit
+        // runtime-change permission rewrite the caller did not ask for.
         ...(parsedOverrides.overrides.permissionMode !== undefined
           && resolved.permissionMode !== undefined
           ? { permissionMode: resolved.permissionMode }
-          : {}),
+          : (legacyBackfillPermissionMode !== undefined
+            ? { permissionMode: legacyBackfillPermissionMode }
+            : {})),
         expectedTeamAgentId: employee.teamAgentId,
         expectedActiveSessionId: activeSessionId,
         expectedUpdatedAt: employee.updatedAt,

@@ -5916,8 +5916,21 @@ export async function handleCronStop(payload: {
 
 export async function handleTaskStop(payload: {
   taskId: string;
+  abortCurrentTurn?: boolean;
 }): Promise<AdminResponse> {
-  const resp = await managementApi('/api/cron/stop', 'POST', payload);
+  const stopPayload: Record<string, unknown> = { ...payload };
+  if (!payload.abortCurrentTurn) {
+    const activeCtx = getCronTaskContext();
+    if (
+      activeCtx.taskId === payload.taskId
+      && activeCtx.sessionId
+      && activeCtx.queueId
+    ) {
+      stopPayload.callerSessionId = activeCtx.sessionId;
+      stopPayload.callerExecutionId = activeCtx.queueId;
+    }
+  }
+  const resp = await managementApi('/api/cron/stop', 'POST', stopPayload);
   return wrapMgmtResponse(resp);
 }
 

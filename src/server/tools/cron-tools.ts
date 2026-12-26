@@ -35,6 +35,8 @@ export const CRON_TASK_EXIT_REASON_PATTERN = /Reason:\s*(.+?)(?:\n|$)/;
 interface CronTaskContext {
   taskId: string;
   canExit: boolean;
+  sessionId?: string;
+  queueId?: string;
   startedAt: number; // Timestamp for debugging
 }
 
@@ -59,7 +61,12 @@ let activeSessionKey: string | null = null;
  * @param canExit - Whether AI is allowed to exit this task
  * @param sessionId - Optional session ID for isolation (defaults to 'default')
  */
-export function setCronTaskContext(taskId: string | null, canExit: boolean = false, sessionId?: string): void {
+export function setCronTaskContext(
+  taskId: string | null,
+  canExit: boolean = false,
+  sessionId?: string,
+  queueId?: string,
+): void {
   const key = sessionId || 'default';
 
   if (taskId === null) {
@@ -75,7 +82,9 @@ export function setCronTaskContext(taskId: string | null, canExit: boolean = fal
     cronTaskContextMap.set(key, {
       taskId,
       canExit,
-      startedAt: Date.now()
+      sessionId,
+      queueId,
+      startedAt: Date.now(),
     });
     activeSessionKey = key;
     console.log(`[cron-tools] Context set: taskId=${taskId}, canExit=${canExit}, session=${key}`);
@@ -86,7 +95,12 @@ export function setCronTaskContext(taskId: string | null, canExit: boolean = fal
  * Get the current cron task context
  * @param sessionId - Optional session ID (uses active session if not specified)
  */
-export function getCronTaskContext(sessionId?: string): { taskId: string | null; canExit: boolean } {
+export function getCronTaskContext(sessionId?: string): {
+  taskId: string | null;
+  canExit: boolean;
+  sessionId?: string;
+  queueId?: string;
+} {
   const key = sessionId || activeSessionKey || 'default';
   const context = cronTaskContextMap.get(key);
 
@@ -94,7 +108,12 @@ export function getCronTaskContext(sessionId?: string): { taskId: string | null;
     return { taskId: null, canExit: false };
   }
 
-  return { taskId: context.taskId, canExit: context.canExit };
+  return {
+    taskId: context.taskId,
+    canExit: context.canExit,
+    sessionId: context.sessionId,
+    queueId: context.queueId,
+  };
 }
 
 export function markCronTaskExitRequested(reason: string, sessionId?: string): CronTaskExitRequest | null {

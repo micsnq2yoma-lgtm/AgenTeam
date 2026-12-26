@@ -6246,6 +6246,9 @@ export function buildRequestBody(
     }
     if (action === 'start' || action === 'stop') {
       assertStringFlag(flags.id, 'id');
+      const abortCurrentTurn =
+        action === 'stop'
+        && (flags.abortCurrentTurn === true || flags['abort-current-turn'] === true);
       return {
         taskId: requirePositional(
           rest[0] ?? (flags.id as string | undefined),
@@ -6253,6 +6256,7 @@ export function buildRequestBody(
           `task ${action}`,
           'id',
         ),
+        ...(abortCurrentTurn ? { abortCurrentTurn: true } : {}),
         ...taskCliCaller(),
       };
     }
@@ -7240,8 +7244,14 @@ function buildTaskEndConditions(
   flags: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
   const deadlineIso = parseGoalDeadlineFlag(flags.deadline);
-  const maxExecutions = parseGoalMaxExecutionsFlag(flags.maxExecutions);
-  const aiCanExit = parseGoalAiCanExitFlag(flags.aiCanExit);
+  const onceOnActivate = flags.onceOnActivate === true || flags['once-on-activate'] === true;
+  const parsedMaxExecutions = parseGoalMaxExecutionsFlag(flags.maxExecutions);
+  if (onceOnActivate && parsedMaxExecutions !== undefined && parsedMaxExecutions !== 1) {
+    throw new Error('--once-on-activate conflicts with --maxExecutions > 1.');
+  }
+  const maxExecutions = onceOnActivate ? 1 : parsedMaxExecutions;
+  const parsedAiCanExit = parseGoalAiCanExitFlag(flags.aiCanExit);
+  const aiCanExit = parsedAiCanExit !== undefined ? parsedAiCanExit : (onceOnActivate ? true : undefined);
   if (deadlineIso === undefined && maxExecutions === undefined && aiCanExit === undefined) {
     return undefined;
   }
