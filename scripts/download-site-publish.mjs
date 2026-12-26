@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Upload release files to the self-hosted static download site over SSH.
 //
-// Required context: specs/handoff/upstream_cdn_migration.md §3.1 / §4.2.
 // The site (download.agenteamhub.com) is a read-only Caddy file_server over a
 // directory that only the release operator writes. Each file is streamed to a
 // temporary name in its final directory and renamed into place, so readers see

@@ -29,7 +29,7 @@ export const VALID_SECTIONS: SettingsSection[] = [
   'developer',
 ];
 
-export const AGENTEAM_GITHUB_URL = 'https://github.com/micsnq2yoma-lgtm/AgenTeam';
+export const AGENTEAM_GITHUB_URL = 'https://github.com/yizhidianlu/AgenTeam';
 export const AGENTEAM_SOURCE_CODE_URL = AGENTEAM_GITHUB_URL;
 export const AGENTEAM_RELEASES_URL = 'https://download.agenteamhub.com/releases/';
 

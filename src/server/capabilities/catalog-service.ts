@@ -1,5 +1,5 @@
 /**
- * Capability catalog service (specs/handoff/capability_catalog/PROPOSAL.md).
+ * Capability catalog service.
  *
  * Owns nothing new: the catalog is read-only data shipped inside the
  * `agenteam-capability-finder` system Skill, installed state is read from the

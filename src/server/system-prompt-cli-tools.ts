@@ -220,7 +220,7 @@ export function buildCliToolsAppend(
     }
   }
 
-  // Capability catalog (specs/handoff/capability_catalog/PROPOSAL.md) —
+  // Capability catalog —
   // optional external tools that are not installed yet. Only where a user is
   // present to confirm an install: desktop and private conversations, never
   // headless Task runs or group chats. Independent of the user tool registry's

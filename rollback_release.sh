@@ -74,9 +74,9 @@ if [[ "$assume_yes" -ne 1 && "${AGENTEAM_ROLLBACK_CONFIRM:-}" != "1" ]]; then
   fi
 fi
 
-gh -R micsnq2yoma-lgtm/AgenTeam workflow run flip-r2-latest.yml \
+gh -R yizhidianlu/AgenTeam workflow run flip-r2-latest.yml \
   --ref main \
   -f "target_version=${version}" \
   -f "reason=${reason}"
 
-echo "Dispatched flip-r2-latest.yml for v${version}. Monitor it with: gh -R micsnq2yoma-lgtm/AgenTeam run list --workflow flip-r2-latest.yml"
+echo "Dispatched flip-r2-latest.yml for v${version}. Monitor it with: gh -R yizhidianlu/AgenTeam run list --workflow flip-r2-latest.yml"

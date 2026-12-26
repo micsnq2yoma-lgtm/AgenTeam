@@ -63,7 +63,7 @@ concurrency:
 
 jobs:
   resolve:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    if: github.repository == 'yizhidianlu/AgenTeam'
     runs-on: ubuntu-latest
     outputs:
       codex_version: ${{ steps.resolve.outputs.codex_version }}
@@ -89,7 +89,7 @@ jobs:
 
   publish_windows:
     needs: resolve
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.platforms == 'win32-x64' || inputs.platforms == 'all')
+    if: github.repository == 'yizhidianlu/AgenTeam' && (inputs.platforms == 'win32-x64' || inputs.platforms == 'all')
     runs-on: windows-2022
     environment: agenteam-signing
     timeout-minutes: 30
@@ -135,7 +135,7 @@ jobs:
 
   publish_macos:
     needs: resolve
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.platforms == 'darwin-arm64' || inputs.platforms == 'darwin-x64' || inputs.platforms == 'all')
+    if: github.repository == 'yizhidianlu/AgenTeam' && (inputs.platforms == 'darwin-arm64' || inputs.platforms == 'darwin-x64' || inputs.platforms == 'all')
     runs-on: macos-26
     environment: agenteam-signing
     timeout-minutes: 30

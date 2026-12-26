@@ -11,7 +11,7 @@ import { clearLauncherSelectionDraft } from '@/utils/launcherSelectionDraft';
 import Launcher from './Launcher';
 
 // Page-level check of the launcher's runtime display: the saved preference versus the runtime that
-// really executes the chosen model (specs/handoff/launcher-runtime-selection-design.md).
+// really executes the chosen model.
 
 const mocks = vi.hoisted(() => ({
   config: {} as AppConfig,

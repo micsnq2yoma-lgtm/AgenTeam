@@ -9,13 +9,9 @@ const read = (path) => normalizeTextLineEndings(readFileSync(resolve(root, path)
 const json = (path) => JSON.parse(read(path));
 
 const expectedLicense = 'AGPL-3.0-only';
-const expectedEmail = 'myagents.io@gmail.com';
 const canonicalLicenseSha256 = '0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0';
 const legalFiles = [
   'LICENSE',
-  'LICENSING.md',
-  'COMMERCIAL-LICENSING.md',
-  'TRADEMARKS.md',
   'THIRD_PARTY_NOTICES.md',
 ];
 const failures = [];
@@ -69,7 +65,7 @@ requireEqual(
   canonicalLicenseSha256,
 );
 requireContains('README license identifier', readme, expectedLicense);
-for (const path of ['LICENSE', 'LICENSING.md', 'COMMERCIAL-LICENSING.md', 'THIRD_PARTY_NOTICES.md']) {
+for (const path of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
   requireContains(`README link to ${path}`, readme, `](${path})`);
 }
 
@@ -87,12 +83,6 @@ for (const path of legalFiles) {
     tauri.bundle?.resources?.[`../${path}`],
     `legal/${path}`,
   );
-}
-
-for (const path of ['LICENSING.md', 'COMMERCIAL-LICENSING.md', 'TRADEMARKS.md']) {
-  requireContains(`${path} commercial contact`, read(path), expectedEmail);
-  requireContains(`${path} English section`, read(path), '## English');
-  requireContains(`${path} Chinese section`, read(path), '## 中文');
 }
 
 requireContains('THIRD_PARTY_NOTICES.md English section', read('THIRD_PARTY_NOTICES.md'), '## English');

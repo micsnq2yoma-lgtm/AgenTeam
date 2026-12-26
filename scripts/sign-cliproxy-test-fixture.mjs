@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Re-sign the CLIProxy unit-test approval fixture with a throwaway key.
 //
-// Required context: specs/handoff/upstream_cdn_migration.md §4.3 (a).
 // Unit tests trust `component-test-key.pub` in addition to the production
 // component key; release builds do not compile that test key in. Each run
 // creates a fresh key pair in a private temporary directory, signs the fixture,

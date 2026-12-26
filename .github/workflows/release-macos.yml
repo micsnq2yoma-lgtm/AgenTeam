@@ -51,7 +51,7 @@ concurrency:
 
 jobs:
   macos_arm64_unsigned:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.mode == 'unsigned_internal' || (inputs.mode == 'auto' && github.ref_type != 'tag'))
+    if: github.repository == 'yizhidianlu/AgenTeam' && (inputs.mode == 'unsigned_internal' || (inputs.mode == 'auto' && github.ref_type != 'tag'))
     name: macOS arm64 unsigned internal DMG
     runs-on: macos-26
     timeout-minutes: 360
@@ -216,7 +216,7 @@ jobs:
           retention-days: 14
 
   macos_arm64_signed:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.mode == 'signed_notarized' || (inputs.mode == 'auto' && github.ref_type == 'tag'))
+    if: github.repository == 'yizhidianlu/AgenTeam' && (inputs.mode == 'signed_notarized' || (inputs.mode == 'auto' && github.ref_type == 'tag'))
     name: macOS arm64 signed & notarized
     runs-on: macos-26
     environment: agenteam-signing
@@ -488,7 +488,7 @@ jobs:
 
   publish_macos_r2:
     needs: [macos_arm64_signed]
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam' && (inputs.mode == 'signed_notarized' || (inputs.mode == 'auto' && github.ref_type == 'tag')) && inputs.publish_macos_r2 == true && needs.macos_arm64_signed.outputs.artifact_ready == 'true'
+    if: github.repository == 'yizhidianlu/AgenTeam' && (inputs.mode == 'signed_notarized' || (inputs.mode == 'auto' && github.ref_type == 'tag')) && inputs.publish_macos_r2 == true && needs.macos_arm64_signed.outputs.artifact_ready == 'true'
     runs-on: ubuntu-latest
     environment: agenteam-signing
     timeout-minutes: 20

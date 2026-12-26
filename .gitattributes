@@ -14,7 +14,6 @@ src-tauri/src/cliproxy/fixtures/component-test-key.pub text eol=lf
 
 # Cuse relocation locks cover exact manifest bytes, including on Windows.
 scripts/fixtures/cuse-v0.4.8/*.json -text
-specs/handoff/upstream_cdn_migration/cuse/v0.4.8/*.json -text
 
 # Product Skill requirements are authored against canonical LF text.
 bundled-skills/** text eol=lf

@@ -103,7 +103,7 @@ test('Windows upgrade verification script enforces disposable-runner guard, reso
 
   assert.match(upgradeScript, /GITHUB_ACTIONS\s+-ne\s+'true'/);
   assert.match(upgradeScript, /RUNNER_OS\s+-ne\s+'Windows'/);
-  assert.match(upgradeScript, /GITHUB_REPOSITORY\s+-ne\s+'micsnq2yoma-lgtm\/AgenTeam'/);
+  assert.match(upgradeScript, /GITHUB_REPOSITORY\s+-ne\s+'yizhidianlu\/AgenTeam'/);
 
   for (const requiredResource of [
     'server-dist.js',
@@ -141,7 +141,7 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
     'https://download.agenteamhub.com/releases/latest.json',
   ]);
   assert.match(upgradeScript, /https:\/\/download\.agenteamhub\.com\/releases\/latest\.json/);
-  assert.doesNotMatch(upgradeScript, /api\.github\.com\/repos\/micsnq2yoma-lgtm\/AgenTeam\/releases\/latest/);
+  assert.doesNotMatch(upgradeScript, /api\.github\.com\/repos\/yizhidianlu\/AgenTeam\/releases\/latest/);
   assert.match(publishScript, /https:\/\/download\.agenteamhub\.com\/releases/);
   assert.match(publishScript, /--base-url\s+\$BaseUrl/);
   assert.match(
@@ -270,7 +270,7 @@ test('ISS-017 macOS release workflows are decoupled from release.yml and uphold 
   assert.doesNotMatch(unsignedJobText, /agenteam-signing/);
   assert.match(
     unsignedJob.if,
-    /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && \(inputs\.mode == 'unsigned_internal' \|\| \(inputs\.mode == 'auto' && github\.ref_type != 'tag'\)\)/
+    /github\.repository == 'yizhidianlu\/AgenTeam' && \(inputs\.mode == 'unsigned_internal' \|\| \(inputs\.mode == 'auto' && github\.ref_type != 'tag'\)\)/
   );
   assert.doesNotMatch(unsignedJob.if, /signed_notarized/);
   assert.equal(unsignedJob.concurrency?.['cancel-in-progress'], false);
@@ -285,7 +285,7 @@ test('ISS-017 macOS release workflows are decoupled from release.yml and uphold 
   assert.equal(signedJob.environment, 'agenteam-signing');
   assert.match(
     signedJob.if,
-    /github\.repository == 'micsnq2yoma-lgtm\/AgenTeam' && \(inputs\.mode == 'signed_notarized' \|\| \(inputs\.mode == 'auto' && github\.ref_type == 'tag'\)\)/
+    /github\.repository == 'yizhidianlu\/AgenTeam' && \(inputs\.mode == 'signed_notarized' \|\| \(inputs\.mode == 'auto' && github\.ref_type == 'tag'\)\)/
   );
   assert.doesNotMatch(signedJob.if, /unsigned_internal/);
 

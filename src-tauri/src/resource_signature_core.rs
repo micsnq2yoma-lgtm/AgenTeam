@@ -1,6 +1,5 @@
 //! Shared verification for first-party downloadable resource manifests.
 //!
-//! Required context: specs/handoff/upstream_cdn_migration.md §2.
 //! AgenTeam component publishing and AgenTeam application updates use separate
 //! keys. Release builds trust the active compiled-in component key plus the
 //! previous AgenTeam component key during key rotation so already-published

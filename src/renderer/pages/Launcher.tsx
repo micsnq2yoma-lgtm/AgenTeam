@@ -366,7 +366,7 @@ export default function Launcher({
     providerVerifyStatus,
   );
 
-  // Two runtime values (see specs/handoff/launcher-runtime-selection-design.md):
+  // Two runtime values:
   //  - selectedRuntime: the Agent's saved Runtime, re-read after every write.
   //  - launcherRuntime: who really executes this message. An explicitly picked
   //    Model Picker item owns the executor, and `persistLauncherSelection` writes

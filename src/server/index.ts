@@ -1401,7 +1401,7 @@ async function routeAdminApi(
       payload as Parameters<typeof api.handleMcpOAuthRevoke>[0],
     );
 
-  // Capability catalog (specs/handoff/capability_catalog/PROPOSAL.md)
+  // Capability catalog
   if (route === 'capability/list')
     return await api.handleCapabilityList(payload as Parameters<typeof api.handleCapabilityList>[0]);
   if (route === 'capability/show')

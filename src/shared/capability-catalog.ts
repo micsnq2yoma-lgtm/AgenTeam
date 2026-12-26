@@ -1,6 +1,6 @@
 /**
  * Capability catalog: external tools AgenTeam can recommend and install on the
- * user's request (specs/handoff/capability_catalog/PROPOSAL.md).
+ * user's request.
  *
  * Pure data and policy only. Installed state, dismissals and installation live
  * with their existing owners on the server; this module validates the catalog

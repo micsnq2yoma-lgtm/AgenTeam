@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   windows:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    if: github.repository == 'yizhidianlu/AgenTeam'
     runs-on: windows-2022
     outputs:
       sdk_sha256: ${{ steps.package.outputs.sdk_sha256 }}

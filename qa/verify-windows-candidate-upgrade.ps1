@@ -14,7 +14,7 @@ param(
 
 # Exercise NSIS and its registry writes only inside the disposable release runner.
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'micsnq2yoma-lgtm/AgenTeam') {
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REPOSITORY -ne 'yizhidianlu/AgenTeam') {
     throw 'This install test requires the disposable AgenTeam release runner.'
 }
 if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {

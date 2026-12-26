@@ -12,7 +12,6 @@
  * OAuth flow for a plugin's own `.mcp.json`, so the connection is projected
  * into AgenTeam's MCP config (`mcpServers`, owner: config.json writers) where
  * `mcp-oauth` authorizes it and injects the token at session start. See
- * specs/handoff/connector_catalog/PROPOSAL.md §7.
  *
  * Imports are explicit (not import.meta.glob) so the bundle content is
  * reviewable; `catalog.test.ts` asserts this list matches the data on disk.
@@ -94,7 +93,6 @@ export interface MarketplacePlugin {
   /**
    * Set when the provider offers no dynamic client registration (Google, Slack):
    * the user creates their own OAuth app and enters its Client ID / Secret.
-   * See specs/handoff/connector_catalog/PROPOSAL.md §10.
    */
   ownOAuthApp?: OwnOAuthAppSpec;
 }

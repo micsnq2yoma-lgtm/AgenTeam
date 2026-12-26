@@ -4,11 +4,10 @@ The AgenTeam brand artwork is © 2026 AgenTeam contributors ([MIT license](src/r
 
 ## English
 
-MyAgents includes, distributes, or integrates with third-party software, SDKs,
-runtimes, Skills, plugins, assets, and online services. The adoption of
-`AGPL-3.0-only` for MyAgents-owned components does not alter the licenses or
-terms applicable to those third-party materials, and a MyAgents commercial
-license does not automatically license them.
+AgenTeam includes, distributes, or integrates with third-party software, SDKs,
+runtimes, Skills, plugins, assets, and online services. The `AGPL-3.0-only`
+license for AgenTeam-owned components does not alter the licenses or terms
+applicable to those third-party materials.
 
 ### Principal separately licensed components
 
@@ -18,6 +17,7 @@ license does not automatically license them.
 | Node.js and npm | Their respective licenses and the licenses of included third-party components |
 | OpenClaw Plugin SDK-derived shim | MIT License; Copyright © 2026 OpenClaw Foundation |
 | OpenAI Codex runtime | Apache License 2.0 |
+| Cuse CLI and Skill bundle (v0.4.8) | Apache License 2.0; see the `LICENSE` shipped with each Cuse bundle |
 | CLIProxyAPI (unmodified upstream program; platform signing may change distribution bytes) | MIT License; preserve the LICENSE shipped in each CLIProxy component artifact |
 | Playwright MCP, Playwright, and optional Chromium downloaded directly from the official Chrome for Testing / Playwright distribution | Apache License 2.0 for Playwright; Chromium and bundled third-party components retain the notices shipped in the official archive |
 | sharp | Apache License 2.0 |
@@ -46,8 +46,8 @@ where required. License and notice files accompanying bundled Node.js, npm,
 sharp runtime, SDKs, Skills, Plugin Bridge shims, or other resources must also
 be retained in redistributed builds as required by their respective terms.
 
-MyAgents may connect to Anthropic, OpenAI, Google, Lark/Feishu, DingTalk,
-Telegram, WeCom, and other third-party platforms. The MyAgents license does not
+AgenTeam may connect to Anthropic, OpenAI, Google, Lark/Feishu, DingTalk,
+Telegram, WeCom, and other third-party platforms. The AgenTeam license does not
 grant accounts, API rights, model access, data rights, service rights, or
 trademark rights in those platforms.
 
@@ -65,9 +65,8 @@ law. The original third-party license or terms prevail in all cases.
 
 ## 中文
 
-MyAgents 包含、分发或集成第三方软件、SDK、运行时、Skills、插件、素材和在线服务。MyAgents 自有
-组件采用 `AGPL-3.0-only` 不会改变适用于这些第三方材料的许可或条款，MyAgents 商业许可
-也不会自动授权这些材料。
+AgenTeam 包含、分发或集成第三方软件、SDK、运行时、Skills、插件、素材和在线服务。AgenTeam 自有
+组件采用 `AGPL-3.0-only` 不会改变适用于这些第三方材料的许可或条款。
 
 ### 主要独立授权组件
 
@@ -77,6 +76,7 @@ MyAgents 包含、分发或集成第三方软件、SDK、运行时、Skills、�
 | Node.js 与 npm | 各自的许可及所含第三方组件的许可 |
 | 派生自 OpenClaw Plugin SDK 的 shim | MIT License；Copyright © 2026 OpenClaw Foundation |
 | OpenAI Codex runtime | Apache License 2.0 |
+| Cuse CLI 与 Skill 包（v0.4.8） | Apache License 2.0；参见各 Cuse 包随附的 `LICENSE` |
 | CLIProxyAPI（上游原版程序；平台签名可能改变分发字节） | MIT License；保留各 CLIProxy 组件产物随附的 LICENSE |
 | Playwright MCP、Playwright，以及从 Chrome for Testing / Playwright 官方分发按需下载的 Chromium | Playwright 使用 Apache License 2.0；Chromium 及其第三方组件保留官方归档随附的许可与声明 |
 | sharp | Apache License 2.0 |
@@ -103,8 +103,8 @@ MyAgents 包含、分发或集成第三方软件、SDK、运行时、Skills、�
 并应在相关条款要求的范围内予以保留。随内置 Node.js、npm、sharp runtime、SDK、Skills、Plugin Bridge shim
 或其他资源提供的许可和声明文件，也必须按其各自条款在再分发构建中保留。
 
-MyAgents 可能连接 Anthropic、OpenAI、Google、飞书/Lark、钉钉、Telegram、企业微信及其他第三方平台。
-MyAgents 许可不授予这些平台的账号、API、模型、数据、服务或商标权利。
+AgenTeam 可能连接 Anthropic、OpenAI、Google、飞书/Lark、钉钉、Telegram、企业微信及其他第三方平台。
+AgenTeam 许可不授予这些平台的账号、API、模型、数据、服务或商标权利。
 
 本文件用于说明主要许可边界，并非穷尽的软件物料清单，也不替代针对具体发行版本的许可审查。
 分发者应审查每次发行的 lockfile、目标平台软件包、构建输入和最终产物，并在适当情况下生成和保留

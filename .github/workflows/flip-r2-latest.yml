@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   flip_r2_latest:
-    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
+    if: github.repository == 'yizhidianlu/AgenTeam'
     runs-on: ubuntu-latest
     environment: agenteam-signing
     timeout-minutes: 10

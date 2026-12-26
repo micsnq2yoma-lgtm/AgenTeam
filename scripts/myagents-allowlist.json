@@ -1,162 +1,1238 @@
 {
-  ".gitignore": 3,
-  "AGENTS.md": 2,
-  "bundled-agents/agenteam_helper/.claude/skills/support/references/attachments.md": 4,
-  "CLAUDE.md": 2,
-  "DEVELOPMENT.md": 1,
-  "eslint.config.js": 1,
-  "package.json": 4,
-  "qa/verify-windows-candidate-upgrade.ps1": 1,
-  "scripts/agenteam-release.test.mjs": 1,
-  "scripts/document-worker-smoke.mjs": 1,
-  "scripts/esbuild-bundle.mjs": 1,
-  "scripts/import-agenteam-profile.mjs": 1,
-  "scripts/relocate-cuse-manifest.mjs": 1,
-  "scripts/relocate-cuse-manifest.test.mjs": 2,
-  "scripts/server-bundle-browser-host.test.mjs": 1,
-  "scripts/verify-agent-network-protocol.mjs": 2,
-  "scripts/verify-agent-network-protocol.test.mjs": 5,
-  "scripts/verify-license-contract.mjs": 1,
-  "scripts/verify-sidebar-alignment.mjs": 1,
-  "scripts/windows-node-runtime-install.test.mjs": 3,
-  "SECURITY.md": 4,
-  "specs/ARCHITECTURE.md": 3,
-  "specs/guides/chat_sse_recovery_validation.md": 2,
-  "specs/guides/linux_build_guide.md": 1,
-  "specs/guides/macos_distribution_guide.md": 1,
-  "specs/guides/skill_marketplace.md": 2,
-  "specs/tech_docs/agent_network.md": 3,
-  "specs/tech_docs/analytics_design.md": 1,
-  "specs/tech_docs/build_resource_preparation.md": 3,
-  "specs/tech_docs/bundled_node.md": 1,
-  "specs/tech_docs/cli_architecture.md": 9,
-  "specs/tech_docs/cuse_bundle.md": 2,
-  "specs/tech_docs/document_processing.md": 4,
-  "specs/tech_docs/i18n_architecture.md": 1,
-  "specs/tech_docs/managed_browser.md": 1,
-  "specs/tech_docs/managed_cliproxy.md": 4,
-  "specs/tech_docs/multi_agent_runtime.md": 1,
-  "specs/tech_docs/pit_of_success.md": 7,
-  "specs/tech_docs/plugin_bridge_architecture.md": 7,
-  "specs/tech_docs/plugin_loading.md": 1,
-  "specs/tech_docs/search_architecture.md": 4,
-  "specs/tech_docs/session_architecture.md": 1,
-  "specs/tech_docs/sidecar_cold_start.md": 1,
-  "specs/tech_docs/space_cloud.md": 1,
-  "specs/tech_docs/space_issue_delivery_protocol.md": 3,
-  "specs/tech_docs/system_prompt_architecture.md": 1,
-  "specs/tech_docs/task_center.md": 2,
-  "specs/tech_docs/theme_system.md": 2,
-  "specs/tech_docs/tool_attachment_pipeline.md": 2,
-  "specs/tech_docs/unified_logging.md": 12,
-  "specs/tech_docs/windows_platform.md": 2,
-  "src-tauri/agent-network-protocol/build.rs": 2,
-  "src-tauri/clippy.toml": 1,
-  "src-tauri/document-worker/DOCUMENT_PROCESSING_NOTICES.md": 1,
-  "src-tauri/document-worker/src/pipeline.rs": 2,
-  "src-tauri/nsis/upgrade-trees.ps1": 1,
-  "src-tauri/src/agent_network/crypto.rs": 5,
-  "src-tauri/src/agent_network/jwt.rs": 1,
-  "src-tauri/src/agent_network/transport.rs": 2,
-  "src-tauri/src/app_dirs.rs": 1,
-  "src-tauri/src/app_route.rs": 1,
-  "src-tauri/src/attachment_protocol.rs": 7,
-  "src-tauri/src/cli.rs": 14,
-  "src-tauri/src/cliproxy/fixtures/upstream-signed-manifest.json": 6,
-  "src-tauri/src/cliproxy/manifest.rs": 1,
-  "src-tauri/src/commands.rs": 19,
-  "src-tauri/src/config_io.rs": 5,
-  "src-tauri/src/document_processing.rs": 14,
-  "src-tauri/src/external_cli.rs": 4,
-  "src-tauri/src/grok_auth/oauth.rs": 1,
-  "src-tauri/src/lib.rs": 8,
-  "src-tauri/src/managed_codex.rs": 1,
-  "src-tauri/src/mcp_selection.rs": 1,
-  "src-tauri/src/memory_auto_update.rs": 4,
-  "src-tauri/src/process_cleanup.rs": 5,
-  "src-tauri/src/sidecar.rs": 1,
-  "src-tauri/src/speech_recognition.rs": 6,
-  "src-tauri/src/speech_recognition/cloud_attachment.rs": 2,
-  "src-tauri/src/task.rs": 2,
-  "src-tauri/src/workspace_files/legacy_files_dir.rs": 14,
-  "src-tauri/src/workspace_files/mod.rs": 1,
-  "src-tauri/src/workspace_files/path_safety.rs": 3,
-  "src-tauri/tauri.conf.json": 1,
-  "src/cli/agenteam.ts": 1,
-  "src/cli/agenteam.unit.test.ts": 1,
-  "src/renderer/api/agentNetwork.ts": 1,
-  "src/renderer/components/chat-input/SimpleChatInput.tsx": 2,
-  "src/renderer/components/SimpleChatInput.draft.test.tsx": 2,
-  "src/renderer/config/services/appConfigService.ts": 1,
-  "src/renderer/config/services/mcpService.test.ts": 1,
-  "src/renderer/features/agent-network/AgentRow.tsx": 1,
-  "src/renderer/features/agent-network/DeviceRenameDialog.tsx": 1,
-  "src/renderer/index.html": 2,
-  "src/renderer/pages/AgentNetwork.tsx": 1,
-  "src/renderer/theme/bootstrap.test.ts": 2,
-  "src/renderer/theme/indexThemeBootstrap.test.tsx": 2,
-  "src/renderer/theme/native-bootstrap-script.js": 2,
-  "src/renderer/theme/nativeBootstrapScript.test.ts": 2,
-  "src/renderer/utils/appResourceProtocol.test.ts": 6,
-  "src/renderer/utils/appResourceProtocol.ts": 4,
-  "src/renderer/utils/chatTimelineRows.ts": 1,
-  "src/renderer/utils/globalSidebarPreference.ts": 1,
-  "src/renderer/utils/legacyStorageMigration.test.ts": 5,
-  "src/renderer/utils/legacyStorageMigration.ts": 15,
-  "src/renderer/utils/markdownPipeline.test.ts": 1,
-  "src/server/__tests__/codex-app-server-protocol.unit.test.ts": 6,
-  "src/server/__tests__/playwright-browser-host.credentialed.test.ts": 1,
-  "src/server/__tests__/sdk-smoke.credentialed.test.ts": 1,
-  "src/server/__tests__/session-delete-resurrection.integration.test.ts": 1,
-  "src/server/admin-api.ts": 2,
-  "src/server/admin-api.unit.test.ts": 2,
-  "src/server/agent-network/discovery.ts": 1,
-  "src/server/agent-network/return.ts": 1,
-  "src/server/agent-network/source.ts": 1,
-  "src/server/agent-network/source.unit.test.ts": 1,
-  "src/server/agent-network/target.ts": 1,
-  "src/server/agent-session.ts": 3,
-  "src/server/browser-host/browser-host.unit.test.ts": 1,
-  "src/server/browser-host/runtime-settings.unit.test.ts": 1,
-  "src/server/general-proxy-fetch.integration.test.ts": 1,
-  "src/server/inbox/channel-handoff.integration.test.ts": 2,
-  "src/server/index.ts": 6,
-  "src/server/logs-export.ts": 1,
-  "src/server/logs-export.unit.test.ts": 1,
-  "src/server/migrations/cleanup-legacy-skills.ts": 3,
-  "src/server/playwright-browser-host-public-api.unit.test.ts": 1,
-  "src/server/plugin-bridge/index.ts": 1,
-  "src/server/plugin-bridge/openclaw-config.ts": 1,
-  "src/server/runtimes/codex-command-context.ts": 1,
-  "src/server/runtimes/codex-command-context.unit.test.ts": 1,
-  "src/server/runtimes/codex.ts": 1,
-  "src/server/runtimes/types.ts": 1,
-  "src/server/system-prompt.unit.test.ts": 1,
-  "src/server/utils/model-capabilities.unit.test.ts": 1,
-  "src/server/utils/path-safety.ts": 2,
-  "src/server/utils/plan-files.ts": 1,
-  "src/server/utils/plan-files.unit.test.ts": 10,
-  "src/server/utils/session-snapshot.unit.test.ts": 2,
-  "src/server/utils/skill-seeding.ts": 1,
-  "src/shared/__fixtures__/mcpSelection.json": 2,
-  "src/shared/agentDiscovery.ts": 1,
-  "src/shared/agentNetworkReturn.ts": 1,
-  "src/shared/agentNetworkRouting.ts": 1,
-  "src/shared/appRoute.test.ts": 1,
-  "src/shared/browserTools.ts": 1,
-  "src/shared/config-types.ts": 1,
-  "src/shared/path-safety-blacklist.json": 1,
-  "src/shared/systemReminder.test.ts": 4,
-  "src/shared/systemReminder.ts": 3,
-  "src/shared/systemSkills.ts": 12,
-  "src/shared/theme.test.ts": 5,
-  "src/shared/theme.ts": 2,
-  "src/shared/types/askUserQuestion.ts": 1,
-  "src/shared/types/cliTools.test.ts": 1,
-  "src/shared/types/cliTools.ts": 1,
-  "src/shared/types/planMode.ts": 2,
-  "src/shared/types/runtime.test.ts": 1,
-  "src/shared/types/runtime.ts": 2,
-  "src/shared/workspaceFilesDir.test.ts": 6,
-  "src/shared/workspaceFilesDir.ts": 3
+  "version": 2,
+  "pattern": "myagents|hacklyc|micsnq2yoma-lgtm",
+  "normalization": "line content trimmed; CRLF treated as LF; SHA-256 hex",
+  "files": {
+    ".github/workflows/test.yml": {
+      "reason": "Brand-guard CI step name required by the repository cleanup contract",
+      "lines": {
+        "14aa8db3e97314d535268cdfb18a2ecd9c3ec2f8dd034390b7478ff96bb5088c": 1
+      }
+    },
+    ".gitignore": {
+      "reason": "Legacy local paths and generated CLI shim kept ignored",
+      "lines": {
+        "9889e37f15179dc3382fb438d1e8a403d45ecb94d56175c7042e7875b6191e4a": 1,
+        "da613d90384db454a3ec7838bb52c37bc24ce4ccb4bd76bdbcce4fc8ec441505": 1,
+        "f98547179a2b15aa8645f74563250e86e9dbdf8318ab6fe567a8dd051f7af20d": 1
+      }
+    },
+    "AGENTS.md": {
+      "reason": "Symlink target CLAUDE.md; related Agenthub repository name and legacy DSH doc filename",
+      "lines": {
+        "1f3728b26d85ebf9b24488f1790c07a376b08b287abbd0f086f180fe6a12eda9": 1,
+        "9b711f77cd023cbd3936b614e34793a67c4f803de071d47aea8a16da07e4bd26": 1
+      }
+    },
+    "bundled-agents/agenteam_helper/.claude/skills/support/references/attachments.md": {
+      "reason": "Documented legacy compatibility identifier or provenance",
+      "lines": {
+        "8472a3acfd5b95bdc197e50c437efe8d514e860a2d4fdc1e4b1ac2db71f127e7": 1,
+        "bb598393d355f2683158838910caa360eb679d460bdd6c1eaae0094a9711834b": 1,
+        "f971a3a6820ab58e1f2d2b4eb9b7d297fd9d0afc2a198def00ebbd2725498a32": 1,
+        "fa6bcdd5bdf309a0c8e65e330a2e86012f190fd35075f21ddb288b448424ab70": 1
+      }
+    },
+    "CLAUDE.md": {
+      "reason": "Related Agenthub repository name and legacy DSH doc filename",
+      "lines": {
+        "1f3728b26d85ebf9b24488f1790c07a376b08b287abbd0f086f180fe6a12eda9": 1,
+        "9b711f77cd023cbd3936b614e34793a67c4f803de071d47aea8a16da07e4bd26": 1
+      }
+    },
+    "eslint.config.js": {
+      "reason": "Legacy log directory path documented in rule rationale",
+      "lines": {
+        "a7efc1642700528155bdf634bbe20e132de6881b9150655ca38ddbe3c7429110": 1
+      }
+    },
+    "package-lock.json": {
+      "reason": "Vendored @myagents/agent-network-protocol dependency lock entry",
+      "lines": {
+        "0335c195324306463bdc8238a5a6721d4364873f4f12a1de73ac0f68426b88de": 1,
+        "63123c96d07811615c0e846e4998c543ac7ccdc179d6a212343cb4a00cd32d25": 1,
+        "66f839bc13d01979233f94477ea1634793987bf51203c2529020309dcf32b885": 1
+      }
+    },
+    "package.json": {
+      "reason": "Vendored @myagents/agent-network-protocol dependency and guard script names",
+      "lines": {
+        "423453f9d62735dd7e2bcb71870cbc47d66c191d912bf08279ba4fea46fe7e9f": 1,
+        "63123c96d07811615c0e846e4998c543ac7ccdc179d6a212343cb4a00cd32d25": 1,
+        "676074b442a7fcb353c5635c0536712076be5711cec82469d950c8ec46de6098": 1,
+        "7b02b0c22d20fa2ffdba747aca3883925c107f789b752bd7299775a2507c4067": 1
+      }
+    },
+    "qa/verify-windows-candidate-upgrade.ps1": {
+      "reason": "Installer cleanup target for the legacy document-worker executable",
+      "lines": {
+        "48b204611d4d0654d09d180207af409ed666e6fe2e1bd8368c1e7ca0e9db6cd1": 1
+      }
+    },
+    "scripts/agenteam-release.test.mjs": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "7c85607c1b004825b191b683be97b471fb315de37b6a1288ddce09696aa0eabb": 1
+      }
+    },
+    "scripts/document-worker-smoke.mjs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "2f70d4744653e497fa8aa2f2962a6d759cf1184b841dc8933121c2d2a54a03af": 1
+      }
+    },
+    "scripts/esbuild-bundle.mjs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "8cdf5361342a233f257d9e3bc975009bb30bc9cd08c0c92b95dca5ebdd7af36d": 1
+      }
+    },
+    "scripts/fixtures/native-quit/main.rs": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "2a609008d01e24bcdb00ffde671a517af24bf510c4d6dce56e9c848f494990f1": 1
+      }
+    },
+    "scripts/fixtures/tauri-events/main.rs": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "1a463c9818e32dd5f56cc62aab2589e4aab217e8f26d311588b6547bb46a3392": 1
+      }
+    },
+    "scripts/import-agenteam-profile.mjs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "b40e69d25aa0df7d35e5ba1fe8f6c67450660c7a693b220f9b6c744799b58497": 1
+      }
+    },
+    "scripts/server-bundle-browser-host.test.mjs": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "bc769bbaca7e988aecaa775277918e4978b02efb4c24d7bbc3f69b4d3a21881e": 1
+      }
+    },
+    "scripts/verify-agent-network-protocol.mjs": {
+      "reason": "Vendored protocol package identity validation",
+      "lines": {
+        "6cd6a8c04f903676ba6e6c70985f1401bf75c676a9eeaee049c75250a19c3540": 1,
+        "f8c66d2fcb5a71a142b98ba7bc0165ee8e529004e50c29d9193c44f660484916": 1
+      }
+    },
+    "scripts/verify-agent-network-protocol.test.mjs": {
+      "reason": "Tests for vendored protocol package identity validation",
+      "lines": {
+        "2e942d412b85b8d6347551d7441a46846cd98d39e2a6e939b04919ce4b357762": 1,
+        "41c304f28012ad4a94e8150787fc6aba15173cc91d1fad8a438c9158acc07704": 1,
+        "5dd362ae4a11b81107bd53d9e81809e45f11979260f2fa71ab78355e70a34e80": 1,
+        "e649099fb6c29b83676f493fb39b5fe7266e1e31b13acf8a2ce34efeb5afe712": 1,
+        "f8c66d2fcb5a71a142b98ba7bc0165ee8e529004e50c29d9193c44f660484916": 1
+      }
+    },
+    "scripts/verify-sidebar-alignment.mjs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "6ea6be3a96cedaff455d5f0e023bf0473f3f87524ca8fa8b052ed816cfa9fd62": 1
+      }
+    },
+    "scripts/windows-node-runtime-install.test.mjs": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "2a0706efcde7deac1f2e32dae30de700e6446c2aef1f133695da8e203b2f9ae8": 1,
+        "4851a3b9b7161ca85de49a73117b1f81a6ee372e29c27e56747bbfc2ac5c0247": 1,
+        "ef4d304998125218759cdf16f23fd3112d117415ed541dedaf2f64a1f83961ab": 1
+      }
+    },
+    "specs/ARCHITECTURE.md": {
+      "reason": "Related Agenthub repository name and legacy DSH doc link",
+      "lines": {
+        "08e944c5a1666e04a29d556bc2816b3361c2daa66c3a424b95016310fb430140": 1,
+        "7068cccf6733c461f47f03e5a622e54b65f2a40cb5f21d26498083b521d2b2cd": 1,
+        "eef2a917d3e5c7dec9b78adf64d94ae4abc1d977e14e2620b7d19cebfe3e7538": 1
+      }
+    },
+    "specs/guides/chat_sse_recovery_validation.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "36566803077fb226f22f543a125837efd757f368a4f43b85cc07ed1c7bbc0841": 1,
+        "b72775b6d07466e13b98699df387550f30a827f76311aef2fafd107412e71a17": 1
+      }
+    },
+    "specs/guides/linux_build_guide.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "9dcf54d74e877d16ce46f96dcabc255b6cbc1e968aa5c3533467df4e4e7106e1": 1
+      }
+    },
+    "specs/guides/skill_marketplace.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "269073ac9868c26dd6ef0d1acefd291634b8bfd284411b51e49dbc6c7dd26462": 1,
+        "b256dd3e7e7bf38870c8d20472b3ab1a1f153a64e82266df6e0beb993428acd6": 1
+      }
+    },
+    "specs/tech_docs/agent_network.md": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "93551de798149b651d04b07179ecb725cac50401192487959067d152a924fe04": 1,
+        "c883711c2a3ee8d100c9665725ef3ed3cf46f5a08e41c9a4a314903ec5e28218": 1,
+        "d9057bb69853f30d7daa01fd2d7c8ed5098dcab6478bf1fea79a7404a4f54d4c": 1
+      }
+    },
+    "specs/tech_docs/analytics_design.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "3224ace47674858338677af8c1e33d428a7a2afb95964a814da05c72144b5ac8": 1
+      }
+    },
+    "specs/tech_docs/build_resource_preparation.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "3a444440455e3b8ea16f8db0b950006fc52541db94c2e9584327fb845efce9da": 1,
+        "d316877b343af7068243186401f06b2bf858c6b9136fe16a72221e611a6bfe9e": 1,
+        "fa6629ef65445128f3ee77fbe591077c6575762c61f2358931c04f1b395e0151": 1
+      }
+    },
+    "specs/tech_docs/bundled_node.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "aaf6b34cf819490760cf2d8f5d9ece8af87fc2ef4e0ee89cf13a73cdc17b5fb4": 1
+      }
+    },
+    "specs/tech_docs/cli_architecture.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "00caafe3a8ad9f44bef6ecf7439d4d0e93d2bde93cd4308fcc58478d7f2097f8": 1,
+        "261086644e899db8ddad31a722f24e9e77442470f306951e2b7588e6ecabe7f3": 1,
+        "3159f9646a8a95e1e2fd7a034e110a3334a67b9c00f48523198d5b027dc232cf": 1,
+        "5797aaab9e20932996dc516c198280e913cef91ed00957344f66fd3de4020a1b": 1,
+        "6fd57ac4cfca30cc13ad0457e024bfa72d46547db8ce9e34441cb982195b8a87": 1,
+        "82eed19dd8272f57d97286f8f9f6e8a44c30fa572c31d5983ea50b41f20e0172": 1,
+        "ca793807402a936d73b12988b316f3dd02eeebb984cb14eb01f15407787ef087": 1,
+        "e5fcb77534b367c5e6206d064b5e662adf077180619a9f08813ce65967cbd8f8": 1,
+        "f495e2fd7195a8a15df555dacabf49a19625d6b53704ca37574d794ddd5a89bb": 1
+      }
+    },
+    "specs/tech_docs/cuse_bundle.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "e437d1f83f35f16daec38b388763d347795d03421653400a9863ffb0a2910d74": 1
+      }
+    },
+    "specs/tech_docs/document_processing.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "53e664afd427c15b4906df87bc87efa4e0e52c49ef98aa35e077d0df047cea8d": 1,
+        "6decef8475e2101505df1ef4b91a09f485688657042332892121f46b0d92ddbb": 1,
+        "a12d58f59694fa77c673b325a4e8879378e988bd7ffca36cfc9086ca89b9e9de": 1,
+        "b6998ba9a3d9d7d7af6a530ac0cdf789117eec08238b8471fbb5b3815bc62938": 1
+      }
+    },
+    "specs/tech_docs/i18n_architecture.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "ee3c9b63132babad0e809275991ef07a928cda150ef98f803c48667ef854f098": 1
+      }
+    },
+    "specs/tech_docs/managed_browser.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "c93b9b361f6048d3adc98972b25ce0e9ea761e1e237b07e4dc7d5e338b4dbfe7": 1
+      }
+    },
+    "specs/tech_docs/managed_cliproxy.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "5a718195137ba242dabe9fa4bc627c8dd815e8f47445c9ae33b3c7e04327db9d": 1,
+        "8383cd3c725b53f10d1d27214c02c0ac9c63f47d06f1ed7db39e6356d9899931": 1,
+        "d1a3e5653a7403a8d83c481549b17d70e9b3c73b4af7c6c4ae66f3dabf0fca7c": 1,
+        "e48b8ea3b44b29f33f09e9b730058e0c71e454bad11b4964de2bdb31a80145a4": 1
+      }
+    },
+    "specs/tech_docs/multi_agent_runtime.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "0377826a2f051c6efa3238729a4f7b50820f7434b1f20c193e8345468c8fcbd9": 1
+      }
+    },
+    "specs/tech_docs/pit_of_success.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "05d13410c3f46b5d19c093b61f50c536012a43bd78c82ecfdfbafb455d38c938": 1,
+        "23e20b37871d108693139c5c20fd17c0eedbf5e0204d5a30c9e863252217c815": 1,
+        "530a3238767e9dba9add180ec9681226b5d4e194010e3a52466c13cda93de869": 1,
+        "a60b822f027bd5714c811c5a33237a060c817dbed13b29b87679c689576d4dac": 1,
+        "b2972b33988a6bacf069e1961ea278a3206871dc3625923f2adde8e758a0d934": 1,
+        "c8ca4d53c313ae11d4bce2c0c521f02a9413312b354431aef373afec23a5124d": 1,
+        "f616b9691238220a75c2e568afe233f28444dc02b22aeb4cd440b246037da035": 1
+      }
+    },
+    "specs/tech_docs/plugin_bridge_architecture.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "3a4872d879fb42d9564a095bb83444a1b04001258255044e7e01997c86b8bbdc": 1,
+        "6d602725b04c9a4864df52d8d3a8bd885359e9c3cda21f74e964a31519c2c5a4": 1,
+        "9a6c9d61364e8b69e2aa5089f434bf6914f527374c1a550e80441de3aecc97a1": 1,
+        "b3ed133ed5a7b277e5000961277ec9d9c6e2e64225df9bdd4a8e7d601769e689": 1,
+        "dee38f246c3ab40dd41cbb10d241f605f682d22945c3de97eca196a505730f88": 1,
+        "f2727dd661aa43ce5b85d68818047bc8cb9f8e2a29e5419764d381a0fe1fd823": 1,
+        "f9f19759a33865779972dca517a35a6659bd9daa59a9bb45cbcc63aa13c09a16": 1
+      }
+    },
+    "specs/tech_docs/plugin_loading.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "cb30a3421cbf21a5225591b42937862a374279684b5bfe65a8b32eaefa48a224": 1
+      }
+    },
+    "specs/tech_docs/search_architecture.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "53b5d0052531e76df76eede5aacb43429a985a10d7f361a55d15a2a8065eea5d": 1,
+        "687ae0c6cd233fbfcc2d054188570d6ed886f185b0bb7162505a16b868896d0d": 1,
+        "a11c3223d172941f2a7d29be4db91d9ac4644ccf8c384b595b10db79e5321abf": 1,
+        "b1696789d4dcf94b6a1d738cc310b385e1c537429511d949dff86d45c5bce2e9": 1
+      }
+    },
+    "specs/tech_docs/session_architecture.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "a143ee3238fdbcc8967a6ee006240d0ccdd0d64b4c568925ebcf6d9457222c57": 1
+      }
+    },
+    "specs/tech_docs/sidecar_cold_start.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "8edb18a9c4350b61b3b09e1c6ba4158301ca7a40b418c7b070515bbbfa834ea1": 1
+      }
+    },
+    "specs/tech_docs/space_cloud.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "1b89392cf8eb800ae3b8d37e5dad24b0182c21968e8f7da30c041005b802c728": 1
+      }
+    },
+    "specs/tech_docs/space_issue_delivery_protocol.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "1ad049c4e0893001de09f33956f4368f54aa6580e0c202c079bab4aa6346e760": 1,
+        "3035a9faa35b0dbff3e4a801e2b1b289a9207001cc47b08b4af7d90415b2e20b": 1,
+        "97aca50b87c2c894a211e39d7e777c42f6115dfaf7f6eb5817cb0675448b280d": 1
+      }
+    },
+    "specs/tech_docs/system_prompt_architecture.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "bc6f15f12fa8bfce0ecf74787ad084ee5986ca718fd6cedcbed5f649d956b439": 1
+      }
+    },
+    "specs/tech_docs/task_center.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "27d6c5f4d4b6830845a3f3cd186384d008cdb52f40f960176e3e15c84ae20ac8": 1
+      }
+    },
+    "specs/tech_docs/theme_system.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "1d7e6f73e1d0e12454a18dd80b15848fdf91b94411eaa679ce8509ab3ab79113": 1,
+        "219ad7e46ed34bd287b57ee023c6160e97b6b99ce3c6e595f00a498bb4fc4f3f": 1
+      }
+    },
+    "specs/tech_docs/tool_attachment_pipeline.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "49dbc01c40f85a1c99abe73c071154deae837d969a8aba12e580d24be96d2091": 1,
+        "c51a2873b1953e707d9775247aa1c72c45ef5526c659d29d9910b43ac1335053": 1
+      }
+    },
+    "specs/tech_docs/unified_logging.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "0a53438f85743350b29311f684343952157a44995c7d9f26bed87a8976d87a3e": 1,
+        "17e16b2241f07f8407f4d596b418b7b5427a1ac11e4965fa8f4b6b069796f9cc": 1,
+        "1b14e562209a1121b893de9b132e62888cf7a36d39d7dd46f2f317738233b8b1": 1,
+        "298dd4571a840ab93bf4b64b6f4c94632b2130ef1acede910bbb008e02c96de3": 1,
+        "2adb6e58855858ec57c624fd07ed6f81ac0e82b46adfc1273c823aa8fc5d51bb": 1,
+        "544a9de19e449ca6a25291137c1db9865eb30f70ef5148de4ab4c0b41d36d6db": 1,
+        "5c11e92e5e38c4158ecac8d83a0db9f1e96a9f9fa5597ce306b4170140b86114": 1,
+        "60ca201d37d16fb8e9a433401e8728eaef6e1d62609fb2ddceba57ae9537cd94": 1,
+        "8017f1613f4ce0f55f8be20ab8de07138af4005c665107705cba41ee054da05d": 1,
+        "cb30a3421cbf21a5225591b42937862a374279684b5bfe65a8b32eaefa48a224": 1,
+        "e4550c202e6316608185183e2a01cb0f0b9721bb7ac7a8705e24d8c452bf31d1": 1,
+        "ed9f8b0b290f2aacb15ef88c3dec9ed7c1c1ab0ddc0feb3767f8a76c375a3b2c": 1
+      }
+    },
+    "specs/tech_docs/windows_platform.md": {
+      "reason": "Documented legacy compatibility identifier, provenance, or historical note",
+      "lines": {
+        "524659642a1b3cc64c99a0de5ab5108943e54128818dad0e2ed51acdcf57af4c": 1,
+        "a7d1c6243dba684e2a49464c70e70040d1367a37fa8c363dec1de6698b0f014b": 1
+      }
+    },
+    "src-tauri/agent-network-protocol/build.rs": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity or provenance",
+      "lines": {
+        "3e68d4a685704ebb11d660db823eadbc54020c99b3badf98c5db22a8b8efc135": 1,
+        "872a00fa208bd82b4c8f8703413b580e01c05ee011235c6054c6e1a248797fc7": 1
+      }
+    },
+    "src-tauri/clippy.toml": {
+      "reason": "Legacy log directory path documented in lint config",
+      "lines": {
+        "6b0e197c1da8add797ce2e42b7345c044b053fb5c3185bbf92f82542ce12b0b3": 1
+      }
+    },
+    "src-tauri/document-worker/DOCUMENT_PROCESSING_NOTICES.md": {
+      "reason": "Third-party notice provenance for the vendored office-crypto patch",
+      "lines": {
+        "3f5d1c1f2cc4fea3a4c4f58fc54d3b04b3a014c86d81799362aa9a22a4274d08": 1
+      }
+    },
+    "src-tauri/document-worker/src/pipeline.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "aa2b099685950e4e16a63ee9836e011dd6e55f1ccdf416f77b7075efaed86855": 1,
+        "d8ef9d919b191c729f862f7df87eaa6d30bf35f0551e031a5341e6b9d86b582d": 1
+      }
+    },
+    "src-tauri/nsis/upgrade-trees.ps1": {
+      "reason": "Installer cleanup target for the legacy document-worker executable",
+      "lines": {
+        "1feceb52dbd0287392167202f21a949ceba626f224b61543a95ae0d1cca8e84c": 1
+      }
+    },
+    "src-tauri/src/agent_network/crypto.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "18d5e5699b247636231d6e422816be11c0c28ba2e0d659e2d6b19985e672f9e9": 1,
+        "1bc608e634fe3f98a2907712050278fa06517c02a91f0f452c8736e4ad8cb840": 1,
+        "3edec5f2e9ca07a9ba775b677ca2112f3ca737c69f79b95d98ae41dc1144de55": 1,
+        "c06b8b5a164816c0b81e348bdf844bf6193004b15604f133870a04f46d9913af": 1,
+        "c7f74f4fb7ca98bfd777c3e960ea7bb0a530195f847a56c646967b90cebb5847": 1
+      }
+    },
+    "src-tauri/src/agent_network/jwt.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "1416c510ac75fa762ad7c7b985961a67adf2f3e9dbedc2691cc19285d63d73dd": 1
+      }
+    },
+    "src-tauri/src/agent_network/transport.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "3a11fb8a593e23395f80457db1ca69861184f45f1162bf649e2dac1b750c8a59": 1,
+        "700376b827992499cb92c6cca023a92131a03c8ee271cc041f3d7b7f11636c82": 1
+      }
+    },
+    "src-tauri/src/app_route.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "3fb0da8afe571d17a68ccc0249e86857f6f78cdfd9e20475d65faffe10894153": 1
+      }
+    },
+    "src-tauri/src/attachment_protocol.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "530965843fae03b90f3b03c6423dfa2eed2fc27d15b7ef294e22ea3854c8cf76": 1,
+        "6685438a31b2bcf322d5d50eaa6767ad854019ca4a3ec19f761dd53e5e603ea3": 1,
+        "79d9b96c7bec68931637cf7db8d86bf39c06d73be9f1c29c8946c93b3af06c90": 1,
+        "949a4387319d32f8f0f2d25706358544c8de1ddc447ba29743743aef601e7cf3": 1,
+        "af0f62a63b6227627c7ce087a6cec21d5f22a5bf31e1a65ea0da1cb608f82ca7": 1,
+        "b7df165d356a1d4f9bc9c5abf2cd2e0c4ca9897a02f32b32fa84d1ec7aa721f0": 1,
+        "bed8fa99c7fb5301100005bacb7551e179309f01661651f0b2fbf36081ccbe39": 1
+      }
+    },
+    "src-tauri/src/cli.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "1299c06ee6822270126a152de6e979b414ffb6f6d9bd1af18ee97617dce15af0": 1,
+        "166f14b609e291c9899eff8e30534793b4b9e82bafbcd29b95307f36fe57ec75": 1,
+        "3d076b47f64a0730f42953fb1b4267d0d6b7264b6adf435233c0c2f789100f69": 1,
+        "56788ff9de4cbe83a517835fc13ba934a531cbd87a4c1c3eb19df460edf47d2c": 1,
+        "7bb461aef1e717201b333814b8d1a5e4714437830544f7705af6c219f849619c": 1,
+        "81c5b15f4aef78b8816a35307f8233bca6d70db02c4034b84e859c9bd94bdec8": 1,
+        "82c7b93b1af9ca20127b557f39a563aef854ec60757d64b75a3cc13bdf0b31eb": 1,
+        "afecbd778de0465c01fc835113776b4c81ec1684d910d44b6566da94c87491b0": 1,
+        "d3c092d8d96f44364b950c665eed8a591fe966940c9c38a1cdb3f3247784a6da": 1,
+        "d68ba45c6606a2062478c68ab6b8aa079ed9f6b33ba35116388cd50b296c4819": 1,
+        "de371197bdabcffb7689596fd0c09f20174f3cd7c767f59a782c7d922e9f7296": 1,
+        "e16403e5daaff782c809a5ecd7d83b315c2e1c504292ab2a1d1acf53ba9f224a": 1,
+        "eb7db20e9b483ad55aa96460cc9a3db6f5e304fe56c44986d970cc902654b89c": 1,
+        "fe5c645ce78a87c741518f35b52f2fac1007fdeffce65678e4620a98993304fa": 1
+      }
+    },
+    "src-tauri/src/cliproxy/fixtures/upstream-signed-manifest.json": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "0b6d7090049f6d9f0ae7805e00273fd86ed36abc6ed7eb48bcb3fc12cd01f7de": 2,
+        "2685c0c1f38d75d56ad8a84d40ab0bc43e97c05f530f05ddf6a7466458622552": 2,
+        "c83a2a4321cf5e74a788f845f6b964ee4ba035d7e7df4cad3fe984aa65cfc056": 2
+      }
+    },
+    "src-tauri/src/cliproxy/manifest.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "817dc866e91c390c59db0f02b9313aae331ed04e93fbb182a35fb35fa29d53a8": 1
+      }
+    },
+    "src-tauri/src/commands.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "04611d5c3a135c2d11a44fae16e17c072d2becc5f535d71b6ffdd222d1ccc61b": 1,
+        "06eb74557d1ad7875d8bd2bd5328c68db2fedc105745290c48d0a3701cad42c2": 1,
+        "0af5e020c01b84d4e464e36b2838593ad10af17a871291e343855833ae50f3c6": 1,
+        "0cabd026cf6c9bd26765d83c4a053fe7ffd4146f1c52a684625984766912601d": 1,
+        "3a24cae4fe332294d7f163205f244ad6da11a7d16ccbea77ed36c71e1f45e0e9": 1,
+        "3e297104a18a8629a45518f5ab59a8b1e7411e8895b9b21739690476bef16348": 1,
+        "5ee2104eb72e28549d9c872d99cf70cbb49036d9015b065537f218d6b059b420": 1,
+        "6c2b803402a22f45bf47666cd20a13cf27b0d5151666b5324ade262d150ab343": 1,
+        "6c3914cabaaf65f43cf45d6e82a5f8be57b7c475075c120f3079f0579f864ed5": 1,
+        "845451185effee80d245cd84c307b75ee123a0bc20cfbe97348d739516b96a5e": 1,
+        "a08abeace49775a99bc70a7abbcbda787e37eb93242990b45d663f3469a36f6d": 1,
+        "b22de40324932806e0bee1e83090470341107dc0bc38dc49f0779a9599556bdd": 1,
+        "c9a9d73275928d7f5a188ca28073bf34d3c2c23301ce5a5487ebdb67d872ad68": 1,
+        "cbe42a5e0bf5efff9faa97b4b980e2dbb7165d24c9de60f0c2e3d352b750772b": 1,
+        "cfbe2592c1716c5fb6c534fe2c9824b3cd7ac035edc00f01cf580acfed0e8d15": 1,
+        "d57e2e763d5b21b9bd9c478299ee6ecb1965256c41ecd7da6e7b9f5b43460437": 1,
+        "e589fa991584b1dcc3a997dc14384e2eeb612d7ad14217b13204368efd40bf43": 1,
+        "fb62ae5382ed4d052d9d81c3c0406742c02f137b98a6978bd9dbfa66d26a7258": 1,
+        "fcebb5ecabaad27fd74d0777546819a4ed738df5ac702e6d63a41f73e2ce69be": 1
+      }
+    },
+    "src-tauri/src/config_io.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "39412f4d7a85e7350ca7e67d282b5d3c326008ee62211d5e2f24ed496754b2f6": 1,
+        "5ea5464f4231e776b713c934978b0453fcd2c22787c3b9ef5d109ac2f6779217": 1,
+        "ab01224483e10a21cca8d5d6e436b78bf7f038d656d2a0966c63b9d1da891298": 1,
+        "c031c3ad5b7b66fbf9441d51e9b7af3ccc12d278b8394eb38b9b6aba52df51db": 1,
+        "c2dd3ad341b2bab5a221a948b37e956b80ea1a3b268fe4f4cb181c5b7d8e3321": 1
+      }
+    },
+    "src-tauri/src/document_processing.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "214b353758a9189d0835428cdad866ebcd90bc51728d608b8b07b0f01e29bc14": 1,
+        "21db6b11acfc565dea9b047be5f7e698a322fb71f52f4495699e6d59dc08f615": 1,
+        "3b1dfb516088bfa805308cb9261caf78316f105a6e93cbdd70640b88c0a48f6e": 1,
+        "509cbd209d2619b8cb57eba3a4c51486f2e099de2c29fafa9a9879754e627501": 2,
+        "5a279ad14fa96c795d9cc10d2999c4615dff5aa4689bbbbffde85192017b7e65": 1,
+        "95376f6d9a07d63648976243ebb9bb912f17ea045c23e94d2437d8a16e805376": 1,
+        "aa8465e5daa3d828daa9d516b28d0d286c17323552df221c402bc486af2263a4": 6,
+        "e6da9be3c0b7ca1be30d50f2557375d281a9a23f12a0a56eafe6b3b48ca5519c": 1
+      }
+    },
+    "src-tauri/src/external_cli.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "45c1721cabd609e17c0c7a5f271c2cc660d41cb81b0376032b481bde8d119598": 2,
+        "7bdc4bb5410a7ba5542e08d37c2d960e516bc8f2ae20448a7046ba4921284569": 1,
+        "8ff0ad1b69362ee6eb2eff5747dc71cc189eabb479f06ef0f32e7d0ecc5d2184": 1
+      }
+    },
+    "src-tauri/src/grok_auth/oauth.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "50180ed80e37b390321095ec2fb6bb8d3468c5214dcd24aae74e3d4090490e8a": 1
+      }
+    },
+    "src-tauri/src/lib.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "443584209c8afe31da3e756fb0b0dddc4f696c67d105189033af0ab18becd75c": 1,
+        "454f7c6c695d94f1125833bc8dc4d52012555dd89883f253df676a450697f371": 1,
+        "54f7d4d74bb8f48d96bb34b63ab3f031690afa58e98b7f50e7e01027c1911d0d": 1,
+        "6a32155e6eb414409e0ed5ecd8a4f659fd1a51281337fc23606afbc0f635fbb1": 1,
+        "80002d0eafb4136085a87d9a8abd5449ac17c1fa6260c88e2506c284dfeef9fb": 1,
+        "b11a4d9e678425472ef413a084223c27e1db2814f21b0e2e488f5dc0258577fd": 1,
+        "d62e5e59f9ab6f364dba18185dc0623f0ee1c0f0ce10a2229f17a138a0177d2c": 1,
+        "f43afd81d8dda6dcfe73ec491db0afaf0f48eb94e10d0adabbb839ab13ba912a": 1
+      }
+    },
+    "src-tauri/src/managed_codex.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "b274cbab7dd2d041c78d5d7e0c52c70db2d8330a0be7e4ebedd373c178ceb605": 1
+      }
+    },
+    "src-tauri/src/mcp_selection.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "4bb94f70d71d01dc6d106bb3d4156579a71f2224efa29197b32436e290496a10": 1
+      }
+    },
+    "src-tauri/src/memory_auto_update.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "5b6e993c4941ec0b2c51b5f1b1ed85897fc7ce1f61b4ffd727dc1f18fd79afdd": 1,
+        "83473cc6771cd3041fe345e7a32604423ac75f111998c51f72ff2cff317d8456": 1,
+        "e50220179ae7ccb5f0b29b96dff8c1bff58bc0d775b5689c4ea58fc49f2d3e52": 1,
+        "f52cd33372d81b4d9e12b99a0cd790bd5e873bbc985798984eec2c47ec1c500c": 1
+      }
+    },
+    "src-tauri/src/process_cleanup.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "4855b95ba4a6a27221a497f57819d6897218fcbe314d82d24fa05aa223f42eeb": 1,
+        "7407d870cb386caa022bc6437ff48c1e4db5bd7ff607bb289788b791540050f0": 1,
+        "b98884bc1297963d8885356873e3cfeb946af78715b880f0b92d27615f3051e8": 1,
+        "c28b6a7277697dda4b060eeb7bf0c833fdc87062d199bf01c93ebd442e04afe2": 1,
+        "c7aefe1f662550978a7f3a0bcc9856c2b28c0200939a511a95fd6fe07d8617ec": 1
+      }
+    },
+    "src-tauri/src/sidecar.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "ed9605d526c2d8d1e11f076e5b4c11a2c97cab9d16fec4e99f35c7aedb043f9d": 1
+      }
+    },
+    "src-tauri/src/speech_recognition.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "19ad215b591f51db2a592d726763e4a236e1e6edbfe0d6e8442567b093ff5eec": 1,
+        "1b86c1a7a47d21e9a9bd75c26e509a210d60aacd4b705cdfff69f0b7767145c8": 1,
+        "399f05fe033cb35ff3ab6578e26ab92d7a084ad2fc31a31b0aabf63e6bc94d0f": 1,
+        "645dcaeb10ca679a351e87cd79d0f91ad9f97ed4d35bd05110131a122f99ab50": 1,
+        "6c3fee4f99f0edec803d407ab73b6000b0e41c08e97b049240c3595685a6d80e": 1,
+        "c9030885a7843c68507abf342f8828af0501e2e19fb6137e0274ae7dc266f5bf": 1
+      }
+    },
+    "src-tauri/src/speech_recognition/cloud_attachment.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "6943ffed993472d2b506286981853de6145dfacb0239fc68745c75e04951ede5": 1,
+        "b0b107e2a45308411a84bb82a9e2ba06ce62e9f8d7d9f8f729f2d9ff36be2590": 1
+      }
+    },
+    "src-tauri/src/task.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "3aa25581cd6500d7e8061f47e0fd95e57cdf1aba30f9f974ff58b1435dd633f1": 1,
+        "7d75ddaa2c8d1d008298b36ccdae06ad34bedf99fae2a48fc2ef21eb793024ff": 1
+      }
+    },
+    "src-tauri/src/updater.rs": {
+      "reason": "Updater endpoint check for the installed app identifier",
+      "lines": {
+        "51a0072732e70b19a1ed5203d3c9dfb0ac7d0ef8b7664361125ab580282dacf2": 1
+      }
+    },
+    "src-tauri/src/workspace_files/legacy_files_dir.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "0486fe1bff49d2bb3d2f04a2c3639b43847fb407cd14b4e096f04b8b70ea6cec": 1,
+        "0c84036492ec40fb920b6a8a83e8bb4a87ba0ea5eb439d4ed4ad4826d799a8cb": 1,
+        "0ee8692fa5108917c0dd2205b1954235353da5a066d7b10db56ef917c5fa4d54": 1,
+        "2ead99b0d79171bb9989d44a95719d24ab2b53e8dd1439ac0ef926ce9879b1ea": 1,
+        "729838758885abd2424536c6587044cbc88e012de63ec9ddc9d06d157034c8e8": 1,
+        "7663724be6c0b9373b6c335b7454d8a4cb296e3705a0bd5d88fd4e885959b921": 1,
+        "b160ee4d533f7bb6e81d90176d39675dbdafc113fec320454c400a0b324d2911": 1,
+        "b53e3e8014c7b685a6d2556f3b1ecdbff4e10b0f8da082fb22fe507c21176861": 1,
+        "c10a8981118d178749761508f79a266ebd0bdb172282a154118454d41dd9d369": 1,
+        "c602f39f0fbe3589e4ca909a3e9df5dbc260ddb91bb75e1741aadb2986444133": 1,
+        "d8e0a79bd20f2779c73eacae230a79cc1c4c88b9e6f8bdf560da70235a2a2116": 1,
+        "f0f73934ef8855cf09318bd8f8a39ed0c001bfa67571a0b05009605da59bdbb7": 1,
+        "ff56622e9a9476c8ccb9edae2e1c5bcf0a72e4e41df1523123ec76d08a78e47d": 2
+      }
+    },
+    "src-tauri/src/workspace_files/mod.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "a44051003fbbaff74a780837bc8fb4334d23ecae5138d2bbbfce5f188d776095": 1
+      }
+    },
+    "src-tauri/src/workspace_files/path_safety.rs": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "1602dfe4a0da0b87cb1cae248ad172c8fd4dcd9c4a494b516fa039a8dbc8d388": 1,
+        "8e2557222b85cc79448bc8239d53e223ef20d6c2c85836f49c9ad1f8a4ad1caa": 1,
+        "e2be1dd8cbcbce26505876e1f8bef553e43c8ecbd4b30af75f881e65a0ad0ee1": 1
+      }
+    },
+    "src-tauri/tauri.conf.json": {
+      "reason": "Installed app identifier locked by the release red line",
+      "lines": {
+        "67ae6166ebe17472f558c70dd74ced225025f8f9ab25ac8501774bd3a873c199": 1,
+        "d172663cc03110cbb526c7145a5c15728bea157f24a25c06bcf8a01d8742b87f": 1
+      }
+    },
+    "src-tauri/vendor/anydoc/src/render/markdown/mod.rs": {
+      "reason": "Vendored anydoc mode comment noting legacy behavior",
+      "lines": {
+        "ea6cf24559be97c5b08457bfd9a4fd2a0f6e240cdbc3cd97efd25f1f2c32902c": 1
+      }
+    },
+    "src-tauri/vendor/office-crypto/AGENTEAM_PATCH.md": {
+      "reason": "Vendored office-crypto patch provenance note",
+      "lines": {
+        "09cdcfc964c0aea58098c592812c0d49de9bdd457aa898a3c3459df7f6f7589f": 1,
+        "5d84e55eb7ca6764060ce47005976ce2d61549c62f1b1842a8b45ff7aff51e52": 1
+      }
+    },
+    "src/cli/agenteam.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "583fee12b57234f77bfb419136fba2e1eb82951d2a3750255e8ac11f3f634717": 1
+      }
+    },
+    "src/cli/agenteam.unit.test.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "d3f7761aaef84a7d9406f283bfeb135575181fad385ca498b68122afd7bb132c": 1
+      }
+    },
+    "src/renderer/api/agentNetwork.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "da8d00d31546104caea3860d216fb2c0230163dc9f13de3d40839df884469c9a": 1
+      }
+    },
+    "src/renderer/components/chat-input/SimpleChatInput.tsx": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "163cf2419cff1084f83ae6253d3b03e8e91aadc80005192797b81c7f12390370": 1,
+        "1f60d6786c7b14c1b90833696769f0f5b6ee24eb94b5527c09b9f6439dd5b16a": 1
+      }
+    },
+    "src/renderer/components/SimpleChatInput.draft.test.tsx": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "26351e7dff19e0120969cf0463bba4f30f1c793958697e89e396aaf830b29c57": 1,
+        "5404145cd89f7f7dbc3bfbeba227fe3506412bd3e551c4814f98d1e96a762d35": 1
+      }
+    },
+    "src/renderer/config/services/appConfigService.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "3102b998de8e0c92fa16938d20d2efc7ba403429c91f373bbcc06b449fb3c3f3": 1
+      }
+    },
+    "src/renderer/config/services/mcpService.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "14b33c4367ef92859b1961e7c9757d12fa9c7bce2f164dd0a523135d4f9fb3f0": 1
+      }
+    },
+    "src/renderer/features/agent-network/AgentRow.tsx": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "da8d00d31546104caea3860d216fb2c0230163dc9f13de3d40839df884469c9a": 1
+      }
+    },
+    "src/renderer/features/agent-network/DeviceRenameDialog.tsx": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "9b2027e0b26deb2eb00295eeb182efc1c327f8c63ad3c4bc44dd088cdeb1074d": 1
+      }
+    },
+    "src/renderer/index.html": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "15779048b99cbfa1678afaa6c1d18bc1e52b42007b4fcf21350ea61055ec7cb3": 1,
+        "f24d9d0083d3d58f59c95d2d348889cf23aff53ca1e2d174a10b407219da98e2": 1
+      }
+    },
+    "src/renderer/pages/AgentNetwork.tsx": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "046bfe9347abd8a96082c2edc1a6afd281769e3d0ccc44cc7e6baebcc9ed081c": 1
+      }
+    },
+    "src/renderer/theme/bootstrap.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "5b91df1f15e72a9497f7793266b84da82d0b46bbed3d8860600b0849796cfd5e": 1,
+        "9455e032acfc9917476ec900bd57cc6f9d331b6f18f7604774c3b58dccfc0c4e": 1
+      }
+    },
+    "src/renderer/theme/indexThemeBootstrap.test.tsx": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "5b91df1f15e72a9497f7793266b84da82d0b46bbed3d8860600b0849796cfd5e": 1,
+        "9baf08b5208bf6b56fc912bb7675aaae94e3a52374f89a5db8abc317c7e2b858": 1
+      }
+    },
+    "src/renderer/theme/native-bootstrap-script.js": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "c94f8a7cac53469757c4be4501cfcf425fec2b137edbe5fc5104d45d47d55553": 1,
+        "d0bc4e4acd40ec7a71f104c83751f947531ceb92a302100c1d9dfab6a73a3b0b": 1
+      }
+    },
+    "src/renderer/theme/nativeBootstrapScript.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "9455e032acfc9917476ec900bd57cc6f9d331b6f18f7604774c3b58dccfc0c4e": 1,
+        "e0d9a6faa72c684345f035c170db650bc75ee07b4721f611ab04576378c3514e": 1
+      }
+    },
+    "src/renderer/utils/appResourceProtocol.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "135156236bc6ca2d0470d0cd7736365cbd0ed1394359d5bdc6620a733aa60750": 1,
+        "680512e6bb499d1b108861c935d805c759a9ba809ed0c94c9f59d288f05a64b8": 1,
+        "a0b9ae2c96aa527c1d05d3bea8c8a9250ae7f1904257bf476c98e919a4593d93": 1,
+        "a0c42f7994ec9427bb99b939ce7f602c6df2643c4c2a6b68af21845309f07378": 1,
+        "d8dfcab3d1258f918a60542ddc34073597dcee148c0b4ba00a3f5b6b617ae4e8": 1,
+        "e0c4f44afd0792d00f71faa6ac9a8a0e7e441fe1487691909ad74c78638938a2": 1
+      }
+    },
+    "src/renderer/utils/appResourceProtocol.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "109e67209776e36bb1841d4960a97c71ea39e3339cdc8115a006d7834e11e1cf": 1,
+        "137a7894cabf0b16581544b565d45ae734093eb909b4c653fedcd64029feae7d": 1,
+        "39fc80a7fe11e9d5d9946be2a413f614ca38d973b9e2b5c3942949ab46fe16fe": 1,
+        "502b44ec1e6da730bbde5fa3ede67cac365447bf451e473785f171d43a3b4c04": 1
+      }
+    },
+    "src/renderer/utils/chatTimelineRows.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "3906c472afe3d38c4d119ce719026c768e9f9a7c13fd9c613c1f6dac9dbabd5a": 1
+      }
+    },
+    "src/renderer/utils/globalSidebarPreference.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "4a3470506296ae9c0b9ccd1cace44f845e4091c910d1de423dec9b7039fcb1c3": 1
+      }
+    },
+    "src/renderer/utils/legacyStorageMigration.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "4cb4dbdf4a85b14bba9e7c007572a5ec1e7f9894b7a1abb102a7b4f1c7ae23cc": 1,
+        "5ac405b45f92c4d7bf00282af753cf13149d28699833a0d0e99f5a8bcd49b9c9": 1,
+        "aea8df920147d1a24c37da8d4f8a436b570a3b4b7fba3b684fb97803595c77f8": 1,
+        "db5f0186bf2c981f404187dee403524dd69e24e55bf85b636ce6a7e7f2d8c8a9": 1,
+        "fec0df696e84e489f61b543f2b37864c38676c80054d1226b5b530b86530cc5f": 1
+      }
+    },
+    "src/renderer/utils/legacyStorageMigration.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "15c4a00f1aa739abf6c9339a2f096e3733145bc3f29bfdb475ddf719aff2ba96": 1,
+        "37a0476de163f7ecee04333d4e7e99ed891dd536bfbc3e154990b5d3696c88a5": 1,
+        "40ba89a6363e07acbec7bb151db2ec45ea723012f681d1788dbe8a7725eef260": 1,
+        "459777503f8da903c6f65e910e12851b0d1d0536ca917929d1369beddb8507e5": 1,
+        "52a3a6e74377e0cd14c547299e4579dd7332e6b3bc9cec6a4b2e34a998a23c85": 1,
+        "7e36d62f6430ca30a3166153fe06edf729a4ac92a2012d3e7adbdd9e9007f88d": 1,
+        "8104bddb8905528d3322070e0353e571528beedc07736d90c4e519cc499e23b0": 1,
+        "97de48b2e529478d2f295b2f1582a7593f116c30806e1e2427def9f46c1ceed5": 1,
+        "c7220266cfe2095ea53681c5290b8d9d5ecde3f23de46fc742f363b0704984c6": 1,
+        "da64d55fea941c50691d6284209ed2ed875ce26cea906fec583ee24d456a16d3": 1,
+        "dbd5d3f52208d55ae0960b15afe3e9effe20d20f874f3132ec134f9ac00ed3db": 1,
+        "e5f4231bd2994dcbf6d0bcaa85a9fdd4192c624b142704b2fb81f06724a085e2": 1,
+        "f2d75d81b2faf156476099af9b67bdc5980cca9d095456644d76f09e13ecf1c7": 1,
+        "f4c6594dba5af273a84c0631afaa79286af6bc919fa44090990f0b1782b3b87b": 1,
+        "f7c82c1b5921c220671ea632f09aecd8ae5adb68f92efca4ffaccace2d6dab7b": 1
+      }
+    },
+    "src/renderer/utils/markdownPipeline.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "fc89fbd46b4f4a420e6905e294d912ba4c70e36d9a2a07337c08f12bf20fb088": 1
+      }
+    },
+    "src/server/__tests__/codex-app-server-protocol.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "1df784f66f2a18b81837abc882ae803acf8d00817038e99a716f5b343fa29106": 1,
+        "70fa3e366f5bcb7e43817747047c445b1d00f38455342ece20b3086dbd1e6624": 2,
+        "b0f561b5201ab87c7c1b35b6bc6140ddb366e6e3e6ba262602702a9d951ebc6c": 1,
+        "e28f7dc37d66f50526d0f0fdaf2e07ff7d5ade49af16ded8397caf5bb9b4e02f": 2
+      }
+    },
+    "src/server/__tests__/playwright-browser-host.credentialed.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "788efee174ecd9d16891b8b8c142dac3e018f20ae71f045c001824e28c0ad073": 1
+      }
+    },
+    "src/server/__tests__/sdk-smoke.credentialed.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "e88ff3a6060baad23fca842d315b7345cefeb67881ab5f983695ac856e3f503e": 1
+      }
+    },
+    "src/server/admin-api.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "bf7a19803c5b7c577067ad6f5c74784ab7c1e9e014c3b1d3e1dd873e68670b3a": 1,
+        "d35869feb8a846a579264afca38bfaf7a2a7dcc7654038498975def26778e0f2": 1
+      }
+    },
+    "src/server/admin-api.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "11462bad6d6ef90e82764e9c89324aca1feb25e80a9ebe02da9d1412d3df4f17": 1,
+        "d78715dad40f333efe48999d78afd316bddafcde84abf2ff039bfd11994a8995": 1
+      }
+    },
+    "src/server/agent-network/discovery.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "e41ebc71f9a3b2d720c092a6a7c10aea9bf00d4b6e6bf81d717b8880afe5c781": 1
+      }
+    },
+    "src/server/agent-network/return.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "b0729c952d3ddf20522af2fce0600073f88df97605f561dff4d8c5ae885bd54f": 1
+      }
+    },
+    "src/server/agent-network/source.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "da8d00d31546104caea3860d216fb2c0230163dc9f13de3d40839df884469c9a": 1
+      }
+    },
+    "src/server/agent-network/source.unit.test.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "da8d00d31546104caea3860d216fb2c0230163dc9f13de3d40839df884469c9a": 1
+      }
+    },
+    "src/server/agent-network/target.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "da8d00d31546104caea3860d216fb2c0230163dc9f13de3d40839df884469c9a": 1
+      }
+    },
+    "src/server/agent-session.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "7cc85a539dbea859d4855806d3844d4a501f91becbc8c25a9077aa83ae2e6fb5": 1
+      }
+    },
+    "src/server/browser-host/browser-host.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "2d125d8be5d2594c90ca6f9f61a6f06511aeeadd56974a63c741f92c78ff3dd3": 1
+      }
+    },
+    "src/server/browser-host/runtime-settings.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "9ad1d7dc9781296a9de1b303e970ce37fbdd6267216c331913b73dee3ad1ab6d": 1
+      }
+    },
+    "src/server/general-proxy-fetch.integration.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "cb27691a1cc8f756755d4f54252cadbc4bb1b129297ce49493e7faaf0fb4a530": 1
+      }
+    },
+    "src/server/inbox/channel-handoff.integration.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "90f8187242ad959f9b33d32afce4b6b48f5e9716d7c1ba7ea01db079aee59647": 1,
+        "f88ad809fdc5bede06847b1af8427ae37a796d6281a7185e698f2fca8e44c2a2": 1
+      }
+    },
+    "src/server/index.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "0815db67b5d87a12e7015a1e2db8a47863d5e96fc0d231ad05bd765a6b00753b": 1,
+        "08a73fb5548662ac606563efa67756be3459ba5944deff11cea9038d935daaba": 1,
+        "1bedb71c16761c30e10e9ea7895c8ee6d276d900dccc63c20b444160b31eda68": 1,
+        "6b35c0aa4db60d842313aaf4d4f3ff36f4d056c0fe6aa2009564e0773a50fca3": 1,
+        "bf125d060fae9ea1cb6bcbf7d2343ec04b5deb5bfedafa7eb4ade986ff91c206": 1,
+        "ff11cc1809277831121dfffd0e52fe309c0fc3c3a21ef1c6a8dd517df9a48bf0": 1
+      }
+    },
+    "src/server/logs-export.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "546d13d21077bd5a0d4af554ceb8e80d2e67f1a0168003c7b773c1d118430f6d": 1
+      }
+    },
+    "src/server/logs-export.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "76af26c159010d584848e2bf0ec2ab2fd6325a2c26d5033f03325e98c6301eac": 1
+      }
+    },
+    "src/server/migrations/cleanup-legacy-skills.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "0af8ed3607a43414d90f235023f011d981deba8fe4b9c0c85f7d67f794c0672b": 1,
+        "48c05dfea21b516a64d63550ca083e3e36c8e63f5c664e5069019bf896208d96": 1,
+        "ae7cbbb271c8bd729f171275438a1ac8f02fae881e176ee1ab0f403c857efe11": 1
+      }
+    },
+    "src/server/playwright-browser-host-public-api.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "3ca5fc1b35fde129f3c7bd5c314545919820a08d8a84af3700909b7904eb27b5": 1
+      }
+    },
+    "src/server/plugin-bridge/index.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "f428aa35fa04997bb242bf85fa2347787239b969026a1d7ed46777a0ba35a324": 1
+      }
+    },
+    "src/server/plugin-bridge/openclaw-config.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "8219cc02bc8a995b84528e39f9011337047eb6a075f6261a7c858f94dd86830e": 1
+      }
+    },
+    "src/server/runtimes/codex-command-context.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "ed92aeedfeb9e8ee39d7e1119d0a345a7d74b41a6e3e6c33ca0708e6d74629d8": 1
+      }
+    },
+    "src/server/runtimes/codex-command-context.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "0b780f18e6cb11e6be56a001210c387d04bccc17000d24b231d1a74f750eb279": 1
+      }
+    },
+    "src/server/runtimes/codex.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "d5b0ff54cb39ebcc8c57d877135ddf2db92f066cb484085700891300a8fdbe2c": 1
+      }
+    },
+    "src/server/runtimes/types.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "ad79a95176dee0cfd8a9fc127f9f686deb41d3806ce7c4cf2ec9362ba123d4fc": 1
+      }
+    },
+    "src/server/system-prompt.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "012fffd0cdd4d24e25023050d1c2990cde420bb41f36eca72abb9b6b54bff42b": 1
+      }
+    },
+    "src/server/utils/model-capabilities.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "efe3ca671d4d8c32d66d7b7637d38922d6cba63e059610229565a08bddd7c22b": 1
+      }
+    },
+    "src/server/utils/path-safety.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "4c4e4a29f87df7a8fc279f21fde564ac71e1d8655203dbfef3b697c638b19123": 1,
+        "d2a8022c8e5ef8b3c13e7d37c1724f2b828b35c08949feeb4f986f8f9011383e": 1
+      }
+    },
+    "src/server/utils/plan-files.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "0d9cbafa814ffad64855e6e809f9c7adeeac54fa73406aa679b1a30f78f11ca4": 1
+      }
+    },
+    "src/server/utils/plan-files.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "449a480b3d37d26561f17d93d8cc9b0aa8e145b78978a346efdcbafc3114f76d": 2,
+        "8a8033434c731d2f9e5c3e60ace405e6af3f06a5dd690b35f8335e7bbe3b7b4b": 1,
+        "a5481b0bd016d1c391b69cccf1f394bdbf62b124631e66fa4804909cf94e8a95": 1,
+        "ba725a6a386cedea867cb94f9450c14f418b5b885ac901c8eb09a1b6afad64bb": 1,
+        "ca7460d30b46990856df94921318e6b9cde73316d54f62f164fe3254036536ea": 3,
+        "d9a777d892b0f67841578401d1ba4cef7257020ae12d91c3875420c785a167c5": 2
+      }
+    },
+    "src/server/utils/session-snapshot.unit.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "57e861d86d6d6bfac13fdb34663522b9329fd92b38acb177ef7cd65adba19871": 2
+      }
+    },
+    "src/server/utils/skill-seeding.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "25d17a38615c3580cd69c6ee92e2790f284fa25a9a996aa0e46960fff015908c": 1
+      }
+    },
+    "src/shared/__fixtures__/mcpSelection.json": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "5abe790191985707fc8fd853063285ca0c446b17860f481d3c43f52381bb8951": 1,
+        "c2b5ec8aa94cb30101914292be65d2d0c0148e5f63d13a20ec5785f6dccedf1f": 1
+      }
+    },
+    "src/shared/agentDiscovery.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "da8d00d31546104caea3860d216fb2c0230163dc9f13de3d40839df884469c9a": 1
+      }
+    },
+    "src/shared/agentNetworkReturn.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "343622f4b6e81f149b2d57614a66c3fc9354bf4af37f11291c2d1652d5a21d51": 1
+      }
+    },
+    "src/shared/agentNetworkRouting.ts": {
+      "reason": "Vendored @myagents/agent-network-protocol package identity",
+      "lines": {
+        "da8d00d31546104caea3860d216fb2c0230163dc9f13de3d40839df884469c9a": 1
+      }
+    },
+    "src/shared/appRoute.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "d878b9ef87ce22b0f58786f93685e116f11b4ada8b8578a7d78bc221db3b2c23": 1
+      }
+    },
+    "src/shared/browserTools.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "0cbaa5cd15acdc548cc2ffc8a104f97b183dc59711dff07070365ee66b991065": 1
+      }
+    },
+    "src/shared/config-types.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "25c1f04ada48b713be7469d9224b945c294620fb77469b602d7d3e08ba7ff6e5": 1
+      }
+    },
+    "src/shared/path-safety-blacklist.json": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "c3c218890809c8905053fbaff328a0acef71a05fa416670307dcb618767fbe9d": 1
+      }
+    },
+    "src/shared/systemReminder.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "134c3d1b0728aeb7f4e4b8e9bd622e432586c72e637b5a671a2003418b2a3495": 1,
+        "9ba2a9dde70c5428cc301b08fad730a0e1856aaefcad0d2d713e16caa598b749": 1,
+        "aed5267796f8e3014ced74ff4bf1e4271e5f2be6b353f81b5f0631cff01791dd": 1,
+        "e3b4048a86218fb919e1d0ab204a41c0634d37288ff7f4db2f5e3fe6f95e319c": 1
+      }
+    },
+    "src/shared/systemReminder.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "091ad173c29733cda030b5334d497c74ade0b18c2810f58d4bfd48ada66b5647": 1,
+        "234db2f4a261e0d72d57b0633400a632a6bf5f74d08a3067c650d8886a7d3a69": 1,
+        "bdcd9b28e517bd4da0ee8dbc0b5ab3162a27b49186736b0e00bfe075b1aa0974": 1
+      }
+    },
+    "src/shared/systemSkills.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "156d47ac57ad7f5311e7567e245f7b13a660039ab9c67943d21fc3f490d71a20": 1,
+        "3b3143b2d5b3c405aacd055cb78d1e0a54c5fe4235fe533c68e02e40e3d3611a": 1,
+        "3bb9ab62d52bb60895bd128436a4f06ba2105e233683389c325d53387aa41471": 1,
+        "61533e14137ed6887b76e4573f4f26972f719108b7eac8b4d79fd54a01bae134": 1,
+        "80098ccba52604b78afebc6df8f064777c152efd66e256d3e7cd95c81f8492ab": 1,
+        "9d2aa77e7fd5086dd62a359cb9872970e81f43b1e7af974d0547e57769a1ec94": 1,
+        "9f06d8295873e8c87a30a108070ef288b047b6008526a0eac2ad329f06470b7e": 1,
+        "befa5cdacb4de12711c2a69466d7f74851d67d9a5e44d393ff04d448ad686836": 1,
+        "e7b4027533dd89d23e9932852cfeaae3cceacd56f2fc7ddb06ae3c58f8dd121e": 1,
+        "ee4eba4882e512ac0c96811ebd9377cf0883774971a62563b5bc04f1b50cf6c2": 1,
+        "f5411be89fbf868a91b4bc09a4ae25535e7325dbe374409720023411964b32f1": 1,
+        "f6ca345d52d08ef60556884fc8f41bee4858b5b7353087c5d924f59b5687ebc2": 1
+      }
+    },
+    "src/shared/theme.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "1f8fb262e901815a55fe81f569c4b80bfb6dd67f96d2c432784579f32e085474": 1,
+        "22ce2b3928bd990defc7c6eb583f9c097f8abd0be7bd1b37eb34d71a93984c73": 1,
+        "70ea67bb585658dc732a41902bcc1328e93930995d082053c8a7cabd37536dab": 1,
+        "787b30652b4f5893e1721e2455fc3873ac82be5ecfd0b39e9f6cb24437319ee1": 1,
+        "efb6201097faea1b16e750821118a29a2c06f37154ef63dc32f323c7da9355b9": 1
+      }
+    },
+    "src/shared/theme.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "12071e44d40a042814c1b6dd30a23dec481511b201a9c546850d0cfba1a75299": 1,
+        "331bf59e32bca8d703ab915eec30c97bdac8fb866854c9fccf556bc2f3d02ef8": 1
+      }
+    },
+    "src/shared/types/askUserQuestion.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "7e0ed78d919a13afa4b9793ab082ec250667bd60929286d5f8e90ac548383608": 1
+      }
+    },
+    "src/shared/types/cliTools.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "56dd7d3b97c8b5a183664dd371fd07ff2160150123e55ac0eac0860f70d9b13e": 1
+      }
+    },
+    "src/shared/types/cliTools.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "18d3970b4815074a02057c90d98325f3708336cccf8313dbdf469f1a160c0c48": 1
+      }
+    },
+    "src/shared/types/planMode.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "7e0ed78d919a13afa4b9793ab082ec250667bd60929286d5f8e90ac548383608": 2
+      }
+    },
+    "src/shared/types/runtime.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "e140b6cc95a775d95f76009cd077ff1c9ab9d11a38dd6bcf30e8c1097944ce5b": 1
+      }
+    },
+    "src/shared/types/runtime.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "8735a15434a1e17bcfc8ed2a268484e7325dbc548641554f29ffe9f052e07ab0": 1,
+        "f911cc2a4d22eba29297a37138a4e8c78bfe4729ec462db431ef89d4318184ac": 1
+      }
+    },
+    "src/shared/workspaceFilesDir.test.ts": {
+      "reason": "Legacy compatibility regression test or fixture",
+      "lines": {
+        "2d87dcbcbac5004bc0937d8fc64c062cbaa237e1b436e608a143fc752489b852": 1,
+        "2db378bc6a98b0401a79a8b52027257445668733990f2ea75c87c54cd4bbcd59": 1,
+        "49b6a629503ade4f9ce56569c2465852a3f3851d4bc7c4a1d93360c8d1c522ac": 1,
+        "4a087bfbd7bc6960c324772cacf74e4aadb78b58889f6d7cd7ef782f4dd6bc8b": 1,
+        "ef907a8b739ab15863e54eb90ba87da76054362fc999fd4aaad079ae3d64d33d": 1,
+        "fb0d0c2100b83212a51bbe6d2abed6e565e01282eb63a4367786a863997e2dc3": 1
+      }
+    },
+    "src/shared/workspaceFilesDir.ts": {
+      "reason": "Legacy ~/.myagents on-disk, protocol, or migration compatibility",
+      "lines": {
+        "0a315ea7eff72c0f30151f3dff221d6f7fef8f2dd0b1df854575eea974704d0e": 1,
+        "5ab6a418e2012806b1a5fb57410b8c0efa4d6e6744500feec0aedbec2c039fb8": 1,
+        "9dccc9f298c2051d5a42d419e22f5fccb02e4dd5521b26552a1d87d851e62ecf": 1
+      }
+    },
+    "vendor/agent-network-protocol/manifest.json": {
+      "reason": "Vendored protocol package identity and upstream provenance",
+      "lines": {
+        "02d473b6f55100ad9e38aa91973035aea2318b2cdf5ee830b182959bfd1f6a75": 1,
+        "be380f3f4471cb01ade633c1a8aad9ba52ed835cf167839f0177cf9896c3f0b0": 1,
+        "cbb69e723d0e8410d0c31286e71c6f3e624364b765cf4c935ee3b200403e45ec": 1
+      }
+    },
+    "vendor/tao/AGENTEAM_PATCH.md": {
+      "reason": "Vendored upstream patch note retaining original project name",
+      "lines": {
+        "0e338c6882aa856bac2a86b67b3fd0ce0e7053c1423c1e04a0be611421ec7304": 1
+      }
+    },
+    "vendor/tao/src/platform_impl/macos/window_delegate.rs": {
+      "reason": "Vendored upstream patch note retaining original project name",
+      "lines": {
+        "64cfc62b5948f6d097ea013f4a0837c7c9a005eae5fe6263d32569d742c3da58": 1
+      }
+    },
+    "vendor/tauri/AGENTEAM_PATCH.md": {
+      "reason": "Vendored upstream patch note retaining original project name",
+      "lines": {
+        "0560b384e33df7f4ee65b531e887f7043cedee22d5a14a5a37d52f653a36b04e": 1,
+        "8570510b11fc90ad3ff645d4a149a23718d3da569c6873f3cb08bda521ecdcb9": 1
+      }
+    }
+  }
 }

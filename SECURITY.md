@@ -16,7 +16,7 @@
 
 ### Reporting a Vulnerability
 
-If you discover a security vulnerability, please report it by emailing **myagents.io@gmail.com**.
+If you discover a security vulnerability, please report it by emailing **yizhidianlu@gmail.com**.
 
 **Please do NOT:**
 - Open a public GitHub issue for security vulnerabilities
@@ -38,7 +38,7 @@ If you discover a security vulnerability, please report it by emailing **myagent
 
 When using AgenTeam:
 
-1. **API Keys**: Store API keys securely. MyAgents stores them locally in `~/.myagents/`
+1. **API Keys**: Store API keys securely. AgenTeam stores them locally in `~/.agenteam/`
 2. **Project Access**: Only grant access to trusted projects
 3. **Tool Permissions**: Review tool permission requests carefully
 4. **Updates**: Keep AgenTeam updated to the latest version
@@ -57,7 +57,7 @@ When using AgenTeam:
 
 ### 报告漏洞
 
-如果您发现安全漏洞，请发送邮件至 **myagents.io@gmail.com**。
+如果您发现安全漏洞，请发送邮件至 **yizhidianlu@gmail.com**。
 
 **请勿：**
 - 为安全漏洞创建公开的 GitHub issue
@@ -79,7 +79,7 @@ When using AgenTeam:
 
 使用 AgenTeam 时：
 
-1. **API 密钥**：安全存储 API 密钥。MyAgents 将其本地存储在 `~/.myagents/`
+1. **API 密钥**：安全存储 API 密钥。AgenTeam 将其本地存储在 `~/.agenteam/`
 2. **项目访问**：仅授权访问可信项目
 3. **工具权限**：仔细审查工具权限请求
 4. **更新**：保持 AgenTeam 更新到最新版本
