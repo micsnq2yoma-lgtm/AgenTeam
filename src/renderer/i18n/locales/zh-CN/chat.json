@@ -427,6 +427,10 @@
         "team": "团队看板"
       },
       "teamBoard": {
+        "active": "进行中",
+        "locate": "定位回执",
+        "decide": "前往确认",
+        "history": "空闲 / 历史成员 {{count}}",
         "empty": "暂无团队成员",
         "members": "成员 {{count}}",
         "working": "工作中 {{count}}",

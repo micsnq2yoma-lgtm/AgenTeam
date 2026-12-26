@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
     gitBranch: vi.fn().mockResolvedValue({ branch: null }),
     readPreview: vi.fn(),
   },
+  native: vi.fn(), listen: vi.fn(),
+  list: vi.fn(), subscribe: vi.fn(), off: vi.fn(),
   employees: [] as unknown[],
   activity: new Map<string, unknown>(),
   capsules: {} as Record<string, unknown>,
@@ -31,9 +33,16 @@ vi.mock('@/hooks/useWorkspaceChangeSignal', () => ({ useWorkspaceChangeSignal: (
 vi.mock('@/components/Toast', () => ({ useToast: () => ({ error: vi.fn(), success: vi.fn() }) }));
 vi.mock('@/hooks/useEmployees', () => ({ useEmployees: () => mocks.employees }));
 vi.mock('@/hooks/useSessionActivity', () => ({ useSessionActivity: () => mocks.activity }));
+vi.mock('@/utils/browserMock', async importOriginal => ({
+  ...await importOriginal<typeof import('@/utils/browserMock')>(), isTauriEnvironment: mocks.native,
+}));
+vi.mock('@/utils/tauriListen', async importOriginal => ({
+  ...await importOriginal<typeof import('@/utils/tauriListen')>(), listenWithCleanup: mocks.listen,
+}));
+vi.mock('@/api/matterClient', () => ({ matterList: mocks.list, subscribeMatterChanged: mocks.subscribe }));
 vi.mock('@/api/employeeCapsules', () => ({ useEmployeeCapsules: mocks.useEmployeeCapsules }));
 vi.mock('@/hooks/useTaskCenterData', () => ({
-  usePassiveSessionMetadata: (_path: string, id: string) => mocks.sessions[id],
+  usePassiveWorkspaceSessions: () => ({ sessions: Object.values(mocks.sessions) }),
 }));
 vi.mock('../workspace-tree/WorkspaceTreeViewport', () => ({
   WorkspaceTreeViewport: ({ items, onRowClick }: {
@@ -105,6 +114,9 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.native.mockReturnValue(false);
+  mocks.list.mockResolvedValue([]);
+  mocks.subscribe.mockReturnValue(mocks.off);
   mocks.employees = TEAM;
   mocks.sessions = {};
   setActivity({});
@@ -228,18 +240,124 @@ describe('TeamBoard', () => {
     return screen.getByTestId('team-board');
   }
 
+  it('mounts only live members and the three latest completions within 30 minutes', async () => {
+    const extras = Array.from({ length: 28 }, (_, i) => employee('extra'+i, '历史'+i));
+    mocks.employees = [...TEAM, ...extras];
+    setActivity({ 'session-worker': 'running', 'session-lead': 'running', 'session-done': 'completed' });
+    setCapsules({ 'session-asker': { status: 'working', matterId: null, count: 0 } });
+    extras.slice(0, 4).forEach(({ activeSessionId: id }, i) => {
+      mocks.activity.set(id, 'completed');
+      mocks.sessions[id] = { id, lastActiveAt: new Date(Date.now() - (5-i)*60000).toISOString() };
+    });
+    mocks.sessions['session-done'] = { id: 'session-done', lastActiveAt: new Date(Date.now()-31*60000).toISOString() };
+    const board = await openBoard();
+    expect(board.querySelectorAll('[data-member-kind]')).toHaveLength(6);
+    expect(screen.getByText('历史3')).toBeVisible();
+    for (const name of ['验收专员','历史0','复核专员']) expect(screen.queryByText(name)).toBeNull();
+    const toggle = screen.getByRole('button', { name: /空闲.*历史.*28/ });
+    fireEvent.click(toggle);
+    expect(board.querySelectorAll('[data-member-kind]')).toHaveLength(34);
+    expect(screen.queryByText('其他团队')).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.queryByText('历史0')).toBeNull();
+  });
+
+  const pending = { status: 'pending', prompt: '确认发版时间', sourceSessionId: 'session-worker' };
+  const decisionMatter = { id: 'release', teamId: 'team-1', confidenceTier: 'confirmed',
+    status: 'needs_me', decisions: [pending] };
+
+  it('receives native Matter changes while open and aborts the listener on unmount', async () => {
+    mocks.native.mockReturnValue(true);
+    await openBoard();
+    const registration = mocks.listen.mock.calls.find(([name]) => name === 'matter:changed');
+    expect(registration).toBeDefined();
+    const [, changed, signal] = registration!;
+    expect(signal.aborted).toBe(false);
+    mocks.list.mockResolvedValueOnce([decisionMatter]);
+    await act(async () => { await changed(); });
+    expect(screen.getByText(pending.prompt)).toBeVisible();
+    await act(async () => { await changed(); });
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+    expect(screen.queryByTestId('board-decision')).toBeNull();
+    fireEvent.click(tab('工作区'));
+    expect(signal.aborted).toBe(true);
+    expect(mocks.off).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the last successful decision list during a transient failure', async () => {
+    mocks.list.mockResolvedValueOnce([decisionMatter]).mockRejectedValueOnce(new Error('transient'));
+    await openBoard();
+    await screen.findByText(pending.prompt);
+    expect(mocks.listen.mock.calls.some(([event]) => event === 'matter:changed')).toBe(false);
+    await act(async () => { await mocks.subscribe.mock.calls[0][0](); });
+    expect(screen.getByText(pending.prompt)).toBeVisible();
+    expect(screen.getByTestId('team-board-summary')).toHaveTextContent('待确认 1');
+  });
+
+  it('finds a pending question after a confirming or expired one', async () => {
+    mocks.list.mockResolvedValueOnce([{ ...decisionMatter, decisions: [
+      { ...pending, status: 'confirming', prompt: '已回答' },
+      { ...pending, expiresAtMs: 1, prompt: '已过期' }, pending,
+    ] }]);
+    await openBoard();
+    expect(await screen.findByText(pending.prompt)).toBeVisible();
+  });
+
+  it('preserves quoted progress but hides JSON and quoted workspace paths', async () => {
+    setActivity({ 'session-worker': 'running', 'session-asker': 'running', 'session-lead': 'running' });
+    mocks.sessions = {
+      'session-worker': { id: 'session-worker', lastMessagePreview: '[引用回复] 正在复核' },
+      'session-asker': { id: 'session-asker', lastMessagePreview: '查看 `/workspace/private`' },
+      'session-lead': { id: 'session-lead', lastMessagePreview: '[{"secret":1}]' },
+    };
+    const board = await openBoard();
+    expect(board).toHaveTextContent('[引用回复] 正在复核');
+    expect(board).not.toHaveTextContent(/workspace|secret/);
+  });
+
+  it('links only pending confirmed team decisions and clears stale cards on refresh', async () => {
+    const onOpenSession = vi.fn();
+    const matter = { id: 'm', teamId: 'team-1', ownerEmployeeId: 'worker', confidenceTier: 'confirmed', status: 'needs_me',
+      decisions: [{ status: 'pending', prompt: '什么时候发版？', sourceSessionId: 'session-worker' }] };
+    mocks.list.mockResolvedValueOnce([matter, { ...matter, teamId: 'team-2' }, { ...matter, confidenceTier: 'candidate' }]);
+    setCapsules({ 'session-worker': { status: 'needs_you', matterId: 'm', count: 0 } });
+    await openBoard({ onOpenSession });
+    fireEvent.click(await screen.findByText('什么时候发版？'));
+    expect(onOpenSession).toHaveBeenCalledWith('session-worker', '开发一号');
+    expect(screen.getAllByTestId('board-decision')).toHaveLength(1);
+    await act(async () => mocks.subscribe.mock.calls[0][0]());
+    expect(screen.queryByTestId('board-decision')).toBeNull();
+    fireEvent.click(tab('工作区'));
+    expect(mocks.off).toHaveBeenCalled();
+  });
+
+  it('keeps progress ratios, hides machine details and handles unavailable Matter', async () => {
+    mocks.list.mockRejectedValueOnce(new Error('unavailable'));
+    setActivity({ 'session-worker': 'running', 'session-asker': 'running', 'session-lead': 'running' });
+    mocks.sessions = {
+      'session-worker': { id: 'session-worker', lastMessagePreview: '核对截图 11 / 18' },
+      'session-asker': { id: 'session-asker', lastMessagePreview: '打开 /workspace/private' },
+      'session-lead': { id: 'session-lead', lastMessagePreview: 'id 1aff1903-8b4e-4848-8865-ffb714b19e6d' },
+    };
+    const board = await openBoard();
+    expect(board).toHaveTextContent('核对截图 11 / 18');
+    expect(board).not.toHaveTextContent(/workspace|1aff1903/);
+    expect(screen.queryByTestId('board-decision')).toBeNull();
+  });
+
   it('summarises only this team and lists the leader first', async () => {
     setActivity({
       'session-worker': 'running',
       'session-asker': 'waiting_for_user',
       'session-outsider': 'running',
+      'session-lead': 'waiting_for_user',
     });
     const board = await openBoard();
     expect(within(board).getByTestId('team-board-summary')).toHaveTextContent('成员 6');
     expect(within(board).getByTestId('team-board-summary')).toHaveTextContent('工作中 1');
-    expect(within(board).getByTestId('team-board-summary')).toHaveTextContent('待确认 1');
+    expect(within(board).getByTestId('team-board-summary')).toHaveTextContent('待确认 2');
     expect(within(board).queryByText('其他团队')).toBeNull();
-    const cards = within(board).getAllByRole('button');
+    const cards = board.querySelectorAll('[data-member-kind]');
     expect(cards[0]).toHaveTextContent('项目负责人');
     expect(cards[0]).toHaveAttribute('data-member-kind', 'leader');
     expect(cards[1]).toHaveAttribute('data-member-kind', 'member');
@@ -254,6 +372,8 @@ describe('TeamBoard', () => {
     });
     setCapsules({ 'session-asker': { status: 'working', matterId: null, count: 0 } });
     await openBoard();
+    // Older completions and idle members are now behind the history disclosure.
+    fireEvent.click(screen.getByRole('button', { name: /空闲.*历史/ }));
     const expected: [string, string, string][] = [
       ['开发一号', 'working', '工作中'],
       ['开发二号', 'needs_you', '等你确认'],
@@ -280,6 +400,7 @@ describe('TeamBoard', () => {
   });
 
   it('shows the latest action without leaking message wrappers', async () => {
+    setActivity({ 'session-worker': 'running', 'session-idle': 'running' });
     mocks.sessions = {
       'session-worker': {
         id: 'session-worker', title: '开发一号', lastActiveAt: '2020-01-02T12:04:00.000Z',
@@ -299,6 +420,7 @@ describe('TeamBoard', () => {
 
   it('opens the member session through the existing navigation callback', async () => {
     const onOpenSession = vi.fn();
+    setActivity({ 'session-lead': 'running', 'session-worker': 'running' });
     await openBoard({ onOpenSession });
     fireEvent.click(card('开发一号'));
     expect(onOpenSession).toHaveBeenCalledWith('session-worker', '开发一号');

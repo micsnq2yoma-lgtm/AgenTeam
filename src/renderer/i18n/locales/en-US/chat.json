@@ -427,6 +427,10 @@
         "team": "Team Board"
       },
       "teamBoard": {
+        "active": "In progress",
+        "locate": "View reply",
+        "decide": "Review decision",
+        "history": "Idle / past members {{count}}",
         "empty": "No team members yet",
         "members": "Members {{count}}",
         "working": "Working {{count}}",

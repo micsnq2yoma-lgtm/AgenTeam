@@ -21,15 +21,17 @@ import {
   requiresAgentCandidateConfirmation,
   summarizeLiteratureJobCounts,
   type LiteratureDisambiguationCandidate,
-  type LiteratureFailureCode,
   type LiteratureJobCounts,
   type LiteratureJobItem,
   type LiteratureJobKind,
   type LiteratureJobRecord,
   type LiteratureJobStatus,
-  type LiteratureVerificationState,
 } from '../../shared/literatureV2';
 import { getAgenTeamUserDir } from '../utils/project-user-config-sync';
+import {
+  collectLiteratureSecrets,
+  readLiteratureConfigInternal,
+} from './literature-config';
 import {
   getGlobalLiteratureLedger,
   resolvePapersDir,
@@ -40,6 +42,14 @@ import {
   normalizePublisherKey,
   type GlobalLiteratureRateLimiter,
 } from './literature-rate-limiter';
+import { scrubSecretsFromText } from './literature-security';
+import {
+  createProductionLiteratureItemExecutor,
+  type LiteratureItemExecutionOutcome,
+  type LiteratureItemExecutor,
+} from './literature-executor';
+
+export type { LiteratureItemExecutionOutcome, LiteratureItemExecutor };
 
 export interface CreateLiteratureJobItemInput {
   itemId?: string;
@@ -69,24 +79,6 @@ export interface CreateLiteratureJobInput {
   /** For `search` candidate confirmation flows, caller can explicitly approve execution. */
   confirmed?: boolean;
 }
-
-export interface LiteratureItemExecutionOutcome {
-  status: 'completed' | 'login_needed' | 'rate_limited' | 'failed';
-  localPdfPath?: string;
-  localMdPath?: string;
-  quarantinePath?: string;
-  bibKey?: string;
-  verificationStatus?: LiteratureVerificationState;
-  failureCode?: LiteratureFailureCode;
-  failureMessage?: string;
-  retryAfterIso?: string;
-  publisher?: string;
-}
-
-export type LiteratureItemExecutor = (
-  job: LiteratureJobRecord,
-  item: LiteratureJobItem,
-) => Promise<LiteratureItemExecutionOutcome>;
 
 export type LiteratureJobBroadcast = (
   event: 'literature:job-updated',
@@ -135,11 +127,12 @@ function computeJobStatus(
 }
 
 export class LiteratureJobQueueService {
+  private readonly userDir: string;
   private readonly storePath: string;
   private readonly ledger: LiteratureLedgerService;
   private readonly rateLimiter: GlobalLiteratureRateLimiter;
   private readonly executor?: LiteratureItemExecutor;
-  private readonly onBroadcast?: LiteratureJobBroadcast;
+  private onBroadcast?: LiteratureJobBroadcast;
   private readonly jobs = new Map<string, LiteratureJobRecord>();
   private readonly runningJobs = new Map<string, Promise<LiteratureJobRecord | null>>();
   private persistChain: Promise<void> = Promise.resolve();
@@ -153,12 +146,30 @@ export class LiteratureJobQueueService {
     onBroadcast?: LiteratureJobBroadcast;
   }) {
     const userDir = options?.userDir ?? getAgenTeamUserDir();
+    this.userDir = userDir;
     this.storePath = options?.storePath ?? path.join(userDir, 'plugins', 'literature', 'jobs.json');
     this.ledger = options?.ledger ?? getGlobalLiteratureLedger();
     this.rateLimiter = options?.rateLimiter ?? getGlobalLiteratureRateLimiter();
     this.executor = options?.executor;
     this.onBroadcast = options?.onBroadcast;
     this.reloadFromDisk();
+  }
+
+  setOnBroadcast(onBroadcast?: LiteratureJobBroadcast): void {
+    this.onBroadcast = onBroadcast;
+  }
+
+  async waitForIdle(jobId?: string): Promise<void> {
+    if (jobId) {
+      while (this.runningJobs.has(jobId)) {
+        await this.runningJobs.get(jobId);
+      }
+    } else {
+      while (this.runningJobs.size > 0) {
+        await Promise.all([...this.runningJobs.values()]);
+      }
+    }
+    await this.flushPersistence();
   }
 
   /**
@@ -438,12 +449,12 @@ export class LiteratureJobQueueService {
   }
 
   /**
-   * Resume items waiting on school login (after login window finishes) or
-   * rate-limit cooldown, and continue after Sidecar restart.
+   * Explicitly skip items waiting on institutional login (`login_needed` -> `skipped`)
+   * without touching `rate_limited`, `disambiguation_needed`, or other lanes.
    */
-  async resumeJob(
+  async skipLoginNeededItems(
     jobId: string,
-    options?: { publisher?: string; includeLoginNeeded?: boolean; includeRateLimited?: boolean },
+    options?: { publisher?: string },
   ): Promise<{ job: LiteratureJobRecord; counts: LiteratureJobCounts } | null> {
     const job = this.jobs.get(jobId);
     if (!job || job.status === 'cancelled') return null;
@@ -451,16 +462,67 @@ export class LiteratureJobQueueService {
     const targetPublisher = options?.publisher
       ? normalizePublisherKey(options.publisher)
       : undefined;
-    const includeLogin = options?.includeLoginNeeded ?? true;
-    const includeRateLimited = options?.includeRateLimited ?? true;
     const nowIso = new Date().toISOString();
 
     for (const item of job.items) {
-      const publisherMatches =
-        !targetPublisher || !item.publisher || item.publisher === targetPublisher;
+      if (item.status !== 'login_needed') continue;
+      const publisherMatches = !targetPublisher || item.publisher === targetPublisher;
+      if (!publisherMatches) continue;
+      item.status = 'skipped';
+      item.failureCode = undefined;
+      item.failureMessage = undefined;
+      item.updatedAt = nowIso;
+    }
+
+    job.updatedAt = nowIso;
+    job.status = computeJobStatus(job.items, false, job.requiresConfirmation);
+    this.emitUpdate(job);
+
+    if (!job.requiresConfirmation && this.executor && job.items.some((it) => it.status === 'queued')) {
+      await this.processJob(jobId);
+    }
+    return {
+      job: this.cloneJob(job),
+      counts: summarizeLiteratureJobCounts(job.items),
+    };
+  }
+
+  /**
+   * Resume items waiting on school login (after login window finishes) or
+   * rate-limit cooldown, or explicitly skip login-needed items (`skipLoginNeeded: true`).
+   */
+  async resumeJob(
+    jobId: string,
+    options?: {
+      publisher?: string;
+      includeLoginNeeded?: boolean;
+      includeRateLimited?: boolean;
+      skipLoginNeeded?: boolean;
+    },
+  ): Promise<{ job: LiteratureJobRecord; counts: LiteratureJobCounts } | null> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.status === 'cancelled') return null;
+
+    const targetPublisher = options?.publisher
+      ? normalizePublisherKey(options.publisher)
+      : undefined;
+    const skipLogin = options?.skipLoginNeeded === true;
+    const includeLogin = skipLogin ? false : (options?.includeLoginNeeded ?? true);
+    const includeRateLimited = skipLogin
+      ? (options?.includeRateLimited ?? false)
+      : (options?.includeRateLimited ?? true);
+    const nowIso = new Date().toISOString();
+
+    for (const item of job.items) {
+      const publisherMatches = !targetPublisher || item.publisher === targetPublisher;
       if (!publisherMatches) continue;
 
-      if (includeLogin && item.status === 'login_needed') {
+      if (skipLogin && item.status === 'login_needed') {
+        item.status = 'skipped';
+        item.failureCode = undefined;
+        item.failureMessage = undefined;
+        item.updatedAt = nowIso;
+      } else if (includeLogin && item.status === 'login_needed') {
         item.status = 'queued';
         item.failureCode = undefined;
         item.failureMessage = undefined;
@@ -483,7 +545,7 @@ export class LiteratureJobQueueService {
     job.status = computeJobStatus(job.items, false, job.requiresConfirmation);
     this.emitUpdate(job);
 
-    if (!job.requiresConfirmation && this.executor) {
+    if (!job.requiresConfirmation && this.executor && job.items.some((it) => it.status === 'queued')) {
       await this.processJob(jobId);
     }
     return {
@@ -614,6 +676,20 @@ export class LiteratureJobQueueService {
             if (outcome.publisher) {
               nextItem.publisher = normalizePublisherKey(outcome.publisher);
             }
+            if (outcome.doi) nextItem.doi = outcome.doi;
+            if (outcome.pmid) nextItem.pmid = outcome.pmid;
+            if (outcome.pmcid) nextItem.pmcid = outcome.pmcid;
+            if (outcome.arxivId) nextItem.arxivId = outcome.arxivId;
+            if (outcome.title) nextItem.title = outcome.title;
+            if (outcome.authors && outcome.authors.length > 0) {
+              nextItem.authors = [...outcome.authors];
+            }
+            if (outcome.year !== undefined) nextItem.year = outcome.year;
+            if (outcome.journal) nextItem.journal = outcome.journal;
+            if (outcome.landingUrl) nextItem.landingUrl = outcome.landingUrl;
+            if (outcome.candidates) {
+              nextItem.candidates = outcome.candidates.map((c) => ({ ...c, authors: [...c.authors] }));
+            }
             nextItem.status = outcome.status;
             nextItem.localPdfPath = outcome.localPdfPath;
             nextItem.localMdPath = outcome.localMdPath;
@@ -632,12 +708,20 @@ export class LiteratureJobQueueService {
             nextItem.updatedAt = ts;
           } catch (error) {
             const ts = new Date().toISOString();
-            nextItem.status = 'failed';
-            nextItem.failureCode = 'network_offline';
-            nextItem.failureMessage =
+            const rawMessage =
               error instanceof Error && error.message
                 ? error.message
                 : getLiteratureFailureDisplay('network_offline').message;
+            let scrubbedMessage: string;
+            try {
+              const secrets = collectLiteratureSecrets(readLiteratureConfigInternal(this.userDir).config);
+              scrubbedMessage = scrubSecretsFromText(rawMessage, secrets);
+            } catch {
+              scrubbedMessage = scrubSecretsFromText(rawMessage);
+            }
+            nextItem.status = 'failed';
+            nextItem.failureCode = 'network_offline';
+            nextItem.failureMessage = scrubbedMessage;
             nextItem.updatedAt = ts;
           }
 
@@ -666,11 +750,32 @@ let sharedJobQueue: LiteratureJobQueueService | null = null;
 
 export function getGlobalLiteratureJobQueue(options?: {
   onBroadcast?: LiteratureJobBroadcast;
+  userDir?: string;
+  ledger?: LiteratureLedgerService;
+  rateLimiter?: GlobalLiteratureRateLimiter;
+  fetchImpl?: typeof fetch;
+  executor?: LiteratureItemExecutor;
 }): LiteratureJobQueueService {
   if (!sharedJobQueue) {
+    const ledger = options?.ledger ?? getGlobalLiteratureLedger();
+    const rateLimiter = options?.rateLimiter ?? getGlobalLiteratureRateLimiter();
+    const executor =
+      options?.executor ??
+      createProductionLiteratureItemExecutor({
+        userDir: options?.userDir,
+        ledger,
+        rateLimiter,
+        fetchImpl: options?.fetchImpl,
+      });
     sharedJobQueue = new LiteratureJobQueueService({
+      userDir: options?.userDir,
+      ledger,
+      rateLimiter,
+      executor,
       onBroadcast: options?.onBroadcast,
     });
+  } else if (options?.onBroadcast) {
+    sharedJobQueue.setOnBroadcast(options.onBroadcast);
   }
   return sharedJobQueue;
 }
