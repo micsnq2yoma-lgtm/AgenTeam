@@ -1,3 +1,4 @@
+import { useDownloadClaim } from './useDownloadClaim';
 import { useTranslation } from 'react-i18next';
 import { copyPlainText } from '@/utils/clipboard';
 import {
@@ -54,7 +55,12 @@ type Props = {
   open: (paths: string[]) => void;
   children: ReactNode;
 };
-type View = { active?: string; paper?: string; review?: boolean; citation?: string };
+type View = {
+  active?: string;
+  paper?: string;
+  review?: boolean;
+  citation?: string;
+};
 function useHost(props: Props) {
   const { workspace, session, enabled, refresh, messages } = props;
   const [version, reload] = useState(0);
@@ -196,7 +202,7 @@ export function LiteraturePill() {
   const local = j.sessionId === h.props.session;
   return (
     <LiteratureFloatingPill
-      className="pointer-events-auto absolute bottom-32 right-4 z-30"
+      className="pointer-events-auto absolute bottom-20 right-6 z-[45]"
       needsUserAction
       isCardVisible={local && h.hidden !== j.jobId}
       label={count ? t('literatureHost.login', { count }) : t('literatureHost.confirm')}
@@ -205,7 +211,12 @@ export function LiteraturePill() {
           h.props.jump(j.sessionId!);
           return;
         }
-        h.ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        h.ref.current?.scrollIntoView({
+          behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+            ? 'instant'
+            : 'smooth',
+          block: 'center',
+        });
         h.ref.current?.focus({ preventScroll: true });
       }}
     />
@@ -243,7 +254,7 @@ export function LiteratureCards() {
     return null;
   const { workspace, session } = h.props;
   return (
-    <div className="space-y-3 py-3">
+    <div className="mx-auto w-[calc(100%-1rem)] max-w-[720px] space-y-3 pt-4 pb-3">
       <Retry />
       {singles.map((e) => (
         <LiteratureSinglePaperRow
@@ -305,7 +316,11 @@ export function LiteratureCards() {
         );
       })}
       {h.own.map((job) => (
-        <div key={job.jobId} tabIndex={-1} ref={h.pending === job ? h.ref : undefined}>
+        <div
+          key={JSON.stringify([workspace, session, job.jobId])}
+          tabIndex={-1}
+          ref={h.pending === job ? h.ref : undefined}
+        >
           <JobCard job={job} />
         </div>
       ))}
@@ -322,6 +337,13 @@ export function LiteratureCards() {
 function JobCard({ job }: { job: Job }) {
   const h = useLiterature()!;
   const { jobId: id, items } = job;
+  const { generation, ...claim } = useDownloadClaim(
+    h.props.workspace,
+    !job.requiresConfirmation &&
+      job.status !== 'completed' &&
+      items.some((i) => i.status === 'login_needed'),
+    h.fail,
+  );
   const entries = items
     .filter((i) => i.status === 'completed')
     .flatMap((i) => itemEntry(h.entries, i) ?? []);
@@ -357,7 +379,10 @@ function JobCard({ job }: { job: Job }) {
   const launch = (url: string) => void openExternal(url).catch(() => h.fail(true));
   return (
     <LiteratureBatchProgressCard
+      key={generation}
+      {...claim}
       job={job}
+      onOpenInUserBrowser={login ? () => launch(original(login)!) : undefined}
       onResolveDisambiguation={(item, c) =>
         void h.run(() => api.resolveLiteratureDisambiguation(id, item, c))
       }

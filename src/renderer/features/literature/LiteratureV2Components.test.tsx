@@ -1,3 +1,4 @@
+import { i18n } from '@/i18n';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -153,7 +154,7 @@ describe('Literature v2.0 UI components (Slices 2, 3, 4)', () => {
       ],
     };
 
-    const { container } = render(
+    const { container, rerender } = render(
       <LiteratureBatchProgressCard
         job={runningJob}
         hasDownloadsClaimConsent={false}
@@ -179,12 +180,28 @@ describe('Literature v2.0 UI components (Slices 2, 3, 4)', () => {
     fireEvent.click(screen.getByText('都不是'));
     expect(onResolveDisambiguation).toHaveBeenCalledWith('a1', 'none');
 
+    expect(screen.getByRole('progressbar', { name: '下载进度' })).toHaveAttribute('aria-valuenow', '20');
+    expect(screen.queryByText('用我的浏览器打开')).toBeNull();
+    fireEvent.click(screen.getByText('展开篇目'));
+    expect(screen.getByText(/School Paper 1/)).toBeVisible();
+    rerender(<LiteratureBatchProgressCard
+      job={{ ...runningJob, status: 'waiting_user' }}
+      claimedCount={1}
+      lastClaimedFileName="McMurray_2024.pdf"
+      onOpenSchoolLogin={onOpenSchoolLogin}
+      onOpenInUserBrowser={onOpenInUserBrowser}
+      onConfirmDownloadsClaim={onConfirmDownloadsClaim}
+      onSkipLoginItems={onSkipLoginItems}
+    />);
     // Overflow menu contains Skip & Recheck, never "我已完成，继续"
     fireEvent.click(screen.getByRole('button', { name: '更多选项' }));
     expect(screen.getByRole('menuitem', { name: '跳过这 2 篇' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '重新检查' })).toBeInTheDocument();
     expect(screen.queryByText(/我已完成/)).not.toBeInTheDocument();
 
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.getByRole('button', { name: '更多选项' })).toHaveFocus();
     // School login action
     fireEvent.click(screen.getByRole('button', { name: '登录学校' }));
     expect(onOpenSchoolLogin).toHaveBeenCalledTimes(1);
@@ -204,6 +221,8 @@ describe('Literature v2.0 UI components (Slices 2, 3, 4)', () => {
   });
 
   it('Slice 3D: renders completed state with "N 篇已入库", primary "基于这些论文写综述", and itemized failure reasons', () => {
+    const onExportBibtex = vi.fn();
+    const onExportRis = vi.fn();
     const onWriteReview = vi.fn();
     const onOpenLibrary = vi.fn();
     const onIssueAction = vi.fn();
@@ -243,12 +262,22 @@ describe('Literature v2.0 UI components (Slices 2, 3, 4)', () => {
     const { container } = render(
       <LiteratureBatchProgressCard
         job={completedJob}
+        onExportBibtex={onExportBibtex}
+        onExportRis={onExportRis}
         onWriteReview={onWriteReview}
         onOpenLibrary={onOpenLibrary}
         onIssueAction={onIssueAction}
       />,
     );
 
+    for (const [label, callback] of [['导出 BibTeX (.bib)', onExportBibtex], ['导出 RIS (.ris)', onExportRis]] as const) {
+      fireEvent.click(screen.getByRole('button', {name: '更多操作'}));
+      expect(screen.getByRole('menuitem', { name: '加入知识库' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('menuitem', {name: label}));
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('menu')).toBeNull();
+    }
+    expect(screen.getByText('写综述')).toBeVisible();
     expect(screen.getByText('2 篇已入库')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '基于这些论文写综述' }));
     expect(onWriteReview).toHaveBeenCalledTimes(1);
@@ -485,4 +514,15 @@ describe('Literature v2.0 UI components (Slices 2, 3, 4)', () => {
     );
     expectZeroForbiddenTerms(container);
   });
+});
+
+it('localizes inline papers and locks selections during submission', async () => {
+  await i18n.changeLanguage('en-US');
+  const paper = { id: 'p', title: 'Trial', authors: 'A' };
+  render(<><LiteratureSinglePaperRow paper={paper} />
+    <LiteratureTopicSelectCard candidates={[{ ...paper, access: 'open', defaultChecked: true }]} submitting onDownloadSelected={vi.fn()} /></>);
+  expect(screen.getByText('Read full text')).toBeVisible();
+  expect(screen.getByText(/Saved to papers/)).toBeVisible();
+  expect(screen.getByRole('checkbox')).toBeDisabled();
+  expect(screen.getByRole('button', {name: 'Download 1 paper'})).toBeDisabled();
 });

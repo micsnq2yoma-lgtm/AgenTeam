@@ -367,3 +367,26 @@ it('recovers after a failed list request and ignores a different workspace', asy
     ).toBeNull(),
   );
 });
+it('only starts collecting after explicit consent and stops on return', async () => {
+  jobs({});
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    request: (_name: string, _options: unknown, run: (lock: object) => Promise<void>) => run({}),
+  } });
+  render(<LiteratureHost {...props}><LiteratureCards /></LiteratureHost>);
+  fireEvent.click(await screen.findByText('用我的浏览器打开'));
+  expect(await screen.findByText('允许')).toBeVisible();
+  expect(services.invoke).not.toHaveBeenCalledWith('cmd_literature_claim_start_wait', expect.anything());
+  fireEvent.click(screen.getByText('我自己拖进来'));
+  expect(screen.queryByText(/已自动认领/)).toBeNull();
+  expect(services.invoke).not.toHaveBeenCalledWith('cmd_literature_claim_start_wait', expect.anything());
+  fireEvent.click(screen.getByText('返回登录选项'));
+  fireEvent.click(screen.getByText('用我的浏览器打开'));
+  fireEvent.click(await screen.findByText('允许'));
+  await waitFor(() => expect(services.invoke).toHaveBeenCalledWith('cmd_literature_claim_start_wait', { targetDir: 'C:/project/papers' }));
+  fireEvent.click(screen.getByText('返回登录选项'));
+  await waitFor(() => expect(services.invoke).toHaveBeenCalledWith('cmd_literature_claim_stop_wait'));
+  expect(open).toHaveBeenCalledWith('https://publisher.example/p', '_blank', 'noopener,noreferrer');
+  open.mockRestore();
+  Reflect.deleteProperty(navigator, 'locks');
+});
