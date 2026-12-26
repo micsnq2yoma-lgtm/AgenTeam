@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { isUserFacingTurnArtifact, visibleTurnArtifacts } from './turnArtifactFilter';
 
 const hidden = [
+  'prompt1.txt', 'prompt2.md', 'dispatch2.txt', 'brief1.md', 'receipt1.txt', 'handoff1.md',
+  'prompt_1.txt', 'resume_1.md', 'brief2_extra.md', 'dispatch3-final.txt', 'impl_prompt.md',
   'Template.HTML', 'page.TEMPLATE.html', 'foo.tpl.HTML',
   'dispatch.txt', 'docs/DISPATCH.TXT', 'prompt.txt', 'prompt-foo.txt', 'Resume-Abc.TXT',
   'brief.txt', 'notes.tmp', 'x.BAK', 'out.log', 'deps.lock', '.receipt-x.md', '.review-y.md',
@@ -21,6 +23,7 @@ const hidden = [
 ];
 
 const kept = [
+  'prompting.md', 'prompting-guide.md', 'src/build.ts', 'report.docx', 'preview.html',
   'templates/preview.html', 'mytemplate.html', 'template.htm',
   'summary.md', 'report.html', 'slides.pptx', 'App.tsx', 'data.csv', 'notes.txt',
   'photo.png', 'movie.mp4', 'data.custom', 'LICENSE', 'mydispatch.txt', 'prompt.txt/a.ts',
