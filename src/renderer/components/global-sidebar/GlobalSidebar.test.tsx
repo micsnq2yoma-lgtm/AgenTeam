@@ -2387,6 +2387,7 @@ describe('GlobalSidebar rail flyout', () => {
     const runningBgBadge = within(secondSession).getByRole('img', { name: String(i18n.t('app:sessionTags.backgroundRunning')) });
     expect(runningBgBadge).toHaveAttribute('data-session-tag', 'background');
     expect(runningBgBadge).toHaveAttribute('data-session-tag-status', 'running');
+    expect(secondSession.closest('[data-global-sidebar-session-row]')?.querySelectorAll('svg.app-icon-background-progress')).toHaveLength(1);
     expect(runningBgBadge.querySelector('svg.app-icon-background-progress')).toHaveClass('animate-spin');
     expect(secondSession.closest('[data-global-sidebar-session-row]')?.querySelector('[data-session-spinner]')).toBeNull();
     const firstSessionRow = firstSession.closest('[data-global-sidebar-session-row]');
@@ -2694,7 +2695,11 @@ describe('GlobalSidebar rail flyout', () => {
     const runningRow = rowByActivity('running');
     const runningSpinner = runningRow.querySelector('[data-global-sidebar-session-date] [data-session-spinner]');
     expect(runningSpinner).toBeInTheDocument();
-    expect(runningSpinner).toHaveClass('motion-safe:animate-spin');
+    const progress = runningSpinner?.querySelector('svg.app-icon-background-progress');
+    expect(progress).toHaveClass('animate-spin', 'motion-reduce:animate-none');
+    expect(progress).toHaveAttribute('width', '14');
+    expect(runningSpinner).toHaveClass('h-5', 'w-5', 'shrink-0', 'items-center', 'justify-center', 'bg-[var(--paper-elevated)]');
+    expect(runningSpinner).toHaveAttribute('aria-hidden', 'true');
     const waitRow = rowByActivity('waiting_for_user');
 
     expect(within(waitRow as HTMLElement).getByText(String(i18n.t('app:globalSidebar.activity.waitingLabel')))).toBeInTheDocument();

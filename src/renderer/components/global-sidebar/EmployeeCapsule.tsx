@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { LoaderIcon } from '@/components/icons';
+import { BackgroundProgressIcon } from '@/components/icons';
 import type { Capsule } from '@/api/employeeCapsules';
 import { isSupportedLocale } from '../../../shared/i18n';
 
@@ -10,6 +10,18 @@ import { isSupportedLocale } from '../../../shared/i18n';
  */
 export function getSidebarTailMinWidthClass(locale: string): string {
   return locale === 'zh-CN' ? 'min-w-[3.25em]' : 'min-w-[4.75em]';
+}
+
+export function SidebarSessionSpinner() {
+  return (
+    <span
+      data-session-spinner
+      aria-hidden="true"
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[0_1px_1.5px_rgba(0,0,0,0.05)]"
+    >
+      <BackgroundProgressIcon size={14} className="animate-spin motion-reduce:animate-none" />
+    </span>
+  );
 }
 
 export function EmployeeCapsule({ capsule, hasRunningBackgroundTag = false, onSession, onMatter }: {
@@ -40,12 +52,12 @@ export function EmployeeCapsule({ capsule, hasRunningBackgroundTag = false, onSe
       type="button"
       data-capsule-status={status}
       title={label}
-      className={`global-sidebar-capsule inline-flex overflow-hidden items-center justify-end gap-1 rounded-full text-xs font-medium hover:text-[var(--accent)] ${tailMinWidth} ${isPriority ? 'max-w-[76px]' : 'max-w-[116px]'} ${textTone}`}
+      className={`global-sidebar-capsule inline-flex overflow-hidden items-center justify-end gap-1 ${status === 'working' ? 'rounded-md' : 'rounded-full'} text-xs font-medium hover:text-[var(--accent)] ${tailMinWidth} ${isPriority ? 'max-w-[76px]' : 'max-w-[116px]'} ${textTone}`}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={() => matterId ? onMatter(matterId) : onSession()}
     >
       {status === 'working' && !hasRunningBackgroundTag && (
-        <LoaderIcon data-session-spinner aria-hidden="true" className="size-3 shrink-0 motion-safe:animate-spin" />
+        <SidebarSessionSpinner />
       )}
       <span className={`truncate ${pillTone}`.trim()}>{label}</span>
     </button>

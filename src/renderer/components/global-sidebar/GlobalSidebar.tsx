@@ -74,7 +74,7 @@ import OverlayBackdrop from '@/components/OverlayBackdrop';
 import SessionStatsModal from '@/components/SessionStatsModal';
 import SessionContextMenu from '@/components/SessionContextMenu';
 import SessionTagBadge from '@/components/SessionTagBadge';
-import { EmployeeCapsule, getSidebarTailMinWidthClass } from './EmployeeCapsule';
+import { EmployeeCapsule, getSidebarTailMinWidthClass, SidebarSessionSpinner } from './EmployeeCapsule';
 import {
   clampHoverPreviewPosition,
   notifyHoverPreviewOpened,
@@ -4119,7 +4119,7 @@ function SessionRow({
           title={statusLabel}
         >
           {activity === 'running' && !resolvedTags.some((tag) => tag.type === 'background' && (tag.status ?? 'running') === 'running') && (
-            <LoaderIcon data-session-spinner aria-hidden="true" className="size-3 shrink-0 motion-safe:animate-spin" />
+            <SidebarSessionSpinner />
           )}
           {waiting ? (
             <span className="block truncate rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
