@@ -1453,6 +1453,9 @@
       "heterogeneous_multi_model": "异构多模型"
     },
     "toggle": {
+      "options": "多模型评审模式选项", "once": "仅本轮", "lock": "常驻锁定",
+      "oneshot": "本轮", "locked": "常驻", "running": "评审中",
+      "advisor": "{{vendor}} 顾问",
       "pin": "常驻开启",
       "unpin": "取消常驻",
       "attachments": "评审暂不支持附件，请移除后发送",
@@ -1482,6 +1485,7 @@
       "noTeam": "没有可关联的顾问团队"
     },
     "drawer": {
+      "add": "添加席位",
       "title": "配置顾问团队",
       "seats": "席位",
       "builtin": "评审流程规范由系统内置管理。",

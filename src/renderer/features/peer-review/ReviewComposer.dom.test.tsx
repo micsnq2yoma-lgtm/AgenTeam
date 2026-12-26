@@ -1,11 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { renderHook, act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { provisionTeamFromTemplate } from '../team-templates/templateProvisioner';
 import { i18n } from '@/i18n';
 import { reviewRun } from './peerReviewTestData';
-import { PeerReviewToggle, useReviewComposer } from './ReviewComposer';
+import { PeerReviewToggle } from './PeerReviewToggle';
+import { useReviewComposer } from './ReviewComposer';
 import { PeerReviewProgressBar } from './PeerReviewProgressBar';
-import { resolveAdvisoryTeamCandidates, resetPeerReviewPreferencesForTest, evaluatePeerReviewSend, resolvePeerReviewStopAction } from './peerReviewConfig';
+import { updatePeerReviewPreferences, resolveAdvisoryTeamCandidates, resetPeerReviewPreferencesForTest, evaluatePeerReviewSend, resolvePeerReviewStopAction } from './peerReviewConfig';
 import { peerReviewRunStore } from './peerReviewRunStore';
 
 const send = vi.fn();
@@ -29,7 +30,7 @@ vi.mock('../team-templates/templateProvisioner', () => ({ provisionTeamFromTempl
 function Harness() {
   const review = useReviewComposer({sessionId: 'test', workspacePath: '/work', messages: [], tabApi: { apiGet: vi.fn(), apiPost: start }}, send);
   return <>
-    <PeerReviewToggle enabled={review.enabled} onToggle={review.toggle} />
+    {review.entry()}
     {review.panel}
     <button onClick={() => void review.send('question')}>send</button>
   </>;
@@ -44,32 +45,33 @@ beforeEach(async () => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); localStorage.clear(); });
 it('arms only after linking and resets on successful submit', async () => {
   render(<Harness />);
-  fireEvent.click(screen.getByRole('switch', { name: '多模型评审', checked: false }));
+  fireEvent.click(screen.getByRole('button', { name: '多模型评审', pressed: false }));
   await screen.findByTestId('peer-review-setup-card', {}, { timeout: 5000 });
   const choose = screen.queryByText('关联已有顾问团队');
   if (choose) fireEvent.click(choose);
   fireEvent.click(await screen.findByText('关联并开启'));
   fireEvent.click(screen.getByText('send'));
   await waitFor(() => expect(start).toHaveBeenCalledOnce());
-  expect(await screen.findByRole('switch', { name: '多模型评审', checked: false })).toBeVisible();
+  expect(await screen.findByRole('button', { name: '多模型评审', pressed: false })).toBeVisible();
   fireEvent.click(screen.getByText('send'));
   expect(send).toHaveBeenCalledOnce();
   expect(start.mock.calls[0][1].request.seats.map((s: { employeeId: string }) => s.employeeId)).toEqual(['1']);
 });
 it('keeps pinned review enabled and does not discard failed drafts', async () => {
   render(<Harness />);
-  fireEvent.click(screen.getByRole('switch', { name: '多模型评审', checked: false }));
+  fireEvent.click(screen.getByRole('button', { name: '多模型评审', pressed: false }));
   await screen.findByTestId('peer-review-setup-card', {}, { timeout: 5000 });
   const choose = screen.queryByText('关联已有顾问团队');
   if (choose) fireEvent.click(choose);
   fireEvent.click(await screen.findByText('关联并开启'));
-  fireEvent.click(screen.getByText('常驻开启'));
+  fireEvent.click(screen.getByLabelText('多模型评审模式选项'));
+  fireEvent.click(screen.getByText('常驻锁定'));
   start.mockRejectedValueOnce({ error: 'specific', message: 'generic' });
   fireEvent.click(screen.getByText('send'));
   expect(await screen.findByText('specific')).toBeVisible();
   fireEvent.click(screen.getByText('send'));
   await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole('switch', { name: '多模型评审', checked: true })).toBeVisible();
+  expect(screen.getByRole('button', { name: '多模型评审 · 常驻', pressed: true })).toBeVisible();
 });
 it('progress expands per seat and cancels only by explicit action', () => {
   const run = reviewRun({phase: 'round1_running'});
@@ -92,12 +94,19 @@ vi.mock('../team-templates/teamFolderPath', () => ({findAvailablePath: async () 
 it('creates a persistent team with two reviewers without rendering their prompts', async () => {
   vi.mocked(provisionTeamFromTemplate).mockResolvedValue({teamAgentId: 'team'} as Awaited<ReturnType<typeof provisionTeamFromTemplate>>);
   render(<Harness />);
-  fireEvent.click(screen.getByRole('switch', { name: '多模型评审', checked: false }));
+  fireEvent.click(screen.getByRole('button', { name: '多模型评审', pressed: false }));
   await screen.findByTestId('peer-review-setup-card', {}, { timeout: 5000 });
   const choose = screen.queryByText('新建顾问团队');
   if (choose) fireEvent.click(choose);
+  expect(screen.getByTestId('peer-review-setup-card').closest('[data-floating-ui-portal]')).toBeTruthy();
+  expect(screen.getByText('Claude 顾问').closest('.overflow-y-auto')).toBeTruthy();
+  expect(screen.getByText('2 轮交叉互挑')).toBeVisible();
+  expect(screen.getByText(/每次提问/)).toBeVisible();
   expect(screen.getAllByText('model')).toHaveLength(2);
   expect(screen.queryByRole('textbox')).toBeNull();
+  fireEvent.click(screen.getByLabelText('Claude 顾问'));
+  expect(screen.getByText(/每次提问 7 次/)).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Claude 顾问'));
   fireEvent.click(screen.getByText('创建顾问团队并开启'));
   await waitFor(() => expect(provisionTeamFromTemplate).toHaveBeenCalledOnce());
   expect(vi.mocked(provisionTeamFromTemplate).mock.calls[0][0].displayName).toBe('顾问团队-2');
@@ -107,4 +116,65 @@ it('creates a persistent team with two reviewers without rendering their prompts
 it.each(['projects', 'agents', 'employees'])('handles malformed %s without crashing the chat', key => {
   const input = { projects: [{ id: 'team' }], agents: [], employees: [], [key]: {} };
   expect(resolveAdvisoryTeamCandidates(input as unknown as Parameters<typeof resolveAdvisoryTeamCandidates>[0])).toEqual([]);
+});
+
+it('portals configuration and dismisses the split menu', async () => {
+  const { container } = render(<Harness />);
+  expect(screen.queryByRole('switch')).toBeNull();
+  const arrow = screen.getByLabelText('多模型评审模式选项');
+  fireEvent.click(arrow);
+  expect(arrow).toHaveAttribute('aria-expanded','true');
+  fireEvent.keyDown(document, {key:'Escape'});
+  expect(screen.queryByRole('menu')).toBeNull();
+  fireEvent.click(arrow);
+  fireEvent.mouseDown(document.body);
+  expect(screen.queryByRole('menu')).toBeNull();
+  fireEvent.click(screen.getByText('多模型评审'));
+  await screen.findByTestId('peer-review-setup-card');
+  const link = screen.queryByText('关联已有顾问团队');
+  if (link) fireEvent.click(link);
+  fireEvent.click(await screen.findByText('关联并开启'));
+  expect(screen.getByText('多模型评审 · 本轮').closest('[data-state]')).toHaveAttribute('data-state','oneshot');
+  fireEvent.click(screen.getByText('配置'));
+  const drawer = await screen.findByTestId('peer-review-config-drawer');
+  expect(container.contains(drawer)).toBe(false);
+  expect(drawer.closest('.overflow-y-auto')).toBeTruthy();
+  expect(drawer).not.toHaveTextContent('默认提示词');
+  fireEvent.click(screen.getByText(/添加席位/));
+  expect(screen.getAllByText('model')).toHaveLength(2);
+  fireEvent.keyDown(document, {key:'Escape'});
+  fireEvent.click(arrow);
+  fireEvent.click(screen.getByRole('menuitem',{name:'关闭'}));
+  expect(screen.getByText('多模型评审')).toHaveAttribute('aria-pressed','false');
+});
+
+it('starts a launcher one-shot on the materialized owner even with local toggle off', async () => {
+  updatePeerReviewPreferences({ linkedTeamId: 'team' });
+  const { result } = renderHook(() => useReviewComposer({
+    sessionId: 'pending-tab', workspacePath: '/work', messages: [],
+    materializeOwner: async () => ({ sessionId: 'created' }),
+    tabApi: { apiGet: vi.fn(), apiPost: start },
+  }, send));
+  await waitFor(() => expect(result.current.review.linkedCandidate).toBeTruthy());
+  expect(result.current.review.armed).toBe(false);
+  await act(async () => {
+    expect(await result.current.startReviewForPrompt('first', {
+      launch: { teamId: 'team', roundMode: 'one_round' },
+    })).toBe('started');
+  });
+  expect(start).toHaveBeenCalledOnce();
+  expect(start.mock.calls[0][1].request).toMatchObject({ callerSessionId: 'created', roundMode: 'one_round' });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('blocks running reviews and renders the running indicator', () => {
+  const { result } = renderHook(() => useReviewComposer({
+    sessionId: null, workspacePath: '/work', messages: [],
+  }, send));
+  const review = { ...result.current.review, activeExecutingRun: reviewRun({ phase: 'round1_running' }) };
+  render(<PeerReviewToggle review={review} />);
+  const trigger = screen.getByRole('button', { name: '多模型评审 · 评审中' });
+  expect(trigger).toBeDisabled();
+  expect(trigger.closest('[data-state]')).toHaveAttribute('data-state', 'running');
+  expect(screen.getByLabelText('多模型评审模式选项')).toBeDisabled();
 });

@@ -1,6 +1,6 @@
 import { LiteratureHost, LiteraturePill } from '@/features/literature/LiteratureHost';
 import { isLiteraturePluginId } from '../../shared/literatureConfig';
-import { PeerReviewToggle, useReviewComposer } from '@/features/peer-review/ReviewComposer';
+import { useReviewControls, useReviewSend } from '@/features/peer-review/ReviewComposer';
 import { cancelAndRestoreQueuedMessage, shouldRollbackRewind } from '@/utils/composerRecovery';
 import {
   ANTIGRAVITY_CLI_PROVIDER_ID,
@@ -2629,8 +2629,47 @@ export default function Chat({
     currentRuntimeSource,
   ]);
 
+  const materializeSessionOwner = useCallback(async () => {
+    if (!sessionId) throw new Error('A session identity is required.');
+    if (!isPendingSessionId(sessionId))
+      return { sessionId, workspacePath: agentDir };
+    if (!agentDir)
+      throw new Error('Cannot materialize session without workspace path.');
+
+    const result = await materializePendingSessionConfig({
+      pendingSessionId: sessionId,
+      tabId,
+      workspacePath: agentDir,
+      snapshotPatch: {},
+      transport: {
+        postCurrent: (body) => apiPost('/api/session/materialize', body),
+      },
+    });
+    const adopted = await adoptMigratedSession(result.sessionId, {
+      sidecarAlreadyMigrated: true,
+    });
+    if (!adopted)
+      throw new Error(`Failed to adopt session ${result.sessionId}.`);
+    setSessionMeta(result.metadata);
+    return { sessionId: result.sessionId, workspacePath: agentDir };
+  }, [
+    sessionId,
+    tabId,
+    agentDir,
+    apiPost,
+    adoptMigratedSession,
+    setSessionMeta,
+  ]);
+
+  const reviewControls = useReviewControls({
+    sessionId, workspacePath: agentDir, messages: historyMessages,
+    materializeOwner: materializeSessionOwner,
+    tabApi: isConnected ? { apiGet, apiPost } : null, isColdReadOnlyPreview,
+    currentRuntime, currentProviderId: effectiveModelProvider?.id,
+    currentModelId: inPlaceActiveTarget?.modelId ?? (inputUsesExternalRuntimeControls ? runtimeModel : selectedModel),
+  });
   useEffect(() => {
-    if (!initialMessage) return;
+    if (!initialMessage || (initialMessage.peerReview && !reviewControls.review.ready)) return;
     // Wait for SSE connection (sidecar reachable) instead of non-pending sessionId.
     // The sessionId upgrades from pending only after the first message is processed,
     // but the first message IS the auto-send — so checking isPendingSessionId would deadlock.
@@ -2880,6 +2919,13 @@ export default function Chat({
             // Cron creation completes this handoff without a desktop query row.
             dismissStartupOverlay();
           }
+        } else if (launchMessage.peerReview) {
+          const outcome = await reviewControls.startReviewForPrompt(launchMessage.text, {
+            launch: launchMessage.peerReview,
+            hasAttachments: !!launchMessage.images?.length,
+          });
+          if (outcome !== 'started') throw new Error(t("tabProvider.sendFailed", { ns: "app" }));
+          dismissStartupOverlay();
         } else {
           // 5b. Normal send path.
           const admitted = await sendMessage(
@@ -2970,38 +3016,7 @@ export default function Chat({
     sessionId,
     isConnected,
     initialMessageRuntimeReady,
-  ]);
-
-  const materializeScheduledOwner = useCallback(async () => {
-    if (!sessionId) throw new Error('Goal requires a session identity.');
-    if (!isPendingSessionId(sessionId))
-      return { sessionId, workspacePath: agentDir };
-    if (!agentDir)
-      throw new Error('Cannot materialize Goal without workspace path.');
-
-    const result = await materializePendingSessionConfig({
-      pendingSessionId: sessionId,
-      tabId,
-      workspacePath: agentDir,
-      snapshotPatch: {},
-      transport: {
-        postCurrent: (body) => apiPost('/api/session/materialize', body),
-      },
-    });
-    const adopted = await adoptMigratedSession(result.sessionId, {
-      sidecarAlreadyMigrated: true,
-    });
-    if (!adopted)
-      throw new Error(`Failed to adopt Goal session ${result.sessionId}.`);
-    setSessionMeta(result.metadata);
-    return { sessionId: result.sessionId, workspacePath: agentDir };
-  }, [
-    sessionId,
-    tabId,
-    agentDir,
-    apiPost,
-    adoptMigratedSession,
-    setSessionMeta,
+    reviewControls.review.ready,
   ]);
 
   // Cron task management hook
@@ -3018,7 +3033,7 @@ export default function Chat({
   } = useCronTask({
     workspacePath: agentDir,
     sessionId: sessionId ?? '',
-    materializeOwner: materializeScheduledOwner,
+    materializeOwner: materializeSessionOwner,
     onComplete: (task, reason) => {
       console.log('[Chat] Cron task completed:', task.id, reason);
     },
@@ -3049,7 +3064,7 @@ export default function Chat({
   } = useSessionGoal({
     workspacePath: agentDir,
     sessionId: sessionId ?? '',
-    materializeOwner: materializeScheduledOwner,
+    materializeOwner: materializeSessionOwner,
   });
 
   // PERFORMANCE: Ref-stabilize cronState for handleSendMessage
@@ -5700,14 +5715,7 @@ export default function Chat({
   );
 
   // Stable callbacks for SimpleChatInput (extracted from inline arrows to enable memo)
-  const review = useReviewComposer({
-    sessionId, workspacePath: agentDir, messages: historyMessages,
-    currentRuntime, currentProviderId: effectiveModelProvider?.id,
-    currentModelId: inPlaceActiveTarget?.modelId ?? (inputUsesExternalRuntimeControls ? runtimeModel : selectedModel),
-  }, handleSendMessage);
-  const reviewEntry = useMemo(() => (
-    <PeerReviewToggle enabled={review.enabled} onToggle={review.toggle} />
-  ), [review.enabled, review.toggle]);
+  const review = useReviewSend(reviewControls, handleSendMessage);
   const handleStop = useCallback(async () => {
     try {
       const goal = sessionGoalStateRef.current.goal;
@@ -8071,11 +8079,11 @@ export default function Chat({
                       onCancel={() => setQuestionDraft(null)}
                     />
                   )}
-            {!questionTarget && !cronState.config && !goalDraftConfig && review.panel}
             <SimpleChatInput
               ref={chatInputRef}
               onSend={questionTarget || cronState.config || goalDraftConfig ? handleSendMessage : review.send}
-              toolbarSuffix={questionTarget || cronState.config || goalDraftConfig ? undefined : reviewEntry}
+              reviewPanel={questionTarget || cronState.config || goalDraftConfig ? undefined : review.panel}
+              toolbarSuffix={questionTarget || cronState.config || goalDraftConfig ? undefined : review.entry(!!composerConfigLockedReason)}
               onStopReview={review.cancel}
               onStop={handleStop}
               active={isActive}

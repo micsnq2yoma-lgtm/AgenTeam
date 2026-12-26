@@ -255,6 +255,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   mode = 'chat',
   toolbarPrefix,
   toolbarSuffix,
+  reviewPanel,
   contextHeader,
   contextIndicator,
   onCompactContext,
@@ -1884,6 +1885,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           />
         )}
 
+        {reviewPanel}
         <ComposerFrame header={contextHeader} hasStatusBar={hasStatusBar}>
           {/* Clickable area for focus - covers input area but not toolbar */}
           <div

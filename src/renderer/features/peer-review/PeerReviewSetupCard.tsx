@@ -6,9 +6,9 @@ import { useTranslation } from 'react-i18next';
 import {
   ADVISORY_TEAM_COORDINATOR_GUARDRAILS,
   ADVISORY_TEAM_TEMPLATE_ID,
-  isModeratorSeat,
 } from '../../../shared/advisoryTeamPolicy';
-import { buildPeerReviewSeatSpecs } from '../../../shared/employeeEffectiveTarget';
+import { SYSTEM_CODEX_PROVIDER_ID, ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_CLI_PROVIDER_ID } from '../../../shared/executionTarget';
+import { CC_MODELS } from '../../../shared/types/runtime';
 import type { PeerReviewRoundMode } from '../../../shared/types/peer-review';
 
 import { CloseIcon, ShieldCheckIcon, TeamIcon } from '@/components/icons';
@@ -42,11 +42,12 @@ export interface PeerReviewSetupCardProps {
   candidates: readonly AdvisoryTeamCandidate[];
   initialRoundMode: PeerReviewRoundMode;
   onLinked: (teamId: string, roundMode: PeerReviewRoundMode) => void;
+  onPickerOpen?: (open: boolean) => void;
   onClose: () => void;
 }
 
 /**
- * Compact inline setup card shown when peer review is enabled for the first
+ * Setup popover shown when peer review is enabled for the first
  * time without a linked advisory team. Supports creating a new persistent
  * read-only advisory team OR explicitly linking an existing team (0 bytes
  * written to existing soul/rule files; moderator seat excluded by default).
@@ -57,6 +58,7 @@ export function PeerReviewSetupCard({
   candidates,
   initialRoundMode,
   onLinked,
+  onPickerOpen,
   onClose,
 }: PeerReviewSetupCardProps) {
   const { t, i18n } = useTranslation('chat');
@@ -96,39 +98,30 @@ export function PeerReviewSetupCard({
 
   const [draftMembers, setDraftMembers] = useState<TemplateMemberDraft[]>(() => {
     const base = createDraftMembersFromTemplate(template, catalogs.defaultModelSelection, locale);
-    const other = availableProviders.find(p => p.id !== base[1].providerId && p.models.length);
-    const second = other ? { runtime: isRuntimeBackedProvider(other) ? 'codex' : 'builtin',
-      providerId: other.id, model: other.models[0].model } : catalogs.defaultModelSelection;
-    return [...base, createExtraDraftMember(template, base, second, locale)];
+    const vendors = ['GPT', 'Gemini', 'Claude'];
+    const seats = [...base];
+    while (seats.length < 4) {
+      seats.push(createExtraDraftMember(template, seats, catalogs.defaultModelSelection, locale));
+    }
+    return seats.map((member, index) => {
+      if (!index) return member;
+      const vendor = vendors[index - 1];
+      const pattern = [/gpt/i, /gemini/i, /claude/i][index - 1];
+      const provider = availableProviders.find(p => p.models.some(m => pattern.test(m.model)));
+      const model = provider?.models.find(m => pattern.test(m.model))?.model;
+      const cli = [
+        { runtime: 'codex', providerId: SYSTEM_CODEX_PROVIDER_ID, model: catalogs.codexCliCatalog?.models?.[0]?.value },
+        { runtime: 'antigravity', providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: catalogs.antigravityCatalog?.models?.[0]?.value },
+        { runtime: 'claude-code', providerId: CLAUDE_CODE_CLI_PROVIDER_ID, model: catalogs.runtimeDetections?.['claude-code']?.installed ? CC_MODELS[0]?.value : undefined },
+      ][index - 1];
+      const target = provider && model
+        ? { runtime: isRuntimeBackedProvider(provider) ? 'codex' : 'builtin', providerId: provider.id, model }
+        : cli.model ? { ...cli, model: cli.model } : {};
+      return { ...member, ...target, name: t('peerReview.toggle.advisor', { vendor }) };
+    });
   });
-
-  const votingDraftMembers = useMemo(
-    () =>
-      draftMembers.filter(
-        (member) =>
-          member.roleKind !== 'lead' &&
-          !isModeratorSeat({ name: member.name, roleTitle: member.roleTitle }),
-      ),
-    [draftMembers],
-  );
-
-  const draftDiversity = useMemo(
-    () =>
-      buildPeerReviewSeatSpecs({
-        employees: votingDraftMembers.map((member) => ({
-          id: member.localId,
-          name: member.name,
-          roleTitle: member.roleTitle,
-          defaultTarget: {
-            runtime: member.runtime,
-            providerId: member.providerId,
-            model: member.model,
-            reasoningEffort: member.reasoningEffort,
-          },
-        })),
-      }),
-    [votingDraftMembers],
-  );
+  const [selected, setSelected] = useState(() => new Set(draftMembers.slice(1, 3).map(m => m.localId)));
+  const votingDraftMembers = draftMembers.filter(m => selected.has(m.localId));
 
   const activeCandidate = useMemo(
     () => candidates.find((item) => item.teamId === selectedTeamId) ?? candidates[0] ?? null,
@@ -161,7 +154,7 @@ export function PeerReviewSetupCard({
         teamMd: prompts.teamMd[locale],
         soulMd: prompts.soulMd[locale],
         memoryMd: prompts.memoryMd[locale],
-        members: draftMembers.map((member) => ({ ...member, permissionMode: 'plan' })),
+        members: [draftMembers[0], ...votingDraftMembers].map((member) => ({ ...member, permissionMode: 'plan' })),
         language: i18n.language,
         addProject,
         removeProject,
@@ -204,12 +197,12 @@ export function PeerReviewSetupCard({
     <section
       aria-label={t('peerReview.setup.title')}
       data-testid="peer-review-setup-card"
-      className="mb-2 rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5 text-sm text-[var(--ink)] shadow-sm"
+      className="bg-[var(--paper-elevated)] p-3.5 text-sm text-[var(--ink)] shadow-sm"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-medium">
           <TeamIcon className="size-4 shrink-0 text-[var(--accent)]" />
-          <span>{t('peerReview.setup.title')}</span>
+          <span>{t(mode === 'create' ? 'peerReview.setup.title' : 'peerReview.setup.linkExisting')}</span>
         </div>
         <div className="flex items-center gap-1.5">
           <button
@@ -241,14 +234,26 @@ export function PeerReviewSetupCard({
 
       {mode === 'create' ? (
         <div className="mt-3 space-y-2.5">
-          <div className="space-y-2">
-            {votingDraftMembers.map((member) => (
-              <div
-                key={member.localId}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] px-3 py-2"
-              >
-                <span className="text-xs font-medium text-[var(--ink)]">{member.name}</span>
-                <MemberModelPicker
+          <div className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)]">
+            <div className="flex items-center justify-between px-3 py-2 text-xs">
+              {t('peerReview.setup.lead')}<span className="text-[var(--ink-muted)]">{t('peerReview.setup.leadHint')}</span>
+            </div>
+            {draftMembers.slice(1).map((member, index) => (
+              <div key={member.localId} className="flex min-h-11 items-center justify-between gap-2 px-3 py-1.5">
+                <label className="flex w-2/5 items-center gap-2 text-xs font-medium">
+                  <input type="checkbox" checked={selected.has(member.localId)} disabled={busy}
+                    className="accent-[var(--accent)]"
+                    onChange={() => {
+                      const next = new Set(selected);
+                      if (next.has(member.localId)) next.delete(member.localId);
+                      else next.add(member.localId);
+                      setSelected(next);
+                    }} />
+                  <ModelVendorIcon modelId={['gpt-4o', 'gemini', 'claude'][index]} className="size-4" />
+                  {member.name}
+                </label>
+                {!selected.has(member.localId) ? <span className="text-xs text-[var(--ink-muted)]">{t('peerReview.setup.optional')}</span> :
+                <MemberModelPicker onOpenChange={onPickerOpen}
                   member={member}
                   availableProviders={availableProviders}
                   runtimeDetections={catalogs.runtimeDetections}
@@ -279,13 +284,9 @@ export function PeerReviewSetupCard({
                       ),
                     );
                   }}
-                />
+                />}
               </div>
             ))}
-          </div>
-          <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
-            <span>{t(`peerReview.diversity.${draftDiversity.panelDiversity}`)}</span>
-            <span>{t('peerReview.setup.leadHint')}</span>
           </div>
         </div>
       ) : (
@@ -373,7 +374,7 @@ export function PeerReviewSetupCard({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-[var(--ink-muted)]">
             {t('peerReview.setup.calls', {
               total: totalCalls,
@@ -383,7 +384,7 @@ export function PeerReviewSetupCard({
           </span>
           <button
             type="button"
-            disabled={busy || (mode === 'link' && (!activeCandidate || (!enableGuardrails && activeCandidate.missingGuardrailEmployees.length > 0)))}
+            disabled={busy || !seatCount || (mode === 'link' && (!activeCandidate || (!enableGuardrails && activeCandidate.missingGuardrailEmployees.length > 0)))}
             onClick={() => void (mode === 'create' ? handleCreate() : handleLink())}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
           >

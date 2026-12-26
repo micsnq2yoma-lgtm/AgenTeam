@@ -1,3 +1,4 @@
+import type { InitialMessage } from '../chat/tabContract';
 import { snapshotReviewTeam } from './reviewTeam';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -51,10 +52,13 @@ export interface UsePeerReviewComposerOptions {
     apiPost: <T>(path: string, body?: unknown) => Promise<T>;
   } | null;
   isColdReadOnlyPreview?: boolean;
+  disabled?: boolean;
+  materializeOwner?: () => Promise<{ sessionId: string }>;
   onError?: (message: string) => void;
 }
 
 export interface PeerReviewComposerState {
+  ready: boolean;
   armed: boolean;
   pinned: boolean;
   roundMode: PeerReviewRoundMode;
@@ -78,7 +82,7 @@ export interface PeerReviewComposerState {
   linkTeam: (teamId: string, roundMode?: PeerReviewRoundMode) => void;
   startReviewForPrompt: (
     text: string,
-    opts?: { hasAttachments?: boolean; isDecisionTurn?: boolean },
+    opts?: { launch?: InitialMessage['peerReview']; hasAttachments?: boolean; isDecisionTurn?: boolean },
   ) => Promise<'passthrough' | 'started' | 'rejected'>;
   cancelRun: (runId: string) => Promise<void>;
   resumeRun: (
@@ -108,13 +112,15 @@ export function usePeerReviewComposer(
     currentModelId,
     tabApi,
     isColdReadOnlyPreview = false,
-    onError,
+    onError, materializeOwner,
   } = options;
   const { t } = useTranslation('chat');
   const { projects, config } = useConfig();
   const agents = config?.agents;
   const prefs = usePeerReviewPreferences();
 
+  const [ready, setReady] = useState(false);
+  const [pinAfterSetup, setPinAfterSetup] = useState(false);
   const [employees, setEmployees] = useState<readonly EmployeeRecord[]>([]);
   const [armed, setArmedState] = useState<boolean>(prefs.pinned);
   const [setupOpen, setSetupOpen] = useState(false);
@@ -129,7 +135,8 @@ export function usePeerReviewComposer(
       .then((list) => {
         if (active) setEmployees(list);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => { if (active) setReady(true); });
     const unsub = subscribeEmployees(() => {
       if (active) setEmployees(getEmployeesSnapshot());
     });
@@ -233,11 +240,16 @@ export function usePeerReviewComposer(
   }, [armed, linkedCandidate]);
 
   const setPinned = useCallback((next: boolean) => {
+    if (next && !linkedCandidate) {
+      setPinAfterSetup(true);
+      setSetupOpen(true);
+      return;
+    }
     updatePeerReviewPreferences({ pinned: next });
     if (next) {
       setArmedState(true);
     }
-  }, []);
+  }, [linkedCandidate]);
 
   const setRoundMode = useCallback((next: PeerReviewRoundMode) => {
     updatePeerReviewPreferences({ roundMode: next });
@@ -246,19 +258,21 @@ export function usePeerReviewComposer(
   const linkTeam = useCallback((teamId: string, roundMode?: PeerReviewRoundMode) => {
     updatePeerReviewPreferences({
       linkedTeamId: teamId,
+      ...(pinAfterSetup ? { pinned: true } : {}),
       ...(roundMode ? { roundMode } : {}),
     });
+    setPinAfterSetup(false);
     setSetupOpen(false);
     setArmedState(true);
-  }, []);
+  }, [pinAfterSetup]);
 
   const startReviewForPrompt = useCallback(
     async (
       text: string,
-      opts?: { hasAttachments?: boolean; isDecisionTurn?: boolean },
+      opts?: { launch?: InitialMessage['peerReview']; hasAttachments?: boolean; isDecisionTurn?: boolean },
     ): Promise<'passthrough' | 'started' | 'rejected'> => {
       const check = evaluatePeerReviewSend({
-        armed,
+        armed: armed || !!opts?.launch || !!activeExecutingRun,
         isDecisionTurn: opts?.isDecisionTurn,
         hasAttachments: opts?.hasAttachments === true,
         activeExecutingRun,
@@ -268,7 +282,8 @@ export function usePeerReviewComposer(
         onError?.(t(check.reasonKey));
         return 'rejected';
       }
-      if (!linkedCandidate) {
+      if (!linkedCandidate || (opts?.launch && opts.launch.teamId !== linkedCandidate.teamId)) {
+        onError?.(t('peerReview.failed'));
         setSetupOpen(true);
         return 'rejected';
       }
@@ -277,8 +292,9 @@ export function usePeerReviewComposer(
         return 'rejected';
       }
 
-      const idempotencyKey = `pr-${sessionId}-${crypto.randomUUID()}`;
       try {
+        const ownerId = materializeOwner ? (await materializeOwner()).sessionId : sessionId;
+        const idempotencyKey = `pr-${ownerId}-${crypto.randomUUID()}`;
         const candidate = await snapshotReviewTeam(linkedCandidate);
         const synthesizerSeat = buildSynthesizerSeat({
           candidate,
@@ -292,10 +308,10 @@ export function usePeerReviewComposer(
         const res = await withTransport(idempotencyKey, (transport) =>
           startPeerReviewRun(transport, {
             request: {
-              callerSessionId: sessionId,
+              callerSessionId: ownerId,
               idempotencyKey,
               teamId: linkedCandidate.teamId,
-              roundMode: prefs.roundMode,
+              roundMode: opts?.launch?.roundMode ?? prefs.roundMode,
               seats: candidate.snapshot.seats,
             },
             contextPacket,
@@ -323,6 +339,7 @@ export function usePeerReviewComposer(
       currentRuntime,
       linkedCandidate,
       messages,
+      materializeOwner,
       onError,
       prefs.pinned,
       prefs.roundMode,
@@ -409,6 +426,7 @@ export function usePeerReviewComposer(
   }, []);
 
   return {
+    ready,
     armed,
     pinned: prefs.pinned,
     roundMode: prefs.roundMode,
@@ -426,7 +444,7 @@ export function usePeerReviewComposer(
     setPinned,
     setRoundMode,
     openSetup: () => setSetupOpen(true),
-    closeSetup: () => setSetupOpen(false),
+    closeSetup: () => { setPinAfterSetup(false); setSetupOpen(false); },
     openDrawer: () => setDrawerOpen(true),
     closeDrawer: () => setDrawerOpen(false),
     linkTeam,

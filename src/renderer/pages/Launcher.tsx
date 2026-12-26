@@ -1,3 +1,5 @@
+import { useReviewControls } from '@/features/peer-review/ReviewComposer';
+import { evaluatePeerReviewSend } from '@/features/peer-review/peerReviewConfig';
 import { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceSelector';
 import { sessionRuntimePresentation } from '@/components/runtimePresentation';
 import { clampEffortForProviderModel } from '@/utils/reasoningEffortClamp';
@@ -1274,6 +1276,15 @@ export default function Launcher({
     [t, updateConfig],
   );
 
+  const reviewControls = useReviewControls({
+    sessionId: null, workspacePath: selectedWorkspace?.path, messages: [], disabled: isStarting,
+  }, () => {
+    if (selectedWorkspace) return true;
+    toastRef.current.error(t('toasts.selectWorkspaceFirst'));
+    return false;
+  });
+  const { review } = reviewControls;
+
   // Handle send from BrandSection — `cron` is the launcher-staged cron config
   // (PRD 0.2.7 D1); when present, Chat's autoSend dispatches startCronTask
   // instead of sendMessage.
@@ -1352,7 +1363,20 @@ export default function Launcher({
           })
         : launcherReasoningEffort;
 
+      const check = evaluatePeerReviewSend({
+        armed: review.armed && !cron, hasAttachments: !!images?.length, activeExecutingRun: null,
+      });
+      if (check.kind === 'reject') {
+        toastRef.current.error(t(check.reasonKey, { ns: 'chat' }));
+        return false;
+      }
+      if (check.kind === 'start_review' && !review.linkedCandidate) {
+        review.openSetup();
+        return false;
+      }
       const initialMessage: InitialMessage = {
+        peerReview: check.kind === 'start_review' && review.linkedCandidate
+          ? { teamId: review.linkedCandidate.teamId, roundMode: review.roundMode } : undefined,
         agentMentions:context?.agentMentions,
         text,
         images,
@@ -1494,6 +1518,7 @@ export default function Launcher({
         undefined,
         {
           onInitialMessageCommitted: () => {
+            if (initialMessage.peerReview && !review.pinned) review.setArmed(false);
             onSubmitted?.();
             deleteComposerDraft(LAUNCHER_DRAFT_KEY);
             clearLauncherSelectionDraft(selectedWorkspace.id);
@@ -1502,6 +1527,7 @@ export default function Launcher({
       );
     },
     [
+      review,
       selectedWorkspace,
       launcherProvider,
       effectiveLauncherPermissionMode,
@@ -1548,6 +1574,8 @@ export default function Launcher({
           }}
           onAddFolder={onOpenNewAgentPanel}
           onSetDefaultWorkspace={handleSetDefault}
+          reviewEntry={reviewControls.entry()}
+          reviewPanel={reviewControls.panel}
           onSend={handleBrandSend}
           recordingBusy={recordingBusy}
           attachmentSessionId={attachmentSessionId}
