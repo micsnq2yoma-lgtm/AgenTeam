@@ -46,14 +46,18 @@ pub const DEFAULT_AVOIDANCE_MARGIN_PX: i32 = 24;
 pub const DEFAULT_CORNER_INSET_PX: i32 = 16;
 
 /// Win32 extended window style bits that MUST remain locked on the overlay HWND:
+/// - `WS_EX_LAYERED`     (0x0008_0000): layered presentation with explicit `LWA_ALPHA=255`
 /// - `WS_EX_TRANSPARENT` (0x0000_0020): permanently click-through
 /// - `WS_EX_TOOLWINDOW`  (0x0000_0080): excluded from taskbar / Alt-Tab
 /// - `WS_EX_NOACTIVATE`  (0x0800_0000): never steals foreground focus
+pub const WIN32_WS_EX_LAYERED: u32 = 0x0008_0000;
 pub const WIN32_WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 pub const WIN32_WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WIN32_WS_EX_NOACTIVATE: u32 = 0x0800_0000;
-pub const REQUIRED_WIN32_EX_STYLES: u32 =
-    WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_TOOLWINDOW | WIN32_WS_EX_NOACTIVATE;
+pub const REQUIRED_WIN32_EX_STYLES: u32 = WIN32_WS_EX_LAYERED
+    | WIN32_WS_EX_TRANSPARENT
+    | WIN32_WS_EX_TOOLWINDOW
+    | WIN32_WS_EX_NOACTIVATE;
 
 /// Verify that a read-back `GWL_EXSTYLE` bitmask contains every mandatory
 /// permanent click-through / non-activating / toolwindow bit.
@@ -493,21 +497,36 @@ impl Win32OverlaySink {
     pub fn enforce_styles(&self) -> Result<(), String> {
         use windows_sys::Win32::Foundation::HWND;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
-            GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            WDA_EXCLUDEFROMCAPTURE,
+            GetLayeredWindowAttributes, GetWindowDisplayAffinity, GetWindowLongPtrW,
+            SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+            GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, WDA_NONE,
         };
         let hwnd = self.hwnd_raw as HWND;
         // SAFETY: `hwnd` is a verified non-null overlay window handle owned by
-        // this process; setting `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
-        // WS_EX_TOOLWINDOW` and reading back `GWL_EXSTYLE` is standard Win32.
-        // `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` is best-effort
-        // on older Windows builds; fullscreen capture still uses native hiding.
+        // this process. Setting `WS_EX_LAYERED | WS_EX_TRANSPARENT |
+        // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` MUST be paired with
+        // `SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)`: on Windows
+        // DWM, a top-level `WS_EX_LAYERED` window whose layered attributes were
+        // never initialized (`GetLayeredWindowAttributes == FALSE, alpha=0`)
+        // composites zero pixels on physical displays even while
+        // `IsWindowVisible(hwnd) == TRUE`.
+        //
+        // Display affinity stays `WDA_NONE` (0) so screen sharing, remote
+        // desktop, and screenshots can see the companion; fullscreen capture
+        // avoidance relies on synchronous native `hide_window()` on
+        // `CaptureStart`.
         unsafe {
             let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
             let desired = current | REQUIRED_WIN32_EX_STYLES;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired as isize);
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            if SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) == 0 {
+                return Err(
+                    "SetLayeredWindowAttributes(LWA_ALPHA, 255) failed on companion overlay"
+                        .to_string(),
+                );
+            }
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
             SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -523,8 +542,59 @@ impl Win32OverlaySink {
                     "overlay ex-style verification failed: expected mask {REQUIRED_WIN32_EX_STYLES:#x}, got {verified:#x}"
                 ));
             }
+            let mut alpha: u8 = 0;
+            let mut flags: u32 = 0;
+            if GetLayeredWindowAttributes(hwnd, std::ptr::null_mut(), &mut alpha, &mut flags) == 0
+                || (flags & LWA_ALPHA) == 0
+                || alpha != 255
+            {
+                return Err(format!(
+                    "overlay layered-alpha verification failed: alpha={alpha}, flags={flags:#x}"
+                ));
+            }
+            let mut affinity: u32 = WDA_NONE;
+            if GetWindowDisplayAffinity(hwnd, &mut affinity) != 0 && affinity != WDA_NONE {
+                return Err(format!(
+                    "overlay display-affinity verification failed: expected WDA_NONE (0), got {affinity:#x}"
+                ));
+            }
         }
         Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn verify_win32_presentation_and_clickthrough(hwnd_raw: isize) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetLayeredWindowAttributes, GetWindowDisplayAffinity, GetWindowLongPtrW, GWL_EXSTYLE,
+        LWA_ALPHA, WDA_NONE,
+    };
+    if hwnd_raw == 0 {
+        return false;
+    }
+    let hwnd = hwnd_raw as HWND;
+    // SAFETY: read-only Win32 style, layered-attribute, and display-affinity inspection.
+    unsafe {
+        let actual = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if !verify_required_ex_styles(actual) {
+            return false;
+        }
+        if (actual & WIN32_WS_EX_LAYERED) != 0 {
+            let mut alpha: u8 = 0;
+            let mut flags: u32 = 0;
+            if GetLayeredWindowAttributes(hwnd, std::ptr::null_mut(), &mut alpha, &mut flags) == 0 {
+                return false;
+            }
+            if (flags & LWA_ALPHA) == 0 || alpha != 255 {
+                return false;
+            }
+        }
+        let mut affinity: u32 = WDA_NONE;
+        if GetWindowDisplayAffinity(hwnd, &mut affinity) != 0 && affinity != WDA_NONE {
+            return false;
+        }
+        true
     }
 }
 
@@ -600,12 +670,7 @@ impl NativeOverlaySink for Win32OverlaySink {
     }
 
     fn verify_clickthrough_styles(&self) -> bool {
-        use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE};
-        let hwnd = self.hwnd_raw as HWND;
-        // SAFETY: read-only Win32 style inspection on a valid process HWND.
-        let actual = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 };
-        verify_required_ex_styles(actual)
+        verify_win32_presentation_and_clickthrough(self.hwnd_raw)
     }
 
     fn is_window_visible(&self) -> bool {
@@ -2068,16 +2133,19 @@ mod tests {
     fn win32_ex_style_self_check_requires_all_three_bits() {
         assert!(verify_required_ex_styles(REQUIRED_WIN32_EX_STYLES));
         assert!(verify_required_ex_styles(
-            REQUIRED_WIN32_EX_STYLES | 0x0008_0000 // WS_EX_LAYERED
+            REQUIRED_WIN32_EX_STYLES | 0x0000_0008 // WS_EX_TOPMOST
         ));
         assert!(!verify_required_ex_styles(
-            WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_TOOLWINDOW
+            WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_TOOLWINDOW | WIN32_WS_EX_NOACTIVATE
         ));
         assert!(!verify_required_ex_styles(
-            WIN32_WS_EX_NOACTIVATE | WIN32_WS_EX_TOOLWINDOW
+            WIN32_WS_EX_LAYERED | WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_TOOLWINDOW
         ));
         assert!(!verify_required_ex_styles(
-            WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_NOACTIVATE
+            WIN32_WS_EX_LAYERED | WIN32_WS_EX_NOACTIVATE | WIN32_WS_EX_TOOLWINDOW
+        ));
+        assert!(!verify_required_ex_styles(
+            WIN32_WS_EX_LAYERED | WIN32_WS_EX_TRANSPARENT | WIN32_WS_EX_NOACTIVATE
         ));
     }
 
@@ -2882,4 +2950,366 @@ fn emergency_stop_does_not_wait_for_space_in_native_queue() {
     drop(rx);
     worker.join().unwrap();
     assert_eq!(result, Ok((OverlayActionOutcome::Failed, true)));
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod win32_dwm_visibility_tests {
+    use super::*;
+    use std::sync::Once;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{
+        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
+        DeleteObject, EndPaint, FillRect, GetDC, GetDIBits, InvalidateRect, ReleaseDC,
+        SelectObject, UpdateWindow, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        PAINTSTRUCT, SRCCOPY,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+        GetLayeredWindowAttributes, GetWindowDisplayAffinity, PeekMessageW, RegisterClassW,
+        SetWindowPos, TranslateMessage, WindowFromPoint, HWND_TOPMOST, LWA_ALPHA, MSG, PM_REMOVE,
+        SWP_NOACTIVATE, SWP_SHOWWINDOW, WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    };
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmFlush() -> i32;
+    }
+
+    static REGISTER_TEST_CLASSES: Once = Once::new();
+
+    const BG_COLORREF: u32 = 0x0044_1100; // RGB(0x00, 0x11, 0x44) deep blue
+    const OVERLAY_COLORREF: u32 = 0x0000_55FF; // RGB(0xFF, 0x55, 0x00) vivid orange
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    unsafe extern "system" fn solid_paint_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, GWLP_USERDATA, WM_ERASEBKGND, WM_PAINT,
+        };
+        if msg == WM_ERASEBKGND {
+            return 1;
+        }
+        if msg == WM_PAINT {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let color = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as u32;
+            let brush = CreateSolidBrush(color);
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 64,
+                bottom: 64,
+            };
+            let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut rc);
+            FillRect(hdc, &rc, brush);
+            DeleteObject(brush);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    fn ensure_test_window_class() -> Vec<u16> {
+        let class_name = to_wide("AgenTeamCompanionDwmTestClass");
+        REGISTER_TEST_CLASSES.call_once(|| unsafe {
+            let wc = WNDCLASSW {
+                style: 0,
+                lpfnWndProc: Some(solid_paint_wndproc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: std::ptr::null_mut(),
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+            };
+            let _ = RegisterClassW(&wc);
+        });
+        class_name
+    }
+
+    struct ScopedHwnd(HWND);
+    impl Drop for ScopedHwnd {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+    }
+
+    fn create_test_popup(ex_style: u32, x: i32, y: i32, w: i32, h: i32, color: u32) -> ScopedHwnd {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_USERDATA};
+        let class_name = ensure_test_window_class();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                ex_style,
+                class_name.as_ptr(),
+                class_name.as_ptr(),
+                WS_POPUP,
+                x,
+                y,
+                w,
+                h,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null(), "CreateWindowExW failed");
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, color as isize);
+        }
+        ScopedHwnd(hwnd)
+    }
+
+    fn pump_messages_and_flush(hwnd: HWND) {
+        unsafe {
+            let _ = InvalidateRect(hwnd, std::ptr::null(), 1);
+            let _ = UpdateWindow(hwnd);
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let _ = DwmFlush();
+        }
+        std::thread::sleep(Duration::from_millis(40));
+        unsafe {
+            let _ = DwmFlush();
+        }
+    }
+
+    /// Capture a single physical screen pixel (R, G, B) via `GetDC(null)` + `BitBlt`.
+    fn capture_screen_rgb(x: i32, y: i32) -> (u8, u8, u8) {
+        unsafe {
+            let screen_dc = GetDC(std::ptr::null_mut());
+            assert!(!screen_dc.is_null(), "GetDC(null) failed");
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let bmp = CreateCompatibleBitmap(screen_dc, 1, 1);
+            let old = SelectObject(mem_dc, bmp);
+            let ok = BitBlt(mem_dc, 0, 0, 1, 1, screen_dc, x, y, SRCCOPY);
+            assert!(ok != 0, "BitBlt failed");
+            let mut bmi: BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = 1;
+            bmi.bmiHeader.biHeight = -1;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            let mut bgra = [0u8; 4];
+            let lines = GetDIBits(
+                mem_dc,
+                bmp,
+                0,
+                1,
+                bgra.as_mut_ptr() as *mut _,
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            SelectObject(mem_dc, old);
+            DeleteObject(bmp);
+            DeleteDC(mem_dc);
+            ReleaseDC(std::ptr::null_mut(), screen_dc);
+            assert!(lines > 0, "GetDIBits failed");
+            (bgra[2], bgra[1], bgra[0])
+        }
+    }
+
+    #[test]
+    fn win32_uninitialized_layered_window_fails_presentation_check_until_enforce_styles_initializes_alpha_and_wda_none() {
+        let win = create_test_popup(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            -2000,
+            -2000,
+            64,
+            64,
+            OVERLAY_COLORREF,
+        );
+
+        let mut alpha: u8 = 99;
+        let mut flags: u32 = 99;
+        let has_attrs =
+            unsafe { GetLayeredWindowAttributes(win.0, std::ptr::null_mut(), &mut alpha, &mut flags) };
+        assert_eq!(
+            has_attrs, 0,
+            "fresh WS_EX_LAYERED HWND without SetLayeredWindowAttributes must have no layered attributes"
+        );
+
+        let raw_sink = Win32OverlaySink {
+            hwnd_raw: win.0 as isize,
+        };
+        assert!(
+            !raw_sink.verify_clickthrough_styles(),
+            "uninitialized WS_EX_LAYERED HWND (alpha=0, flags=0) must FAIL presentation/clickthrough check"
+        );
+
+        raw_sink
+            .enforce_styles()
+            .expect("enforce_styles must initialize LWA_ALPHA=255 and WDA_NONE");
+
+        let mut post_alpha: u8 = 0;
+        let mut post_flags: u32 = 0;
+        let post_ok = unsafe {
+            GetLayeredWindowAttributes(
+                win.0,
+                std::ptr::null_mut(),
+                &mut post_alpha,
+                &mut post_flags,
+            )
+        };
+        assert_ne!(post_ok, 0, "GetLayeredWindowAttributes must succeed after enforce_styles");
+        assert_ne!(post_flags & LWA_ALPHA, 0, "LWA_ALPHA flag must be set");
+        assert_eq!(post_alpha, 255, "layered alpha must be initialized to 255");
+
+        let mut affinity: u32 = u32::MAX;
+        let aff_ok = unsafe { GetWindowDisplayAffinity(win.0, &mut affinity) };
+        if aff_ok != 0 {
+            assert_eq!(
+                affinity, WDA_NONE,
+                "permanent WDA_EXCLUDEFROMCAPTURE must be removed (expected WDA_NONE=0)"
+            );
+        }
+        assert!(
+            raw_sink.verify_clickthrough_styles(),
+            "post-enforce_styles HWND must pass presentation/clickthrough check"
+        );
+    }
+
+    #[test]
+    fn win32_dwm_physical_screen_pixels_visible_clickthrough_and_hidden_on_capture() {
+        // Place a non-activating solid deep-blue backdrop window and a matching
+        // vivid-orange companion test window directly on top at (16, 16) 64x64.
+        let x = 16;
+        let y = 16;
+        let size = 64;
+
+        let backdrop = create_test_popup(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            x,
+            y,
+            size,
+            size,
+            BG_COLORREF,
+        );
+        unsafe {
+            SetWindowPos(
+                backdrop.0,
+                HWND_TOPMOST,
+                x,
+                y,
+                size,
+                size,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        pump_messages_and_flush(backdrop.0);
+
+        let mut bg_rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        unsafe {
+            let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(
+                backdrop.0,
+                &mut bg_rect,
+            );
+        }
+        let sample_x = (bg_rect.left + bg_rect.right) / 2;
+        let sample_y = (bg_rect.top + bg_rect.bottom) / 2;
+
+        let hit_bg = unsafe { WindowFromPoint(POINT { x: sample_x, y: sample_y }) };
+        let bg_rgb = capture_screen_rgb(sample_x, sample_y);
+        eprintln!(
+            "[dwm-test] backdrop rect=({},{},{},{}) sample=({},{}) hit_bg={:?} backdrop={:?} bg_rgb={:?}",
+            bg_rect.left, bg_rect.top, bg_rect.right, bg_rect.bottom,
+            sample_x, sample_y, hit_bg, backdrop.0, bg_rgb
+        );
+        // Skip only in non-interactive headless sessions (e.g. GitHub Actions Session 0)
+        // where DWM does not composite physical desktop pixels.
+        if bg_rgb == (0, 0, 0) && hit_bg != backdrop.0 {
+            return;
+        }
+        assert_eq!(hit_bg, backdrop.0, "backdrop window should be top-most at sample point");
+        assert!(
+            bg_rgb.2 > 40 && bg_rgb.0 < 40,
+            "expected deep-blue backdrop pixel at ({sample_x},{sample_y}), got {bg_rgb:?}"
+        );
+
+        let overlay = create_test_popup(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            x,
+            y,
+            size,
+            size,
+            OVERLAY_COLORREF,
+        );
+        // 0. Control proof: before SetLayeredWindowAttributes, WS_EX_LAYERED window is invisible to DWM!
+        unsafe {
+            SetWindowPos(
+                overlay.0,
+                HWND_TOPMOST,
+                x,
+                y,
+                size,
+                size,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        pump_messages_and_flush(overlay.0);
+        let uninit_rgb = capture_screen_rgb(sample_x, sample_y);
+        eprintln!("[dwm-test] uninitialized WS_EX_LAYERED rgb={:?}", uninit_rgb);
+        assert!(
+            uninit_rgb.2 > 40 && uninit_rgb.0 < 40,
+            "uninitialized WS_EX_LAYERED window must be invisible (showing backdrop), got {uninit_rgb:?}"
+        );
+
+        let mut sink = Win32OverlaySink::new(overlay.0 as isize).expect("Win32OverlaySink::new");
+        sink.move_no_activate(PhysicalRect::new(x, y, size, size))
+            .expect("move_no_activate");
+        pump_messages_and_flush(overlay.0);
+
+        // 1. Physical screen pixel must now show the vivid-orange overlay (DWM composited + not excluded).
+        let shown_rgb = capture_screen_rgb(sample_x, sample_y);
+        eprintln!("[dwm-test] post-enforce_styles rgb={:?}", shown_rgb);
+        assert!(
+            shown_rgb.0 > 180 && shown_rgb.2 < 60,
+            "companion overlay must render visible orange pixels on physical screen, got {shown_rgb:?} (backdrop was {bg_rgb:?})"
+        );
+
+        // 2. Click-through verification: WindowFromPoint must pierce overlay and hit backdrop.
+        let hit = unsafe { WindowFromPoint(POINT { x: sample_x, y: sample_y }) };
+        eprintln!("[dwm-test] click-through WindowFromPoint={:?} overlay={:?} backdrop={:?}", hit, overlay.0, backdrop.0);
+        assert_ne!(
+            hit, overlay.0,
+            "WindowFromPoint must pass through click-through companion overlay"
+        );
+        assert_eq!(
+            hit, backdrop.0,
+            "WindowFromPoint at ({sample_x},{sample_y}) must hit the underlying backdrop window"
+        );
+
+        // 3. Native hide (CaptureStart / EmergencyStop): pixels must immediately revert to backdrop.
+        sink.hide_window().expect("hide_window");
+        pump_messages_and_flush(backdrop.0);
+        let hidden_rgb = capture_screen_rgb(sample_x, sample_y);
+        eprintln!("[dwm-test] post-hide_window rgb={:?}", hidden_rgb);
+        assert!(
+            hidden_rgb.2 > 40 && hidden_rgb.0 < 40,
+            "after hide_window(), physical screen pixels must revert to backdrop, got {hidden_rgb:?}"
+        );
+    }
 }
