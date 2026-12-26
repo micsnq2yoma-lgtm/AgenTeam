@@ -60,6 +60,26 @@ describe('TurnArtifactCards', () => {
     expect(cards()[2]).toHaveTextContent('TS');
   });
 
+  it('omits the section for internal files only', () => {
+    render(<TurnArtifactCards content={[
+      tool('Write', '/workspace/dispatch.txt'),
+      tool('Edit', '/workspace/.claude/settings.json'),
+      tool('Write', '/tmp/x.txt'),
+      tool('Write', 'C:\\Users\\me\\AppData\\Local\\Temp\\out.html'),
+    ]} />);
+    expect(screen.queryByTestId('turn-artifacts')).toBeNull();
+  });
+
+  it('shows only deliverables from a mixed turn', () => {
+    render(<TurnArtifactCards content={[
+      tool('Write', '/workspace/.agenteam/inbox-refs/foo.md'),
+      tool('Edit', '/workspace/PROMPT-foo.txt'),
+      tool('Write', '/workspace/Templates/report.html'),
+      tool('Edit', '/workspace/App.tsx'),
+    ]} />);
+    expect(cards().map((node) => node.title)).toEqual(['Templates/report.html', 'App.tsx']);
+  });
+
   it('marks only HTML files for direct viewing', () => {
     render(
       <TurnArtifactCards
@@ -99,16 +119,16 @@ describe('TurnArtifactCards', () => {
     render(
       <TurnArtifactCards
         content={[
-          tool('Edit', '/C:/Users/me/work/dispatch.txt'),
+          tool('Edit', '/C:/Users/me/work/delivery.txt'),
           tool('Write', '/D:/other/a.txt'),
         ]}
       />,
     );
     const card = (title: string) => cards().find((node) => node.title === title)!;
-    fireEvent.click(card('dispatch.txt'));
+    fireEvent.click(card('delivery.txt'));
     expect(mocks.openFileTarget).toHaveBeenLastCalledWith(
-      { scope: 'workspace', path: 'dispatch.txt' },
-      { displayPath: 'dispatch.txt' },
+      { scope: 'workspace', path: 'delivery.txt' },
+      { displayPath: 'delivery.txt' },
     );
     fireEvent.click(card('D:/other/a.txt'));
     expect(mocks.openFileTarget).toHaveBeenLastCalledWith(
@@ -122,7 +142,10 @@ describe('TurnArtifactCards', () => {
     render(
       <TurnArtifactCards
         onLayoutChange={onLayoutChange}
-        content={Array.from({ length: 9 }, (_, index) => tool('Write', `/workspace/f${index}.ts`))}
+        content={[
+          tool('Write', '/workspace/.receipt-x.md'),
+          ...Array.from({ length: 9 }, (_, index) => tool('Write', `/workspace/f${index}.ts`)),
+        ]}
       />,
     );
     expect(cards()).toHaveLength(5);

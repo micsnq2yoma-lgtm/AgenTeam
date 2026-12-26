@@ -78,6 +78,17 @@ describe('TurnFileEditSummary', () => {
     await i18n.changeLanguage('zh-CN');
   });
 
+  it('counts and lists files omitted from artifact cards', () => {
+    render(<TurnFileEditSummary content={contentWithChanges([
+      change('report.html', 'add', 1, 0),
+      change('dispatch.txt', 'update', 1, 1),
+      change('out.log', 'add', 1, 0),
+    ])} />);
+    fireEvent.click(screen.getByRole('button', { name: /本轮编辑 3 个文件/ }));
+    expect(screen.getByText('dispatch.txt')).toBeInTheDocument();
+    expect(screen.getByText('out.log')).toBeInTheDocument();
+  });
+
   it('renders a compact capsule and opens the full file list above the toolbar', () => {
     render(
       <TurnFileEditSummary
