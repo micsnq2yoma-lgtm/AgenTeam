@@ -1,5 +1,5 @@
 import type { Message } from '@/types/chat';
-import { parseLeadingSystemReminder, parseSessionSendRequestDisplay } from '../../shared/systemReminder';
+import { parseLeadingSystemReminder, parseSessionSendRequestDisplay, SESSION_EVENT_TAG } from '../../shared/systemReminder';
 import { parseQuotedMessageReminder } from '../../shared/quotedMessage';
 import { hasRunningSubagentCall } from '@/components/tools/subagentActivity';
 import { isToolContentBlock } from './contentBlockDisplay';
@@ -141,7 +141,7 @@ export function isVisibleChatTimelineRow(message: Message, streaming = false): b
 
 // A symbol keeps this projection local to the renderer, even if serialized.
 const runKey = Symbol('silentRun');
-type TimelineRow = Message & { [runKey]?: { turns: Message[]; ops: number } };
+type TimelineRow = Message & { [runKey]?: { turns: Message[]; ops: number; requests?: number } };
 
 export function silentRun(row: TimelineRow) {
   return row[runKey];
@@ -169,7 +169,25 @@ export function projectVisibleChatTimelineRows(
   for (const message of historyMessages) {
     if (!isVisibleChatTimelineRow(message)) continue;
     const ops = foldableOperations(message);
-    if (ops && previousOps) {
+    const trigger = rows.at(-1);
+    const display = ops && trigger?.role === 'user' && !trigger.peerReviewCard && !silentRun(trigger)
+      ? userTimelineDisplay(trigger) : null;
+    if (trigger && display?.reminder.kind === SESSION_EVENT_TAG && display.sessionSendRequest) {
+      // Fold only completed pairs. Retain both ids for scroll anchors and replay.
+      const prior = rows.at(-2);
+      const run = prior && silentRun(prior);
+      if (run?.requests) {
+        rows.pop();
+        run.turns.push(trigger, message);
+        run.requests++;
+        run.ops += ops;
+      } else {
+        rows[rows.length - 1] = {
+          ...trigger,
+          [runKey]: { turns: [trigger, message], ops, requests: 1 },
+        };
+      }
+    } else if (ops && previousOps) {
       const previous = rows[rows.length - 1];
       const run = silentRun(previous);
       if (run) {
@@ -191,12 +209,15 @@ export function projectVisibleChatTimelineRows(
 }
 
 export function countVisibleChatTimelineRows(messages: readonly Message[], existing: readonly Message[] = []): number {
-  // Project one visible anchor with the new page. A joined run consumes
-  // the existing anchor's slot, even when both halves are already groups.
-  const first = existing.find(message => isVisibleChatTimelineRow(message));
-  return first
-    ? projectVisibleChatTimelineRows([...messages, first]).length - 1
-    : projectVisibleChatTimelineRows(messages).length;
+  // A cross-session anchor spans the request and its completed tool reply.
+  const anchors: Message[] = [];
+  for (const row of existing) {
+    if (!isVisibleChatTimelineRow(row)) continue;
+    anchors.push(row);
+    if (anchors.length === 2 || row.role !== 'user') break;
+  }
+  return projectVisibleChatTimelineRows([...messages, ...anchors]).length
+    - projectVisibleChatTimelineRows(anchors).length;
 }
 
 export function shiftFirstItemIndexForVisiblePrepend(
