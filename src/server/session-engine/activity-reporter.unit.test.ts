@@ -325,3 +325,33 @@ it('bounds retired activity retries and accepts a new live transition', async ()
     vi.useRealTimers();
   }
 });
+
+it('recovers immediately after repeated activity acknowledgement failures once Rust returns ok:true', async () => {
+  vi.stubEnv('AGENTEAM_SESSION_ACTIVITY_TOKEN', '66666666-6666-4666-8666-666666666666');
+  vi.resetModules();
+  const reporter = await import('./activity-reporter');
+  let live: SessionEngineLiveState = { isBusy: true, sessionState: 'running' };
+  let allowAck = false;
+  management.mockImplementation(async () => ({ ok: allowAck }));
+  const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    reporter.startSessionActivityReporting(() => ({
+      getLiveSessionState: () => live,
+      getSessionCompletionTerminal: () => null,
+      getExecutionTurnId: () => 'turn-recover',
+    } as unknown as SessionEngine));
+    await vi.waitFor(() => expect(management).toHaveBeenCalledTimes(1));
+    await expect(reporter.flushPendingSessionActivityReports()).rejects.toThrow('Session activity unconfirmed');
+    expect(warnSpy).toHaveBeenCalledWith('[session-activity] Activity acknowledgement unavailable');
+
+    allowAck = true;
+    await expect(reporter.flushPendingSessionActivityReports()).resolves.toBeUndefined();
+    const callsAfterFlush = management.mock.calls.length;
+    live = { isBusy: true, sessionState: 'running', waitingForUser: true };
+    reporter.notifySessionActivityTransition();
+    await vi.waitFor(() => expect(management).toHaveBeenCalledTimes(callsAfterFlush + 1));
+    expect(management.mock.calls.at(-1)?.[2]).toMatchObject({ activity: 'waiting_for_user' });
+  } finally {
+    warnSpy.mockRestore();
+  }
+});

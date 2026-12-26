@@ -348,6 +348,9 @@ export { stripPlaywrightResults } from './builtin-session/transcript-persistence
 export { runSerializedSessionMutation } from './builtin-session/lifecycle';
 import {
   applyQueryReasoningEffort,
+  armQueryBackgroundContinuation,
+  clearQueryBackgroundContinuation,
+  hasQueryBackgroundContinuation,
   initializeQueryReasoningEffort,
   clearQueryMcpPrewarmOwner,
   completeQueryBackgroundTask,
@@ -10728,7 +10731,7 @@ function isSessionIdle(): boolean {
 }
 
 export function hasBuiltinBackgroundWork(): boolean {
-  return hasQueryBackgroundWork();
+  return hasQueryBackgroundWork() || hasQueryBackgroundContinuation();
 }
 
 export async function waitForSessionIdle(
@@ -13359,6 +13362,12 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       }
     };
 
+    const handleBackgroundContinuationExpired = (): void => {
+      if (lifecycleState.query !== activeQuery) return;
+      if (deferredRewindResult) retireRewoundQueryWhenQuiescent();
+      else applyDeferredRestartIfNeeded();
+    };
+
     // ── API response watchdog ──────────────────────────────────────────
     // Detects hung API connections AND hung MCP tool calls.
     // Heartbeat (15s ping) keeps the SSE alive, so Rust's 60s read_timeout
@@ -13689,10 +13698,39 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       }
 
       // SDK 0.2.83+: session_state_changed — authoritative turn boundary signal.
-      // Currently logged for diagnostic comparison with self-built sessionState.
+      // When the SDK drains an internal task-notification queue after a background
+      // task completes, it starts an autonomous continuation turn while our
+      // sessionState is still 'idle'. Promote sessionState to 'running' before
+      // clearing the continuation handoff hold so /api/session-state never emits
+      // a false idle pulse that would park an active Sidecar into linger.
       if (sdkMessage.type === 'system' && (sdkMessage as { subtype?: string }).subtype === 'session_state_changed') {
         const state = (sdkMessage as { state?: string }).state;
         console.log(`[agent] SDK session_state_changed: ${state} (our sessionState: ${sessionState})`);
+
+        const isActiveLiveQuery = lifecycleState.query === activeQuery
+          && !lifecycleState.preWarming
+          && !lifecycleState.abortRequested;
+        if (isActiveLiveQuery && state === 'running') {
+          if (sessionState === 'idle') {
+            setSessionState('running');
+          }
+          clearQueryBackgroundContinuation(activeQuery);
+        } else if (isActiveLiveQuery && state === 'idle') {
+          clearQueryBackgroundContinuation(activeQuery);
+          if (
+            sessionState === 'running'
+            && !isStreamingMessage
+            && !hasQueuedOrInFlightWork()
+            && !queueState.promotedItemInFlight
+            && !isTurnInFlight()
+          ) {
+            setSessionState('idle');
+          }
+          if (!hasQueryBackgroundWork(activeQuery)) {
+            if (deferredRewindResult) retireRewoundQueryWhenQuiescent();
+            else applyDeferredRestartIfNeeded();
+          }
+        }
 
         // Adaptive startup timeout: extend when subprocess proves alive.
         // SDK emits session_state_changed:running early (before MCP handshake + system_init).
@@ -13730,6 +13768,21 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       if (sdkMessage.type === 'system') {
         if (sdkMessage.subtype === 'background_tasks_changed') {
           const wasWorking = hasQueryBackgroundWork(activeQuery);
+          const hasActiveTasks = sdkMessage.tasks.some(task => task.ambient !== true);
+          if (
+            wasWorking
+            && !hasActiveTasks
+            && lifecycleState.query === activeQuery
+            && !lifecycleState.preWarming
+            && !lifecycleState.abortRequested
+            && sessionState === 'idle'
+            && !deferredRewindResult
+            && !hasDeferredRestart()
+          ) {
+            // Bridge the few-millisecond gap between background_tasks_changed([])
+            // and the SDK's autonomous session_state_changed:running continuation.
+            armQueryBackgroundContinuation(activeQuery, { onExpire: handleBackgroundContinuationExpired });
+          }
           replaceQueryBackgroundActivity(activeQuery, sdkMessage.tasks);
           if (wasWorking && !hasQueryBackgroundWork(activeQuery)) {
             if (deferredRewindResult) retireRewoundQueryWhenQuiescent();
@@ -13779,7 +13832,18 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             }
             // Liveness settlement belongs to the task run, not to whether this
             // event added display information to an existing notification.
-            if (completion.becameQuiescent && lifecycleState.query === activeQuery) {
+            if (
+              lifecycleState.query === activeQuery
+              && !lifecycleState.preWarming
+              && !lifecycleState.abortRequested
+              && sessionState === 'idle'
+              && !deferredRewindResult
+              && !hasDeferredRestart()
+              && (completion.becameQuiescent || taskMsg.subtype === 'task_notification')
+            ) {
+              armQueryBackgroundContinuation(activeQuery, { onExpire: handleBackgroundContinuationExpired });
+            }
+            if (completion.becameQuiescent && lifecycleState.query === activeQuery && !hasQueryBackgroundWork(activeQuery)) {
               if (deferredRewindResult) retireRewoundQueryWhenQuiescent();
               else applyDeferredRestartIfNeeded();
             }
@@ -13874,6 +13938,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       }
 
       if (sdkMessage.type === 'stream_event') {
+        if (lifecycleState.query === activeQuery && !lifecycleState.preWarming && !lifecycleState.abortRequested) {
+          if (sessionState === 'idle') setSessionState('running');
+          clearQueryBackgroundContinuation(activeQuery);
+        }
         // Clear api_retry status when streaming resumes after a successful retry
         if (isApiRetrying) {
           isApiRetrying = false;
@@ -14407,6 +14475,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           }
         }
       } else if (sdkMessage.type === 'assistant') {
+        if (lifecycleState.query === activeQuery && !lifecycleState.preWarming && !lifecycleState.abortRequested) {
+          if (sessionState === 'idle') setSessionState('running');
+          clearQueryBackgroundContinuation(activeQuery);
+        }
         // Refusal-fallback supersede (SDK 0.3.162+): this assistant message is
         // the canonical replacement for previously-delivered transcriptState.messages of a
         // refused leg. Evict them BEFORE ensureAssistantMessage() — eviction
@@ -14683,6 +14755,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           }
         }
       } else if (sdkMessage.type === 'result') {
+        clearQueryBackgroundContinuation(activeQuery);
         await preparedProvider?.reportTerminal(sdkMessage.subtype === 'success');
         if (chain && chain === promptChain && isCurrentQueryAuthority(activeQueryAuthority)
           && sdkMessage.subtype === 'success' && !sdkMessage.is_error && sdkMessage.session_id === chain.native) {
@@ -14840,6 +14913,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       console.log(`[agent] Suppressing SDK error surfaced during abort (expected): ${errorMessage}`);
     }
   } finally {
+    clearQueryBackgroundContinuation(activeQuery);
     traceBuiltinInputProgress('query-exit', inputTrace);
     clearTimeout(startupTimeoutId);
     clearInterval(apiWatchdogId);
