@@ -1,5 +1,10 @@
 import { isGroupPeer } from '../../shared/imGroupPeer';
-import { normalizeCoordinatorGuardrails, type CoordinatorGuardrails } from '../../shared/types/employee';
+import {
+  isEmployeeTier,
+  normalizeCoordinatorGuardrails,
+  type CoordinatorGuardrails,
+  type EmployeeTier,
+} from '../../shared/types/employee';
 import { workspacePathsEqual } from '../../shared/workspacePath';
 import { randomUUID } from 'node:crypto';
 import {
@@ -55,6 +60,7 @@ export interface EmployeeRecord {
   teamAgentId: string;
   name: string;
   roleTitle?: string;
+  tier?: EmployeeTier;
   defaultTarget?: ExecutionTarget;
   coordinatorGuardrails?: CoordinatorGuardrails;
   permissionMode?: string;
@@ -135,6 +141,7 @@ const KNOWN_EMPLOYEE_RECORD_KEYS = new Set([
   'teamAgentId',
   'name',
   'roleTitle',
+  'tier',
   'defaultTarget',
   'coordinatorGuardrails',
   'permissionMode',
@@ -186,6 +193,7 @@ function normalizeEmployeeRecord(raw: unknown): EmployeeRecord | null {
     teamAgentId,
     name: obj.name.trim(),
     ...(isNonEmptyString(obj.roleTitle) ? { roleTitle: obj.roleTitle.trim() } : {}),
+    ...(isEmployeeTier(obj.tier) ? { tier: obj.tier } : {}),
     ...(defaultTarget ? { defaultTarget } : {}),
     ...(coordinatorGuardrails ? { coordinatorGuardrails } : {}),
     ...(isNonEmptyString(obj.permissionMode) ? { permissionMode: obj.permissionMode.trim() } : {}),

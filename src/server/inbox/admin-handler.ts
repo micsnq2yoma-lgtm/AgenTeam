@@ -17,6 +17,11 @@ import { sanitizeInboxLabel } from './sanitize-label';
 import { deriveSessionLabel } from './derive-label';
 import { isSessionDeleted } from '../employees/employee-store';
 import {
+  evaluateHierarchyDispatchAdmission,
+  type HierarchyDispatchOptions,
+  type SessionLiveHealth,
+} from '../employees/hierarchy-policy';
+import {
   markInboxRequestDispatched,
   markInboxRequestSettled,
   registerInboxRequest,
@@ -43,6 +48,8 @@ export interface AdminInboxRequest {
   messageId?: string;
   /** Explicit target employee for `employee send`; verified against the active owner. */
   expectedOwnerEmployeeId?: string;
+  /** Optional ISS-045 Wave 2 hierarchy dispatch options (matter/owner/reassign/direct/exempt). */
+  hierarchy?: HierarchyDispatchOptions;
 }
 
 /// Response shape — used by CLI for success/error display + exit code
@@ -65,6 +72,8 @@ export interface AdminInboxResponse {
   employeeName?: string;
   teamAgentId?: string;
   activeSessionId?: string;
+  /** Candidate coordinators returned inline on OWNER_REQUIRED. */
+  candidates?: Array<{ id: string; name: string; state: SessionLiveHealth }>;
 }
 
 /// First user message extractor for unnamed desktop sessions in derive-label.
@@ -306,6 +315,36 @@ export async function handleAdminInbox(
   const effectiveReplyBack =
     sourceKind === 'external-cli' ? false : body.replyBack !== false;
   const requestMessageId = body.messageId?.trim() || randomUUID();
+
+  // ISS-045 Wave 2: Unified server-side hierarchy dispatch admission (shared by
+  // `employee send` and `session send`). Runs before inbox registration so
+  // rejected dispatches never create pending requests. Fail-open on internal error.
+  const hierarchyDecision = evaluateHierarchyDispatchAdmission(
+    {
+      callerSessionId,
+      targetSessionId: body.toSessionId,
+      sourceKind,
+      prompt: body.prompt,
+      expectedOwnerEmployeeId: body.expectedOwnerEmployeeId,
+      hierarchy: body.hierarchy,
+    },
+    {
+      getCallerSessionKind: (sid) => getSessionMetadata(sid)?.sessionKind,
+    },
+  );
+  if (!hierarchyDecision.allow) {
+    return {
+      status: hierarchyDecision.status,
+      response: {
+        delivered: false,
+        messageId: requestMessageId,
+        error: { code: hierarchyDecision.code, message: hierarchyDecision.message },
+        ...(hierarchyDecision.ownerEmployeeId ? { employeeId: hierarchyDecision.ownerEmployeeId } : {}),
+        ...(hierarchyDecision.candidates ? { candidates: hierarchyDecision.candidates } : {}),
+      },
+    };
+  }
+
   const callerIdentity = sourceKind === 'external-cli'
     ? {
         kind: 'external-cli' as const,
@@ -639,6 +678,35 @@ export async function routeSessionSend(
     typeof payload.messageId === 'string' && payload.messageId.trim()
       ? payload.messageId.trim()
       : undefined;
+  const matterId = typeof payload.matter === 'string' && payload.matter.trim()
+    ? payload.matter.trim()
+    : typeof payload.matterId === 'string' && payload.matterId.trim()
+      ? payload.matterId.trim()
+      : undefined;
+  const ownerEmployeeId = typeof payload.owner === 'string' && payload.owner.trim()
+    ? payload.owner.trim()
+    : typeof payload.ownerEmployeeId === 'string' && payload.ownerEmployeeId.trim()
+      ? payload.ownerEmployeeId.trim()
+      : undefined;
+  const reassignOwnerEmployeeId = typeof payload.reassignOwner === 'string' && payload.reassignOwner.trim()
+    ? payload.reassignOwner.trim()
+    : typeof payload.reassignOwnerEmployeeId === 'string' && payload.reassignOwnerEmployeeId.trim()
+      ? payload.reassignOwnerEmployeeId.trim()
+      : undefined;
+  const directReason = typeof payload.direct === 'string' && payload.direct.trim()
+    ? payload.direct.trim()
+    : typeof payload.directReason === 'string' && payload.directReason.trim()
+      ? payload.directReason.trim()
+      : undefined;
+  const hierarchy =
+    matterId || ownerEmployeeId || reassignOwnerEmployeeId || directReason
+      ? {
+          ...(matterId ? { matterId } : {}),
+          ...(ownerEmployeeId ? { ownerEmployeeId } : {}),
+          ...(reassignOwnerEmployeeId ? { reassignOwnerEmployeeId } : {}),
+          ...(directReason ? { directReason } : {}),
+        }
+      : undefined;
   const sessionRequest = {
     resultMode: payload.resultMode as import('../../shared/inboxResultMode').InboxResultMode | undefined,
     toSessionId,
@@ -647,6 +715,7 @@ export async function routeSessionSend(
       sourceKind === 'external-cli' ? false : payload.replyBack !== false,
     ...(expectedOwnerEmployeeId ? { expectedOwnerEmployeeId } : {}),
     ...(messageId ? { messageId } : {}),
+    ...(hierarchy ? { hierarchy } : {}),
   };
   const result = await handleAdminInbox(
     desktopDecision ? '' : callerSessionId(),

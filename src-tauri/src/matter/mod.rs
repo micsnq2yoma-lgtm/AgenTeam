@@ -46,6 +46,8 @@ const EDITABLE: &[&str] = &[
     "participantEmployeeIds",
     "initiativeId",
     "requireHumanAcceptance",
+    "directBypasses",
+    "dispatchStats",
 ];
 
 impl MatterRecord {
@@ -499,6 +501,8 @@ impl MatterStore {
             decisions: vec![],
             deliverables: vec![],
             review_gate: Default::default(),
+            direct_bypasses: vec![],
+            dispatch_stats: None,
             host_trace: None,
             revision_of_matter_id: None,
             linked_watcher_task_ids: vec![],

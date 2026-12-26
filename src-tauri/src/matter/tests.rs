@@ -1846,3 +1846,63 @@ fn matter_attribution_projects_parallel_readonly_metrics_without_composite_score
     assert!(attr.get("compositeScore").is_none());
     assert!(attr.get("rank").is_none());
 }
+
+#[test]
+fn iss045_matter_owner_direct_bypasses_and_legacy_deserialization() {
+    let (dir, store) = fixture();
+    let created = store.execute("create", create(), None).unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["ownerEmployeeId"], "emp-1");
+    assert!(created.get("directBypasses").is_none());
+    assert!(created.get("dispatchStats").is_none());
+
+    // Update ownerEmployeeId + directBypasses + dispatchStats cleanly.
+    let updated = store
+        .execute(
+            "update",
+            json!({
+                "id": id,
+                "expectedRevision": created["revision"],
+                "patch": {
+                    "ownerEmployeeId": "emp-coord-2",
+                    "directBypasses": [{
+                        "atMs": 1798260000000i64,
+                        "callerSessionId": "sess-lead",
+                        "callerEmployeeId": "emp-lead",
+                        "targetEmployeeId": "emp-worker-1",
+                        "targetSessionId": "sess-worker-1",
+                        "reason": "urgent",
+                        "summary": "P0 hotfix"
+                    }],
+                    "dispatchStats": {
+                        "workItems": 3,
+                        "distinctWorkers": ["emp-worker-1", "emp-worker-2", "emp-worker-3"],
+                        "roundTrips": 4
+                    }
+                }
+            }),
+            None,
+        )
+        .unwrap();
+    assert_eq!(updated["ownerEmployeeId"], "emp-coord-2");
+    assert_eq!(updated["directBypasses"][0]["reason"], "urgent");
+    assert_eq!(updated["dispatchStats"]["workItems"], 3);
+
+    // Reopen from disk and verify persistence.
+    drop(store);
+    let reopened = MatterStore::open(dir.path()).unwrap();
+    let fetched = reopened.execute("get", json!({ "id": id }), None).unwrap();
+    assert_eq!(fetched["ownerEmployeeId"], "emp-coord-2");
+    assert_eq!(fetched["directBypasses"][0]["targetEmployeeId"], "emp-worker-1");
+    assert_eq!(fetched["dispatchStats"]["roundTrips"], 4);
+
+    // Legacy JSON without directBypasses / dispatchStats still deserializes losslessly.
+    let mut legacy_val = fetched.clone();
+    legacy_val.as_object_mut().unwrap().remove("directBypasses");
+    legacy_val.as_object_mut().unwrap().remove("dispatchStats");
+    legacy_val.as_object_mut().unwrap().remove("attribution");
+    let decoded: MatterRecord = serde_json::from_value(legacy_val).unwrap();
+    assert_eq!(decoded.owner_employee_id, "emp-coord-2");
+    assert!(decoded.direct_bypasses.is_empty());
+    assert!(decoded.dispatch_stats.is_none());
+}

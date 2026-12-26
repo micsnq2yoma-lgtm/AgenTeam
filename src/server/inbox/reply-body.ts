@@ -50,6 +50,8 @@ export function buildReplyBody(payload: ReplyPayload): string {
 
 /// Replies at or below this size are inlined unchanged.
 export const REPLY_INLINE_MAX_BYTES = 8 * 1024;
+/// ISS-045 Wave 2: Coordinated hierarchy receipt byte budget (1.5 KiB).
+export const COORDINATED_REPLY_MAX_BYTES = 1536;
 /// Each excerpt is capped in UTF-8 bytes so the summary stays small even for
 /// CJK-heavy payloads.
 const SUMMARY_HEAD_BYTES = 2 * 1024;
@@ -63,6 +65,8 @@ export interface ReplyRefContext {
   status?: 'ok' | 'error';
   turnId?: string;
   requestEventIds?: string[];
+  /// Optional inline byte budget override (e.g. 1536 bytes for coordinated replies).
+  maxInlineBytes?: number;
 }
 
 export interface MaterializedReply {
@@ -195,6 +199,29 @@ async function publishBody(path: string, dir: string, bytes: Buffer): Promise<vo
   if (!(await verified())) throw new Error('Stored result disappeared before verification');
 }
 
+export function buildCompactReplyRefSummary(
+  fullText: string,
+  refPath: string,
+  byteLength: number,
+  context: ReplyRefContext,
+  maxBytes: number,
+): string {
+  const headerLines = [
+    '[SHORT RECEIPT — full content saved to ref]',
+    `ref: ${refPath}`,
+    `size: ${byteLength} bytes`,
+    `status: ${context.status ?? 'ok'}`,
+  ];
+  const header = headerLines.join('\n');
+  const headerBytes = Buffer.byteLength(header, 'utf8');
+  const remaining = maxBytes - headerBytes - 4;
+  if (remaining <= 24) {
+    return takeUtf8Bytes(header, maxBytes);
+  }
+  const excerpt = takeUtf8Bytes(fullText.trim(), remaining);
+  return takeUtf8Bytes(`${header}\n\n${excerpt}`, maxBytes);
+}
+
 export async function materializeReplyBody(
   fullText: string,
   context: ReplyRefContext,
@@ -202,7 +229,8 @@ export async function materializeReplyBody(
   const bytes = Buffer.from(fullText, 'utf8');
   const mode = context.resultMode === undefined ? 'full' : context.resultMode;
   if (!isInboxResultMode(mode)) throw new Error('Invalid result mode');
-  if (mode === 'full' && bytes.length <= REPLY_INLINE_MAX_BYTES) return { text: fullText };
+  const inlineLimit = context.maxInlineBytes ?? REPLY_INLINE_MAX_BYTES;
+  if (mode === 'full' && bytes.length <= inlineLimit) return { text: fullText };
   const dir = resolveReplyRefDir(context);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const refPath = join(dir, sha256 + '.md');
@@ -218,5 +246,11 @@ export async function materializeReplyBody(
   await pending;
   if (mode === 'receipt') return { text: receipt, refPath };
   if (mode === 'ref') return { text: ['ref: ' + refPath, 'bytes: ' + bytes.length, 'sha256: ' + sha256].join('\n'), refPath };
+  if (context.maxInlineBytes !== undefined && context.maxInlineBytes < REPLY_INLINE_MAX_BYTES) {
+    return {
+      text: buildCompactReplyRefSummary(fullText, refPath, bytes.length, context, context.maxInlineBytes),
+      refPath,
+    };
+  }
   return { text: buildReplyRefSummary(fullText, refPath, bytes.length, context), refPath };
 }

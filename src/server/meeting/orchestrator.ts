@@ -573,6 +573,7 @@ export async function handleMeetingSend(
               prompt: forwardPrompt,
               replyBack: true,
               messageId: entry.requestEventId,
+              hierarchy: { meetingExempt: true },
             },
             'internal-session',
           );
