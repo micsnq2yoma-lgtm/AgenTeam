@@ -58,6 +58,12 @@
     "view": "查看"
   },
   "globalSidebar": {
+    "shortStatus": {
+      "confirm": "待确认",
+      "waiting_agents": "等 {{count}} 个",
+      "compact": "等{{count}}个",
+      "waiting_external": "等外部"
+    },
     "capsule": {
       "needs_you": "等你",
       "error": "出错",

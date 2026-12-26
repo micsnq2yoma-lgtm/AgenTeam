@@ -1131,35 +1131,67 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   top: -4px;
 }
 
-/* Scheme C: Right-tail whole-group flip on hover / focus-within / menu-open.
- * Idle secondary tail items (pin, channel/cron badges, time slot, and passive
- * working / waiting_agents / waiting_external capsules) collapse out of flow
- * while the compact [more][star] pair appears in-flow with zero overlap;
- * high-priority capsules (needs_you / error / waiting) stay visible alongside
- * the actions in the same flex row with bounded truncation. */
-[data-global-sidebar-session-row] [data-global-sidebar-session-action-overlay] {
-  display: none;
+/* The mode stage spans the list including its scroll gutters and padding. */
+.global-sidebar-mode-stage {
+  container: sidebar-list / inline-size;
 }
 
-[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
-  [data-global-sidebar-session-action-overlay] {
-  display: inline-flex;
+/* Keep the frame intact; compensate its 1px border inside the trailing padding. */
+.global-sidebar-team-sublist :is([data-global-sidebar-session-row], [data-global-sidebar-load-more]) {
+  padding-right: calc(var(--spacing) * 2 - 1px);
 }
 
-[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
-  .global-sidebar-session-idle-tail,
-[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
-  .global-sidebar-capsule[data-capsule-status='working'],
-[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
-  .global-sidebar-capsule[data-capsule-status='waiting_agents'],
-[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
-  .global-sidebar-capsule[data-capsule-status='waiting_external'] {
-  display: none;
+/* Pagination has no badges or unread dot. Give their space to the label. */
+[data-global-sidebar-load-more] .sidebar-tail {
+  grid-template-columns: 0 0 auto;
+  column-gap: 0;
 }
 
-[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true'])
-  .global-sidebar-capsule {
-  min-width: 0;
+.sidebar-tail {
+  --tail-w: 3.4em;
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 6px var(--tail-w);
+  column-gap: 6px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.sidebar-tail:lang(en) { --tail-w: 5em; }
+.sidebar-badges { display: flex; justify-content: flex-end; gap: 4px; }
+.sidebar-dot { display: grid; place-items: center; }
+.sidebar-value { text-align: right; white-space: nowrap; grid-column: -2 / -1; }
+.sidebar-status-text { display: inline-block; }
+.sidebar-status-pill { padding: 2px 5px; margin-inline: -5px; }
+.global-sidebar-capsule { position: relative; white-space: nowrap; }
+
+.sidebar-pin {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  box-shadow: 0 1px 1.5px rgb(0 0 0 / 5%);
+}
+
+.sidebar-badges > span > svg { width: 13px; height: 13px; }
+.sidebar-session-open::before { content: ''; position: absolute; inset: 0; }
+[data-global-sidebar-session-action-overlay] { display: none; position: absolute; right: 3px; top: 4px; }
+
+[data-global-sidebar-session-row]:is(:hover, :focus-within, [data-menu-open='true']) {
+  & > [data-global-sidebar-session-action-overlay] { display: inline-flex; }
+  &:not([data-priority]) > .sidebar-tail { visibility: hidden; }
+  &[data-priority] > .sidebar-tail { grid-template-columns: var(--tail-w); order: 1; }
+  &[data-priority] :is(.sidebar-badges, .sidebar-dot) { display: none; }
+  &[data-priority] > [data-global-sidebar-session-action-overlay] { position: static; z-index: 1; }
+}
+
+@container sidebar-list (max-width: 240px) {
+  .sidebar-badges > :nth-last-child(n + 3),
+  .global-sidebar-branches .sidebar-badges > :nth-last-child(n + 2) { display: none; }
 }
 
 /* Primary top navigation (v0.8.10 high-contrast meeting hero + 3-col width-adaptive row via CSS Container Query). */
@@ -1592,7 +1624,7 @@ html[data-color-scheme='dark'] .global-sidebar-team-avatar-circle {
   margin-left: 14px;
   margin-top: 4px;
   margin-bottom: 4px;
-  padding: 4px;
+  padding: 4px 0 4px 4px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background-color: color-mix(in srgb, var(--paper-inset) 55%, var(--global-sidebar-surface));
