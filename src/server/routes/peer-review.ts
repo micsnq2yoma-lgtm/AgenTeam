@@ -8,15 +8,23 @@ import {
   type PeerReviewRustClient,
 } from '../peer-review/rust-client';
 import {
-  resolveEffectivePeerReviewPolicy,
   type DecisionDispatchHandler,
   type PeerReviewOrchestrator,
 } from '../peer-review/orchestrator';
+import {
+  PeerReviewStartValidationError,
+  resolveValidatedPeerReviewStartRequest,
+} from '../peer-review/seat-selection';
+import type { getSessionMetadata } from '../SessionStore';
+import type { loadConfig } from '../utils/admin-config';
 
 export interface PeerReviewRouteDeps {
   rustClient: PeerReviewRustClient;
   orchestrator: PeerReviewOrchestrator;
   decisionDispatcher: DecisionDispatchHandler;
+  homeDir?: string;
+  loadConfigImpl?: typeof loadConfig;
+  getSessionMetadataImpl?: typeof getSessionMetadata;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -27,6 +35,16 @@ function json(body: unknown, status = 200): Response {
 }
 
 function mapError(err: unknown): Response {
+  if (err instanceof PeerReviewStartValidationError) {
+    return json(
+      {
+        ok: false,
+        code: err.code,
+        error: err.message,
+      },
+      err.status,
+    );
+  }
   if (err instanceof PeerReviewRustApiError) {
     const status =
       err.code === 'run_not_found'
@@ -90,10 +108,15 @@ export async function handlePeerReviewRoute(
       if (!body?.request?.callerSessionId || !body?.request?.idempotencyKey || !body?.advisoryTeamWorkspacePath) {
         return json({ ok: false, error: 'Missing required peer-review start fields.' }, 400);
       }
-      const normalizedRequest: CreatePeerReviewRunRequest = {
-        ...body.request,
-        policy: resolveEffectivePeerReviewPolicy(body.request.policy),
-      };
+      const normalizedRequest = resolveValidatedPeerReviewStartRequest(
+        body.request,
+        body.advisoryTeamWorkspacePath,
+        {
+          homeDir: deps.homeDir,
+          loadConfigImpl: deps.loadConfigImpl,
+          getSessionMetadataImpl: deps.getSessionMetadataImpl,
+        },
+      );
       const created = await deps.rustClient.createOrGetRun(normalizedRequest);
       if (created.created) {
         // Drive asynchronously in background so closing the frontend Tab never aborts the run.

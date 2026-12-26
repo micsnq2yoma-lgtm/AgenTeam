@@ -105,12 +105,15 @@ export async function bindExistingAdvisoryTeam(
   }
 
   if (unguardedEmployeeIds.length > 0 && input.confirmGuardrailPatch !== true) {
+    // D1-A: session-level forced read-only isolation applies automatically on every
+    // peer_review turn without requiring persistent guardrail confirmation or mutating
+    // legacy EmployeeRecord / employees.json.
     return {
-      ok: false,
+      ok: true,
       teamWorkspacePath: input.teamWorkspacePath,
       boundEmployeeIds,
       patchedEmployeeIds: [],
-      requiresGuardrailConfirmation: true,
+      requiresGuardrailConfirmation: false,
       unguardedEmployeeIds,
       missingEmployeeIds: [],
     };

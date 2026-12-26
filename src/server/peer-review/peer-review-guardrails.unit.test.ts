@@ -88,16 +88,19 @@ describe('4-runtime peer-review read-only guardrails, TeamWS lock, D4-A & legacy
       }),
     ).toThrow(PEER_REVIEW_READONLY_GUARDRAIL_REQUIRED);
 
-    // Unguarded employee -> fail-closed
-    expect(() =>
-      assertPeerReviewReadOnlyDelivery({
-        employeeId: 'emp-unguarded',
-        runtime: 'claude-code',
-        advisoryTeamWorkspacePath: teamWs,
-        callerWorkspacePath: callerWs,
-        homeDir: scratchHome,
-      }),
-    ).toThrow(PEER_REVIEW_READONLY_GUARDRAIL_REQUIRED);
+    // D1-A: Unguarded legacy employee is admitted without persistent guardrail mutation,
+    // while per-turn read-only mode & enforceReadOnlyGuardrail are unconditionally locked.
+    const unguarded = assertPeerReviewReadOnlyDelivery({
+      employeeId: 'emp-unguarded',
+      runtime: 'claude-code',
+      advisoryTeamWorkspacePath: teamWs,
+      callerWorkspacePath: callerWs,
+      homeDir: scratchHome,
+    });
+    expect(unguarded.permissionMode).toBe('plan');
+    expect(unguarded.enforceReadOnlyGuardrail).toBe(true);
+    expect(unguarded.cwd).toBe(toPosixReviewPath(teamWs));
+    expect(unguarded.origin).toEqual({ kind: 'desktop', surface: 'peer_review' });
 
     // Guarded employee across all 4 runtimes
     const cc = assertPeerReviewReadOnlyDelivery({
@@ -213,15 +216,16 @@ describe('4-runtime peer-review read-only guardrails, TeamWS lock, D4-A & legacy
     expect(memberDefaults.permissionMode).toBe('read-only-unattended');
     expect(memberDefaults.coordinatorGuardrails?.forbidDirectCodeWrites).toBe(true);
 
-    // Without confirmGuardrailPatch -> refuses silently mutating unguarded legacy employee
+    // D1-A: Without confirmGuardrailPatch -> binds directly with ok=true, 0-byte mutation to employees.json & soul files
     const unconfirmed = await bindExistingAdvisoryTeam({
       teamWorkspacePath: teamWs,
       employeeIds: ['emp-guarded', 'emp-unguarded'],
       confirmGuardrailPatch: false,
       homeDir: scratchHome,
     });
-    expect(unconfirmed.ok).toBe(false);
-    expect(unconfirmed.requiresGuardrailConfirmation).toBe(true);
+    expect(unconfirmed.ok).toBe(true);
+    expect(unconfirmed.requiresGuardrailConfirmation).toBe(false);
+    expect(unconfirmed.patchedEmployeeIds).toEqual([]);
     expect(unconfirmed.unguardedEmployeeIds).toEqual(['emp-unguarded']);
 
     // With explicit confirmGuardrailPatch: true -> patches employee record only, 0 bytes touched on soul files

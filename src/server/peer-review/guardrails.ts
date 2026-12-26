@@ -40,6 +40,31 @@ const READ_TOOL_NAMES = new Set([
   'grep_search',
 ]);
 
+const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell', 'Shell']);
+
+const PEER_REVIEW_READONLY_AGENTEAM_ACTIONS = new Set([
+  'list',
+  'show',
+  'get',
+  'state',
+  'current',
+  'status',
+]);
+
+function isPeerReviewDisallowedAgenteamCommand(command: string): boolean {
+  const tokens = command.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const rawBin = tokens[0].replace(/^['"]|['"]$/g, '');
+  const binName = rawBin.split(/[\\/]/).pop()?.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/i, '');
+  if (binName !== 'agenteam') return false;
+  // Require an explicit read-only action (group + action), e.g. `agenteam employee list`, `agenteam pool status`.
+  const action = tokens[2]?.replace(/^['"]|['"]$/g, '').toLowerCase();
+  if (!action || !PEER_REVIEW_READONLY_AGENTEAM_ACTIONS.has(action)) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * D4-A: Normalizes all paths placed into peer-review context packets, prompt
  * protocols, and referenced file lists to POSIX forward slashes (`C:/...`),
@@ -145,7 +170,9 @@ export interface PeerReviewLockedLaunchConfig {
 /**
  * Fail-closed pre-delivery assertion for every peer-review turn (R1/R2/Synthesis):
  * 1. Strictly reads employee roster (zero fail-open on cache/IO errors) and asserts
- *    `employeeId` exists with `coordinatorGuardrails.forbidDirectCodeWrites === true`.
+ *    `employeeId` exists. Under D1-A, legacy employees without persistent
+ *    `forbidDirectCodeWrites: true` are admitted without mutating `employees.json`,
+ *    while session-level read-only isolation is enforced unconditionally across all 4 runtimes.
  * 2. Locks `cwd` strictly to `advisoryTeamWorkspacePath` (`TeamWS`), NEVER `callerWorkspacePath`.
  * 3. Locks 4-runtime read-only permission modes (`claude-code`: `plan`, `antigravity`: `plan`,
  *    `codex`: `read-only-unattended`, `builtin`: `plan`) + `enforceReadOnlyGuardrail: true`.
@@ -176,11 +203,6 @@ export function assertPeerReviewReadOnlyDelivery(
   if (!employee) {
     throw new Error(
       `${PEER_REVIEW_READONLY_GUARDRAIL_REQUIRED}: employee "${employeeId}" not found in roster.`,
-    );
-  }
-  if (employee.coordinatorGuardrails?.forbidDirectCodeWrites !== true) {
-    throw new Error(
-      `${PEER_REVIEW_READONLY_GUARDRAIL_REQUIRED}: employee "${employeeId}" does not have forbidDirectCodeWrites enabled.`,
     );
   }
 
@@ -233,6 +255,7 @@ export function assertPeerReviewReadOnlyDelivery(
 export function peerReviewToolDenial(
   ctx: {
     origin?: SessionOrigin;
+    sessionId?: string;
     employeeId?: string;
     homeDir?: string;
     workspacePath?: string;
@@ -266,7 +289,25 @@ export function peerReviewToolDenial(
     }
   }
 
-  return coordinatorToolDenial(ctx, toolName, input);
+  const enforcedCtx = {
+    ...ctx,
+    origin: ctx.origin,
+    forceForbidDirectCodeWrites: true,
+  };
+
+  if (SHELL_TOOL_NAMES.has(toolName)) {
+    const coordinatorDenial = coordinatorToolDenial(enforcedCtx, toolName, input);
+    if (coordinatorDenial) {
+      return coordinatorDenial;
+    }
+    const command = typeof args.command === 'string' ? args.command : '';
+    if (isPeerReviewDisallowedAgenteamCommand(command)) {
+      return `${PEER_REVIEW_READONLY_GUARDRAIL_REQUIRED}: 评审回合禁止通过 agenteam CLI 执行写入或委派命令。`;
+    }
+    return undefined;
+  }
+
+  return coordinatorToolDenial(enforcedCtx, toolName, input);
 }
 
 export interface PeerReviewAutoDenyResult {

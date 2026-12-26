@@ -42,13 +42,40 @@ function normalizeEffort(value: string | null | undefined): string | undefined {
   return trimmed;
 }
 
+function runtimeFromExecutor(executor: string | undefined): RuntimeType | undefined {
+  switch (executor) {
+    case 'agy-acp':
+      return 'antigravity';
+    case 'claude-code':
+      return 'claude-code';
+    case 'managed-codex':
+    case 'system-codex':
+      return 'codex';
+    case 'claude-sdk':
+      return 'builtin';
+    default:
+      return undefined;
+  }
+}
+
 function normalizeTargetFields(
   target: EmployeeDefaultTarget | undefined,
 ): EmployeeDefaultTarget | undefined {
   if (!target) return undefined;
-  const runtime = trimNonEmpty(target.runtime);
-  const providerId = trimNonEmpty(target.providerId);
-  const model = trimNonEmpty(target.model);
+  const executor = trimNonEmpty(target.executor);
+  const runtime = trimNonEmpty(target.runtime) ?? runtimeFromExecutor(executor);
+  const providerId =
+    trimNonEmpty(target.providerId) ??
+    (executor === 'agy-acp'
+      ? ANTIGRAVITY_CLI_PROVIDER_ID
+      : executor === 'claude-code'
+        ? CLAUDE_CODE_CLI_PROVIDER_ID
+        : executor === 'managed-codex'
+          ? CODEX_SUBSCRIPTION_PROVIDER_ID
+          : executor === 'system-codex'
+            ? SYSTEM_CODEX_PROVIDER_ID
+            : undefined);
+  const model = trimNonEmpty(target.model) ?? trimNonEmpty(target.modelId);
   let reasoningEffort = normalizeEffort(target.reasoningEffort);
 
   if (
@@ -259,6 +286,8 @@ export interface BuildPeerReviewSeatSpecsInput {
   teamDefaultRuntime?: RuntimeType | null;
   teamDefaultProviderId?: string | null;
   teamDefaultModel?: string | null;
+  /** Optional explicit participating employee IDs (takes precedence over `explicitEmployeeIds`; empty array yields 0 seats without falling back to all). */
+  selectedSeatEmployeeIds?: readonly string[];
   /** When explicitly supplied, only these employee IDs are included (even if named moderator). */
   explicitEmployeeIds?: readonly string[];
 }
@@ -271,8 +300,19 @@ export interface BuildPeerReviewSeatSpecsInput {
 export function buildPeerReviewSeatSpecs(
   input: BuildPeerReviewSeatSpecsInput,
 ): PeerReviewSeatSnapshotResult {
+  const hasSelectedSeatIds = input.selectedSeatEmployeeIds !== undefined;
+  const normalizedSelectedIds: string[] = [];
+  if (hasSelectedSeatIds) {
+    const seen = new Set<string>();
+    for (const rawId of input.selectedSeatEmployeeIds ?? []) {
+      const id = typeof rawId === 'string' ? rawId.trim() : '';
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      normalizedSelectedIds.push(id);
+    }
+  }
   const explicitSet =
-    input.explicitEmployeeIds && input.explicitEmployeeIds.length > 0
+    !hasSelectedSeatIds && input.explicitEmployeeIds && input.explicitEmployeeIds.length > 0
       ? new Set(input.explicitEmployeeIds)
       : null;
 
@@ -284,25 +324,16 @@ export function buildPeerReviewSeatSpecs(
     return (input.activeSessionsById as Record<string, SessionTargetSource>)[sessionId];
   };
 
-  const seats: PeerReviewSeatSpec[] = [];
-  const excludedModeratorIds: string[] = [];
-
-  for (const emp of input.employees) {
-    if (emp.status && emp.status !== 'active') continue;
-    if (explicitSet) {
-      if (!explicitSet.has(emp.id)) continue;
-    } else if (isModeratorSeat(emp)) {
-      excludedModeratorIds.push(emp.id);
-      continue;
-    }
-
+  const toSeatSpec = (
+    emp: BuildPeerReviewSeatSpecsInput['employees'][number],
+  ): PeerReviewSeatSpec => {
     const activeSession = lookupSession(emp.activeSessionId);
     const resolved = resolveEffectiveEmployeeTarget(emp, activeSession, input.teamDefaultRuntime);
     const runtime = resolved?.runtime ?? input.teamDefaultRuntime ?? 'builtin';
     const providerId = resolved?.providerId ?? input.teamDefaultProviderId ?? null;
     const modelId = resolved?.model ?? input.teamDefaultModel ?? null;
 
-    seats.push({
+    return {
       seatId: emp.id,
       employeeId: emp.id,
       displayName: emp.name,
@@ -311,7 +342,38 @@ export function buildPeerReviewSeatSpecs(
       modelId,
       votingEnabled: true,
       roleLabel: emp.roleTitle ?? null,
-    });
+    };
+  };
+
+  const seats: PeerReviewSeatSpec[] = [];
+  const excludedModeratorIds: string[] = [];
+
+  if (hasSelectedSeatIds) {
+    const selectedSet = new Set(normalizedSelectedIds);
+    const activeById = new Map<string, BuildPeerReviewSeatSpecsInput['employees'][number]>();
+    for (const emp of input.employees) {
+      if (emp.status && emp.status !== 'active') continue;
+      activeById.set(emp.id, emp);
+      if (!selectedSet.has(emp.id) && isModeratorSeat(emp)) {
+        excludedModeratorIds.push(emp.id);
+      }
+    }
+    for (const id of normalizedSelectedIds) {
+      const emp = activeById.get(id);
+      if (!emp) continue;
+      seats.push(toSeatSpec(emp));
+    }
+  } else {
+    for (const emp of input.employees) {
+      if (emp.status && emp.status !== 'active') continue;
+      if (explicitSet) {
+        if (!explicitSet.has(emp.id)) continue;
+      } else if (isModeratorSeat(emp)) {
+        excludedModeratorIds.push(emp.id);
+        continue;
+      }
+      seats.push(toSeatSpec(emp));
+    }
   }
 
   const distinctSources = Array.from(new Set(seats.map(classifyProviderOrigin)));

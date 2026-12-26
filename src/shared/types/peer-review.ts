@@ -186,6 +186,9 @@ export interface PeerReviewRun {
   updatedAtMs: number;
 }
 
+export const PEER_REVIEW_MIN_SEATS_REQUIRED = 'PEER_REVIEW_MIN_SEATS_REQUIRED';
+export const PEER_REVIEW_INVALID_SEAT_SELECTION = 'PEER_REVIEW_INVALID_SEAT_SELECTION';
+
 export interface CreatePeerReviewRunRequest {
   runId?: string;
   callerSessionId: string;
@@ -194,6 +197,8 @@ export interface CreatePeerReviewRunRequest {
   roundMode: PeerReviewRoundMode;
   policy?: Partial<PeerReviewPolicyConfig>;
   seats: PeerReviewSeatSpec[];
+  /** Optional explicit participating employee IDs for this run (deduplicated; must belong to `teamId` and have >= 2 effective seats). */
+  selectedSeatEmployeeIds?: string[];
 }
 
 export interface CreatePeerReviewRunResponse {
