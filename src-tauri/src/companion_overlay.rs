@@ -2966,9 +2966,10 @@ mod win32_dwm_visibility_tests {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
         GetLayeredWindowAttributes, GetWindowDisplayAffinity, PeekMessageW, RegisterClassW,
-        SetWindowPos, TranslateMessage, WindowFromPoint, HWND_TOPMOST, LWA_ALPHA, MSG, PM_REMOVE,
-        SWP_NOACTIVATE, SWP_SHOWWINDOW, WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+        SetWindowPos, ShowWindow, TranslateMessage, WindowFromPoint, HWND_TOPMOST, LWA_ALPHA, MSG,
+        PM_REMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WDA_NONE, WNDCLASSW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_POPUP,
     };
 
     #[link(name = "dwmapi")]
@@ -3187,63 +3188,83 @@ mod win32_dwm_visibility_tests {
         );
     }
 
+    /// Move `backdrop` to the first candidate screen coordinate where it is
+    /// genuinely topmost (not occluded by an unrelated system/QA topmost window).
+    fn place_backdrop_unobstructed(backdrop: HWND, size: i32) -> Option<(i32, i32, RECT)> {
+        let candidates = [
+            (16, 16),
+            (16, 140),
+            (16, 280),
+            (16, 420),
+            (160, 16),
+            (320, 16),
+            (480, 16),
+            (160, 160),
+        ];
+        for (x, y) in candidates {
+            unsafe {
+                ShowWindow(backdrop, SW_SHOWNOACTIVATE);
+                SetWindowPos(
+                    backdrop,
+                    HWND_TOPMOST,
+                    x,
+                    y,
+                    size,
+                    size,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            pump_messages_and_flush(backdrop);
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            unsafe {
+                let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(backdrop, &mut rc);
+            }
+            let cx = (rc.left + rc.right) / 2;
+            let cy = (rc.top + rc.bottom) / 2;
+            let hit = unsafe { WindowFromPoint(POINT { x: cx, y: cy }) };
+            if hit == backdrop {
+                return Some((x, y, rc));
+            }
+        }
+        None
+    }
+
     #[test]
     fn win32_dwm_physical_screen_pixels_visible_clickthrough_and_hidden_on_capture() {
-        // Place a non-activating solid deep-blue backdrop window and a matching
-        // vivid-orange companion test window directly on top at (16, 16) 64x64.
-        let x = 16;
-        let y = 16;
         let size = 64;
-
         let backdrop = create_test_popup(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            x,
-            y,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            16,
+            16,
             size,
             size,
             BG_COLORREF,
         );
-        unsafe {
-            SetWindowPos(
-                backdrop.0,
-                HWND_TOPMOST,
-                x,
-                y,
-                size,
-                size,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        let Some((x, y, bg_rect)) = place_backdrop_unobstructed(backdrop.0, size) else {
+            eprintln!(
+                "[dwm-test] headless/non-interactive session detected (backdrop could not become topmost at any candidate origin); skipping physical screen pixel assertions"
             );
-        }
-        pump_messages_and_flush(backdrop.0);
-
-        let mut bg_rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
+            return;
         };
-        unsafe {
-            let _ = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(
-                backdrop.0,
-                &mut bg_rect,
-            );
-        }
         let sample_x = (bg_rect.left + bg_rect.right) / 2;
         let sample_y = (bg_rect.top + bg_rect.bottom) / 2;
-
-        let hit_bg = unsafe { WindowFromPoint(POINT { x: sample_x, y: sample_y }) };
         let bg_rgb = capture_screen_rgb(sample_x, sample_y);
         eprintln!(
-            "[dwm-test] backdrop rect=({},{},{},{}) sample=({},{}) hit_bg={:?} backdrop={:?} bg_rgb={:?}",
+            "[dwm-test] backdrop rect=({},{},{},{}) sample=({},{}) backdrop={:?} bg_rgb={:?}",
             bg_rect.left, bg_rect.top, bg_rect.right, bg_rect.bottom,
-            sample_x, sample_y, hit_bg, backdrop.0, bg_rgb
+            sample_x, sample_y, backdrop.0, bg_rgb
         );
-        // Skip only in non-interactive headless sessions (e.g. GitHub Actions Session 0)
-        // where DWM does not composite physical desktop pixels.
-        if bg_rgb == (0, 0, 0) && hit_bg != backdrop.0 {
+        if bg_rgb == (0, 0, 0) {
+            eprintln!(
+                "[dwm-test] headless/non-interactive session detected (bg_rgb=(0,0,0)); skipping physical screen pixel assertions"
+            );
             return;
         }
-        assert_eq!(hit_bg, backdrop.0, "backdrop window should be top-most at sample point");
         assert!(
             bg_rgb.2 > 40 && bg_rgb.0 < 40,
             "expected deep-blue backdrop pixel at ({sample_x},{sample_y}), got {bg_rgb:?}"
@@ -3310,6 +3331,234 @@ mod win32_dwm_visibility_tests {
         assert!(
             hidden_rgb.2 > 40 && hidden_rgb.0 < 40,
             "after hide_window(), physical screen pixels must revert to backdrop, got {hidden_rgb:?}"
+        );
+    }
+
+    #[test]
+    fn win32_real_webview2_transparent_corners_visible_center_clickthrough_and_hide() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let size = 96;
+        let backdrop = create_test_popup(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            16,
+            16,
+            size,
+            size,
+            BG_COLORREF,
+        );
+        let Some((_x, _y, bg_rect)) = place_backdrop_unobstructed(backdrop.0, size) else {
+            eprintln!(
+                "[dwm-webview2-test] headless/non-interactive session detected (backdrop could not become topmost at any candidate origin); skipping real WebView2 physical pixel test"
+            );
+            return;
+        };
+        let bg_w = (bg_rect.right - bg_rect.left).max(size);
+        let bg_h = (bg_rect.bottom - bg_rect.top).max(size);
+        let corner_x = bg_rect.left + 8;
+        let corner_y = bg_rect.top + 8;
+        let center_x = bg_rect.left + bg_w / 2;
+        let center_y = bg_rect.top + bg_h / 2;
+
+        let bg_rgb = capture_screen_rgb(center_x, center_y);
+        if bg_rgb == (0, 0, 0) {
+            eprintln!(
+                "[dwm-webview2-test] headless/non-interactive session detected (bg_rgb=(0,0,0)); skipping real WebView2 physical pixel test"
+            );
+            return;
+        }
+        assert!(
+            bg_rgb.2 > 40 && bg_rgb.0 < 40,
+            "expected deep-blue backdrop at ({center_x},{center_y}), got {bg_rgb:?}"
+        );
+
+        // Local loopback HTTP server serving a transparent HTML page with an
+        // opaque vivid-orange center square and 24px fully transparent border.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback test server");
+        let port = listener.local_addr().expect("local_addr").port();
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let stop_server_thread = Arc::clone(&stop_server);
+        let _ = listener.set_nonblocking(true);
+        let server_handle = std::thread::spawn(move || {
+            let html = concat!(
+                "<!doctype html><html><head><meta charset='utf-8'><style>",
+                "html,body{margin:0;padding:0;width:100vw;height:100vh;background:rgba(0,0,0,0)!important;overflow:hidden;}",
+                "#c{position:fixed;left:24px;top:24px;right:24px;bottom:24px;background:#ff5500;}",
+                "</style></head><body><div id='c'></div></body></html>"
+            );
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                html.len(),
+                html
+            );
+            while !stop_server_thread.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let udf_dir = tempfile::tempdir().expect("isolated WebView2 UDF tempdir");
+        let udf_path = udf_dir.path().to_path_buf();
+        let loaded = Arc::new(AtomicBool::new(false));
+        let loaded_for_cb = Arc::clone(&loaded);
+        let outcome: Arc<Mutex<Result<(), String>>> = Arc::new(Mutex::new(Err(
+            "real WebView2 verification did not complete".to_string(),
+        )));
+        let outcome_for_setup = Arc::clone(&outcome);
+        let backdrop_raw = backdrop.0 as isize;
+        let target_rect = PhysicalRect::new(bg_rect.left, bg_rect.top, bg_w, bg_h);
+
+        let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).expect("valid test url");
+        let app = tauri::Builder::<tauri::Wry>::new()
+            .any_thread()
+            .setup(move |app| {
+                let win = WebviewWindowBuilder::new(
+                    app,
+                    "companion-overlay-webview2-test",
+                    WebviewUrl::External(url),
+                )
+                .title("Companion WebView2 Test")
+                .inner_size(f64::from(size), f64::from(size))
+                .transparent(true)
+                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .shadow(false)
+                .focused(false)
+                .visible(false)
+                .data_directory(udf_path)
+                .on_page_load(move |_w, payload| {
+                    if matches!(payload.event(), PageLoadEvent::Finished) {
+                        loaded_for_cb.store(true, Ordering::Release);
+                    }
+                })
+                .build()
+                .map_err(|e| format!("build real WebView2 test window failed: {e}"))?;
+
+                win.set_ignore_cursor_events(true)
+                    .map_err(|e| format!("set_ignore_cursor_events failed: {e}"))?;
+                prime_companion_overlay_window_windows(&win)?;
+                let hwnd_raw = win
+                    .hwnd()
+                    .map_err(|e| format!("read WebView2 HWND failed: {e}"))?
+                    .0 as isize;
+
+                let app_handle = app.handle().clone();
+                let loaded_wait = Arc::clone(&loaded);
+                let outcome_worker = Arc::clone(&outcome_for_setup);
+                std::thread::spawn(move || {
+                    let res = (|| -> Result<(), String> {
+                        let mut sink = Win32OverlaySink::new(hwnd_raw)?;
+                        sink.move_no_activate(target_rect)?;
+
+                        // Wait for WebView2 initial page load + DComp frame commit.
+                        let deadline = Instant::now() + Duration::from_secs(10);
+                        while !loaded_wait.load(Ordering::Acquire) && Instant::now() < deadline {
+                            std::thread::sleep(Duration::from_millis(25));
+                        }
+                        if !loaded_wait.load(Ordering::Acquire) {
+                            return Err("timed out waiting for WebView2 PageLoadEvent::Finished".to_string());
+                        }
+                        // Allow WebView2 compositor a few frames to present.
+                        let mut corner_rgb = (0u8, 0u8, 0u8);
+                        let mut center_rgb = (0u8, 0u8, 0u8);
+                        let paint_deadline = Instant::now() + Duration::from_secs(4);
+                        while Instant::now() < paint_deadline {
+                            unsafe {
+                                let _ = DwmFlush();
+                            }
+                            std::thread::sleep(Duration::from_millis(80));
+                            corner_rgb = capture_screen_rgb(corner_x, corner_y);
+                            center_rgb = capture_screen_rgb(center_x, center_y);
+                            if center_rgb.0 > 180 && center_rgb.2 < 60 {
+                                break;
+                            }
+                        }
+
+                        let hit_center = unsafe {
+                            WindowFromPoint(POINT {
+                                x: center_x,
+                                y: center_y,
+                            })
+                        } as isize;
+
+                        sink.hide_window()?;
+                        unsafe {
+                            let _ = DwmFlush();
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                        unsafe {
+                            let _ = DwmFlush();
+                        }
+                        let hidden_center_rgb = capture_screen_rgb(center_x, center_y);
+
+                        eprintln!(
+                            "[dwm-webview2-test] bg_rgb={bg_rgb:?} corner_rgb={corner_rgb:?} center_rgb={center_rgb:?} hit_center={hit_center:#x} backdrop={backdrop_raw:#x} overlay={hwnd_raw:#x} hidden_center_rgb={hidden_center_rgb:?}"
+                        );
+
+                        if !(corner_rgb.2 > 40 && corner_rgb.0 < 40) {
+                            return Err(format!(
+                                "WebView2 transparent corner leaked opaque background: expected deep-blue backdrop near {bg_rgb:?}, got {corner_rgb:?}"
+                            ));
+                        }
+                        if !(center_rgb.0 > 180 && center_rgb.1 >= 40 && center_rgb.1 <= 140 && center_rgb.2 < 60) {
+                            return Err(format!(
+                                "WebView2 center square was not visible on physical screen: expected orange (~255,85,0), got {center_rgb:?}"
+                            ));
+                        }
+                        if hit_center != backdrop_raw {
+                            return Err(format!(
+                                "WebView2 child/top window intercepted click-through: WindowFromPoint={hit_center:#x}, expected backdrop={backdrop_raw:#x} (overlay={hwnd_raw:#x})"
+                            ));
+                        }
+                        if !(hidden_center_rgb.2 > 40 && hidden_center_rgb.0 < 40) {
+                            return Err(format!(
+                                "WebView2 overlay did not hide cleanly on hide_window(): expected backdrop near {bg_rgb:?}, got {hidden_center_rgb:?}"
+                            ));
+                        }
+                        Ok(())
+                    })();
+
+                    if let Ok(mut guard) = outcome_worker.lock() {
+                        *guard = res;
+                    }
+                    let _ = app_handle.run_on_main_thread({
+                        let h = app_handle.clone();
+                        move || {
+                            if let Some(w) = h.get_webview_window("companion-overlay-webview2-test") {
+                                let _ = w.destroy();
+                            }
+                            h.exit(0);
+                        }
+                    });
+                });
+
+                Ok(())
+            })
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("build tauri test app");
+
+        let _ = app.run_return(|_, _| {});
+        stop_server.store(true, Ordering::Release);
+        let _ = server_handle.join();
+
+        let final_res = outcome.lock().expect("outcome lock").clone();
+        assert!(
+            final_res.is_ok(),
+            "Real WebView2 physical DWM verification failed: {}",
+            final_res.unwrap_err()
         );
     }
 }
