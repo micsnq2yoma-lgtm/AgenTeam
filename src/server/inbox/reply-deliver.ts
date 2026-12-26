@@ -67,6 +67,7 @@ async function inspectLiveTargetSafety(
 async function dispatchRecoveryNudgeToSelf(params: {
   currentSessionId: string;
   inboxMeta: InboxTurnMeta;
+  recoveryCount: number;
   prompt: string;
   resumeWorkspacePath?: string;
 }): Promise<boolean> {
@@ -75,8 +76,10 @@ async function dispatchRecoveryNudgeToSelf(params: {
     console.warn('[inbox/reply] AGENTEAM_MANAGEMENT_PORT not set — recovery nudge unavailable');
     return false;
   }
+  const recoveryMessageId = `${params.inboxMeta.originalMessageId}:recovery:${params.recoveryCount}`;
   const recoveryMessage: PendingInboxMessage = {
-    messageId: params.inboxMeta.originalMessageId,
+    messageId: recoveryMessageId,
+    replyToRequestMessageId: params.inboxMeta.originalMessageId,
     sourceKind: 'internal-session',
     fromSessionId: params.inboxMeta.fromSessionId,
     fromLabel: params.inboxMeta.fromLabel,
@@ -88,7 +91,8 @@ async function dispatchRecoveryNudgeToSelf(params: {
     sessionEvent: {
       version: 1,
       type: 'send.request',
-      eventId: params.inboxMeta.originalMessageId,
+      eventId: recoveryMessageId,
+      replyToRequestMessageId: params.inboxMeta.originalMessageId,
       sourceSessionId: params.inboxMeta.fromSessionId,
       sourceKind: 'internal-session',
       sourceLabel: params.inboxMeta.fromLabel,
@@ -136,6 +140,7 @@ async function dispatchRecoveryNudgeToSelf(params: {
 
 const TERMINAL_REPLY_STATES: ReadonlySet<InboxRequestState> = new Set([
   'replied',
+  'needs_check',
   'accepted_no_reply',
   'late_dropped',
   'session_gone',
@@ -229,11 +234,16 @@ export async function deliverInboxReply(
   const fromLabel = sanitizeInboxLabel(rawLabel);
 
   const messageId = randomUUID();
-  const failed = !!payload.error || payload.terminalStatus === 'error' || payload.terminalStatus === 'stopped';
+  const explicitEmptyNeedsCheck = payload.error?.code === 'empty_response_needs_check';
+  const failed = !explicitEmptyNeedsCheck
+    && (!!payload.error || payload.terminalStatus === 'error' || payload.terminalStatus === 'stopped');
   const isEmptyNeedsCheck =
-    !failed
-    && payload.text.trim().length === 0
-    && !(payload.attachmentHints && payload.attachmentHints.length > 0);
+    explicitEmptyNeedsCheck
+    || (
+      !failed
+      && payload.text.trim().length === 0
+      && !(payload.attachmentHints && payload.attachmentHints.length > 0)
+    );
   const recoveryReasonCode =
     payload.error?.code && RECOVERY_CANDIDATE_ERROR_CODES.has(payload.error.code)
       ? payload.error.code
@@ -257,6 +267,7 @@ export async function deliverInboxReply(
       const nudged = await dispatchRecoveryNudgeToSelf({
         currentSessionId,
         inboxMeta,
+        recoveryCount: decision.recoveryCount,
         prompt: decision.prompt,
         resumeWorkspacePath: myMeta?.agentDir,
       });
@@ -343,7 +354,11 @@ export async function deliverInboxReply(
         (await deliverNetworkReturn(inboxMeta.networkReturn, message.sessionEvent!)) === 'delivered';
       if (delivered) {
         shouldSettle = true;
-        markInboxRequestSettled(inboxMeta.originalMessageId, 'replied', { reason: 'network_return' });
+        markInboxRequestSettled(
+          inboxMeta.originalMessageId,
+          isEmptyNeedsCheck ? 'needs_check' : 'replied',
+          { reason: isEmptyNeedsCheck ? 'network_return_needs_check' : 'network_return' },
+        );
       }
       return delivered;
     }
@@ -399,7 +414,15 @@ export async function deliverInboxReply(
       const outcome = json.outcome;
       if (outcome?.status === 'delivered') {
         shouldSettle = true;
-        markInboxRequestSettled(inboxMeta.originalMessageId, 'replied', { reason: 'delivered' });
+        markInboxRequestSettled(
+          inboxMeta.originalMessageId,
+          isEmptyNeedsCheck ? 'needs_check' : 'replied',
+          {
+            reason: isEmptyNeedsCheck
+              ? (stalledCode ? `needs_check:${stalledCode}` : 'needs_check')
+              : 'delivered',
+          },
+        );
         console.log(
           `[inbox/reply] reply delivered to ${inboxMeta.fromSessionId} msg_id=${message.messageId} (in_reply_to msg ${inboxMeta.originalMessageId})`,
         );

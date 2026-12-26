@@ -800,10 +800,10 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
       void trackInboxDelivery(() => import('../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
         deliverSessionWatchEvents(deps.getSessionId(), {
           text: replyText,
-          turnId: resultTurnId, terminalStatus: 'error',
+          turnId: resultTurnId, terminalStatus: 'complete',
           requestEventIds: replyMetas.map(meta => meta.originalMessageId),
           error: {
-            code: 'turn_failed',
+            code: 'empty_response_needs_check',
             message: emptyResultError,
           },
         }, replyMetas),

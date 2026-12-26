@@ -73,6 +73,10 @@ pub struct PendingInboxMessage {
     /// 帮 caller AI 在同时发出多条时把 reply 关联到对应的 request。
     pub message_id: String,
 
+    /// Original dispatched request id correlated by a bounded recovery nudge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to_request_message_id: Option<String>,
+
     /// Caller session ID(谁发的)。如果 caller 是 cron task,这里是 cron task session;
     /// 如果是桌面/IM Bot,这里是对应 session。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +144,7 @@ impl PendingInboxMessage {
     ) -> Self {
         Self {
             message_id: uuid::Uuid::new_v4().to_string(),
+            reply_to_request_message_id: None,
             from_session_id: Some(from_session_id),
             source_kind: InboxSourceKind::InternalSession,
             from_label,
@@ -165,6 +170,7 @@ impl PendingInboxMessage {
     ) -> Self {
         Self {
             message_id: uuid::Uuid::new_v4().to_string(),
+            reply_to_request_message_id: None,
             from_session_id: Some(from_session_id),
             source_kind: InboxSourceKind::InternalSession,
             from_label,
@@ -185,6 +191,7 @@ impl PendingInboxMessage {
     pub fn new_external_request(to_session_id: String, text: String) -> Self {
         Self {
             message_id: uuid::Uuid::new_v4().to_string(),
+            reply_to_request_message_id: None,
             from_session_id: None,
             source_kind: InboxSourceKind::ExternalCli,
             from_label: "External CLI".to_string(),

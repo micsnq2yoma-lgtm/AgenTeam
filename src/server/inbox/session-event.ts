@@ -44,6 +44,8 @@ interface SessionEventBase {
 
 export interface SendRequestEvent extends SessionEventBase {
   type: 'send.request';
+  /** Original dispatched request id correlated by a bounded recovery nudge. */
+  replyToRequestMessageId?: string;
   resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
   sourceSessionId?: string;
   targetSessionId: string;

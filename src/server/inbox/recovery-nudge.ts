@@ -99,12 +99,20 @@ export function readRecoveryNudgeRecord(
 ): RecoveryNudgeRecord | null {
   const path = recoveryFilePath(idempotencyKey, dataDir);
   if (!existsSync(path)) return null;
+  const corruptFallback: RecoveryNudgeRecord = {
+    idempotencyKey,
+    originalMessageId: '',
+    recoveryCount: MAX_RECOVERY_NUDGES,
+    lastReasonCode: 'corrupt_recovery_record',
+    updatedAtMs: 0,
+  };
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<RecoveryNudgeRecord>;
     if (
       typeof parsed.idempotencyKey === 'string'
       && typeof parsed.originalMessageId === 'string'
       && typeof parsed.recoveryCount === 'number'
+      && Number.isFinite(parsed.recoveryCount)
     ) {
       return {
         idempotencyKey: parsed.idempotencyKey,
@@ -114,10 +122,11 @@ export function readRecoveryNudgeRecord(
         updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : 0,
       };
     }
+    return corruptFallback;
   } catch {
-    // Corrupt record fails closed by treating as exhausted on write/check? No, return null only if unreadable.
+    // Fail-closed: a corrupt persisted recovery file must NEVER reset budget to 0.
+    return corruptFallback;
   }
-  return null;
 }
 
 function writeRecoveryNudgeRecord(record: RecoveryNudgeRecord, dataDir?: string): void {

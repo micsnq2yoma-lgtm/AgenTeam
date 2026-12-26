@@ -907,6 +907,7 @@ fn resume_event_message(session_id: &str) -> crate::inbox::types::PendingInboxMe
     let event_id = uuid::Uuid::new_v4().to_string();
     crate::inbox::types::PendingInboxMessage {
         message_id: event_id.clone(),
+        reply_to_request_message_id: None,
         from_session_id: None,
         source_kind: crate::inbox::types::InboxSourceKind::InternalSession,
         from_label: "AgenTeam".to_string(),

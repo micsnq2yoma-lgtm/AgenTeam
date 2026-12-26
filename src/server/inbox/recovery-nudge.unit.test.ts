@@ -1,14 +1,17 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  MAX_RECOVERY_NUDGES,
   evaluateAndPlanRecoveryNudge,
   readRecoveryNudgeRecord,
   type TargetInFlightSafetySnapshot,
 } from './recovery-nudge';
 import { deliverInboxReply } from './reply-deliver';
+import { handleInboxDrain } from './drain-handler';
 import {
   markInboxRequestDispatched,
   readInboxRequestRecord,
@@ -121,6 +124,31 @@ describe('ISS-045 Wave 1 bounded idempotent recovery nudge', () => {
       }
     }
   });
+
+  it('fails closed when persisted recovery record on disk is corrupt JSON', async () => {
+    const key = 'req-corrupt-record';
+    const dir = join(tempDir, 'inbox-recovery');
+    mkdirSync(dir, { recursive: true });
+    const hash = createHash('sha256').update(key).digest('hex');
+    writeFileSync(join(dir, `${hash}.json`), '{not-valid-json', 'utf8');
+
+    const record = readRecoveryNudgeRecord(key, tempDir);
+    expect(record?.recoveryCount).toBe(MAX_RECOVERY_NUDGES);
+    expect(record?.lastReasonCode).toBe('corrupt_recovery_record');
+
+    const decision = await evaluateAndPlanRecoveryNudge({
+      idempotencyKey: key,
+      originalMessageId: 'msg-corrupt',
+      reasonCode: 'watchdog_timeout',
+      dataDir: tempDir,
+      inspectTargetSafety: () => IDLE_SAFE,
+    });
+    expect(decision.action).toBe('notify_caller_stalled');
+    expect(decision.keepMatterOpen).toBe(true);
+    if (decision.action === 'notify_caller_stalled') {
+      expect(decision.stalledCode).toBe('recovery_budget_exhausted');
+    }
+  });
 });
 
 interface CapturedDeliverRequest {
@@ -128,16 +156,19 @@ interface CapturedDeliverRequest {
 }
 
 async function startMockDeliverServer(
-  onDeliver: (body: CapturedDeliverRequest) => { status: number; body: Record<string, unknown> },
+  onDeliver: (body: CapturedDeliverRequest) =>
+    | { status: number; body: Record<string, unknown> }
+    | Promise<{ status: number; body: Record<string, unknown> }>,
 ): Promise<{ port: number; close: () => Promise<void> }> {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
     req.on('end', () => {
       const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as CapturedDeliverRequest;
-      const result = onDeliver(parsed);
-      res.writeHead(result.status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(result.body));
+      void Promise.resolve(onDeliver(parsed)).then((result) => {
+        res.writeHead(result.status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result.body));
+      });
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -217,11 +248,13 @@ describe('deliverInboxReply production recovery-nudge wiring', () => {
 
       expect(firstDelivered).toBe(true);
       expect(delivered).toHaveLength(1);
-      // 1st attempt must nudge self (not notify caller) and reuse originalMessageId.
+      // 1st attempt must nudge self (not notify caller) using deterministic
+      // transport messageId while correlating replyToRequestMessageId to reqId.
       expect(delivered[0]?.toSessionId).toBe('session-worker');
       expect(delivered[0]?.kind).toBe('request');
       expect(delivered[0]?.replyBack).toBe(true);
-      expect(delivered[0]?.messageId).toBe(reqId);
+      expect(delivered[0]?.messageId).toBe(`${reqId}:recovery:1`);
+      expect(delivered[0]?.replyToRequestMessageId).toBe(reqId);
       // Registry must NOT be marked terminal yet so the recovery turn's reply is accepted.
       expect(readInboxRequestRecord(reqId)?.state).toBe('awaiting_reply');
       expect(readRecoveryNudgeRecord(reqId, tempDir)?.recoveryCount).toBe(1);
@@ -302,7 +335,98 @@ describe('deliverInboxReply production recovery-nudge wiring', () => {
         expect(delivered[1].sessionEvent.stalledCode).toBe('recovery_budget_exhausted');
       }
       expect(delivered[1]?.text).toContain('recovery_budget_exhausted');
-      expect(readInboxRequestRecord(reqId)?.state).toBe('replied');
+      expect(readInboxRequestRecord(reqId)?.state).toBe('needs_check');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('passes real SQLite admitRequest + handleInboxDrain without MESSAGE_ID_CONFLICT and correlates originalMessageId', async () => {
+    const originalId = 'm1-real-sqlite-drain';
+    const injectedMetas: Array<InboxTurnMeta | undefined> = [];
+    const originalMsg: PendingInboxMessage = {
+      messageId: originalId,
+      sourceKind: 'internal-session',
+      fromSessionId: 'session-caller',
+      fromLabel: 'Caller',
+      toSessionId: 'session-worker',
+      text: 'do work',
+      replyBack: true,
+      kind: 'request',
+      timestampMs: Date.now(),
+    };
+
+    // 1. Admit original request through real SQLite ledger (AGENTEAM_DATA_DIR=tempDir).
+    const initialDrain = await handleInboxDrain(
+      [originalMsg],
+      async (_text, meta) => {
+        injectedMetas.push(meta);
+        return { queued: true };
+      },
+      { coalescer: null },
+    );
+    expect(initialDrain.accepted).toBe(true);
+    expect(injectedMetas[0]?.originalMessageId).toBe(originalId);
+
+    registerInboxRequest({
+      messageId: originalId,
+      fromSessionId: 'session-caller',
+      toSessionId: 'session-worker',
+      sourceKind: 'internal-session',
+      replyBack: true,
+    });
+    markInboxRequestDispatched(originalId, 'accepted');
+
+    // 2. Mock /api/inbox/deliver forwards directly into real handleInboxDrain + admitRequest.
+    let recoveryMsg: PendingInboxMessage | null = null;
+    const srv = await startMockDeliverServer(async (req) => {
+      recoveryMsg = req.message;
+      const drainRes = await handleInboxDrain(
+        [req.message],
+        async (_text, meta) => {
+          injectedMetas.push(meta);
+          return { queued: true };
+        },
+        { coalescer: null },
+      );
+      if (!drainRes.accepted) {
+        return { status: 409, body: { ok: false, error: drainRes.reason ?? 'rejected' } };
+      }
+      return {
+        status: 200,
+        body: { ok: true, outcome: { status: 'delivered', message_id: req.message.messageId } },
+      };
+    });
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(srv.port);
+
+    try {
+      const deliveredOk = await deliverInboxReply(
+        'session-worker',
+        createMeta(originalId),
+        {
+          text: '',
+          terminalStatus: 'complete',
+          error: { code: 'empty_response_needs_check', message: 'empty builtin result' },
+        },
+        { recoveryDataDir: tempDir, inspectTargetSafety: () => IDLE_SAFE },
+      );
+      expect(deliveredOk).toBe(true);
+      expect(recoveryMsg?.messageId).toBe(`${originalId}:recovery:1`);
+      expect(recoveryMsg?.replyToRequestMessageId).toBe(originalId);
+      expect(injectedMetas).toHaveLength(2);
+      expect(injectedMetas[1]?.originalMessageId).toBe(originalId);
+
+      // 3. Replaying the exact same recovery message is idempotently deduplicated by SQLite admitRequest.
+      const replayRes = await handleInboxDrain(
+        [recoveryMsg!],
+        async (_text, meta) => {
+          injectedMetas.push(meta);
+          return { queued: true };
+        },
+        { coalescer: null },
+      );
+      expect(replayRes.accepted).toBe(true);
+      expect(injectedMetas).toHaveLength(2);
     } finally {
       await srv.close();
     }

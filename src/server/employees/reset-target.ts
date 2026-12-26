@@ -15,7 +15,7 @@ import { coerceModelForRuntime, isRuntimePermissionMode, type RuntimeSource, typ
 import { parseSessionOverrideFields, resolvePermissionModeForRuntimeOverride } from '../inbox/session-overrides';
 import { resolveAgenteamDataDir } from '../utils/data-root';
 import type { SessionMetadata } from '../types/session';
-import type { EmployeeRecord } from './employee-store';
+import { resolveAgenTeamHomeDir, type EmployeeRecord } from './employee-store';
 
 /**
  * Exact lookup table for known composite model identifiers that encode a base
@@ -138,7 +138,11 @@ export function readActualSessionReasoningEffortFromDisk(
 ): string | undefined {
   const sid = sessionId?.trim();
   if (!sid) return undefined;
-  const dataDir = homeDir ? join(homeDir, '.agenteam') : resolveAgenteamDataDir();
+  const candidateDataDirs = Array.from(new Set(
+    homeDir
+      ? [resolveAgenTeamHomeDir(homeDir), join(homeDir, '.agenteam')]
+      : [resolveAgenteamDataDir()],
+  ));
 
   const extractValidEffort = (candidate: unknown): string | undefined => {
     if (!isConcreteReasoningEffort(candidate)) return undefined;
@@ -146,62 +150,66 @@ export function readActualSessionReasoningEffortFromDisk(
   };
 
   // 1. Check V2 transcript delta/baseline lines for persisted turn target effort.
-  const v2Path = join(dataDir, 'sessions-v2', `${sid}.jsonl`);
-  if (existsSync(v2Path)) {
-    try {
-      const lines = readFileSync(v2Path, 'utf8').split(/\r?\n/).filter(Boolean);
-      for (let i = lines.length - 1; i >= 0; i--) {
-        try {
-          const parsed = JSON.parse(lines[i]!) as Record<string, unknown>;
-          const batch = parsed.batch as { operations?: Array<Record<string, unknown>> } | undefined;
-          const ops = batch?.operations;
-          if (!Array.isArray(ops)) continue;
-          for (let j = ops.length - 1; j >= 0; j--) {
-            const op = ops[j]!;
-            const msg = op.message as Record<string, unknown> | undefined;
-            const details = op.details as Record<string, unknown> | undefined;
-            const candidates = [
-              (msg?.activeTarget as Record<string, unknown> | undefined)?.reasoningEffort,
-              msg?.reasoningEffort,
-              (details?.activeTarget as Record<string, unknown> | undefined)?.reasoningEffort,
-              details?.reasoningEffort,
-              (details?.metadata as Record<string, unknown> | undefined)?.reasoningEffort,
-            ];
-            for (const c of candidates) {
-              const valid = extractValidEffort(c);
-              if (valid) return valid;
+  for (const dataDir of candidateDataDirs) {
+    const v2Path = join(dataDir, 'sessions-v2', `${sid}.jsonl`);
+    if (existsSync(v2Path)) {
+      try {
+        const lines = readFileSync(v2Path, 'utf8').split(/\r?\n/).filter(Boolean);
+        for (let i = lines.length - 1; i >= 0; i--) {
+          try {
+            const parsed = JSON.parse(lines[i]!) as Record<string, unknown>;
+            const batch = parsed.batch as { operations?: Array<Record<string, unknown>> } | undefined;
+            const ops = batch?.operations;
+            if (!Array.isArray(ops)) continue;
+            for (let j = ops.length - 1; j >= 0; j--) {
+              const op = ops[j]!;
+              const msg = op.message as Record<string, unknown> | undefined;
+              const details = op.details as Record<string, unknown> | undefined;
+              const candidates = [
+                (msg?.activeTarget as Record<string, unknown> | undefined)?.reasoningEffort,
+                msg?.reasoningEffort,
+                (details?.activeTarget as Record<string, unknown> | undefined)?.reasoningEffort,
+                details?.reasoningEffort,
+                (details?.metadata as Record<string, unknown> | undefined)?.reasoningEffort,
+              ];
+              for (const c of candidates) {
+                const valid = extractValidEffort(c);
+                if (valid) return valid;
+              }
             }
+          } catch {
+            // ignore malformed line
           }
-        } catch {
-          // ignore malformed line
         }
+      } catch {
+        // ignore read failure
       }
-    } catch {
-      // ignore read failure
     }
   }
 
   // 2. Check legacy per-session JSON file if present.
-  const v1Path = join(dataDir, 'sessions', `${sid}.json`);
-  if (existsSync(v1Path)) {
-    try {
-      const parsed = JSON.parse(readFileSync(v1Path, 'utf8')) as Record<string, unknown>;
-      const direct = extractValidEffort(
-        (parsed.activeTarget as Record<string, unknown> | undefined)?.reasoningEffort
-        ?? parsed.reasoningEffort,
-      );
-      if (direct) return direct;
-      const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
-      for (let i = messages.length - 1; i >= 0; i--) {
-        const msg = messages[i] as Record<string, unknown> | undefined;
-        const valid = extractValidEffort(
-          (msg?.activeTarget as Record<string, unknown> | undefined)?.reasoningEffort
-          ?? msg?.reasoningEffort,
+  for (const dataDir of candidateDataDirs) {
+    const v1Path = join(dataDir, 'sessions', `${sid}.json`);
+    if (existsSync(v1Path)) {
+      try {
+        const parsed = JSON.parse(readFileSync(v1Path, 'utf8')) as Record<string, unknown>;
+        const direct = extractValidEffort(
+          (parsed.activeTarget as Record<string, unknown> | undefined)?.reasoningEffort
+          ?? parsed.reasoningEffort,
         );
-        if (valid) return valid;
+        if (direct) return direct;
+        const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+        for (let i = messages.length - 1; i >= 0; i--) {
+          const msg = messages[i] as Record<string, unknown> | undefined;
+          const valid = extractValidEffort(
+            (msg?.activeTarget as Record<string, unknown> | undefined)?.reasoningEffort
+            ?? msg?.reasoningEffort,
+          );
+          if (valid) return valid;
+        }
+      } catch {
+        // ignore read failure
       }
-    } catch {
-      // ignore read failure
     }
   }
 

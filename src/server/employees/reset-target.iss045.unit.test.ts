@@ -165,4 +165,38 @@ describe('ISS-045 Wave 1 legacy employee reset-target recovery & strict fail-clo
       ),
     ).toThrow(ResetTargetResolutionError);
   });
+
+  it('reads actual reasoningEffort when homeDir is passed directly as the data root (aligned with resolveAgenTeamHomeDir)', () => {
+    const v2Dir = join(homeDir, 'sessions-v2');
+    mkdirSync(v2Dir, { recursive: true });
+    writeFileSync(
+      join(v2Dir, 'sess-direct-root.jsonl'),
+      `${JSON.stringify({
+        batch: {
+          operations: [
+            {
+              kind: 'message-update',
+              messageId: 'm-direct',
+              details: { reasoningEffort: 'low' },
+            },
+          ],
+        },
+      })}\n`,
+      'utf8',
+    );
+
+    const resolved = resolveResetTarget(
+      {},
+      {
+        id: 'sess-direct-root',
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'default',
+        permissionMode: 'dangerously-skip-permissions',
+      },
+      { employeeId: 'emp-direct-root', homeDir },
+    );
+    expect(resolved.providerId).toBe('antigravity-cli');
+    expect(resolved.reasoningEffort).toBe('low');
+  });
 });

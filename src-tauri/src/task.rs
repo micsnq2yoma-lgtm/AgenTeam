@@ -147,6 +147,10 @@ pub struct TaskLastExecution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aborted_mid_turn: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification: Option<notification::NotificationDecision>,
 }
 
@@ -157,6 +161,8 @@ pub(crate) struct TaskExecutionSettlement {
     pub duration_ms: u64,
     pub session_id: Option<String>,
     pub error: Option<String>,
+    pub error_code: Option<String>,
+    pub aborted_mid_turn: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -4652,6 +4658,8 @@ impl TaskStore {
             duration_ms: settlement.duration_ms,
             session_id: settlement.session_id,
             error: settlement.error,
+            error_code: settlement.error_code,
+            aborted_mid_turn: settlement.aborted_mid_turn,
             notification: None,
         });
         if let Some(event_id) = activation_event_id {
@@ -6405,6 +6413,8 @@ mod tests {
             duration_ms: 12,
             session_id: Some("test-session".to_string()),
             error: None,
+            error_code: None,
+            aborted_mid_turn: None,
         }
     }
 
@@ -7367,6 +7377,8 @@ mod tests {
                         duration_ms: attempt,
                         session_id: Some(format!("failed-{attempt}")),
                         error: Some("temporary failure".to_string()),
+                        error_code: None,
+                        aborted_mid_turn: None,
                     },
                     None,
                 )

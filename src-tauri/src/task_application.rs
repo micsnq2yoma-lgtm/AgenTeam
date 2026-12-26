@@ -365,6 +365,7 @@ impl<'a> TaskApplication<'a> {
         }
         let message = crate::inbox::PendingInboxMessage {
             message_id: comment.id.clone(),
+            reply_to_request_message_id: None,
             from_session_id: Some(format!("task:{}", comment.task_id)),
             source_kind: crate::inbox::InboxSourceKind::InternalSession,
             from_label: "Task comment".to_string(),

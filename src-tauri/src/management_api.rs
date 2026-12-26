@@ -374,7 +374,9 @@ async fn session_activity_handler(
                 &session_id,
                 matches!(
                     request.activity,
-                    ActivityReport::WaitingForUser | ActivityReport::Error
+                    ActivityReport::WaitingForUser
+                        | ActivityReport::Error
+                        | ActivityReport::Stopped
                 ),
             ),
             _ => (),

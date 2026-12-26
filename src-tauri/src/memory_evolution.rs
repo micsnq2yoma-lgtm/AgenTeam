@@ -961,6 +961,8 @@ mod tests {
             duration_ms: 1,
             session_id: None,
             error: (!success).then(|| "failed".to_string()),
+            error_code: None,
+            aborted_mid_turn: None,
             notification: None,
         }
     }

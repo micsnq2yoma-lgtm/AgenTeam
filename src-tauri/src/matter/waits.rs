@@ -207,6 +207,7 @@ impl WaitContinuation {
                 "matter-wait-continue:{}:{}:{}",
                 self.matter_id, self.wait_id, self.revision
             ),
+            reply_to_request_message_id: None,
             from_session_id: None,
             source_kind: crate::inbox::types::InboxSourceKind::InternalSession,
             from_label: "Matter Wait Resolver".to_string(),

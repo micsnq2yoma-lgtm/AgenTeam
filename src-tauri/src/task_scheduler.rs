@@ -3523,22 +3523,28 @@ async fn run_one_claimed(
     // through the shared retry policy, but leaves the outbox entry available
     // for the next scheduled recovery.
     let activation_admitted = activation_turn_was_admitted(activation.as_ref(), outcome.as_ref());
-    let mut terminal = execution_terminal_transition(
-        &task,
-        trigger,
-        activation.as_ref().map(|value| value.invocation_cause),
-        &record,
-        outcome.as_ref(),
-        preflight_failure_retryable,
+    let terminal = apply_disarm_only_settlement_terminal(
+        disarm_only,
+        execution_terminal_transition(
+            &task,
+            trigger,
+            activation.as_ref().map(|value| value.invocation_cause),
+            &record,
+            outcome.as_ref(),
+            preflight_failure_retryable,
+        ),
     );
-    if disarm_only && terminal.as_ref().is_some_and(|t| t.status != TaskStatus::Done) {
-        terminal = None;
-    }
     let expected_status = if disarm_only {
         TaskStatus::Stopped
     } else {
         task.status
     };
+    let (error_code, aborted_mid_turn) = classify_task_execution_failure(
+        record.ok,
+        record.error.as_deref(),
+        termination_unconfirmed,
+        outcome.as_ref().is_some_and(|value| value.turn_dispatched),
+    );
     let execution_commit = store
         .settle_execution_if_status(
             task_id,
@@ -3554,6 +3560,8 @@ async fn run_one_claimed(
                 duration_ms: record.duration_ms,
                 session_id: outcome.as_ref().and_then(|value| value.session_id.clone()),
                 error: record.error.clone(),
+                error_code,
+                aborted_mid_turn,
             },
             terminal,
         )
@@ -4195,6 +4203,40 @@ async fn active_execution_protects_session(
         .await
         .values()
         .any(|execution| execution.session_id.as_deref() == Some(session_id))
+}
+
+fn apply_disarm_only_settlement_terminal(
+    disarm_only: bool,
+    terminal: Option<TaskExecutionTerminalTransition>,
+) -> Option<TaskExecutionTerminalTransition> {
+    if disarm_only {
+        None
+    } else {
+        terminal
+    }
+}
+
+fn classify_task_execution_failure(
+    ok: bool,
+    error: Option<&str>,
+    termination_unconfirmed: bool,
+    turn_dispatched: bool,
+) -> (Option<String>, Option<bool>) {
+    if ok {
+        return (None, None);
+    }
+    let lowered = error.unwrap_or("").to_ascii_lowercase();
+    let error_code = if lowered.contains("watchdog") || lowered.contains("30 minutes") {
+        "watchdog_timeout"
+    } else if lowered.contains("execution stopped") || lowered.contains("503") {
+        "execution_stopped"
+    } else if termination_unconfirmed {
+        "termination_unconfirmed"
+    } else {
+        "execution_failed"
+    };
+    let aborted_mid_turn = (termination_unconfirmed || turn_dispatched).then_some(true);
+    (Some(error_code.to_string()), aborted_mid_turn)
 }
 
 #[cfg(test)]
@@ -6567,6 +6609,8 @@ mod tests {
                     duration_ms: 1,
                     session_id: rejected.session_id.clone(),
                     error: rejected.error.clone(),
+                    error_code: None,
+                    aborted_mid_turn: None,
                 },
                 terminal,
             )
@@ -6870,6 +6914,146 @@ mod tests {
         )
         .expect("max_executions=1 must auto-complete on first successful activation");
         assert_eq!(transition.status, TaskStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn self_stop_disarm_only_settles_execution_count_and_last_execution_without_illegal_stopped_to_done() {
+        let mut running = matrix_task(TaskExecutionMode::Recurring);
+        running.id = format!("self-stop-disarm-{}", uuid::Uuid::new_v4());
+        running.status = TaskStatus::Running;
+        running.execution_count = 0;
+        running.end_conditions = Some(crate::task::TaskEndConditions {
+            deadline: None,
+            max_executions: Some(1),
+            ai_can_exit: true,
+        });
+
+        // Simulate same-turn self-stop disarm_only: persisted status becomes Stopped
+        // while the active execution lease remains held until turn completion.
+        let mut stopped = running.clone();
+        stopped.status = TaskStatus::Stopped;
+        let (_dir, store) = store_with_task(&stopped);
+
+        let scheduler = TaskSchedulerController::new();
+        scheduler.executions.write().await.insert(
+            running.id.clone(),
+            ActiveTaskExecution {
+                scheduled_at: None,
+                notification_policy: None,
+                queue_id: "exec-self-1".into(),
+                canceled: false,
+                disarm_only: false,
+                session_id: Some("sess-self-stop".into()),
+                pending_session_birth: None,
+                state: TaskExecutionState::Running,
+                error: None,
+                detector: None,
+            },
+        );
+        let control = acquire_task_control(&running.id).await;
+        let stop_outcome = scheduler
+            .stop_with_control_held_and_options(
+                &running.id,
+                &control,
+                &TaskStopOptions {
+                    caller_session_id: Some("sess-self-stop".into()),
+                    caller_execution_id: Some("exec-self-1".into()),
+                    abort_current_turn: false,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(stop_outcome.schedule_stopped);
+        assert!(stop_outcome.current_turn_preserved);
+
+        // Normal completion computes Some(Done) because max_executions == 1.
+        // Without clearing terminal under disarm_only, settle_execution_if_status(Stopped)
+        // fails with "invalid execution terminal transition: stopped -> done".
+        let ok_record = CronRunRecord {
+            ts: 100,
+            ok: true,
+            duration_ms: 250,
+            content: Some("completed cleanly".into()),
+            error: None,
+        };
+        let raw_terminal = execution_terminal_transition(
+            &running,
+            TaskExecutionTrigger::Scheduled,
+            None,
+            &ok_record,
+            None,
+            None,
+        );
+        assert_eq!(raw_terminal.as_ref().map(|t| t.status), Some(TaskStatus::Done));
+
+        let disarm_only = scheduler
+            .executions
+            .read()
+            .await
+            .get(&running.id)
+            .is_some_and(|e| e.queue_id == "exec-self-1" && e.disarm_only);
+        assert!(disarm_only);
+        let terminal = apply_disarm_only_settlement_terminal(disarm_only, raw_terminal);
+        assert!(terminal.is_none());
+
+        let settled = store
+            .settle_execution_if_status(
+                &running.id,
+                None,
+                TaskExecutionTrigger::Scheduled,
+                TaskStatus::Stopped,
+                TaskExecutionSettlement {
+                    result: "completed cleanly".into(),
+                    success: true,
+                    duration_ms: 250,
+                    session_id: Some("sess-self-stop".into()),
+                    error: None,
+                    error_code: None,
+                    aborted_mid_turn: None,
+                },
+                terminal,
+            )
+            .await
+            .expect("disarm_only settlement must not fail with stopped -> done")
+            .expect("settled task must be returned");
+
+        assert_eq!(settled.status, TaskStatus::Stopped);
+        assert_eq!(settled.execution_count, 1);
+        let last = settled.last_execution.expect("last_execution must be recorded");
+        assert!(last.success);
+        assert_eq!(last.duration_ms, 250);
+        assert_eq!(last.error_code, None);
+        assert_eq!(last.aborted_mid_turn, None);
+    }
+
+    #[test]
+    fn classify_task_execution_failure_records_structured_error_code_and_aborted_mid_turn() {
+        assert_eq!(
+            classify_task_execution_failure(true, None, false, true),
+            (None, None)
+        );
+        assert_eq!(
+            classify_task_execution_failure(
+                false,
+                Some("Watchdog: no runtime activity for 30 minutes"),
+                false,
+                true,
+            ),
+            (Some("watchdog_timeout".to_string()), Some(true))
+        );
+        assert_eq!(
+            classify_task_execution_failure(
+                false,
+                Some("503 Execution stopped"),
+                false,
+                true,
+            ),
+            (Some("execution_stopped".to_string()), Some(true))
+        );
+        assert_eq!(
+            classify_task_execution_failure(false, Some("preflight failed"), false, false),
+            (Some("execution_failed".to_string()), None)
+        );
     }
 }
 
