@@ -22,6 +22,8 @@ use crate::sidecar::ManagedSidecar;
 use serde::Serialize;
 #[cfg(any(target_os = "windows", test))]
 use std::time::{Duration, SystemTime};
+#[cfg(target_os = "windows")]
+use tauri::{Emitter, Manager};
 use tauri::{AppHandle, State};
 
 // Linux is distributed as deb; the AppImage updater cannot install it.
@@ -549,6 +551,170 @@ fn installer_failure_reason(error: &tauri_plugin_updater::Error) -> String {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowsInstallRollbackScope {
+    im_stopped: bool,
+    sidecars_stopped: bool,
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[allow(clippy::too_many_arguments)]
+async fn run_windows_install_lifecycle<
+    G,
+    FPreflight,
+    FBeginGuard,
+    FStopIm,
+    FutStopIm,
+    FStopTerminals,
+    FutStopTerminals,
+    FStopBrowsers,
+    FutStopBrowsers,
+    FQuiesceCliproxy,
+    FutQuiesceCliproxy,
+    FShutdownSidecars,
+    FInstall,
+    FRecover,
+    FutRecover,
+>(
+    preflight: FPreflight,
+    begin_guard: FBeginGuard,
+    stop_im: FStopIm,
+    stop_terminals: FStopTerminals,
+    stop_browsers: FStopBrowsers,
+    quiesce_cliproxy: FQuiesceCliproxy,
+    shutdown_sidecars: FShutdownSidecars,
+    run_installer: FInstall,
+    recover: FRecover,
+) -> Result<(), String>
+where
+    FPreflight: FnOnce() -> Result<(), String>,
+    FBeginGuard: FnOnce() -> Result<G, String>,
+    FStopIm: FnOnce() -> FutStopIm,
+    FutStopIm: std::future::Future<Output = ()>,
+    FStopTerminals: FnOnce() -> FutStopTerminals,
+    FutStopTerminals: std::future::Future<Output = Result<(), String>>,
+    FStopBrowsers: FnOnce() -> FutStopBrowsers,
+    FutStopBrowsers: std::future::Future<Output = ()>,
+    FQuiesceCliproxy: FnOnce() -> FutQuiesceCliproxy,
+    FutQuiesceCliproxy: std::future::Future<Output = Result<(), String>>,
+    FShutdownSidecars: FnOnce() -> Result<(), String>,
+    FInstall: FnOnce() -> Result<(), String>,
+    FRecover: FnOnce(WindowsInstallRollbackScope) -> FutRecover,
+    FutRecover: std::future::Future<Output = ()>,
+{
+    // Stage 0: Non-destructive preflight before acquiring the update shutdown
+    // gate or stopping any owners (sidecar-global, session sidecars, IM bots).
+    preflight()?;
+
+    // Stage 1: Enter update-quiesce admission gate.
+    let update_shutdown_guard = begin_guard()?;
+
+    let mut scope = WindowsInstallRollbackScope {
+        im_stopped: false,
+        sidecars_stopped: false,
+    };
+
+    let stage_result: Result<(), String> = async {
+        stop_im().await;
+        scope.im_stopped = true;
+
+        stop_terminals().await?;
+        stop_browsers().await;
+        quiesce_cliproxy().await?;
+
+        // Mark sidecars/workers as stopped BEFORE entering shutdown_sidecars so
+        // any mid-way failure (e.g. UPDATE_FILES_STILL_LOCKED after stop_all)
+        // still triggers full global-sidecar + worker recovery.
+        scope.sidecars_stopped = true;
+        shutdown_sidecars()?;
+
+        run_installer()?;
+        Ok(())
+    }
+    .await;
+
+    if let Err(error) = stage_result {
+        // Step 1 of rollback: release UpdateShutdownGuard FIRST so lifecycle
+        // birth admission returns to Open before restarting sidecar-global.
+        drop(update_shutdown_guard);
+        recover(scope).await;
+        return Err(error);
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+async fn recover_runtime_after_aborted_update(
+    app: &AppHandle,
+    state: &ManagedSidecar,
+    scope: WindowsInstallRollbackScope,
+) {
+    crate::ulog_warn!(
+        "[updater] Recovering runtime after aborted update (im_stopped={} sidecars_stopped={})",
+        scope.im_stopped,
+        scope.sidecars_stopped
+    );
+
+    if scope.sidecars_stopped {
+        if let Some(ingest) =
+            app.try_state::<std::sync::Arc<crate::knowledge::ingest::KnowledgeIngestManager>>()
+        {
+            ingest.reopen();
+        }
+        if let Some(document_manager) = crate::document_processing::global() {
+            document_manager.reopen();
+        }
+
+        if let Err(err) =
+            crate::sidecar::restore_global_sidecar_desired(state, "aborted-update-recovery")
+        {
+            crate::ulog_warn!(
+                "[updater] Failed to restore global sidecar intent after aborted update reason={}",
+                shutdown_failure_reason(&err)
+            );
+        }
+
+        let app_clone = app.clone();
+        let state_clone = state.clone();
+        match tauri::async_runtime::spawn_blocking(move || {
+            crate::sidecar::start_global_sidecar(&app_clone, &state_clone)
+        })
+        .await
+        {
+            Ok(Ok(new_port)) => {
+                crate::ulog_info!(
+                    "[updater] Recovered global sidecar after aborted update on port {}",
+                    new_port
+                );
+                let _ = app.emit(
+                    "global-sidecar:restarted",
+                    format!("http://127.0.0.1:{new_port}"),
+                );
+            }
+            Ok(Err(err)) => {
+                crate::ulog_warn!(
+                    "[updater] Failed to restart global sidecar after aborted update (monitor will retry) reason={}",
+                    shutdown_failure_reason(&err)
+                );
+            }
+            Err(join_err) => {
+                crate::ulog_warn!(
+                    "[updater] Global sidecar recovery task panicked after aborted update: {}",
+                    join_err
+                );
+            }
+        }
+    }
+
+    if scope.im_stopped && !crate::qa_sandbox::is_qa_sandbox() {
+        crate::ulog_info!("[updater] Scheduling IM and agent channel auto-start after aborted update");
+        crate::im::schedule_auto_start(app.clone());
+        crate::im::schedule_agent_auto_start(app.clone());
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn perform_platform_install(
     app: &AppHandle,
@@ -588,72 +754,95 @@ async fn perform_platform_install(
 
     #[cfg(target_os = "windows")]
     {
-        // Committed to installing: enter update-quiesce and shut down every
-        // owner before NSIS overwrites Node.js / SDK / bridge resources.
-        let _update_shutdown_guard = match crate::sidecar::begin_update_shutdown() {
-            Ok(guard) => guard,
-            Err(error) => {
-                crate::ulog_warn!(
-                    "[updater] install failed stage=begin_update_shutdown reason={}",
-                    shutdown_failure_reason(&error)
-                );
-                prepared.fail_with(UpdaterErrorCode::ServerError);
-                return Err(error);
-            }
-        };
-        logger::info(app, "[Updater] Quiescing app owners before NSIS install...");
-        crate::im::shutdown_all_channels_for_update(im_state, agent_state, state).await;
-        let terminal_report = crate::terminal::close_all_terminals(terminal_state).await;
-        if !terminal_report.residual.is_empty() {
-            crate::ulog_warn!(
-                "[updater] install failed stage=terminals reason=still_running count={}",
-                terminal_report.residual.len()
-            );
-            prepared.fail_with(UpdaterErrorCode::ServerError);
-            return Err(format!(
-                "UPDATE_TERMINALS_STILL_RUNNING: {}",
-                terminal_report.residual.join(" | ")
-            ));
-        }
-        crate::browser::close_all_browsers(browser_state, app).await;
-        if let Err(error) = crate::cliproxy::quiesce_for_update().await {
-            crate::ulog_warn!(
-                "[updater] install failed stage=cliproxy_quiesce reason={}",
-                shutdown_failure_reason(&error.code)
-            );
-            prepared.fail_with(UpdaterErrorCode::ServerError);
-            return Err(error.message);
-        }
-        if let Err(error) = crate::sidecar::shutdown_for_update_verified(app, state) {
-            crate::ulog_warn!(
-                "[updater] install failed stage=sidecar_shutdown reason={}",
-                shutdown_failure_reason(&error)
-            );
+        let install_version = prepared.version.clone();
+        let result = run_windows_install_lifecycle(
+            || {
+                crate::sidecar::preflight_update_lock_probe_paths(app)
+                    .map(|_| ())
+                    .map_err(|error| {
+                        crate::ulog_warn!(
+                            "[updater] install failed stage=preflight_lock_probe reason={}",
+                            shutdown_failure_reason(&error)
+                        );
+                        error
+                    })
+            },
+            || {
+                crate::sidecar::begin_update_shutdown().map_err(|error| {
+                    crate::ulog_warn!(
+                        "[updater] install failed stage=begin_update_shutdown reason={}",
+                        shutdown_failure_reason(&error)
+                    );
+                    error
+                })
+            },
+            || async {
+                logger::info(app, "[Updater] Quiescing app owners before NSIS install...");
+                crate::im::shutdown_all_channels_for_update(im_state, agent_state, state).await;
+            },
+            || async {
+                let terminal_report = crate::terminal::close_all_terminals(terminal_state).await;
+                if !terminal_report.residual.is_empty() {
+                    crate::ulog_warn!(
+                        "[updater] install failed stage=terminals reason=still_running count={}",
+                        terminal_report.residual.len()
+                    );
+                    return Err(format!(
+                        "UPDATE_TERMINALS_STILL_RUNNING: {}",
+                        terminal_report.residual.join(" | ")
+                    ));
+                }
+                Ok(())
+            },
+            || async {
+                crate::browser::close_all_browsers(browser_state, app).await;
+            },
+            || async {
+                crate::cliproxy::quiesce_for_update().await.map_err(|error| {
+                    crate::ulog_warn!(
+                        "[updater] install failed stage=cliproxy_quiesce reason={}",
+                        shutdown_failure_reason(&error.code)
+                    );
+                    error.message
+                })
+            },
+            || {
+                crate::sidecar::shutdown_for_update_verified(app, state).map_err(|error| {
+                    crate::ulog_warn!(
+                        "[updater] install failed stage=sidecar_shutdown reason={}",
+                        shutdown_failure_reason(&error)
+                    );
+                    error
+                })
+            },
+            || {
+                // A channel switch/logout may have happened while owners were quiescing.
+                prepared.ensure_still_installable()?;
+                logger::info(app, format!("[Updater] Installing v{}...", install_version));
+                match prepared.update.install(&prepared.bytes) {
+                    Ok(()) => {
+                        // Unreachable on success (Windows installer exits the process).
+                        prepared.mark_completed();
+                        Ok(())
+                    }
+                    Err(error) => {
+                        crate::ulog_warn!(
+                            "[updater] install failed stage=nsis_install reason={}",
+                            installer_failure_reason(&error)
+                        );
+                        Err(format!("Installation failed: {}", error))
+                    }
+                }
+            },
+            |scope| recover_runtime_after_aborted_update(app, state, scope),
+        )
+        .await;
+
+        if let Err(error) = result {
             prepared.fail_with(UpdaterErrorCode::ServerError);
             return Err(error);
         }
-        // A channel switch/logout may have happened while owners were quiescing.
-        prepared.ensure_still_installable()?;
-
-        logger::info(
-            app,
-            format!("[Updater] Installing v{}...", prepared.version),
-        );
-        match prepared.update.install(&prepared.bytes) {
-            Ok(()) => {
-                // Unreachable on success (Windows installer exits the process).
-                prepared.mark_completed();
-                Ok(())
-            }
-            Err(error) => {
-                crate::ulog_warn!(
-                    "[updater] install failed stage=nsis_install reason={}",
-                    installer_failure_reason(&error)
-                );
-                prepared.fail_with(UpdaterErrorCode::ServerError);
-                Err(format!("Installation failed: {}", error))
-            }
-        }
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -719,6 +908,12 @@ mod tests {
         assert_eq!(
             shutdown_failure_reason("UPDATE_FILES_STILL_LOCKED: /private/token=secret"),
             "files_still_locked"
+        );
+        assert_eq!(
+            shutdown_failure_reason(
+                "UPDATE_LOCK_PROBE_UNAVAILABLE: missing required path(s): tsx loader (C:\\secret\\path)"
+            ),
+            "lock_probe_unavailable"
         );
         assert_eq!(shutdown_failure_reason("secret: value"), "unclassified");
         let error = tauri_plugin_updater::Error::Io(std::io::Error::new(
@@ -948,6 +1143,160 @@ mod tests {
             update_disabled_reason_for(false, "linux", true, true),
             Some("UPDATER_MANUAL_INSTALL_REQUIRED")
         );
+    }
+
+    #[tokio::test]
+    async fn windows_install_lifecycle_preflight_failure_aborts_without_stopping_anything() {
+        let mut guard_acquired = false;
+        let mut im_stopped = false;
+        let mut sidecars_stopped = false;
+        let mut recover_called = false;
+
+        let err = run_windows_install_lifecycle(
+            || Err("UPDATE_LOCK_PROBE_UNAVAILABLE: missing required path(s): sidecar bundle".into()),
+            || {
+                guard_acquired = true;
+                Ok(())
+            },
+            || async {
+                im_stopped = true;
+            },
+            || async { Ok(()) },
+            || async {},
+            || async { Ok(()) },
+            || {
+                sidecars_stopped = true;
+                Ok(())
+            },
+            || Ok(()),
+            |_scope| async {
+                recover_called = true;
+            },
+        )
+        .await
+        .expect_err("preflight failure must abort install");
+
+        assert!(err.starts_with("UPDATE_LOCK_PROBE_UNAVAILABLE:"));
+        assert!(!guard_acquired, "preflight failure must not acquire shutdown guard");
+        assert!(!im_stopped, "preflight failure must not stop IM channels");
+        assert!(!sidecars_stopped, "preflight failure must not stop sidecars");
+        assert!(!recover_called, "nothing was stopped so recovery is unnecessary");
+    }
+
+    #[test]
+    fn windows_install_lifecycle_aborted_after_shutdown_drops_guard_before_recovering_global_and_im() {
+        let _serial = crate::sidecar::shutdown::UPDATE_SHUTDOWN_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        futures::executor::block_on(async {
+        // Case 1: failure during sidecar shutdown (e.g. UPDATE_FILES_STILL_LOCKED after stop_all)
+        let manager = crate::sidecar::create_sidecar_state();
+        let recovered_scope = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let recovered_scope_ref = std::sync::Arc::clone(&recovered_scope);
+        let manager_for_shutdown = manager.clone();
+        let manager_for_recover = manager.clone();
+
+        let err = run_windows_install_lifecycle(
+            || Ok(()),
+            crate::sidecar::begin_update_shutdown,
+            || async {},
+            || async { Ok(()) },
+            || async {},
+            || async { Ok(()) },
+            || {
+                // Simulate stop_all clearing global desired intent while guard is held
+                assert!(crate::sidecar::is_update_shutdown_in_progress());
+                let _ = crate::sidecar::stop_all_sidecars(&manager_for_shutdown, "test-update");
+                Err("UPDATE_FILES_STILL_LOCKED: node.exe".into())
+            },
+            || Ok(()),
+            |scope| async move {
+                // Rollback MUST run AFTER UpdateShutdownGuard is dropped!
+                assert!(
+                    !crate::sidecar::is_update_shutdown_in_progress(),
+                    "UpdateShutdownGuard must be dropped before recovery starts"
+                );
+                crate::sidecar::restore_global_sidecar_desired(
+                    &manager_for_recover,
+                    "aborted-update-recovery",
+                )
+                .expect("global sidecar desired intent must be restorable during rollback");
+                let permit = crate::sidecar::begin_lifecycle_spawn_permit()
+                    .expect("lifecycle spawn admission must be open during rollback");
+                drop(permit);
+                *recovered_scope_ref.lock().expect("scope lock") = Some(scope);
+            },
+        )
+        .await
+        .expect_err("lock timeout must return Err");
+
+        assert!(err.starts_with("UPDATE_FILES_STILL_LOCKED:"));
+        assert_eq!(
+            *recovered_scope.lock().expect("scope lock"),
+            Some(WindowsInstallRollbackScope {
+                im_stopped: true,
+                sidecars_stopped: true,
+            })
+        );
+
+        // Case 2: failure when launching NSIS installer after all owners stopped
+        let nsis_scope = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let nsis_scope_ref = std::sync::Arc::clone(&nsis_scope);
+        let err = run_windows_install_lifecycle(
+            || Ok(()),
+            crate::sidecar::begin_update_shutdown,
+            || async {},
+            || async { Ok(()) },
+            || async {},
+            || async { Ok(()) },
+            || Ok(()),
+            || Err("Installation failed: NSIS spawn error".into()),
+            |scope| async move {
+                assert!(!crate::sidecar::is_update_shutdown_in_progress());
+                *nsis_scope_ref.lock().expect("nsis scope lock") = Some(scope);
+            },
+        )
+        .await
+        .expect_err("NSIS launch failure must return Err");
+
+        assert!(err.contains("Installation failed"));
+        assert_eq!(
+            *nsis_scope.lock().expect("nsis scope lock"),
+            Some(WindowsInstallRollbackScope {
+                im_stopped: true,
+                sidecars_stopped: true,
+            })
+        );
+
+        // Case 3: failure at terminal close (IM already stopped, sidecars not yet stopped)
+        let term_scope = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let term_scope_ref = std::sync::Arc::clone(&term_scope);
+        let err = run_windows_install_lifecycle(
+            || Ok(()),
+            crate::sidecar::begin_update_shutdown,
+            || async {},
+            || async { Err("UPDATE_TERMINALS_STILL_RUNNING: pty-1".into()) },
+            || async {},
+            || async { Ok(()) },
+            || Ok(()),
+            || Ok(()),
+            |scope| async move {
+                assert!(!crate::sidecar::is_update_shutdown_in_progress());
+                *term_scope_ref.lock().expect("term scope lock") = Some(scope);
+            },
+        )
+        .await
+        .expect_err("terminal close failure must return Err");
+
+        assert!(err.starts_with("UPDATE_TERMINALS_STILL_RUNNING:"));
+        assert_eq!(
+            *term_scope.lock().expect("term scope lock"),
+            Some(WindowsInstallRollbackScope {
+                im_stopped: true,
+                sidecars_stopped: false,
+            })
+        );
+        });
     }
 
 }

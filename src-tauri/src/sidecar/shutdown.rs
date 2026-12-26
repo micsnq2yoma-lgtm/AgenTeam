@@ -1,4 +1,9 @@
+use std::path::Path;
+
 use super::*;
+
+#[cfg(test)]
+pub(crate) static UPDATE_SHUTDOWN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 static UPDATE_SHUTDOWN_IN_PROGRESS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -307,6 +312,9 @@ pub fn shutdown_for_update_verified<R: Runtime>(
     if crate::qa_sandbox::is_qa_sandbox() {
         return Err("In-app updates are disabled in QA sandbox mode".to_string());
     }
+    // Preflight required lock-probe targets before stopping any owners so a
+    // packaging mismatch fails fast without tearing down sidecar-global or workers.
+    let probe_paths = preflight_update_lock_probe_paths(app_handle)?;
     // The document Worker is an App-owned native child and may hold bundled
     // PDFium/ONNX Runtime files open. Settle it at the same verified update
     // boundary before an installer replaces those resources.
@@ -318,7 +326,41 @@ pub fn shutdown_for_update_verified<R: Runtime>(
     }
     let protected_roots = update_protected_roots(app_handle);
     shutdown_for_update_inner(manager, &protected_roots)?;
-    wait_for_update_file_locks(app_handle)?;
+    wait_for_update_file_locks_for_paths(&probe_paths)?;
+    Ok(())
+}
+
+/// Re-establish standing demand for the canonical Global Sidecar after an
+/// aborted update rollback. Callers MUST drop `UpdateShutdownGuard` first so
+/// lifecycle admission is no longer in `UpdateShutdown` (and not `AppExit`).
+/// Intentionally does not gate on transient egress verification windows:
+/// actual process spawns in `start_global_sidecar` still enforce egress.
+pub fn restore_global_sidecar_desired(
+    manager: &ManagedSidecarManager,
+    source: &str,
+) -> Result<(), String> {
+    {
+        let gate = LIFECYCLE_QUIESCE
+            .state
+            .lock()
+            .map_err(|_| "UPDATE_SHUTDOWN_GATE_POISONED".to_string())?;
+        match gate.admission {
+            CreationAdmission::UpdateShutdown => {
+                return Err(
+                    "UPDATE_SHUTDOWN_ALREADY_IN_PROGRESS: drop UpdateShutdownGuard before restoring global sidecar"
+                        .to_string(),
+                );
+            }
+            CreationAdmission::AppExit => {
+                return Err("App exit shutdown is in progress".to_string());
+            }
+            CreationAdmission::Open | CreationAdmission::BusinessParked { .. } => {}
+        }
+    }
+    let mut guard = manager
+        .lock()
+        .map_err(|_| "sidecar manager lock poisoned".to_string())?;
+    guard.request_global_sidecar_running(source);
     Ok(())
 }
 
@@ -538,9 +580,86 @@ mod lifecycle_quiesce_tests {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UpdateLockProbeSpec {
+    pub(crate) label: &'static str,
+    pub(crate) bundle_resource_key: &'static str,
+    pub(crate) relative_parts: &'static [&'static str],
+    pub(crate) required: bool,
+}
+
+pub(crate) const UPDATE_LOCK_PROBE_SPECS: &[UpdateLockProbeSpec] = &[
+    UpdateLockProbeSpec {
+        label: "bundled node",
+        bundle_resource_key: "nodejs",
+        relative_parts: &["nodejs", "node.exe"],
+        required: true,
+    },
+    UpdateLockProbeSpec {
+        label: "claude sdk",
+        bundle_resource_key: "claude-agent-sdk",
+        relative_parts: &["claude-agent-sdk", "claude.exe"],
+        required: true,
+    },
+    UpdateLockProbeSpec {
+        label: "sidecar bundle",
+        bundle_resource_key: "server-dist.js",
+        relative_parts: &["server-dist.js"],
+        required: true,
+    },
+    UpdateLockProbeSpec {
+        label: "plugin bridge bundle",
+        bundle_resource_key: "plugin-bridge-dist.mjs",
+        relative_parts: &["plugin-bridge-dist.mjs"],
+        required: true,
+    },
+];
+
+pub(crate) fn resolve_update_lock_probe_paths_in_dir(
+    resource_dir: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let mut paths = Vec::new();
+    let mut missing_required = Vec::new();
+    for spec in UPDATE_LOCK_PROBE_SPECS {
+        let mut path = resource_dir.to_path_buf();
+        for part in spec.relative_parts {
+            path.push(part);
+        }
+        if path.exists() {
+            paths.push(path);
+        } else if spec.required {
+            missing_required.push(format!("{} ({})", spec.label, path.display()));
+        }
+    }
+
+    if !missing_required.is_empty() {
+        return Err(format!(
+            "UPDATE_LOCK_PROBE_UNAVAILABLE: missing required path(s): {}",
+            missing_required.join(" | ")
+        ));
+    }
+    Ok(paths)
+}
+
+/// Non-destructive preflight verifying that all required update lock-probe
+/// files exist under the bundled resource directory before shutting down any
+/// owners. Non-Windows platforms return an empty list.
+pub fn preflight_update_lock_probe_paths<R: Runtime>(
+    app_handle: &AppHandle<R>,
+) -> Result<Vec<PathBuf>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        update_lock_probe_paths(app_handle)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app_handle;
+        Ok(Vec::new())
+    }
+}
+
 #[cfg(target_os = "windows")]
-fn wait_for_update_file_locks<R: Runtime>(app_handle: &AppHandle<R>) -> Result<(), String> {
-    let paths = update_lock_probe_paths(app_handle)?;
+fn wait_for_update_file_locks_for_paths(paths: &[PathBuf]) -> Result<(), String> {
     if paths.is_empty() {
         return Err("UPDATE_LOCK_PROBE_UNAVAILABLE: no probe paths resolved".to_string());
     }
@@ -549,7 +668,7 @@ fn wait_for_update_file_locks<R: Runtime>(app_handle: &AppHandle<R>) -> Result<(
     let start = std::time::Instant::now();
     let mut sleep_ms = 100u64;
     loop {
-        let locked = probe_locked_paths(&paths);
+        let locked = probe_locked_paths(paths);
         if locked.is_empty() {
             ulog_info!(
                 "[sidecar] Update file-lock probe passed for {} path(s) in {:?}",
@@ -583,7 +702,7 @@ fn wait_for_update_file_locks<R: Runtime>(app_handle: &AppHandle<R>) -> Result<(
 }
 
 #[cfg(not(target_os = "windows"))]
-fn wait_for_update_file_locks<R: Runtime>(_app_handle: &AppHandle<R>) -> Result<(), String> {
+fn wait_for_update_file_locks_for_paths(_paths: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
@@ -596,53 +715,7 @@ fn update_lock_probe_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Result<Vec<
         )
     })?;
     let resource_dir = normalize_external_path(resource_dir);
-    let entries: [(&str, PathBuf, bool); 5] = [
-        (
-            "bundled node",
-            resource_dir.join("nodejs").join("node.exe"),
-            true,
-        ),
-        (
-            "claude sdk",
-            resource_dir.join("claude-agent-sdk").join("claude.exe"),
-            true,
-        ),
-        ("sidecar bundle", resource_dir.join("server-dist.js"), true),
-        (
-            "plugin bridge bundle",
-            resource_dir.join("plugin-bridge-dist.mjs"),
-            true,
-        ),
-        (
-            "tsx loader",
-            resource_dir
-                .join("tsx-runtime")
-                .join("node_modules")
-                .join("tsx")
-                .join("dist")
-                .join("esm")
-                .join("index.mjs"),
-            true,
-        ),
-    ];
-
-    let mut paths = Vec::new();
-    let mut missing_required = Vec::new();
-    for (label, path, required) in entries {
-        if path.exists() {
-            paths.push(path);
-        } else if required {
-            missing_required.push(format!("{} ({})", label, path.display()));
-        }
-    }
-
-    if !missing_required.is_empty() {
-        return Err(format!(
-            "UPDATE_LOCK_PROBE_UNAVAILABLE: missing required path(s): {}",
-            missing_required.join(" | ")
-        ));
-    }
-    Ok(paths)
+    resolve_update_lock_probe_paths_in_dir(&resource_dir)
 }
 
 #[cfg(target_os = "windows")]
@@ -783,5 +856,118 @@ mod tests {
             external.is_alive(),
             "normal shutdown must never infer ownership from a matching argv substring"
         );
+    }
+
+    #[test]
+    fn update_lock_probe_passes_on_v094_resource_layout_without_tsx_and_fails_when_required_missing() {
+        let dir = tempfile::tempdir().expect("temp resource dir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("nodejs")).expect("create nodejs dir");
+        std::fs::create_dir_all(root.join("claude-agent-sdk")).expect("create sdk dir");
+        std::fs::write(root.join("nodejs").join("node.exe"), b"node").expect("write node");
+        std::fs::write(root.join("claude-agent-sdk").join("claude.exe"), b"claude")
+            .expect("write claude");
+        std::fs::write(root.join("server-dist.js"), b"server").expect("write server");
+        std::fs::write(root.join("plugin-bridge-dist.mjs"), b"bridge").expect("write bridge");
+
+        let paths = resolve_update_lock_probe_paths_in_dir(root)
+            .expect("v0.9.4+ resource layout without tsx-runtime must pass lock probe");
+        assert_eq!(paths.len(), 4);
+
+        std::fs::remove_file(root.join("server-dist.js")).expect("remove server-dist.js");
+        let err = resolve_update_lock_probe_paths_in_dir(root)
+            .expect_err("missing required server-dist.js must fail lock probe");
+        assert!(err.starts_with("UPDATE_LOCK_PROBE_UNAVAILABLE: missing required path(s):"));
+        assert!(err.contains("sidecar bundle"));
+    }
+
+    #[test]
+    fn update_lock_probe_specs_match_tauri_bundle_resources_contract() {
+        let raw = include_str!("../../tauri.conf.json");
+        let parsed: serde_json::Value =
+            serde_json::from_str(raw).expect("tauri.conf.json must be valid JSON");
+        let resources = parsed
+            .pointer("/bundle/resources")
+            .and_then(|v| v.as_object())
+            .expect("tauri.conf.json must contain bundle.resources object");
+
+        let bundled_targets: HashSet<&str> = resources
+            .values()
+            .filter_map(|v| v.as_str())
+            .collect();
+
+        assert!(
+            !bundled_targets.contains("tsx-runtime"),
+            "removed tsx-runtime must not reappear in bundle.resources unexpectedly"
+        );
+        for spec in UPDATE_LOCK_PROBE_SPECS.iter().filter(|s| s.required) {
+            assert!(
+                bundled_targets.contains(spec.bundle_resource_key),
+                "required update lock probe '{}' (resource key '{}') is missing from tauri.conf.json bundle.resources",
+                spec.label,
+                spec.bundle_resource_key
+            );
+            assert_ne!(
+                spec.bundle_resource_key, "tsx-runtime",
+                "tsx-runtime was removed in v0.9.3 and must not be required"
+            );
+        }
+    }
+
+    #[test]
+    fn preflight_failure_leaves_global_sidecar_desired_and_untouched() {
+        let dir = tempfile::tempdir().expect("temp empty dir");
+        let manager = create_sidecar_state();
+        manager
+            .lock()
+            .expect("manager lock")
+            .request_global_sidecar_running("test-setup");
+        assert!(manager.lock().expect("manager lock").global_sidecar_is_desired());
+
+        let result = (|| -> Result<(), String> {
+            let _paths = resolve_update_lock_probe_paths_in_dir(dir.path())?;
+            stop_all_sidecars(&manager, "update")?;
+            Ok(())
+        })();
+
+        assert!(result.is_err(), "empty resource dir must fail preflight");
+        assert!(
+            manager.lock().expect("manager lock").global_sidecar_is_desired(),
+            "preflight failure must never stop or clear global_sidecar_intent"
+        );
+    }
+
+    #[test]
+    fn restore_global_sidecar_desired_requires_update_guard_dropped_first() {
+        let _serial = UPDATE_SHUTDOWN_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let manager = create_sidecar_state();
+        let guard = begin_update_shutdown().expect("acquire update shutdown guard");
+        assert!(is_update_shutdown_in_progress());
+
+        manager
+            .lock()
+            .expect("manager lock")
+            .request_global_sidecar_stopped("stop-all");
+        assert!(!manager.lock().expect("manager lock").global_sidecar_is_desired());
+
+        // While UpdateShutdownGuard is still held, lifecycle spawn admission is closed.
+        assert!(
+            restore_global_sidecar_desired(&manager, "aborted-update-recovery").is_err(),
+            "restore must fail while UpdateShutdownGuard is still held"
+        );
+        assert!(!manager.lock().expect("manager lock").global_sidecar_is_desired());
+
+        // Step 1 of rollback: drop UpdateShutdownGuard first.
+        drop(guard);
+        assert!(!is_update_shutdown_in_progress());
+
+        // Step 2 of rollback: restore standing global desire succeeds and permits spawns.
+        restore_global_sidecar_desired(&manager, "aborted-update-recovery")
+            .expect("restore must succeed once UpdateShutdownGuard is dropped");
+        assert!(manager.lock().expect("manager lock").global_sidecar_is_desired());
+        let permit = begin_lifecycle_spawn_permit().expect("spawn permit must be open again");
+        drop(permit);
     }
 }

@@ -334,3 +334,37 @@ fn update_quiesce_unavailable_store_cannot_bypass_active_worker() {
     manager.queue().unwrap().active = None;
     assert_eq!(manager.shutdown(), Ok(()));
 }
+
+#[test]
+fn reopen_after_aborted_update_shutdown_restores_queue_and_embedding_stage() {
+    let data = tempdir().unwrap();
+    let store = Arc::new(KnowledgeStore::new(data.path().into()));
+    let vector_index = Arc::new(KnowledgeVectorIndex::new(data.path().into()));
+    let service = Arc::new(KnowledgeEmbeddingService::new(data.path().into()));
+    let manager = KnowledgeIngestManager::new(store, None)
+        .with_online_embedding(vector_index, service);
+
+    let stage = manager
+        .embedding
+        .as_ref()
+        .expect("embedding stage configured");
+    let source_cancel = AtomicBool::new(false);
+    assert!(!stage.is_closed());
+    assert!(!stage.is_cancelled_for_test(&source_cancel, None));
+
+    assert_eq!(manager.shutdown(), Ok(()));
+    assert!(manager.queue().unwrap().closed);
+    assert!(stage.is_closed());
+    assert!(stage.is_cancelled_for_test(&source_cancel, None));
+
+    manager.reopen();
+    assert!(!manager.queue().unwrap().closed);
+    assert!(
+        !stage.is_closed(),
+        "KnowledgeIngestManager::reopen must reset EmbeddingStage.closed"
+    );
+    assert!(
+        !stage.is_cancelled_for_test(&source_cancel, None),
+        "EmbeddingStage must stop reporting cancelled after reopen"
+    );
+}

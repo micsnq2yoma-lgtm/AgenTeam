@@ -111,8 +111,9 @@ pub use session_lifecycle::{
 };
 pub use shutdown::{
     begin_app_exit_shutdown, begin_lifecycle_spawn_permit, begin_update_shutdown,
-    is_update_shutdown_in_progress, park_business_creation, shutdown_for_update_verified,
-    stop_all_sidecars, unpark_business_creation, LifecycleSpawnPermit,
+    is_update_shutdown_in_progress, park_business_creation, preflight_update_lock_probe_paths,
+    restore_global_sidecar_desired, shutdown_for_update_verified, stop_all_sidecars,
+    unpark_business_creation, LifecycleSpawnPermit,
 };
 pub use spawn::find_node_executable_pub;
 pub(crate) use spawn::normalize_external_path;
