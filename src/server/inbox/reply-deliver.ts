@@ -31,7 +31,7 @@ import {
   type MaterializedReply,
   type ReplyPayload,
 } from './reply-body';
-import { readEmployeeStore } from '../employees/employee-store';
+import { readEmployeesStore } from '../employees/employee-store';
 import { analyzeTeamHierarchy, readHierarchyLedger } from '../employees/hierarchy-policy';
 import { settlePersistedInboxTurnMetas } from './turn-meta-store';
 import {
@@ -308,7 +308,7 @@ export async function deliverInboxReply(
     let maxInlineBytes: number | undefined;
     if (inboxMeta.resultMode === undefined) {
       try {
-        const store = readEmployeeStore({ readOnly: true });
+        const store = readEmployeesStore({ readOnly: true });
         const deletedIds = new Set(store.deletedEmployeeIds);
         const active = store.employees.filter((e) => !deletedIds.has(e.id));
         const sender = active.find((e) => e.activeSessionId === currentSessionId);

@@ -52,7 +52,13 @@ function seedHierarchicalTeam(homeDir: string, teamId = 'team-big') {
   });
   const workers = Array.from({ length: 6 }, (_, i) =>
     makeEmployee(`emp-w-${i + 1}`, teamId, `研发员工${i + 1}`, `sess-w-${i + 1}`, {
-      defaultTarget: { runtime: 'antigravity', model: 'gemini-4-neon' },
+      defaultTarget: {
+        executor: 'agy-acp',
+        providerId: 'antigravity-cli',
+        modelId: 'gemini-4-neon',
+        reasoningEffort: 'medium',
+        runtimeSource: 'system-cli',
+      },
     }),
   );
   for (const emp of [lead, coord1, coord2, ...workers]) {

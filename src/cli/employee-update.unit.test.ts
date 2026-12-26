@@ -37,6 +37,7 @@ describe('ISS-027-05 CLI employee update contract', () => {
     expect(INTERNAL_CLI_FLAGS['employee/update']).toEqual([
       'employeeId',
       'id',
+      'tier',
       'runtime',
       'provider',
       'providerId',

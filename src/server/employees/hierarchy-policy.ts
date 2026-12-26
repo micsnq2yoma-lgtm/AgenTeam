@@ -17,7 +17,7 @@ import { isLeaderEmployee } from '../../shared/leaderEmployee';
 import type { EmployeeTier } from '../../shared/types/employee';
 import type { InboxSourceKind } from '../inbox/types';
 import {
-  readEmployeeStore,
+  readEmployeesStore,
   resolveAgenTeamHomeDir,
   type EmployeeRecord,
   type EmployeeStoreOptions,
@@ -120,7 +120,7 @@ export interface HierarchyAdmissionDeps extends EmployeeStoreOptions {
   /** Override live session state lookup (defaults to reading sessions.json / 'idle'). */
   getSessionState?: (sessionId: string, employee: EmployeeRecord) => SessionLiveHealth;
   /** Override store reader (used in Fail-Open fault-injection tests). */
-  readStore?: typeof readEmployeeStore;
+  readStore?: typeof readEmployeesStore;
   /** Optional session kind lookup for meeting exemption. */
   getCallerSessionKind?: (sessionId: string) => string | undefined;
   nowMs?: () => number;
@@ -360,7 +360,7 @@ export function evaluateHierarchyDispatchAdmission(
       return { allow: true, exemptReason: 'meeting_session' };
     }
 
-    const readStoreFn = deps.readStore ?? readEmployeeStore;
+    const readStoreFn = deps.readStore ?? readEmployeesStore;
     const store = readStoreFn({ homeDir: deps.homeDir, readOnly: true });
     const deletedEmpIds = new Set(store.deletedEmployeeIds);
     const activeEmployees = store.employees.filter((e) => !deletedEmpIds.has(e.id));
@@ -715,8 +715,8 @@ export function buildFoldedFrontlinePoolSummary(
     const state = inspectHealth(emp);
     if (state === 'running' || state === 'waiting_user_action') running += 1;
     else idle += 1;
-    const rt = emp.defaultTarget?.runtime ?? 'unknown';
-    const model = emp.defaultTarget?.model ?? emp.defaultTarget?.modelId ?? 'default';
+    const rt = emp.defaultTarget?.executor ?? 'unknown';
+    const model = emp.defaultTarget?.modelId ?? 'default';
     const key = `${rt}/${model}`;
     byRuntimeModel[key] = (byRuntimeModel[key] ?? 0) + 1;
   }

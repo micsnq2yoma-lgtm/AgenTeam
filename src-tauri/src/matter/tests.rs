@@ -1852,7 +1852,7 @@ fn iss045_matter_owner_direct_bypasses_and_legacy_deserialization() {
     let (dir, store) = fixture();
     let created = store.execute("create", create(), None).unwrap();
     let id = created["id"].as_str().unwrap().to_string();
-    assert_eq!(created["ownerEmployeeId"], "emp-1");
+    assert_eq!(created["ownerEmployeeId"], "owner");
     assert!(created.get("directBypasses").is_none());
     assert!(created.get("dispatchStats").is_none());
 

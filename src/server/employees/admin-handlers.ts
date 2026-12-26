@@ -89,6 +89,7 @@ import {
   isSafeEmployeeIdentifier,
   isSessionDeleted,
   listEmployees,
+  readEmployeesStore,
   readEmployeesStoreStrictWithSnapshot,
   removeAutoPromotedPlaceholderForSession,
   removeEmployee,
@@ -467,7 +468,7 @@ export function handleEmployeeList(
   } = {},
   options?: EmployeeStoreOptions & {
     callerSessionId?: string;
-    sourceKind?: InboxSourceKind;
+    sourceKind?: EmployeeAdminDeps['sourceKind'];
     getSessionState?: (sessionId: string, employee: EmployeeRecord) => SessionLiveHealth;
   },
 ): EmployeeAdminResult {
@@ -725,49 +726,6 @@ export async function handleEmployeeHire(
       code: 'invalid_employee_id',
       error: `Invalid employeeId '${employeeId}'.`,
     };
-  }
-
-  // Handle optional ISS-045 Wave 2 `--tier <coordinator|executor>` metadata update
-  // (decoupled from forbidDirectCodeWrites). Supports tier-only updates cleanly.
-  const rawTier = payload.tier;
-  if (rawTier !== undefined) {
-    if (rawTier !== 'coordinator' && rawTier !== 'executor' && !isEmployeeTier(rawTier)) {
-      return {
-        success: false,
-        code: 'ARGUMENT_INVALID',
-        error: 'employee update --tier must be coordinator or executor.',
-      };
-    }
-    const hasOtherUpdates = [
-      'runtime',
-      'providerId',
-      'model',
-      'reasoningEffort',
-      'permissionMode',
-    ].some((k) => payload[k] !== undefined);
-    if (!hasOtherUpdates) {
-      const existing = readEmployeeStore({ homeDir: deps.homeDir, readOnly: true }).employees.find(
-        (e) => e.id === employeeId,
-      );
-      if (!existing) {
-        return {
-          success: false,
-          code: 'employee_not_found',
-          error: `Employee '${employeeId}' not found.`,
-        };
-      }
-      const updated: EmployeeRecord = {
-        ...existing,
-        tier: rawTier as EmployeeTier,
-        updatedAt: new Date().toISOString(),
-      };
-      upsertEmployee(updated, { homeDir: deps.homeDir });
-      return {
-        success: true,
-        employeeId: updated.id,
-        employee: updated,
-      };
-    }
   }
   if (getEmployeeById(employeeId, { homeDir: deps.homeDir })) {
     return {
@@ -1639,7 +1597,7 @@ export async function handleEmployeeUpdate(
       'permissionMode',
     ].some((k) => payload[k] !== undefined);
     if (!hasOtherUpdates) {
-      const existing = readEmployeeStore({ homeDir: deps.homeDir, readOnly: true }).employees.find(
+      const existing = readEmployeesStore({ homeDir: deps.homeDir, readOnly: true }).employees.find(
         (e) => e.id === employeeId,
       );
       if (!existing) {
