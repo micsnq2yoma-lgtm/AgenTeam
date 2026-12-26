@@ -576,6 +576,7 @@ impl TaskStore {
                 actor,
                 note: note.to_owned(),
             },
+            &crate::task_scheduler::TaskStopOptions::default(),
         )
         .await
         .map(|v| v.0)

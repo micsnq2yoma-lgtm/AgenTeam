@@ -188,11 +188,15 @@ it.each(['late', 'ack', 'successor'])('V2 admitted birth survives flush failure 
   if (mode === 'successor') expect(result).toMatchObject({ success: false, code: 'RESET_FAILED' });
   else expect(result.success).toBe(true);
   expect(store.getPersistedSessionMetadata(id)?.employeeId).toBe(owner.id);
-  expect(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([{
+  expect(roster.readEmployeesStoreStrict({ homeDir }).employees).toEqual([expect.objectContaining({
     ...owner, activeSessionId: mode === 'successor' ? 'later' : id,
     archivedSessionIds: mode === 'successor' ? ['previous', sid, id] : ['previous', sid],
     updatedAt: expect.any(String),
-  }]);
+    ...(mode !== 'successor' ? {
+      defaultTarget: expect.objectContaining({ executor: 'claude-sdk' }),
+      permissionMode: expect.any(String),
+    } : {}),
+  })]);
 });
 
 it('unconfirmed flush retains the binding while the original writer can finish', async () => {
