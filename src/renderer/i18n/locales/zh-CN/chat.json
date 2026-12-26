@@ -1453,7 +1453,7 @@
       "heterogeneous_multi_model": "异构多模型"
     },
     "toggle": {
-      "options": "多模型评审模式选项", "once": "仅本轮", "lock": "常驻锁定",
+      "off": "关闭评审",
       "oneshot": "本轮", "locked": "常驻", "running": "评审中",
       "advisor": "{{vendor}} 顾问",
       "pin": "常驻开启",

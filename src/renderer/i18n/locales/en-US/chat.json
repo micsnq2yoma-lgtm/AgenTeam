@@ -1453,7 +1453,7 @@
       "heterogeneous_multi_model": "Different model families"
     },
     "toggle": {
-      "options": "Review mode options", "once": "This turn only", "lock": "Keep enabled",
+      "off": "Turn off review",
       "oneshot": "This turn", "locked": "Pinned", "running": "Reviewing",
       "advisor": "{{vendor}} advisor",
       "pin": "Keep on",

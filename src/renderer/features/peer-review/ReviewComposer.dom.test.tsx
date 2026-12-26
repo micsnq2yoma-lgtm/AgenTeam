@@ -2,7 +2,7 @@ import { renderHook, act, cleanup, fireEvent, render, screen, waitFor } from '@t
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { provisionTeamFromTemplate } from '../team-templates/templateProvisioner';
 import { i18n } from '@/i18n';
-import { reviewRun } from './peerReviewTestData';
+import { reviewRun, seat } from './peerReviewTestData';
 import { PeerReviewToggle } from './PeerReviewToggle';
 import { useReviewComposer } from './ReviewComposer';
 import { PeerReviewProgressBar } from './PeerReviewProgressBar';
@@ -64,8 +64,9 @@ it('keeps pinned review enabled and does not discard failed drafts', async () =>
   const choose = screen.queryByText('关联已有顾问团队');
   if (choose) fireEvent.click(choose);
   fireEvent.click(await screen.findByText('关联并开启'));
-  fireEvent.click(screen.getByLabelText('多模型评审模式选项'));
-  fireEvent.click(screen.getByText('常驻锁定'));
+  fireEvent.click(screen.getByRole('button', { name: '多模型评审 · 本轮' }));
+  fireEvent.click(screen.getByText('常驻开启'));
+  fireEvent.keyDown(document, { key: 'Escape' });
   start.mockRejectedValueOnce({ error: 'specific', message: 'generic' });
   fireEvent.click(screen.getByText('send'));
   expect(await screen.findByText('specific')).toBeVisible();
@@ -118,23 +119,33 @@ it.each(['projects', 'agents', 'employees'])('handles malformed %s without crash
   expect(resolveAdvisoryTeamCandidates(input as unknown as Parameters<typeof resolveAdvisoryTeamCandidates>[0])).toEqual([]);
 });
 
-it('portals configuration and dismisses the split menu', async () => {
+it('keeps the review armed through dialog, round, pin and configuration changes', async () => {
   const { container } = render(<Harness />);
-  expect(screen.queryByRole('switch')).toBeNull();
-  const arrow = screen.getByLabelText('多模型评审模式选项');
-  fireEvent.click(arrow);
-  expect(arrow).toHaveAttribute('aria-expanded','true');
-  fireEvent.keyDown(document, {key:'Escape'});
-  expect(screen.queryByRole('menu')).toBeNull();
-  fireEvent.click(arrow);
-  fireEvent.mouseDown(document.body);
-  expect(screen.queryByRole('menu')).toBeNull();
-  fireEvent.click(screen.getByText('多模型评审'));
+  const trigger = screen.getByRole('button', { name: '多模型评审' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(trigger.querySelector('.app-icon-scale')).toBeTruthy();
+  fireEvent.click(trigger);
   await screen.findByTestId('peer-review-setup-card');
   const link = screen.queryByText('关联已有顾问团队');
   if (link) fireEvent.click(link);
   fireEvent.click(await screen.findByText('关联并开启'));
-  expect(screen.getByText('多模型评审 · 本轮').closest('[data-state]')).toHaveAttribute('data-state','oneshot');
+  expect(screen.queryByTestId('peer-review-composer-bar')).toBeNull();
+  expect(trigger).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('dialog')).toHaveTextContent('2 轮');
+  fireEvent.click(screen.getByText('评审轮次'));
+  expect(screen.getByRole('dialog')).toHaveTextContent('1 轮');
+  fireEvent.click(screen.getByText('常驻开启'));
+  fireEvent.click(screen.getByText('取消常驻'));
+  expect(trigger).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.keyDown(document, {key:'Escape'});
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(trigger);
+  fireEvent.mouseDown(document.body);
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(trigger);
   fireEvent.click(screen.getByText('配置'));
   const drawer = await screen.findByTestId('peer-review-config-drawer');
   expect(container.contains(drawer)).toBe(false);
@@ -143,9 +154,35 @@ it('portals configuration and dismisses the split menu', async () => {
   fireEvent.click(screen.getByText(/添加席位/));
   expect(screen.getAllByText('model')).toHaveLength(2);
   fireEvent.keyDown(document, {key:'Escape'});
-  fireEvent.click(arrow);
-  fireEvent.click(screen.getByRole('menuitem',{name:'关闭'}));
-  expect(screen.getByRole('button', { name: '多模型评审' })).toHaveAttribute('aria-pressed','false');
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByText('关闭评审'));
+  expect(trigger).toHaveAttribute('aria-pressed','false');
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-pressed', 'true');
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('keeps vendor icons outside the narrow label and counts distinct overflow vendors', async () => {
+  updatePeerReviewPreferences({ linkedTeamId: 'team', pinned: true });
+  const { result } = renderHook(() => useReviewComposer({
+    sessionId: null, workspacePath: '/work', messages: [],
+  }, send));
+  await waitFor(() => expect(result.current.review.linkedCandidate).toBeTruthy());
+  const review = result.current.review;
+  const team = review.linkedCandidate!;
+  const seats = ['gpt-4o','gpt-5','gemini','claude','deepseek'].map(modelId =>
+    ({ ...seat(modelId, modelId).spec, modelId }));
+  const linkedCandidate = { ...team, snapshot: { ...team.snapshot, seats } };
+  const { rerender } = render(<PeerReviewToggle review={{ ...review, linkedCandidate }} />);
+  const trigger = screen.getByRole('button', { name: '多模型评审 · 常驻' });
+  expect(trigger.querySelector('.toolbar-label')).toHaveTextContent('多模型评审');
+  expect(trigger.querySelector('.toolbar-label [data-vendor]')).toBeNull();
+  expect([...trigger.querySelectorAll('[data-vendor]')].map(el => el.getAttribute('data-vendor')))
+    .toEqual(['openai','gemini','claude']);
+  expect(trigger).toHaveTextContent('+1');
+  rerender(<PeerReviewToggle review={{ ...review, linkedCandidate: null }} />);
+  expect(trigger.querySelector('.peer-review-seats')).toBeNull();
 });
 
 it('starts a launcher one-shot on the materialized owner even with local toggle off', async () => {
@@ -176,7 +213,7 @@ it('blocks running reviews and renders the running indicator', () => {
   const trigger = screen.getByRole('button', { name: '多模型评审 · 评审中' });
   expect(trigger).toBeDisabled();
   expect(trigger.closest('[data-state]')).toHaveAttribute('data-state', 'running');
-  expect(screen.getByLabelText('多模型评审模式选项')).toBeDisabled();
+  expect(trigger).toHaveAttribute('aria-pressed', 'true');
 });
 
 it('matches the idle permission and plugin toolbar typography, spacing and icon size', () => {

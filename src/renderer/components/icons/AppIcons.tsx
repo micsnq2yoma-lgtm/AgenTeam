@@ -11,6 +11,7 @@ import {
   GraduationCap as LucideGraduationCap,
   Hospital as LucideHospital,
   Layers as LucideLayers,
+  Scale as LucideScale,
   Shield as LucideShield,
   ShieldCheck as LucideShieldCheck,
   UserPlus as LucideUserPlus,
@@ -1084,6 +1085,7 @@ function createOfficialLucideGlyph(name: string, iconNode: LucideIconNode): AppI
 /** Official Lucide glyphs (imported directly from the `lucide` package, zero hand-authored SVG paths). */
 export const ComposerChevronUpIcon = createOfficialLucideGlyph('chevron-up', LucideChevronUp);
 export const MemoryBrainIcon = createOfficialLucideGlyph('memory-brain', LucideBrain);
+export const ScaleIcon = createOfficialLucideGlyph('scale', LucideScale);
 export const InfinityIcon = createOfficialLucideGlyph('infinity', LucideInfinity);
 export const ORG_PRESET_GLYPHS = {
   building: createOfficialLucideGlyph('org-building', LucideBuilding2),
