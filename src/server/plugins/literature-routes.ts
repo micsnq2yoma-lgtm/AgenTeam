@@ -30,9 +30,10 @@ import {
 } from './literature-proxy';
 import {
   getGlobalLiteratureJobQueue,
+  LiteratureJobQueueService,
   type CreateLiteratureJobInput,
-  type LiteratureJobQueueService,
 } from './literature-queue';
+import { createProductionLiteratureItemExecutor } from './literature-executor';
 import {
   getGlobalLiteratureRateLimiter,
   type GlobalLiteratureRateLimiter,
@@ -69,6 +70,54 @@ function safeErrorMessage(error: unknown, userDir?: string): string {
   }
 }
 
+const scopedJobQueues = new Map<string, LiteratureJobQueueService>();
+
+function resolveRouteJobQueue(
+  deps: LiteratureRouteDeps,
+  ledger: LiteratureLedgerService,
+  rateLimiter: GlobalLiteratureRateLimiter,
+): LiteratureJobQueueService {
+  if (deps.jobQueue) {
+    if (deps.broadcast) {
+      deps.jobQueue.setOnBroadcast((event, payload) => deps.broadcast?.(event, payload));
+    }
+    return deps.jobQueue;
+  }
+
+  const onBroadcast = deps.broadcast
+    ? (event: 'literature:job-updated', payload: unknown) => deps.broadcast?.(event, payload)
+    : undefined;
+
+  const hasScopedOverride = Boolean(
+    deps.userDir || deps.fetchImpl || deps.ledger || deps.rateLimiter,
+  );
+  if (hasScopedOverride) {
+    const cacheKey = deps.userDir ?? '__default_scoped__';
+    let scoped = scopedJobQueues.get(cacheKey);
+    if (!scoped) {
+      const executor = createProductionLiteratureItemExecutor({
+        userDir: deps.userDir,
+        ledger,
+        rateLimiter,
+        fetchImpl: deps.fetchImpl,
+      });
+      scoped = new LiteratureJobQueueService({
+        userDir: deps.userDir,
+        ledger,
+        rateLimiter,
+        executor,
+        onBroadcast,
+      });
+      scopedJobQueues.set(cacheKey, scoped);
+    } else if (onBroadcast) {
+      scoped.setOnBroadcast(onBroadcast);
+    }
+    return scoped;
+  }
+
+  return getGlobalLiteratureJobQueue({ onBroadcast });
+}
+
 export async function handleLiteratureRoutes(
   request: Request,
   url: URL,
@@ -87,11 +136,7 @@ export async function handleLiteratureRoutes(
   const userDir = deps.userDir;
   const ledger = deps.ledger ?? getGlobalLiteratureLedger();
   const rateLimiter = deps.rateLimiter ?? getGlobalLiteratureRateLimiter();
-  const jobQueue =
-    deps.jobQueue ??
-    getGlobalLiteratureJobQueue({
-      onBroadcast: (event, payload) => deps.broadcast?.(event, payload),
-    });
+  const jobQueue = resolveRouteJobQueue(deps, ledger, rateLimiter);
 
   // GET /api/plugins/literature/config — redacted view only (never returns plaintext secrets!)
   if (pathname === '/api/plugins/literature/config' && request.method === 'GET') {
@@ -332,8 +377,17 @@ export async function handleLiteratureRoutes(
         publisher?: string;
         includeLoginNeeded?: boolean;
         includeRateLimited?: boolean;
+        skipLoginNeeded?: boolean;
       };
       const updated = await jobQueue.resumeJob(jobId, body);
+      if (!updated) return json({ success: false, error: 'Job not found' }, 404);
+      return json({ success: true, ...updated });
+    }
+    if (action === 'skip-login' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        publisher?: string;
+      };
+      const updated = await jobQueue.skipLoginNeededItems(jobId, body);
       if (!updated) return json({ success: false, error: 'Job not found' }, 404);
       return json({ success: true, ...updated });
     }
