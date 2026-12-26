@@ -9,6 +9,8 @@ import { TeamIcon, UserIcon } from '@/components/icons';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useSessionActivity, type SessionActivity } from '@/hooks/useSessionActivity';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
+import { isTauriEnvironment } from '@/utils/browserMock';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import { formatTime } from '@/utils/taskCenterUtils';
 import { isLeaderEmployee } from '../../../shared/leaderEmployee';
 import { stripSystemWrapper } from '../../../shared/sessionTitle';
@@ -34,7 +36,7 @@ const key = 'workspaceFiles.directory.teamBoard';
 
 function publicText(raw = '') {
   const text = stripSystemWrapper(raw).trim();
-  if (/^(?:<|&lt;|[$>{[]|#!|(?:powershell|pwsh|cmd|bash|node|npm|git|cargo)\s)|agenteam-session-event|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|[a-z]:[\\/]|(?:^|\s)(?:~?\/(?=\S)|\\\\)|\x60\x60\x60/i.test(text)) return '';
+  if (/^(?:<|&lt;|\[\s*[{"]|\{\s*"|\$\s+|#!|(?:powershell|pwsh|cmd|bash|node|npm|git|cargo)\s)|agenteam-session-event|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|[a-z]:[\\/]|(?:^|[\s\x60"'(（：])(?:~?\/(?=\S)|\\\\)|\x60\x60\x60/i.test(text)) return '';
   return text;
 }
 
@@ -45,13 +47,19 @@ function useBoardMatters(enabled: boolean) {
     let generation = 0;
     const refresh = async () => {
       const request = ++generation;
-      const next = await matterList().catch(() => []);
-      if (request === generation) setItems(next);
+      // A failed read says nothing about whether a pending question was resolved.
+      const next = await matterList().catch(() => null);
+      if (request === generation && next !== null) setItems(next);
     };
     const unsubscribe = subscribeMatterChanged(refresh);
+    const controller = new AbortController();
+    if (isTauriEnvironment()) {
+      void listenWithCleanup('matter:changed', refresh, controller.signal);
+    }
     void refresh();
     return () => {
       generation++;
+      controller.abort();
       unsubscribe();
     };
   }, [enabled]);
@@ -123,8 +131,9 @@ export function TeamBoard({
   const decisions = matters.flatMap(matter => {
     if (!teamAgentIds.includes(matter.teamId) || matter.confidenceTier !== 'confirmed'
       || matter.status !== 'needs_me' || (matter.snoozedUntilMs ?? 0) > now.getTime()) return [];
-    const decision = matter.decisions.find(item => item.status === 'pending' || item.status === 'confirming');
-    if (!decision || decision.status !== 'pending' || (decision.expiresAtMs ?? Infinity) <= now.getTime()) return [];
+    const decision = matter.decisions.find(item =>
+      item.status === 'pending' && (item.expiresAtMs ?? Infinity) > now.getTime());
+    if (!decision) return [];
     const source = decision.sourceSessionId || matter.sourceAnchor?.sessionId;
     const member = members.find(person => person.activeSessionId === source)
       ?? members.find(person => capsules[person.activeSessionId]?.matterId === matter.id

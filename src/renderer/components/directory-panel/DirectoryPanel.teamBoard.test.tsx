@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     gitBranch: vi.fn().mockResolvedValue({ branch: null }),
     readPreview: vi.fn(),
   },
+  native: vi.fn(), listen: vi.fn(),
   list: vi.fn(), subscribe: vi.fn(), off: vi.fn(),
   employees: [] as unknown[],
   activity: new Map<string, unknown>(),
@@ -32,6 +33,12 @@ vi.mock('@/hooks/useWorkspaceChangeSignal', () => ({ useWorkspaceChangeSignal: (
 vi.mock('@/components/Toast', () => ({ useToast: () => ({ error: vi.fn(), success: vi.fn() }) }));
 vi.mock('@/hooks/useEmployees', () => ({ useEmployees: () => mocks.employees }));
 vi.mock('@/hooks/useSessionActivity', () => ({ useSessionActivity: () => mocks.activity }));
+vi.mock('@/utils/browserMock', async importOriginal => ({
+  ...await importOriginal<typeof import('@/utils/browserMock')>(), isTauriEnvironment: mocks.native,
+}));
+vi.mock('@/utils/tauriListen', async importOriginal => ({
+  ...await importOriginal<typeof import('@/utils/tauriListen')>(), listenWithCleanup: mocks.listen,
+}));
 vi.mock('@/api/matterClient', () => ({ matterList: mocks.list, subscribeMatterChanged: mocks.subscribe }));
 vi.mock('@/api/employeeCapsules', () => ({ useEmployeeCapsules: mocks.useEmployeeCapsules }));
 vi.mock('@/hooks/useTaskCenterData', () => ({
@@ -107,6 +114,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.native.mockReturnValue(false);
   mocks.list.mockResolvedValue([]);
   mocks.subscribe.mockReturnValue(mocks.off);
   mocks.employees = TEAM;
@@ -252,6 +260,59 @@ describe('TeamBoard', () => {
     expect(screen.queryByText('其他团队')).toBeNull();
     fireEvent.click(toggle);
     expect(screen.queryByText('历史0')).toBeNull();
+  });
+
+  const pending = { status: 'pending', prompt: '确认发版时间', sourceSessionId: 'session-worker' };
+  const decisionMatter = { id: 'release', teamId: 'team-1', confidenceTier: 'confirmed',
+    status: 'needs_me', decisions: [pending] };
+
+  it('receives native Matter changes while open and aborts the listener on unmount', async () => {
+    mocks.native.mockReturnValue(true);
+    await openBoard();
+    const registration = mocks.listen.mock.calls.find(([name]) => name === 'matter:changed');
+    expect(registration).toBeDefined();
+    const [, changed, signal] = registration!;
+    expect(signal.aborted).toBe(false);
+    mocks.list.mockResolvedValueOnce([decisionMatter]);
+    await act(async () => { await changed(); });
+    expect(screen.getByText(pending.prompt)).toBeVisible();
+    await act(async () => { await changed(); });
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+    expect(screen.queryByTestId('board-decision')).toBeNull();
+    fireEvent.click(tab('工作区'));
+    expect(signal.aborted).toBe(true);
+    expect(mocks.off).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the last successful decision list during a transient failure', async () => {
+    mocks.list.mockResolvedValueOnce([decisionMatter]).mockRejectedValueOnce(new Error('transient'));
+    await openBoard();
+    await screen.findByText(pending.prompt);
+    expect(mocks.listen.mock.calls.some(([event]) => event === 'matter:changed')).toBe(false);
+    await act(async () => { await mocks.subscribe.mock.calls[0][0](); });
+    expect(screen.getByText(pending.prompt)).toBeVisible();
+    expect(screen.getByTestId('team-board-summary')).toHaveTextContent('待确认 1');
+  });
+
+  it('finds a pending question after a confirming or expired one', async () => {
+    mocks.list.mockResolvedValueOnce([{ ...decisionMatter, decisions: [
+      { ...pending, status: 'confirming', prompt: '已回答' },
+      { ...pending, expiresAtMs: 1, prompt: '已过期' }, pending,
+    ] }]);
+    await openBoard();
+    expect(await screen.findByText(pending.prompt)).toBeVisible();
+  });
+
+  it('preserves quoted progress but hides JSON and quoted workspace paths', async () => {
+    setActivity({ 'session-worker': 'running', 'session-asker': 'running', 'session-lead': 'running' });
+    mocks.sessions = {
+      'session-worker': { id: 'session-worker', lastMessagePreview: '[引用回复] 正在复核' },
+      'session-asker': { id: 'session-asker', lastMessagePreview: '查看 `/workspace/private`' },
+      'session-lead': { id: 'session-lead', lastMessagePreview: '[{"secret":1}]' },
+    };
+    const board = await openBoard();
+    expect(board).toHaveTextContent('[引用回复] 正在复核');
+    expect(board).not.toHaveTextContent(/workspace|secret/);
   });
 
   it('links only pending confirmed team decisions and clears stale cards on refresh', async () => {
