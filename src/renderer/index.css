@@ -2974,6 +2974,9 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-side
 
 html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-footer-actions] {
   --dock-idle-ink: #45403a;
+  --dock-idle-border: rgb(70 56 42 / 0.15);
+  --dock-hover-border: rgb(70 56 42 / 0.14);
+  --dock-active-border: rgb(70 56 42 / 0.22);
 }
 
 html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] .launcher-composer-band,
@@ -2989,6 +2992,9 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sideb
 
 html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sidebar-footer-actions] {
   --dock-idle-ink: #c5bdb3;
+  --dock-idle-border: rgb(255 242 228 / 0.13);
+  --dock-hover-border: rgb(255 242 228 / 0.15);
+  --dock-active-border: rgb(255 242 228 / 0.22);
 }
 
 html[data-theme-id='agenteam-light'][data-color-scheme='light'] .launcher-composer-band {
@@ -3006,9 +3012,11 @@ html[data-theme-id='agenteam-light'][data-color-scheme='light'] [data-global-sid
   --dock-hover-ink: #191919;
   --dock-hover-bg: rgb(0 0 0 / 0.05);
   --dock-hover-shadow: none;
-  --dock-active-bg: rgb(0 0 0 / 0.10);
-  --dock-active-border: transparent;
+  --dock-active-bg: rgb(0 0 0 / 0.09);
   --dock-active-shadow: none;
+  --dock-idle-border: rgb(0 0 0 / 0.11);
+  --dock-hover-border: rgb(0 0 0 / 0.14);
+  --dock-active-border: rgb(0 0 0 / 0.18);
 }
 
 html[data-theme-id='agenteam-light'][data-color-scheme='dark'] .launcher-composer-band {
@@ -3026,9 +3034,11 @@ html[data-theme-id='agenteam-light'][data-color-scheme='dark'] [data-global-side
   --dock-hover-ink: #ffffff;
   --dock-hover-bg: rgb(255 255 255 / 0.075);
   --dock-hover-shadow: none;
-  --dock-active-bg: rgb(255 255 255 / 0.15);
-  --dock-active-border: transparent;
+  --dock-active-bg: rgb(255 255 255 / 0.14);
   --dock-active-shadow: none;
+  --dock-idle-border: rgb(255 255 255 / 0.12);
+  --dock-hover-border: rgb(255 255 255 / 0.16);
+  --dock-active-border: rgb(255 255 255 / 0.22);
 }
 
 html[data-theme-id='court'][data-color-scheme='light'] .launcher-composer-band,
@@ -3044,6 +3054,9 @@ html[data-theme-id='court'][data-color-scheme='light'] [data-global-sidebar-foot
 
 html[data-theme-id='court'][data-color-scheme='light'] [data-global-sidebar-footer-actions] {
   --dock-idle-ink: #3b4152;
+  --dock-idle-border: rgb(15 23 42 / 0.11);
+  --dock-hover-border: rgb(15 23 42 / 0.12);
+  --dock-active-border: rgb(15 23 42 / 0.20);
 }
 
 html[data-theme-id='court'][data-color-scheme='dark'] .launcher-composer-band,
@@ -3059,6 +3072,9 @@ html[data-theme-id='court'][data-color-scheme='dark'] [data-global-sidebar-foote
 
 html[data-theme-id='court'][data-color-scheme='dark'] [data-global-sidebar-footer-actions] {
   --dock-idle-ink: #a8a8a8;
+  --dock-idle-border: rgb(255 255 255 / 0.13);
+  --dock-hover-border: rgb(255 255 255 / 0.16);
+  --dock-active-border: rgb(255 255 255 / 0.24);
 }
 
 /* Keep the same box in every state, including keyboard focus. */
@@ -3083,6 +3099,7 @@ html[data-theme-id='court'][data-color-scheme='dark'] [data-global-sidebar-foote
 
   &:is(:hover, :focus-visible) {
     background: var(--dock-hover-bg, var(--hover-bg));
+    border-color: var(--dock-hover-border, transparent);
     box-shadow: var(--dock-hover-shadow, none);
     color: var(--dock-hover-ink, var(--ink));
   }
@@ -3102,6 +3119,10 @@ html[data-theme-id='court'][data-color-scheme='dark'] [data-global-sidebar-foote
   @media (prefers-reduced-motion: reduce) {
     transition: none;
   }
+}
+
+[data-global-sidebar-footer-actions] :is(.sidebar-island-account, .sidebar-island-plugins, .sidebar-island-settings) {
+  border-color: var(--dock-idle-border, transparent);
 }
 
 .launcher-composer-band .workspace-selector-trigger > svg {
@@ -3219,11 +3240,16 @@ html[data-theme-id='court'][data-color-scheme='dark'] [data-global-sidebar-foote
   left: 16px;
 }
 
-@container sidebar-footer-island (max-width: 232px) {
+/* Keep the default 256px sidebar at full padding (12px gutters). */
+@container sidebar-footer-island (max-width: 231px) {
   .sidebar-island-plugins {
     padding-inline: 4px;
     gap: 4px;
   }
+}
+
+/* Expanded account names still need the compact layout at 256px. */
+@container sidebar-footer-island (max-width: 232px) {
   .sidebar-dynamic-island:has(.sidebar-island-account:hover) .sidebar-island-plugins,
   .sidebar-dynamic-island:has(.sidebar-island-account:focus-visible) .sidebar-island-plugins,
   .sidebar-dynamic-island:has(.sidebar-island-account[data-island-open='true']) .sidebar-island-plugins {

@@ -3717,6 +3717,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(stack).not.toBeNull();
     expect(stack).toHaveAttribute('data-plugin-stack-expanded', 'true');
     expect(stack).toHaveClass('w-[68px]');
+    expect(stack.closest('[data-global-sidebar-account-row]')).toHaveClass('gap-1.5');
+    expect(document.querySelector('[data-global-sidebar-footer-divider]')).toHaveClass('h-px');
     expect(stack).not.toHaveClass('w-[34px]');
     const tiles = [...stack.querySelectorAll<HTMLElement>('[data-plugin-stack-tile]')];
     expect(tiles.map((tile) => tile.getAttribute('data-plugin-stack-tile'))).toEqual(['feishu', 'notion', 'github']);
@@ -5246,4 +5248,20 @@ it('aligns session, team and paging tails without moving titles on hover', () =>
   expect(source).toContain('pl-4 pr-2');
   expect(source).toContain('pl-2.5 pr-2');
   expect(source).toMatch(/globalSidebar.loadMore[\s\S]*?ChevronDownIcon[\s\S]*?globalSidebar.earlierCount/);
+});
+
+it('limits K1 resting borders to the three footer controls', () => {
+  const css = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');
+  const controls = css.slice(css.indexOf('/* Keep the same box'), css.indexOf('.sidebar-island-account:hover .sidebar-island-account-label'));
+  const footer = '[data-global-sidebar-footer-actions] :is(.sidebar-island-account, .sidebar-island-plugins, .sidebar-island-settings)';
+  expect(controls).toContain(footer + ' {\n  border-color: var(--dock-idle-border, transparent);');
+  expect(controls).toContain('border-color: var(--dock-hover-border, transparent)');
+  expect(controls).toContain('border-color: var(--dock-active-border, transparent)');
+  const launcher = controls.slice(controls.indexOf('.launcher-composer-band .workspace-selector-trigger,'));
+  expect(launcher).toContain('border: 1px solid transparent');
+  expect(launcher.split('}')[0]).not.toContain('--dock-idle-border');
+  expect(controls).not.toContain('--peer-review-active-');
+  expect(css).toContain('@container sidebar-footer-island (max-width: 231px)');
+  expect(css).toContain('.sidebar-island-plugin-stack {\n  width: 36px;');
+  expect(css).toContain('width: 20px;\n  height: 20px;\n  border-radius: 6px;');
 });

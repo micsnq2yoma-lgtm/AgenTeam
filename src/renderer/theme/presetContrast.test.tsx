@@ -880,17 +880,17 @@ it.each(['light', 'dark'] as const)('isolates Warm review colors and maintains A
 
 it.each([
   ['agenteam-warm', 'light', '.launcher-composer-band', '#2a2723', '#2a2723', '#ffffff', '0 1px 2px rgb(42 39 35 / 0.05)', '#ffffff', 'rgb(70 56 42 / 0.14)', '0 1px 2px rgb(42 39 35 / 0.06)'],
-  ['agenteam-warm', 'light', '[data-global-sidebar-footer-actions]', '#45403a', '#2a2723', '#ffffff', '0 1px 2px rgb(42 39 35 / 0.05)', '#ffffff', 'rgb(70 56 42 / 0.14)', '0 1px 2px rgb(42 39 35 / 0.06)'],
+  ['agenteam-warm', 'light', '[data-global-sidebar-footer-actions]', '#45403a', '#2a2723', '#ffffff', '0 1px 2px rgb(42 39 35 / 0.05)', '#ffffff', 'rgb(70 56 42 / 0.22)', '0 1px 2px rgb(42 39 35 / 0.06)', 'rgb(70 56 42 / 0.15)', 'rgb(70 56 42 / 0.14)', '#f5f3ee'],
   ['agenteam-warm', 'dark', '.launcher-composer-band', '#f1ece5', '#f1ece5', '#272420', 'none', '#302c27', 'rgb(255 242 228 / 0.16)', 'none'],
-  ['agenteam-warm', 'dark', '[data-global-sidebar-footer-actions]', '#c5bdb3', '#f1ece5', '#272420', 'none', '#302c27', 'rgb(255 242 228 / 0.16)', 'none'],
+  ['agenteam-warm', 'dark', '[data-global-sidebar-footer-actions]', '#c5bdb3', '#f1ece5', '#272420', 'none', '#302c27', 'rgb(255 242 228 / 0.22)', 'none', 'rgb(255 242 228 / 0.13)', 'rgb(255 242 228 / 0.15)', '#151311'],
   ['agenteam-light', 'light', '.launcher-composer-band', '#191919', '#191919', '#ffffff', '0 1px 2px rgb(0 0 0 / 0.06)', '#ffffff', 'rgb(0 0 0 / 0.10)', '0 1px 2px rgb(0 0 0 / 0.06)'],
-  ['agenteam-light', 'light', '[data-global-sidebar-footer-actions]', '#3d3d3d', '#191919', 'rgb(0 0 0 / 0.05)', 'none', 'rgb(0 0 0 / 0.10)', 'transparent', 'none'],
+  ['agenteam-light', 'light', '[data-global-sidebar-footer-actions]', '#3d3d3d', '#191919', 'rgb(0 0 0 / 0.05)', 'none', 'rgb(0 0 0 / 0.09)', 'rgb(0 0 0 / 0.18)', 'none', 'rgb(0 0 0 / 0.11)', 'rgb(0 0 0 / 0.14)', '#fafafa'],
   ['agenteam-light', 'dark', '.launcher-composer-band', '#efefef', '#ffffff', '#2e2e2e', 'none', '#383838', 'rgb(255 255 255 / 0.12)', 'none'],
-  ['agenteam-light', 'dark', '[data-global-sidebar-footer-actions]', '#b8b8b8', '#ffffff', 'rgb(255 255 255 / 0.075)', 'none', 'rgb(255 255 255 / 0.15)', 'transparent', 'none'],
+  ['agenteam-light', 'dark', '[data-global-sidebar-footer-actions]', '#b8b8b8', '#ffffff', 'rgb(255 255 255 / 0.075)', 'none', 'rgb(255 255 255 / 0.14)', 'rgb(255 255 255 / 0.22)', 'none', 'rgb(255 255 255 / 0.12)', 'rgb(255 255 255 / 0.16)', '#1f1f1f'],
   ['court', 'light', '.launcher-composer-band', '#000000', '#000000', '#ffffff', '0 1px 2px rgb(15 23 42 / 0.06)', '#ffffff', 'rgb(15 23 42 / 0.12)', '0 1px 2px rgb(15 23 42 / 0.06)'],
-  ['court', 'light', '[data-global-sidebar-footer-actions]', '#3b4152', '#000000', '#ffffff', '0 1px 2px rgb(15 23 42 / 0.06)', '#ffffff', 'rgb(15 23 42 / 0.12)', '0 1px 2px rgb(15 23 42 / 0.06)'],
+  ['court', 'light', '[data-global-sidebar-footer-actions]', '#3b4152', '#000000', '#ffffff', '0 1px 2px rgb(15 23 42 / 0.06)', '#ffffff', 'rgb(15 23 42 / 0.20)', '0 1px 2px rgb(15 23 42 / 0.06)', 'rgb(15 23 42 / 0.11)', 'rgb(15 23 42 / 0.12)', '#f3f5fb'],
   ['court', 'dark', '.launcher-composer-band', '#f2f2f2', '#f2f2f2', '#1a1d24', 'none', '#22252d', 'rgb(255 255 255 / 0.15)', 'none'],
-  ['court', 'dark', '[data-global-sidebar-footer-actions]', '#a8a8a8', '#f2f2f2', '#1a1d24', 'none', '#22252d', 'rgb(255 255 255 / 0.15)', 'none'],
+  ['court', 'dark', '[data-global-sidebar-footer-actions]', '#a8a8a8', '#f2f2f2', '#1a1d24', 'none', '#22252d', 'rgb(255 255 255 / 0.24)', 'none', 'rgb(255 255 255 / 0.13)', 'rgb(255 255 255 / 0.16)', '#050505'],
 ])('locks %s %s %s idle, hover and active colors', (theme, scheme, region, ...values) => {
   const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
   const palette = new Map<string, string>();
@@ -900,7 +900,14 @@ it.each([
     rule.walkDecls(/^--dock-/, decl => { palette.set(decl.prop, decl.value); });
   });
   expect(['idle-ink', 'hover-ink', 'hover-bg', 'hover-shadow', 'active-bg', 'active-border', 'active-shadow']
-    .map(key => palette.get(`--dock-${key}`))).toEqual(values);
+    .map(key => palette.get(`--dock-${key}`))).toEqual(values.slice(0, 7));
+  const borders = [palette.get('--dock-idle-border'), palette.get('--dock-hover-border')];
+  if (region === '[data-global-sidebar-footer-actions]') {
+    expect(borders).toEqual(values.slice(7, 9));
+    expect(contrast(values[0], values[9])).toBeGreaterThanOrEqual(4.5);
+  } else {
+    expect(borders).toEqual([undefined, undefined]);
+  }
   if (theme === 'agenteam-warm') {
     const [idle, ink, hover, , active] = values;
     expect(contrast(idle, scheme === 'light' ? '#f5f3ee' : '#1a1815')).toBeGreaterThanOrEqual(4.5);
