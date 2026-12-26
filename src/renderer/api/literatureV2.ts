@@ -118,3 +118,10 @@ export async function cancelLiteratureJob(
     {},
   );
 }
+
+export function skipLiteratureJobLogin(jobId: string) {
+  return apiPostJson<LiteratureJobActionResponse>(
+    `/api/plugins/literature/jobs/${encodeURIComponent(jobId)}/skip-login`,
+    {},
+  );
+}

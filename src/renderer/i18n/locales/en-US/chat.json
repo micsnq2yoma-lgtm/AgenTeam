@@ -360,6 +360,17 @@
     "updateFailed": "Failed to update goal",
     "empty": "Goal cannot be empty"
   },
+  "literatureHost": {
+    "login": "Sign in for {{count}} papers",
+    "confirm": "Confirm papers",
+    "retry": "Literature request failed. Retry",
+    "loading": "Loading…",
+    "back": "‹ Library",
+    "trace": "Review sources",
+    "empty": "No cited review yet",
+    "unavailable": "Full text unavailable",
+    "pdfError": "Could not read PDF. Retry"
+  },
   "workspaceFiles": {
     "common": {
       "more": "More",
@@ -422,6 +433,8 @@
     },
     "directory": {
       "tabs": {
+        "files": "Files",
+        "library": "Library",
         "label": "Project panel",
         "workspace": "Workspace",
         "team": "Team Board"

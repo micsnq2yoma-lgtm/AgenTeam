@@ -1,3 +1,5 @@
+import { LiteratureHost, LiteraturePill } from '@/features/literature/LiteratureHost';
+import { isLiteraturePluginId } from '../../shared/literatureConfig';
 import { PeerReviewToggle, useReviewComposer } from '@/features/peer-review/ReviewComposer';
 import { cancelAndRestoreQueuedMessage, shouldRollbackRewind } from '@/utils/composerRecovery';
 import {
@@ -7397,6 +7399,16 @@ export default function Chat({
 
   return (
     <BrowserPanelContext.Provider value={browserPanelCtx}>
+    <LiteratureHost
+      workspace={agentDir ?? ''}
+      session={sessionId ?? ''}
+      messages={historyMessages}
+      refresh={toolCompleteCount + workspaceRefreshTrigger}
+      enabled={workspaceEnabledPlugins.some(isLiteraturePluginId)}
+      expand={handleExpandWorkspace}
+      jump={id => handleSelectSession(id, '')}
+      open={handleInsertReference}
+    >
       {/*
             FileActionProvider.refreshTrigger intentionally excludes
             toolCompleteCount. toolCompleteCount bumps when AI file-modifying
@@ -7905,6 +7917,7 @@ export default function Chat({
                 Isolated in its own @container wrapper so container-type: inline-size does not
                 establish a containing block for position:fixed descendants (e.g. SelectionCommentMenu). */}
             <div className="@container/chat-content pointer-events-none absolute inset-0 z-30">
+              <LiteraturePill />
               <QueryNavigator
                 messages={chatScrollModel.visibleHistory}
                 scrollContainerRef={
@@ -9116,6 +9129,7 @@ export default function Chat({
     </div>
         </FileActionProvider>
       </AsyncQuestionContext.Provider>
+    </LiteratureHost>
     </BrowserPanelContext.Provider>
   );
 }
