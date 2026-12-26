@@ -456,7 +456,59 @@ describe("matter commands through the production Session router", () => {
     expect(JSON.parse(failure.stdout)).toMatchObject({
       success: false,
       code: "MATTER_SESSION_REQUIRED",
+      suggestion: expect.any(String),
+      suggestedCommand: "agenteam matter --help",
+      recoveryHint: {
+        message: expect.any(String),
+        recoveryCommand: "agenteam matter --help",
+      },
     });
+  });
+
+  it("DEF-030: shipped CLI against Global Sidecar returns structured code + recoveryHint (never bare Not Found) in both no-session and with-session contexts", async () => {
+    const probes: Array<{ args: string[]; expectedCode: string }> = [
+      { args: ["matter", "create", "--title", "Probe", "--summary", "s", "--json"], expectedCode: "MATTER_SESSION_REQUIRED" },
+      { args: ["matter", "list", "--json"], expectedCode: "MATTER_SESSION_REQUIRED" },
+      { args: ["memory", "search", "eval", "--json"], expectedCode: "MEMORY_SESSION_REQUIRED" },
+      { args: ["kb", "list", "--json"], expectedCode: "KB_SESSION_REQUIRED" },
+      { args: ["session", "watches", "--json"], expectedCode: "SESSION_SIDECAR_REQUIRED" },
+      { args: ["mail", "accounts", "--json"], expectedCode: "MAIL_SESSION_REQUIRED" },
+    ];
+
+    for (const ctx of ["no-session", "with-session"] as const) {
+      for (const probe of probes) {
+        const failure = await run(
+          process.execPath,
+          [cliBundle, ...probe.args],
+          {
+            env: {
+              ...fixtureEnv(hosts.global.home),
+              AGENTEAM_PORT: String(hosts.global.port),
+              ...(ctx === "with-session" ? { AGENTEAM_SESSION_ID: "source-session" } : {}),
+              [INTERNAL_CLI_TOKEN_ENV]: internalToken,
+            },
+          },
+        ).then(
+          () => {
+            throw new Error(`Expected ${probe.args.join(" ")} (${ctx}) to fail on Global Sidecar`);
+          },
+          (error: { code?: number; stdout: string }) => error,
+        );
+        expect(failure.code, `${ctx} ${probe.args.join(" ")}`).toBe(1);
+        const parsed = JSON.parse(failure.stdout) as Record<string, unknown>;
+        expect(parsed, `${ctx} ${probe.args.join(" ")}`).toMatchObject({
+          success: false,
+          code: probe.expectedCode,
+          suggestion: expect.any(String),
+          suggestedCommand: expect.any(String),
+          recoveryHint: {
+            message: expect.any(String),
+            recoveryCommand: expect.any(String),
+          },
+        });
+        expect(String(parsed.error ?? "").trim(), `${ctx} ${probe.args.join(" ")}`).not.toBe("Not Found");
+      }
+    }
   });
 
   it("stays closed to external callers and the Global Sidecar", async () => {

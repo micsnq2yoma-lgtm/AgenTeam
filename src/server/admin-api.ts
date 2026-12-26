@@ -5372,7 +5372,22 @@ export async function handleKnowledge(
   request: Record<string, unknown>,
 ): Promise<AdminResponse> {
   const { sessionId } = getSessionEngine().getCurrentSessionContext();
-  const sidecarId = sessionId ? process.env.AGENTEAM_SIDECAR_ID ?? '' : '';
+  const sidecarId = sessionId ? process.env.AGENTEAM_SIDECAR_ID?.trim() ?? '' : '';
+  if (!sessionId?.trim() || !sidecarId) {
+    const isMemory = route.startsWith('memory/');
+    const suggestion = 'Run the command from an active AgenTeam chat Session.';
+    const suggestedCommand = isMemory ? 'agenteam memory --help' : 'agenteam kb --help';
+    return {
+      success: false,
+      code: isMemory ? 'MEMORY_SESSION_REQUIRED' : 'KB_SESSION_REQUIRED',
+      error: isMemory
+        ? 'Memory commands require an active AgenTeam Session Sidecar.'
+        : 'Knowledge Base commands require an active AgenTeam Session Sidecar.',
+      suggestion,
+      suggestedCommand,
+      recoveryHint: { message: suggestion, recoveryCommand: suggestedCommand },
+    };
+  }
   const action = route.replace(/^kb\//, '').replaceAll('/', '-');
   return wrapMgmtResponse(await managementApi(`/api/knowledge/${action}`, 'POST', { sidecarId, request }));
 }
@@ -5498,12 +5513,14 @@ function resolveMailAdminCaller(command: MailCommand): { sidecarId: string } | A
   const context = getSessionEngine().getCurrentSessionContext();
   const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
   if (!context.sessionId?.trim() || !context.workspacePath?.trim() || !sidecarId) {
+    const suggestion = 'Use direct desktop chat or an authorized read-only Session.';
     return {
       success: false,
       code: 'MAIL_SESSION_REQUIRED',
       error: 'Mail requires an active AgenTeam Session with a Workspace and Sidecar.',
-      suggestion: 'Use direct desktop chat or an authorized read-only Session.',
+      suggestion,
       suggestedCommand: 'agenteam mail --help',
+      recoveryHint: { message: suggestion, recoveryCommand: 'agenteam mail --help' },
     };
   }
   const turnOrigin = getSessionEngine().getCurrentTurnOrigin?.();
@@ -5513,12 +5530,14 @@ function resolveMailAdminCaller(command: MailCommand): { sidecarId: string } | A
       || turnOrigin === 'session_inbox'
       || turnOrigin === 'automation';
     if (!canDelegateToRust) {
+      const suggestion = 'Run the command from a desktop chat turn, or from an explicitly authorized 1v1 private IM, same-team 1-hop delegation, or scheduled Task.';
       return {
         success: false,
         code: 'MAIL_SESSION_REQUIRED',
         error: 'Mail is not available from IM groups or unknown origins.',
-        suggestion: 'Run the command from a desktop chat turn, or from an explicitly authorized 1v1 private IM, same-team 1-hop delegation, or scheduled Task.',
+        suggestion,
         suggestedCommand: 'agenteam mail --help',
+        recoveryHint: { message: suggestion, recoveryCommand: 'agenteam mail --help' },
       };
     }
     if (!MAIL_NON_DESKTOP_ALLOWED_COMMANDS.has(command)) {
@@ -5650,7 +5669,15 @@ export async function handleMatter(command: string, input: Record<string, unknow
     return { success: false, code: 'MATTER_FORBIDDEN', error: 'Matter access denied.' };
   }
   if (!sidecarId || !sessionId || !turnId || !origin) {
-    return { success: false, code: 'MATTER_SESSION_REQUIRED', error: 'An active session is required.' };
+    const suggestion = 'Run the command inside an active AgenTeam chat Session turn.';
+    return {
+      success: false,
+      code: 'MATTER_SESSION_REQUIRED',
+      error: 'An active session is required.',
+      suggestion,
+      suggestedCommand: 'agenteam matter --help',
+      recoveryHint: { message: suggestion, recoveryCommand: 'agenteam matter --help' },
+    };
   }
   await flushPendingSessionActivityReports();
   if (turnId !== engine.getExecutionTurnId() || origin !== engine.getCurrentTurnOrigin?.()) {

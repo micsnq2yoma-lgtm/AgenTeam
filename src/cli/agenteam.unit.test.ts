@@ -976,6 +976,103 @@ describe('agenteam CLI Sidecar capability diagnostics', () => {
       suggestedCommand: 'agenteam reload --help',
     });
   });
+
+  it('DEF-030: turns Global Sidecar 404 Not Found on all session-scoped routes into structured code + recoveryHint', () => {
+    const cases: Array<{ route: string; expectedCode: string; expectedHelp: string }> = [
+      // DEF-030 five
+      { route: 'matter/create', expectedCode: 'MATTER_SESSION_REQUIRED', expectedHelp: 'agenteam matter --help' },
+      { route: 'memory/search', expectedCode: 'MEMORY_SESSION_REQUIRED', expectedHelp: 'agenteam memory --help' },
+      { route: 'kb/list', expectedCode: 'KB_SESSION_REQUIRED', expectedHelp: 'agenteam kb --help' },
+      { route: 'session/watches', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam session watches --help' },
+      { route: 'mail/accounts', expectedCode: 'MAIL_SESSION_REQUIRED', expectedHelp: 'agenteam mail --help' },
+      // Extended batch & context coverage
+      { route: 'matter/list', expectedCode: 'MATTER_SESSION_REQUIRED', expectedHelp: 'agenteam matter --help' },
+      { route: 'matter/get', expectedCode: 'MATTER_SESSION_REQUIRED', expectedHelp: 'agenteam matter --help' },
+      { route: 'mail/search', expectedCode: 'MAIL_SESSION_REQUIRED', expectedHelp: 'agenteam mail --help' },
+      { route: 'memory/timeline', expectedCode: 'MEMORY_SESSION_REQUIRED', expectedHelp: 'agenteam memory --help' },
+      { route: 'memory/inbox', expectedCode: 'MEMORY_SESSION_REQUIRED', expectedHelp: 'agenteam memory --help' },
+      { route: 'session/watch', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam session watch --help' },
+      { route: 'session/unwatch', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam session unwatch --help' },
+      { route: 'goal/get', expectedCode: 'GOAL_SESSION_REQUIRED', expectedHelp: 'agenteam goal --help' },
+      { route: 'dispatch/list', expectedCode: 'DISPATCH_SESSION_REQUIRED', expectedHelp: 'agenteam dispatch --help' },
+      { route: 'pool/status', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam pool --help' },
+      { route: 'im/send-message', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam im --help' },
+      { route: 'im/send-media', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam im --help' },
+      { route: 'im/wake', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam im --help' },
+      { route: 'cron/exit', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam cron --help' },
+      { route: 'reload', expectedCode: 'SESSION_SIDECAR_REQUIRED', expectedHelp: 'agenteam reload --help' },
+    ];
+
+    for (const c of cases) {
+      const res = adminHttpErrorResult(c.route, 404, 'Not Found');
+      expect(res.success, c.route).toBe(false);
+      expect(res.code, c.route).toBe(c.expectedCode);
+      expect(String(res.error ?? '').trim(), c.route).not.toBe('Not Found');
+      expect(String(res.error ?? '').length, c.route).toBeGreaterThan(10);
+      expect(typeof res.suggestion, c.route).toBe('string');
+      expect(String(res.suggestion).trim().length, c.route).toBeGreaterThan(0);
+      expect(res.suggestedCommand, c.route).toBe(c.expectedHelp);
+      expect(res.recoveryHint, c.route).toMatchObject({
+        message: expect.any(String),
+        recoveryCommand: c.expectedHelp,
+      });
+      expect(commandResultExitCode(res), c.route).toBe(1);
+    }
+
+    // Generic fallback for unknown non-JSON 404/500 responses never emits bare Not Found without code.
+    const generic404 = adminHttpErrorResult('unknown/route', 404, 'Not Found');
+    expect(generic404).toMatchObject({
+      success: false,
+      code: 'ADMIN_ROUTE_NOT_FOUND',
+      suggestedCommand: 'agenteam --help',
+      recoveryHint: { message: expect.any(String), recoveryCommand: 'agenteam --help' },
+    });
+    expect(commandResultExitCode(generic404)).toBe(1);
+
+    const generic502 = adminHttpErrorResult('agent/list', 502, 'Bad Gateway');
+    expect(generic502).toMatchObject({
+      success: false,
+      code: 'ADMIN_HTTP_ERROR',
+      error: 'Bad Gateway',
+      suggestedCommand: 'agenteam --help',
+    });
+    expect(commandResultExitCode(generic502)).toBe(1);
+  });
+
+  it('DEF-030: callApi maps plain-text 404 Not Found from Global Sidecar to structured code + recoveryHint', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response('Not Found', {
+        status: 404,
+        statusText: 'Not Found',
+        headers: { 'content-type': 'text/plain; charset=utf-8' },
+      }),
+    );
+    try {
+      for (const [route, expectedCode] of [
+        ['matter/create', 'MATTER_SESSION_REQUIRED'],
+        ['memory/search', 'MEMORY_SESSION_REQUIRED'],
+        ['kb/list', 'KB_SESSION_REQUIRED'],
+        ['session/watches', 'SESSION_SIDECAR_REQUIRED'],
+        ['mail/accounts', 'MAIL_SESSION_REQUIRED'],
+      ] as const) {
+        const res = await callApi(route, {});
+        expect(res, route).toMatchObject({
+          success: false,
+          code: expectedCode,
+          suggestion: expect.any(String),
+          suggestedCommand: expect.any(String),
+          recoveryHint: {
+            message: expect.any(String),
+            recoveryCommand: expect.any(String),
+          },
+        });
+        expect(String(res.error ?? '').trim(), route).not.toBe('Not Found');
+        expect(commandResultExitCode(res), route).toBe(1);
+      }
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
 
 describe('agenteam CLI Task notification updates', () => {
