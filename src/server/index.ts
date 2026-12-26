@@ -2302,6 +2302,19 @@ async function routeAdminApi(
   }
   if (route === 'session/watches' || route === 'session/unwatch') {
     if (caller.kind === 'external-cli') return { success: false, code: 'EXTERNAL_CLI_CAPABILITY_NOT_OPEN', error: 'A real caller Session is required.' };
+    const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
+    const watchHelp = route === 'session/unwatch' ? 'agenteam session unwatch --help' : 'agenteam session watches --help';
+    if (!sidecarId) {
+      const suggestion = 'Run the command from an active AgenTeam Session.';
+      return {
+        success: false,
+        code: 'SESSION_SIDECAR_REQUIRED',
+        error: 'Session observation commands require an active AgenTeam Session Sidecar.',
+        suggestion,
+        suggestedCommand: watchHelp,
+        recoveryHint: { message: suggestion, recoveryCommand: watchHelp },
+      };
+    }
     const cancel = route === 'session/unwatch' && typeof payload.watchId === 'string' ? payload.watchId : undefined;
     const all = route === 'session/unwatch' && payload.all === true;
     if (Object.keys(payload).some(key => !['watchId', 'all'].includes(key)) || route === 'session/unwatch' && (all === !!cancel)) {
@@ -2309,11 +2322,19 @@ async function routeAdminApi(
     }
     const { managementApi } = await import('./utils/management-api-client');
     const result = await managementApi('/api/agent-network/watches', 'POST', {
-      sidecarId: process.env.AGENTEAM_SIDECAR_ID, ...(cancel ? { cancel } : {}), all,
+      sidecarId, ...(cancel ? { cancel } : {}), all,
     }, { timeoutMs: 22_000 });
     const { projectSessionWatchManagement } = await import('./inbox/watch-handler');
+    const watchSuggestion = 'Run the command from an active AgenTeam Session.';
     return result.ok === true ? projectSessionWatchManagement(result.result, cancel, all)
-      : { success: false, code: (result.error as { code?: string })?.code ?? 'WATCH_OWNER_UNAVAILABLE', error: 'Observation owner unavailable; retry the query.' };
+      : {
+          success: false,
+          code: (result.error as { code?: string })?.code ?? 'WATCH_OWNER_UNAVAILABLE',
+          error: 'Observation owner unavailable; retry the query.',
+          suggestion: watchSuggestion,
+          suggestedCommand: watchHelp,
+          recoveryHint: { message: watchSuggestion, recoveryCommand: watchHelp },
+        };
   }
   if (route === 'agent/network-diagnose') {
     const { managementApi } = await import('./utils/management-api-client');

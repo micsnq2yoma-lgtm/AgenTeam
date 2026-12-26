@@ -836,23 +836,141 @@ export function cliRequestTimeoutMs(route: string, body: Record<string, unknown>
   return 10_000;
 }
 
+const COMMON_SESSION_ADMIN_ROUTES = new Set([
+  'session/list',
+  'session/start',
+  'session/update',
+  'session/send',
+  'session/get',
+  'session/state',
+]);
+
+function sessionRequiredHttpError(
+  code: string,
+  error: string,
+  suggestion: string,
+  suggestedCommand: string,
+): Record<string, unknown> {
+  return {
+    success: false,
+    code,
+    error,
+    suggestion,
+    suggestedCommand,
+    recoveryHint: {
+      message: suggestion,
+      recoveryCommand: suggestedCommand,
+    },
+  };
+}
+
 export function adminHttpErrorResult(
   route: string,
   status: number,
   text: string,
 ): Record<string, unknown> {
-  if (route === 'reload' && status === 404) {
-    return {
-      success: false,
-      code: 'SESSION_SIDECAR_REQUIRED',
-      error: 'Reload requires a Session Sidecar; the current Global Sidecar does not own session runtime state.',
-      suggestion: 'Run the command from an active AgenTeam chat session, or open its help for details.',
-      suggestedCommand: 'agenteam reload --help',
-    };
+  if (status === 404) {
+    if (route === 'reload') {
+      return sessionRequiredHttpError(
+        'SESSION_SIDECAR_REQUIRED',
+        'Reload requires a Session Sidecar; the current Global Sidecar does not own session runtime state.',
+        'Run the command from an active AgenTeam chat session, or open its help for details.',
+        'agenteam reload --help',
+      );
+    }
+    if (route.startsWith('matter/')) {
+      return sessionRequiredHttpError(
+        'MATTER_SESSION_REQUIRED',
+        'Matter commands require an active AgenTeam Session Sidecar.',
+        'Run the command from an active AgenTeam chat Session turn.',
+        'agenteam matter --help',
+      );
+    }
+    if (route.startsWith('memory/')) {
+      return sessionRequiredHttpError(
+        'MEMORY_SESSION_REQUIRED',
+        'Memory commands require an active AgenTeam Session Sidecar.',
+        'Run the command from an active AgenTeam chat Session.',
+        'agenteam memory --help',
+      );
+    }
+    if (route.startsWith('kb/')) {
+      return sessionRequiredHttpError(
+        'KB_SESSION_REQUIRED',
+        'Knowledge Base commands require an active AgenTeam Session Sidecar.',
+        'Run the command from an active AgenTeam chat Session.',
+        'agenteam kb --help',
+      );
+    }
+    if (route.startsWith('mail/')) {
+      return sessionRequiredHttpError(
+        'MAIL_SESSION_REQUIRED',
+        'Mail commands require an active AgenTeam Session with a Workspace and Sidecar.',
+        'Use direct desktop chat or an authorized read-only Session.',
+        'agenteam mail --help',
+      );
+    }
+    if (route.startsWith('session/') && !COMMON_SESSION_ADMIN_ROUTES.has(route)) {
+      const action = route.slice('session/'.length).split('/')[0] || 'watches';
+      return sessionRequiredHttpError(
+        'SESSION_SIDECAR_REQUIRED',
+        'Session observation commands require an active AgenTeam Session Sidecar.',
+        'Run the command from the AgenTeam Session that owns the observation.',
+        `agenteam session ${action} --help`,
+      );
+    }
+    if (route.startsWith('goal/')) {
+      return sessionRequiredHttpError(
+        'GOAL_SESSION_REQUIRED',
+        'Goal commands require an active AgenTeam Session Sidecar.',
+        'Run the command from an active AgenTeam chat Session.',
+        'agenteam goal --help',
+      );
+    }
+    if (route.startsWith('dispatch/')) {
+      return sessionRequiredHttpError(
+        'DISPATCH_SESSION_REQUIRED',
+        'Dispatch commands require an active AgenTeam Session Sidecar.',
+        'Run the command from an active AgenTeam chat Session.',
+        'agenteam dispatch --help',
+      );
+    }
+    if (route.startsWith('pool/')) {
+      return sessionRequiredHttpError(
+        'SESSION_SIDECAR_REQUIRED',
+        'Pool commands require an active AgenTeam Session Sidecar.',
+        'Run the command from an active AgenTeam chat Session.',
+        'agenteam pool --help',
+      );
+    }
+    if (route === 'cron/exit') {
+      return sessionRequiredHttpError(
+        'SESSION_SIDECAR_REQUIRED',
+        'Task exit commands require an active AgenTeam Session Sidecar.',
+        'Run the command inside an active scheduled Task Session turn.',
+        'agenteam cron --help',
+      );
+    }
+    if (route === 'im/send-message' || route === 'im/send-media' || route === 'im/wake') {
+      return sessionRequiredHttpError(
+        'SESSION_SIDECAR_REQUIRED',
+        'IM channel session commands require an active AgenTeam Session Sidecar.',
+        'Run the command from an active AgenTeam chat Session.',
+        'agenteam im --help',
+      );
+    }
   }
+  const fallbackSuggestion = 'List supported commands with agenteam --help.';
   return {
     success: false,
+    code: status === 404 ? 'ADMIN_ROUTE_NOT_FOUND' : 'ADMIN_HTTP_ERROR',
     error: text,
+    suggestion: fallbackSuggestion,
+    suggestedCommand: 'agenteam --help',
+    recoveryHint: {
+      message: fallbackSuggestion,
+      recoveryCommand: 'agenteam --help',
+    },
   };
 }
 
