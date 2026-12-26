@@ -14,6 +14,7 @@ import { copyPlainText } from '@/utils/clipboard';
 import { i18n } from '@/i18n';
 import { ChatRowLayoutProvider } from '@/context/ChatRowLayoutContext';
 import Message from './Message';
+import { readFileSync } from 'node:fs';
 import { estimateMessageRowHeight } from '@/utils/chatRowLayout';
 import { StreamingMessageRow } from './MessageList';
 import { createTabStreamingStore } from '@/context/tabStreamingStore';
@@ -213,6 +214,57 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
   const user = (content: string) => makeAssistantMessage('control', content, { role: 'user' });
   const hidden = user('<system-reminder><agenteam-session-event type="send.result">callback</agenteam-session-event></system-reminder>');
 
+  const request = (id: string) => ({
+    ...user('<system-reminder><agenteam-session-event type="send.request" source_label="研发"><payload>**请核对**\n清单。第二句</payload></agenteam-session-event></system-reminder>'),
+    id,
+  });
+
+  it('keeps answered requests compact, accessible and separate from human bubbles', () => {
+    const rows = projectVisibleChatTimelineRows([request('a'), makeAssistantMessage('b', '收到'), user('本人消息')]);
+    expect(rows).toHaveLength(3);
+    const { container } = render(<>{rows.map(message => <Message key={message.id} message={message} />)}</>);
+    expect(container.querySelectorAll('.user-message-bubble')).toHaveLength(1);
+    const button = screen.getByRole('button', { name: /跨会话/, expanded: false });
+    expect(button).toHaveClass('cross-session-bar');
+    const requestStyles = readFileSync('src/renderer/components/CrossSessionRequest.css', 'utf8');
+    expect(requestStyles).toMatch(/\.cross-session-bar\s*\{[^}]*height: 30px/);
+    expect(requestStyles).toMatch(/\.cs-excerpt, \.cs-label\s*\{[^}]*text-overflow: ellipsis;\s*white-space: nowrap/);
+    expect(button).toHaveTextContent('请核对 清单。');
+    expect(button).not.toHaveTextContent('第二句');
+    fireEvent.click(button);
+    expect(container.querySelector('.cross-session-card')).toHaveTextContent('**请核对** 清单。第二句');
+    fireEvent.click(screen.getByRole('button', { name: /收起/, expanded: true }));
+    expect(container.querySelector('.cross-session-card')).toBeNull();
+  });
+
+  it('groups only consecutive silent requests, retaining nested messages and prepend anchors', () => {
+    const pair = [request('a'), turn('b')];
+    expect(projectVisibleChatTimelineRows(pair)).toHaveLength(1);
+    const next = [request('c'), makeAssistantMessage('d', [tool('one'), tool('two'), marker])];
+    expect(shiftFirstItemIndexForVisiblePrepend(100, pair, next)).toBe(100);
+    const rows = projectVisibleChatTimelineRows([...pair, ...next, user('正常消息'), turn('other')]);
+    expect(rows).toHaveLength(3);
+    const { container } = render(<Message message={rows[0]} />);
+    const group = screen.getByRole('button', { expanded: false });
+    expect(group).toHaveTextContent('静默处理 · 收到 2 条跨会话消息 · 3 项操作');
+    fireEvent.click(group);
+    const bars = container.querySelectorAll('.cross-session-bar');
+    expect(bars).toHaveLength(2);
+    fireEvent.click(bars[1]);
+    expect(container.querySelector('.cross-session-card')).toHaveTextContent('第二句');
+    expect(container).not.toHaveTextContent('NO_REPLY');
+  });
+
+  it('does not absorb a live reply or an ordinary silent run into a request', () => {
+    const first = request('first');
+    expect(projectVisibleChatTimelineRows([first], turn('live'))).toHaveLength(2);
+    const rows = projectVisibleChatTimelineRows([first, turn('a'), user('正常'), turn('b'), turn('c')]);
+    expect(rows).toHaveLength(3);
+    const { container } = render(<Message message={rows[2]} />);
+    expect(container).toHaveTextContent('静默处理 · 2 轮 · 2 项操作');
+    expect(container.querySelector('.silent-merged-row')).toBeNull();
+  });
+
   it('folds eight turns across hidden callbacks and keeps nested controls and layout events', async () => {
     const turns = Array.from({ length: 8 }, (_, i) => makeAssistantMessage(String(i), [
       tool(String(i)), tool(i + '-b'), ...(i ? [] : [tool('extra')]), marker,
@@ -265,7 +317,6 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
     const special = (block: object) => makeAssistantMessage('mid', [block, marker] as MessageType['content']);
     for (const mid of [
       user('hello'), user('<local-command-stdout>cost</local-command-stdout>'),
-      user('<system-reminder><agenteam-session-event type="send.request"><payload>visible</payload></agenteam-session-event></system-reminder>'),
       makeAssistantMessage('mid', 'visible'),
       { ...turn('mid'), attachments: [{}] } as MessageType,
       special({ ...tool('q'), asyncQuestions: {} }),
@@ -277,6 +328,10 @@ describe('silent <NO_REPLY> sentinel hiding (timeline & streaming)', () => {
       if (mid.id === 'mid-streaming') mid.transcriptState = 'streaming';
       expect(projectVisibleChatTimelineRows([turn('a'), mid, turn('b')])).toHaveLength(3);
     }
+    // A request now folds with its own reply, never with the preceding ordinary turn.
+    const incoming = user('<system-reminder><agenteam-session-event type="send.request"><payload>visible</payload></agenteam-session-event></system-reminder>');
+    const separated = projectVisibleChatTimelineRows([turn('a'), incoming, turn('b')]);
+    expect(separated.map(row => row.id)).toEqual(['a', incoming.id]);
     expect(projectVisibleChatTimelineRows([turn('a'), hidden, turn('b')])).toHaveLength(1);
     expect(projectVisibleChatTimelineRows([turn('a')], turn('live'))).toHaveLength(2);
   });
