@@ -1246,6 +1246,15 @@ fn rebind_continuation_employees<'a>(
         let owner_id = store.employees[owner_idx].id.clone();
         let owner_team_id = store.employees[owner_idx].team_agent_id.clone();
         let orig_name = store.employees[owner_idx].name.clone();
+        let tail_already_archived = store.employees[owner_idx]
+            .archived_session_ids
+            .iter()
+            .any(|a| a == tail_id);
+        let active_matches_chain = store.employees[owner_idx].active_session_id == tail_id
+            || predecessors
+                .iter()
+                .any(|pred| pred == &store.employees[owner_idx].active_session_id);
+        let can_advance_active = !tail_already_archived && active_matches_chain;
 
         // Collect any legacy promotion-shaped duplicate records (`D.id == D.active_session_id`)
         // created for this chain's tail or intermediate nodes.
@@ -1282,30 +1291,33 @@ fn rebind_continuation_employees<'a>(
 
         // Decide whether the owner keeps its original name or adopts a user-edited
         // tail name (when the duplicate was renamed to something other than `orig (N)`).
+        // Only applies when advancing along the currently active continuation chain.
         let mut next_owner_name: Option<String> = None;
-        if let Some(dup_name) = tail_dup_name.as_deref() {
-            if is_auto_suffixed_duplicate_name(&orig_name, dup_name) {
-                let tail_title = session
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .unwrap_or("");
-                if tail_title == dup_name {
-                    session_title_renames.push((tail_id.to_string(), orig_name.clone()));
-                    changed = true;
-                }
-            } else {
-                let trimmed_dup = dup_name.trim();
-                if !trimmed_dup.is_empty()
-                    && trimmed_dup != orig_name
-                    && !has_duplicate_name_in_team(
-                        &store.employees,
-                        &owner_team_id,
-                        trimmed_dup,
-                        Some(&owner_id),
-                    )
-                {
-                    next_owner_name = Some(trimmed_dup.to_string());
+        if can_advance_active {
+            if let Some(dup_name) = tail_dup_name.as_deref() {
+                if is_auto_suffixed_duplicate_name(&orig_name, dup_name) {
+                    let tail_title = session
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("");
+                    if tail_title == dup_name {
+                        session_title_renames.push((tail_id.to_string(), orig_name.clone()));
+                        changed = true;
+                    }
+                } else {
+                    let trimmed_dup = dup_name.trim();
+                    if !trimmed_dup.is_empty()
+                        && trimmed_dup != orig_name
+                        && !has_duplicate_name_in_team(
+                            &store.employees,
+                            &owner_team_id,
+                            trimmed_dup,
+                            Some(&owner_id),
+                        )
+                    {
+                        next_owner_name = Some(trimmed_dup.to_string());
+                    }
                 }
             }
         }
@@ -1314,43 +1326,78 @@ fn rebind_continuation_employees<'a>(
             continue;
         };
 
-        if let Some(next_name) = next_owner_name.filter(|name| name != &owner.name) {
-            owner.name = next_name;
-            changed = true;
-        }
-
-        if owner.active_session_id != tail_id {
-            let old_active = owner.active_session_id.clone();
-            if !old_active.is_empty()
-                && old_active != tail_id
-                && !owner.archived_session_ids.contains(&old_active)
-            {
-                owner.archived_session_ids.push(old_active);
-            }
-            owner.active_session_id = tail_id.to_string();
-            changed = true;
-        }
-
-        for pred in &predecessors {
-            if !pred.is_empty() && pred != tail_id && !owner.archived_session_ids.contains(pred) {
-                owner.archived_session_ids.push(pred.clone());
+        if can_advance_active {
+            if let Some(next_name) = next_owner_name.filter(|name| name != &owner.name) {
+                owner.name = next_name;
                 changed = true;
             }
-        }
-        for archived in &extra_archived {
-            if !archived.is_empty()
-                && archived != tail_id
-                && !owner.archived_session_ids.contains(archived)
-            {
-                owner.archived_session_ids.push(archived.clone());
+
+            if owner.active_session_id != tail_id {
+                let old_active = owner.active_session_id.clone();
+                if !old_active.is_empty()
+                    && old_active != tail_id
+                    && !owner.archived_session_ids.contains(&old_active)
+                {
+                    owner.archived_session_ids.push(old_active);
+                }
+                owner.active_session_id = tail_id.to_string();
                 changed = true;
             }
-        }
 
-        let before_archive_len = owner.archived_session_ids.len();
-        owner.archived_session_ids.retain(|id| id != tail_id);
-        if owner.archived_session_ids.len() != before_archive_len {
-            changed = true;
+            for pred in &predecessors {
+                if !pred.is_empty() && pred != tail_id && !owner.archived_session_ids.contains(pred)
+                {
+                    owner.archived_session_ids.push(pred.clone());
+                    changed = true;
+                }
+            }
+            for archived in &extra_archived {
+                if !archived.is_empty()
+                    && archived != tail_id
+                    && !owner.archived_session_ids.contains(archived)
+                {
+                    owner.archived_session_ids.push(archived.clone());
+                    changed = true;
+                }
+            }
+
+            let before_archive_len = owner.archived_session_ids.len();
+            owner.archived_session_ids.retain(|id| id != tail_id);
+            if owner.archived_session_ids.len() != before_archive_len {
+                changed = true;
+            }
+        } else {
+            // Historical archived continuation chain (or chain whose predecessors
+            // only match archived turns after an employee reset): never resurrect
+            // `tail_id` or displace the fresh `owner.active_session_id`. Only
+            // archive the historical chain nodes (excluding current active turn)
+            // so subsequent migration passes converge with changed=false.
+            let current_active = owner.active_session_id.clone();
+            if !tail_id.is_empty()
+                && tail_id != current_active
+                && !owner.archived_session_ids.iter().any(|id| id == tail_id)
+            {
+                owner.archived_session_ids.push(tail_id.to_string());
+                changed = true;
+            }
+            for pred in &predecessors {
+                if !pred.is_empty()
+                    && pred != &current_active
+                    && !owner.archived_session_ids.contains(pred)
+                {
+                    owner.archived_session_ids.push(pred.clone());
+                    changed = true;
+                }
+            }
+            for archived in &extra_archived {
+                if !archived.is_empty()
+                    && archived != &current_active
+                    && !owner.archived_session_ids.contains(archived)
+                {
+                    owner.archived_session_ids.push(archived.clone());
+                    changed = true;
+                }
+            }
         }
 
         if changed {
@@ -1382,6 +1429,33 @@ fn ensure_migrated_in_dir_excluding(
     })
 }
 
+fn employee_record_semantically_eq(a: &EmployeeRecord, b: &EmployeeRecord) -> bool {
+    a.id == b.id
+        && a.team_agent_id == b.team_agent_id
+        && a.name == b.name
+        && a.role_title == b.role_title
+        && a.default_target == b.default_target
+        && a.permission_mode == b.permission_mode
+        && a.coordinator_guardrails == b.coordinator_guardrails
+        && a.workdir_id == b.workdir_id
+        && a.active_session_id == b.active_session_id
+        && a.archived_session_ids == b.archived_session_ids
+        && a.created_at == b.created_at
+        && a.extra == b.extra
+}
+
+fn store_semantically_eq(before: &EmployeeStoreFile, after: &EmployeeStoreFile) -> bool {
+    before.deleted_employee_ids == after.deleted_employee_ids
+        && before.deleted_session_ids == after.deleted_session_ids
+        && before.extra == after.extra
+        && before.employees.len() == after.employees.len()
+        && before
+            .employees
+            .iter()
+            .zip(after.employees.iter())
+            .all(|(a, b)| employee_record_semantically_eq(a, b))
+}
+
 /// Migration runner for callers that already hold `<employees.json>.lock`.
 fn ensure_migrated_in_dir_excluding_locked(
     data_dir: &Path,
@@ -1392,6 +1466,7 @@ fn ensure_migrated_in_dir_excluding_locked(
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let snapshot_before = read_store_snapshot(data_dir)?;
     let mut store = read_store_file_unlocked(data_dir);
+    let store_before = store.clone();
     let deleted_emp_set: HashSet<String> = store.deleted_employee_ids.iter().cloned().collect();
     let deleted_sess_set: HashSet<String> = store.deleted_session_ids.iter().cloned().collect();
     // A missing/ambiguous session or project snapshot is not evidence that
@@ -1700,38 +1775,42 @@ fn ensure_migrated_in_dir_excluding_locked(
         || pruned > 0
     {
         store.employees.extend(unresolved);
-        ensure_store_snapshot_unchanged(data_dir, &snapshot_before)?;
-        write_store_file_unlocked(data_dir, &store)?;
-        sync_renamed_session_titles_unlocked(data_dir, &session_title_renames);
-        if promoted > 0 {
-            ulog_info!(
-                "[employee-store] Promoted {} existing session(s) into EmployeeRecord(s)",
-                promoted
-            );
-        }
-        if healed > 0 {
-            ulog_info!(
-                "[employee-store] Synced {} existing EmployeeRecord name(s) from user-renamed session titles",
-                healed
-            );
-        }
-        if repaired > 0 {
-            ulog_info!(
-                "[employee-store] Rebound {} continuation chain EmployeeRecord(s)",
-                repaired
-            );
-        }
-        if deduplicated > 0 {
-            ulog_info!(
-                "[employee-store] Deduplicated {} legacy same-team EmployeeRecord name(s)",
-                deduplicated
-            );
-        }
-        if pruned > 0 {
-            ulog_info!(
-                "[employee-store] Pruned {} deleted ghost EmployeeRecord(s)",
-                pruned
-            );
+        let has_semantic_change =
+            !store_semantically_eq(&store_before, &store) || !session_title_renames.is_empty();
+        if has_semantic_change {
+            ensure_store_snapshot_unchanged(data_dir, &snapshot_before)?;
+            write_store_file_unlocked(data_dir, &store)?;
+            sync_renamed_session_titles_unlocked(data_dir, &session_title_renames);
+            if promoted > 0 {
+                ulog_info!(
+                    "[employee-store] Promoted {} existing session(s) into EmployeeRecord(s)",
+                    promoted
+                );
+            }
+            if healed > 0 {
+                ulog_info!(
+                    "[employee-store] Synced {} existing EmployeeRecord name(s) from user-renamed session titles",
+                    healed
+                );
+            }
+            if repaired > 0 {
+                ulog_info!(
+                    "[employee-store] Rebound {} continuation chain EmployeeRecord(s)",
+                    repaired
+                );
+            }
+            if deduplicated > 0 {
+                ulog_info!(
+                    "[employee-store] Deduplicated {} legacy same-team EmployeeRecord name(s)",
+                    deduplicated
+                );
+            }
+            if pruned > 0 {
+                ulog_info!(
+                    "[employee-store] Pruned {} deleted ghost EmployeeRecord(s)",
+                    pruned
+                );
+            }
         }
     }
 
@@ -6042,6 +6121,331 @@ mod tests {
         assert_eq!(
             fs::read_to_string(double_shadow_dir.path().join(EMPLOYEES_FILENAME)).unwrap(),
             raw
+        );
+    }
+
+    #[test]
+    fn continuation_followed_by_employee_reset_never_rolls_back_fresh_active_session() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-reset-chain".to_string()),
+                team_agent_id: "team-dev".to_string(),
+                name: "内核与渠道助理".to_string(),
+                role_title: Some("助理".to_string()),
+                default_target: None,
+                permission_mode: None,
+                coordinator_guardrails: None,
+                workdir_id: None,
+                active_session_id: "sess-1".to_string(),
+            },
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "内核与渠道助理",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-25T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "内核与渠道助理",
+                    "titleSource": "user",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-25T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-25T10:05:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Step 1: Forward continuation S1 -> S2 advances active_session_id to S2.
+        ensure_migrated_in_dir(dir.path()).unwrap();
+        let after_cont = list_employees_in_dir(dir.path(), Some("team-dev")).unwrap();
+        assert_eq!(after_cont.len(), 1);
+        assert_eq!(after_cont[0].active_session_id, "sess-2");
+        assert_eq!(
+            after_cont[0].archived_session_ids,
+            vec!["sess-1".to_string()]
+        );
+
+        // Step 2: employee reset creates fresh unrelated session S3 (no continuationOf).
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "内核与渠道助理",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-25T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "内核与渠道助理",
+                    "titleSource": "user",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-25T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-25T10:05:00.000Z"
+                },
+                {
+                    "id": "sess-3",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "内核与渠道助理",
+                    "titleSource": "user",
+                    "employeeId": "emp-reset-chain",
+                    "lastActiveAt": "2026-12-26T10:00:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let reset = reset_employee_turn_in_dir(dir.path(), "emp-reset-chain", "sess-3").unwrap();
+        assert_eq!(reset.active_session_id, "sess-3");
+        assert!(reset.archived_session_ids.contains(&"sess-1".to_string()));
+        assert!(reset.archived_session_ids.contains(&"sess-2".to_string()));
+
+        // Step 3: Subsequent read/migration must NOT roll back S3 to archived S2.
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 0);
+        let after_read = list_employees_in_dir(dir.path(), Some("team-dev")).unwrap();
+        assert_eq!(after_read.len(), 1);
+        assert_eq!(after_read[0].active_session_id, "sess-3");
+        assert!(!after_read[0].archived_session_ids.contains(&"sess-3".to_string()));
+        assert!(after_read[0].archived_session_ids.contains(&"sess-1".to_string()));
+        assert!(after_read[0].archived_session_ids.contains(&"sess-2".to_string()));
+    }
+
+    #[test]
+    fn multiple_historical_archived_continuation_chains_converge_with_zero_disk_rewrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let initial_store = EmployeeStoreFile {
+            version: Some(STORE_VERSION),
+            schema_version: None,
+            employees: vec![EmployeeRecord {
+                id: "emp-multi-chain".to_string(),
+                team_agent_id: "team-dev".to_string(),
+                name: "前端体验助理".to_string(),
+                role_title: Some("助理".to_string()),
+                default_target: None,
+                permission_mode: None,
+                coordinator_guardrails: None,
+                workdir_id: None,
+                active_session_id: "sess-6".to_string(),
+                archived_session_ids: vec![
+                    "sess-1".to_string(),
+                    "sess-2".to_string(),
+                    "sess-4".to_string(),
+                    "sess-5".to_string(),
+                ],
+                created_at: "2026-12-20T09:00:00.000Z".to_string(),
+                updated_at: "2026-12-26T09:00:00.000Z".to_string(),
+                extra: Map::new(),
+            }],
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
+            extra: Map::new(),
+        };
+        let store_path = dir.path().join(EMPLOYEES_FILENAME);
+        fs::write(
+            &store_path,
+            serde_json::to_string_pretty(&initial_store).unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "前端体验助理",
+                    "lastActiveAt": "2026-12-21T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "前端体验助理",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-21T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-21T10:05:00.000Z"
+                },
+                {
+                    "id": "sess-4",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "前端体验助理",
+                    "lastActiveAt": "2026-12-23T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-5",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "前端体验助理",
+                    "continuationOf": {
+                        "sessionId": "sess-4",
+                        "at": "2026-12-23T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-23T10:05:00.000Z"
+                },
+                {
+                    "id": "sess-6",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "前端体验助理",
+                    "employeeId": "emp-multi-chain",
+                    "lastActiveAt": "2026-12-26T09:00:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // First convergence pass
+        ensure_migrated_in_dir(dir.path()).unwrap();
+        let baseline_bytes = fs::read(&store_path).unwrap();
+        let baseline_mtime = fs::metadata(&store_path).unwrap().modified().unwrap();
+
+        // 3 consecutive read/migration passes must keep S6 active and perform zero disk rewrites
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+            let rows = list_employees_in_dir(dir.path(), Some("team-dev")).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].active_session_id, "sess-6");
+            assert!(!rows[0].archived_session_ids.contains(&"sess-6".to_string()));
+            assert_eq!(fs::read(&store_path).unwrap(), baseline_bytes);
+            assert_eq!(
+                fs::metadata(&store_path).unwrap().modified().unwrap(),
+                baseline_mtime
+            );
+        }
+    }
+
+    #[test]
+    fn historical_archived_continuation_cleans_legacy_duplicate_without_displacing_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join(EMPLOYEES_FILENAME);
+        let initial_store = EmployeeStoreFile {
+            version: Some(STORE_VERSION),
+            schema_version: None,
+            employees: vec![
+                EmployeeRecord {
+                    id: "emp-owner".to_string(),
+                    team_agent_id: "team-dev".to_string(),
+                    name: "研发专员".to_string(),
+                    role_title: Some("研发".to_string()),
+                    default_target: None,
+                    permission_mode: None,
+                    coordinator_guardrails: None,
+                    workdir_id: None,
+                    active_session_id: "sess-3".to_string(),
+                    archived_session_ids: vec!["sess-1".to_string()],
+                    created_at: "2026-12-20T09:00:00.000Z".to_string(),
+                    updated_at: "2026-12-26T09:00:00.000Z".to_string(),
+                    extra: Map::new(),
+                },
+                EmployeeRecord {
+                    id: "sess-2".to_string(),
+                    team_agent_id: "team-dev".to_string(),
+                    name: "研发专员 (2)".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    coordinator_guardrails: None,
+                    workdir_id: None,
+                    active_session_id: "sess-2".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-21T10:05:00.000Z".to_string(),
+                    updated_at: "2026-12-21T10:05:00.000Z".to_string(),
+                    extra: Map::new(),
+                },
+            ],
+            deleted_employee_ids: Vec::new(),
+            deleted_session_ids: Vec::new(),
+            extra: Map::new(),
+        };
+        fs::write(
+            &store_path,
+            serde_json::to_string_pretty(&initial_store).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-1",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "研发专员",
+                    "lastActiveAt": "2026-12-21T10:00:00.000Z"
+                },
+                {
+                    "id": "sess-2",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "研发专员 (2)",
+                    "continuationOf": {
+                        "sessionId": "sess-1",
+                        "at": "2026-12-21T10:05:00.000Z"
+                    },
+                    "lastActiveAt": "2026-12-21T10:05:00.000Z"
+                },
+                {
+                    "id": "sess-3",
+                    "agentId": "team-dev",
+                    "agentDir": "/work/dev",
+                    "title": "研发专员",
+                    "employeeId": "emp-owner",
+                    "lastActiveAt": "2026-12-26T09:00:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Pass 1: cleans legacy duplicate `sess-2` and archives it while keeping `sess-3` active.
+        assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+        let rows = list_employees_in_dir(dir.path(), Some("team-dev")).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "emp-owner");
+        assert_eq!(rows[0].name, "研发专员");
+        assert_eq!(rows[0].active_session_id, "sess-3");
+        assert!(!rows[0].archived_session_ids.contains(&"sess-3".to_string()));
+        assert!(rows[0].archived_session_ids.contains(&"sess-1".to_string()));
+        assert!(rows[0].archived_session_ids.contains(&"sess-2".to_string()));
+
+        // Pass 2: strictly idempotent with zero disk rewrites.
+        let converged_bytes = fs::read(&store_path).unwrap();
+        let converged_mtime = fs::metadata(&store_path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+        assert_eq!(fs::read(&store_path).unwrap(), converged_bytes);
+        assert_eq!(
+            fs::metadata(&store_path).unwrap().modified().unwrap(),
+            converged_mtime
         );
     }
 }
