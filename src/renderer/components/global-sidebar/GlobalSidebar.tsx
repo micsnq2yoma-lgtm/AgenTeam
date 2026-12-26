@@ -2237,7 +2237,7 @@ export default memo(function GlobalSidebar({
                   aria-label={t('globalSidebar.capabilities')}
                   data-island-active={expanded && (activeView === 'capabilities' || activeView === 'bots') ? 'true' : undefined}
                   className={expanded
-                    ? 'sidebar-island-plugins global-sidebar-row relative inline-flex h-[34px] min-w-0 flex-1 items-center justify-center gap-2 rounded-full px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
+                    ? 'sidebar-island-plugins global-sidebar-row relative inline-flex h-[34px] min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
                     : `global-sidebar-row relative flex h-9 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         activeView === 'capabilities' || activeView === 'bots'
                           ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
@@ -2275,7 +2275,7 @@ export default memo(function GlobalSidebar({
                   aria-label={t('globalSidebar.settings')}
                   data-island-active={expanded && activeView === 'settings' ? 'true' : undefined}
                   className={expanded
-                    ? 'sidebar-island-settings global-sidebar-row relative inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
+                    ? 'sidebar-island-settings global-sidebar-row relative inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
                     : `global-sidebar-row relative flex h-8 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         activeView === 'settings'
                           ? 'bg-[var(--paper-inset)] text-[var(--ink)]'

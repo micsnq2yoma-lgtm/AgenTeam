@@ -4058,8 +4058,20 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .sidebar-dynamic-
 }
 
 html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-footer-actions],
-html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sidebar-footer-actions] {
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .launcher-composer-band,
+html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sidebar-footer-actions],
+html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] .launcher-composer-band {
+  & .workspace-selector-trigger {
+    border-width: 1px;
+  }
+
+  & .workspace-selector-trigger > svg {
+    color: inherit;
+  }
+
+  & .workspace-selector-trigger,
   & .global-sidebar-row:is([data-global-account-trigger], [data-global-sidebar-plugins-trigger], [data-global-sidebar-settings-trigger]) {
+    border-radius: var(--radius-control);
     background-color: var(--dock-idle-bg);
     border-color: var(--dock-idle-edge);
     color: var(--dock-idle-ink);

@@ -2013,7 +2013,7 @@ describe('GlobalSidebar rail flyout', () => {
       expect(action).toHaveClass('global-sidebar-nav-row');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
-    expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-full', 'flex-1');
+    expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-lg', 'flex-1');
 
     const activeRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const inactiveRow = screen.getByText('Project two').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
@@ -2027,7 +2027,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(inactiveTitle?.className).not.toContain('group-focus-within/workspace:font-medium');
     const settingsButton = screen.getByRole('button', { name: '设置' });
     expect(settingsButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
-    expect(settingsButton).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-full');
+    expect(settingsButton).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-lg');
     expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
     const workspaceFade = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-fade]');
     expect(workspaceFade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-6');
@@ -3664,11 +3664,12 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(toolbarButtons).toHaveLength(3);
     for (const button of [accountBtn, pluginsBtn, settingsBtn]) {
       expect(button).toHaveAttribute('data-global-sidebar-footer-button');
-      expect(button).toHaveClass('h-[34px]', 'rounded-full');
+      expect(button).toHaveClass('h-[34px]', 'rounded-lg');
+      expect(button).not.toHaveClass('rounded-full');
     }
 
-    // Left (Account): scroll-reveal capsule showing signed-out "登录" label inside the scroll slot.
-    expect(accountBtn).toHaveClass('sidebar-island-account', 'rounded-full');
+    // Left (Account): scroll-reveal button showing signed-out "登录" label inside the scroll slot.
+    expect(accountBtn).toHaveClass('sidebar-island-account', 'rounded-lg');
     expect(accountBtn.querySelector('.border-dashed')).toBeNull();
     const scrollLabel = accountBtn.querySelector('[data-global-account-scroll-label]') as HTMLElement;
     expect(scrollLabel).not.toBeNull();
@@ -3700,7 +3701,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     }
 
     // Right (Settings): circular button with rotating gear icon and active indicator.
-    expect(settingsBtn).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-full');
+    expect(settingsBtn).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-lg');
     expect(settingsBtn.querySelector('.app-icon-settings')).toHaveClass('sidebar-island-settings-icon');
     expect(settingsBtn).toHaveAttribute('aria-current', 'page');
     expect(settingsBtn).toHaveAttribute('data-island-active', 'true');
@@ -3718,7 +3719,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(onOpenSettings).toHaveBeenLastCalledWith();
   });
 
-  it('marks the footer plugins pill active on capabilities view and keeps neutral gray hover/active styling across all three footer buttons in light and dark modes', () => {
+  it('marks the footer plugins control active and keeps the shared neutral baseline for optional themes', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem('agenteam:global-sidebar-v2', JSON.stringify({
       manualMode: 'expanded',
@@ -3739,7 +3740,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(pluginsBtn).toHaveAttribute('data-island-active', 'true');
     expect(settingsBtn).not.toHaveAttribute('data-island-active');
     for (const btn of [accountBtn, pluginsBtn, settingsBtn]) {
-      expect(btn).toHaveClass('h-[34px]', 'rounded-full');
+      expect(btn).toHaveClass('h-[34px]', 'rounded-lg');
     }
 
     const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');

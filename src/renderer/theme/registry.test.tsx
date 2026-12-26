@@ -722,6 +722,6 @@ it.each([
 ])('rejects a Warm footer override under %s', selector => {
   expect(() => validateThemeDefinition({
     ...agenTeamWarmTheme,
-    stylesheetText: `${agenTeamWarmTheme.stylesheetText}\n${selector} [data-global-sidebar-footer-actions] { --dock-idle-bg: red; }`,
+    stylesheetText: `${agenTeamWarmTheme.stylesheetText}\n${selector} [data-global-sidebar-footer-actions], ${selector} .launcher-composer-band { --dock-idle-bg: red; }`,
   })).toThrow('unsupported or unscoped selector');
 });

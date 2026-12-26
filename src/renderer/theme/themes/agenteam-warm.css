@@ -386,8 +386,9 @@ html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan {
   html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan { font-size: 17px; }
 }
 
-/* Keep the footer palette local to the three controls in both sidebar modes. */
-html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-footer-actions] {
+/* Share the palette between the sidebar footer and launcher team selector. */
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-footer-actions],
+html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .launcher-composer-band {
   --dock-idle-bg: #fbf6ed;
   --dock-idle-ink: #634d41;
   --dock-idle-edge: #e6d9ca;
@@ -401,7 +402,8 @@ html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-side
   --dock-shadow: 0 2px 6px rgb(112 55 26 / 10%);
 }
 
-html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sidebar-footer-actions] {
+html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sidebar-footer-actions],
+html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] .launcher-composer-band {
   --dock-idle-bg: #29231f;
   --dock-idle-ink: #e3d3c4;
   --dock-idle-edge: #41362e;

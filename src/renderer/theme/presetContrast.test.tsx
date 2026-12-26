@@ -855,13 +855,15 @@ it.each([
 it.each(['light', 'dark'] as const)('isolates Warm footer colors and maintains AA in %s', scheme => {
   const css = readFileSync(resolve(import.meta.dirname, 'themes/agenteam-warm.css'), 'utf8');
   const root = tokensFor(css, 'agenteam-warm', scheme);
-  const scope = `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}'] [data-global-sidebar-footer-actions]`;
+  const scope = `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}']`;
   const colors = new Map<string, string>();
   parse(css).walkDecls(/^--dock-/, declaration => {
     const rule = declaration.parent;
     if (rule?.type !== 'rule') throw new Error('Expected a scoped footer declaration');
-    expect(rule.selector).toMatch(/^html\[data-theme-id='agenteam-warm'\]\[data-color-scheme='(light|dark)'\] \[data-global-sidebar-footer-actions\]$/);
-    if (rule.selector === scope) colors.set(declaration.prop, declaration.value);
+    expect(rule.selector).toMatch(/^html\[data-theme-id='agenteam-warm'\]\[data-color-scheme='(light|dark)'\]/);
+    if (!rule.selector.startsWith(scope)) return;
+    expect(rule.selectors).toEqual([`${scope} [data-global-sidebar-footer-actions]`, `${scope} .launcher-composer-band`]);
+    colors.set(declaration.prop, declaration.value);
   });
   const fills = ['idle', 'hover', 'active'].map(state => {
     const fill = colors.get(`--dock-${state}-bg`)!;
@@ -876,7 +878,7 @@ it.each(['light', 'dark'] as const)('isolates Warm footer colors and maintains A
   expect(contrast(root.get('--accent')!, root.get('--global-sidebar-bg')!)).toBeGreaterThanOrEqual(3);
 });
 
-it('binds Warm footer states to the same three triggers in the island and rail', () => {
+it('binds Warm footer states to the launcher, island and rail', () => {
   const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
   const bindings = new Map<string, string>();
   css.walkDecls(decl => {
@@ -885,11 +887,13 @@ it('binds Warm footer states to the same three triggers in the island and rail',
     if (rule?.type !== 'rule') throw new Error('Missing footer state selector');
     let scope = rule;
     while (scope.parent?.type === 'rule') scope = scope.parent;
-    expect(scope.selectors).toEqual(['light', 'dark'].map(scheme =>
+    expect(scope.selectors).toEqual(['light', 'dark'].flatMap(scheme => [
       `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}'] [data-global-sidebar-footer-actions]`,
-    ));
+      `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}'] .launcher-composer-band`,
+    ]));
     if (decl.prop === 'background-color' && !rule.selector.includes('text-')) bindings.set(decl.value, rule.selector);
   });
+  expect(bindings.get('var(--dock-idle-bg)')).toContain('.workspace-selector-trigger');
   for (const trigger of ['global-account', 'global-sidebar-plugins', 'global-sidebar-settings']) {
     expect(bindings.get('var(--dock-idle-bg)')).toContain(`[data-${trigger}-trigger]`);
   }
