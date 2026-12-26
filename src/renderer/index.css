@@ -1190,6 +1190,9 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 @container sidebar-list (max-width: 240px) {
+  /* Keep the priority label visible. Favorites remain available in More. */
+  [data-global-sidebar-session-row][data-priority] > [data-global-sidebar-session-action-overlay] > :not(:first-child) { display: none; }
+
   .sidebar-badges > :nth-last-child(n + 3),
   .global-sidebar-branches .sidebar-badges > :nth-last-child(n + 2) { display: none; }
 }

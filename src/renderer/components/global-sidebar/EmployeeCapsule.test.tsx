@@ -49,3 +49,20 @@ it('formats compact sidebar times by local calendar day', () => {
     expect(formatSidebarTime(iso, now, 'en-US')).toBe(en);
   }
 });
+
+it('compacts two-digit subtask counts without losing the accessible label', () => {
+  render(<EmployeeCapsule onSession={vi.fn()} onMatter={vi.fn()} capsule={{ status: 'waiting_agents', matterId: null, count: 12 }} />);
+  const button = screen.getByRole('button', { name: '等 12 个子任务' });
+  expect(button).toHaveAttribute('title', '等 12 个子任务');
+  expect(button).toHaveTextContent('等12个');
+});
+
+it('preserves double-digit hours and handles short dates and invalid input', () => {
+  const now = new Date(2026, 2, 20, 18);
+  for (const [hour, label] of [[0, '12:05 AM'], [10, '10:05 AM'], [11, '11:05 AM'], [12, '12:05 PM']] as const) {
+    expect(formatSidebarTime(new Date(2026, 2, 20, hour, 5).toISOString(), now, 'en-US')).toBe(label);
+  }
+  expect(formatSidebarTime(new Date(2026, 2, 5).toISOString(), now, 'zh-CN')).toBe('3/5');
+  expect(formatSidebarTime('', now, 'zh-CN')).toBe('');
+  expect(formatSidebarTime('invalid', now, 'en-US')).toBe('');
+});

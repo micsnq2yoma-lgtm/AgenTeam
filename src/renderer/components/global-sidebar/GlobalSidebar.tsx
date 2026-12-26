@@ -3946,7 +3946,11 @@ function SessionRow({
     && !resolvedTags.some(tag => tag.type === 'background' && (tag.status ?? 'running') === 'running');
   const badgeTitle = [
     session.pinnedAt && tLauncher('rightRail.pinned'),
-    ...resolvedTags.map(tag => tag.type === 'im' ? tag.platform : t(`sessionTags.${tag.type}`, { defaultValue: tag.type })),
+    ...resolvedTags.map(tag => {
+      if (tag.type === 'background') return t('sessionTags.backgroundRunning');
+      if (tag.type === 'im') return tag.warning ? `${tag.platform} · ${t('sessionTags.imQuotaWarning')}` : tag.platform;
+      return t(`sessionTags.${tag.type}`, { defaultValue: tag.type });
+    }),
     spinner && t('globalSidebar.capsule.working'),
   ].filter(Boolean).join(' · ');
   const hoverPreviewText = (session.lastMessagePreview ?? '').trim() || undefined;

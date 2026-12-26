@@ -5063,7 +5063,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     });
   });
 
-  it('keeps the running badge after the title in the Scheme C collapsible tail', () => {
+  it('keeps the running badge after the title in the Scheme A badge slot', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-scheme-c', name: 'SchemeC', path: '/work/scheme-c' });
     const now = Date.now();
@@ -5087,7 +5087,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     );
     mocks.taskData.sessionTagsMap = new Map([
       ['sess-dense-run', [
-        { type: 'im', platform: '飞书', icon: '/feishu.jpeg' },
+        { type: 'im', platform: '微信', icon: '/weixin.jpeg', warning: true },
         { type: 'background', status: 'running' },
       ]],
     ]);
@@ -5108,9 +5108,11 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(bgBadge.querySelector('svg.app-icon-background-progress.animate-spin')).toBeInTheDocument();
     expect(titleEl.compareDocumentPosition(bgBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bgBadge.closest('.sidebar-tail')).not.toBeNull();
+    expect(denseRow.title).toContain('微信 · 微信推送额度已耗尽，请在微信发任意消息续期');
+    expect(denseRow.title).toContain('后台运行中');
     expect(denseRow.querySelectorAll('[data-session-tag="background"]')).toHaveLength(1);
 
-    // Idle secondary tail items (pin, channel badge, time slot) are grouped for whole-group flip on hover/menu-open.
+    // Scheme A reserves the ordinary tail width while actions overlay its three slots.
     const pinEl = denseRow.querySelector('[data-global-sidebar-session-pinned]') as HTMLElement;
     const imBadgeEl = denseRow.querySelector('[data-session-tag="im"]') as HTMLElement;
     const dateEl = denseRow.querySelector('[data-global-sidebar-session-date]') as HTMLElement;
@@ -5237,6 +5239,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
 it('aligns session, team and paging tails without moving titles on hover', () => {
   const styles = readFileSync('src/renderer/index.css', 'utf8');
   const source = readFileSync('src/renderer/components/global-sidebar/GlobalSidebar.tsx', 'utf8');
+  const narrow = styles.split('@container sidebar-list (max-width: 240px) {')[1].split('\n}')[0];
+  expect(narrow).toContain('[data-global-sidebar-session-row][data-priority] > [data-global-sidebar-session-action-overlay] > :not(:first-child) { display: none; }');
   for (const rule of ['auto 6px var(--tail-w)', '--tail-w: 3.4em', '--tail-w: 5em', 'column-gap: 6px', 'gap: 4px', 'visibility: hidden', 'max-width: 240px', 'nth-last-child(n + 2)', 'nth-last-child(n + 3)']) expect(styles).toContain(rule);
   expect(source).toContain('${pagingInset} pr-2');
   expect(source).toContain('pl-4 pr-2');
