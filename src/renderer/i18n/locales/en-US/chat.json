@@ -1419,6 +1419,119 @@
       "starter3": "Draft 3 page design options for this idea so I can pick one"
     }
   },
+  "peerReview": {
+    "name": "Multi-model review",
+    "failed": "Something went wrong. Please try again",
+    "close": "Close",
+    "rounds": {
+      "one_round": "1 quick round",
+      "two_round": "2 cross-check rounds"
+    },
+    "roundsShort": {
+      "one_round": "1 round",
+      "two_round": "2 rounds"
+    },
+    "diversity": {
+      "homogeneous_multi_angle": "Same model family, multiple angles",
+      "heterogeneous_multi_model": "Different model families"
+    },
+    "toggle": {
+      "pin": "Keep on",
+      "unpin": "Stop keeping on",
+      "attachments": "Reviews don't support attachments yet. Remove them to send",
+      "busy": "A review is already running"
+    },
+    "chip": {
+      "linked": "Using",
+      "configure": "Configure"
+    },
+    "setup": {
+      "title": "Create advisory team",
+      "lead": "Advisory team lead",
+      "leadHint": "Synthesis, uses the current model",
+      "optional": "Optional",
+      "thinking": "Thinking",
+      "model": "Model",
+      "rounds": "Review rounds",
+      "calls": "{{total}} model calls per question ({{seats}} seats × {{rounds}} rounds + synthesis)",
+      "create": "Create team and turn on",
+      "creating": "Creating",
+      "linkExisting": "Link an existing advisory team",
+      "createNew": "Create a new advisory team",
+      "team": "Team",
+      "link": "Link and turn on",
+      "linking": "Linking",
+      "addGuardrail": "Enable the no-code-writes guardrail for {{names}}",
+      "noTeam": "No advisory team to link"
+    },
+    "drawer": {
+      "title": "Configure advisory team",
+      "seats": "Seats",
+      "builtin": "The review process is managed by the system.",
+      "save": "Save",
+      "saving": "Saving"
+    },
+    "progress": {
+      "phases": {
+        "pending": "Preparing",
+        "round1_running": "Round 1, independent review",
+        "round2_running": "Round 2, cross-check",
+        "synthesizing": "Synthesizing",
+        "wait_for_user": "Interrupted",
+        "decided": "Decided",
+        "cancelled": "Cancelled",
+        "failed": "Review failed"
+      },
+      "status": {
+        "pending": "Waiting",
+        "dispatched": "Sent",
+        "running": "Running",
+        "succeeded": "Done",
+        "failed": "Failed",
+        "cancelled": "Cancelled",
+        "interrupted": "Interrupted"
+      },
+      "synthesis": "Synthesis",
+      "cancel": "Cancel",
+      "cancelling": "Cancelling",
+      "dismiss": "Dismiss",
+      "continueSynthesis": "Continue to synthesis",
+      "retrySeat": "Retry {{name}}"
+    },
+    "card": {
+      "done": "{{seats}} multi-model review complete",
+      "consensusCount": "{{count}} agreed",
+      "splitCount": "{{count}} to decide",
+      "unanimous": "Unanimous on {{count}}",
+      "consensus": "Agreed on {{count}}",
+      "absent": "Absent: {{names}}",
+      "blind": "Independent first review (no peer content provided, tool use audited)",
+      "blindSuspect": "{{names}} may have seen peer content, so independence is uncertain",
+      "drafts": "Show drafts",
+      "draftsHide": "Hide drafts",
+      "draftRound": {
+        "r1": "Round 1",
+        "r2": "Round 2",
+        "synthesis": "Synthesis"
+      },
+      "tied": "Tied",
+      "recommended": "Recommended",
+      "stance": "{{names}}",
+      "noStance": "No seat supports this",
+      "split": "Item {{index}}",
+      "seat": "Seat {{index}}",
+      "useRecommended": "Use all recommended",
+      "note": "Add a note (optional)",
+      "confirm": "Confirm decision",
+      "amend": "Change decision",
+      "revoke": "Undo and reselect",
+      "cancelAmend": "Cancel",
+      "submitting": "Submitting",
+      "locked": "Decision recorded",
+      "lockedNote": "Note",
+      "conflict": "The review has changed. Please choose again"
+    }
+  },
   "popout": {
     "focusMain": "Show in main window",
     "pinWindow": "Always on top",

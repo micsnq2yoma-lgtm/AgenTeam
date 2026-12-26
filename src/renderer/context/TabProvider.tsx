@@ -403,6 +403,7 @@ type WireSessionMessage = {
   durationMs?: number | null;
   completedAt?: string;
   meetingMeta?: Message['meetingMeta'];
+  peerReviewCard?: Message['peerReviewCard'];
 };
 
 type PersistedRestoreMode = 'initial' | 'live-recovery';
@@ -558,6 +559,7 @@ function wireAssistantToStreamingMessage(
     turnId: message.turnId,
     transcriptState: message.transcriptState,
     ...(message.meetingMeta ? { meetingMeta: message.meetingMeta } : {}),
+    ...(message.peerReviewCard ? { peerReviewCard: message.peerReviewCard } : {}),
     ...getAssistantTurnMetrics(message),
   };
 }
@@ -597,6 +599,7 @@ function wireSessionMessageToMessage(message: WireSessionMessage): Message {
     desktopQuery: message.desktopQuery,
     asyncQuestionReply: message.asyncQuestionReply,
     ...(message.meetingMeta ? { meetingMeta: message.meetingMeta } : {}),
+    ...(message.peerReviewCard ? { peerReviewCard: message.peerReviewCard } : {}),
     ...getAssistantTurnMetrics(message),
   };
 }
@@ -831,16 +834,17 @@ export async function handleApiResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const errorData = (await response.json().catch(() => ({}))) as {
       error?: unknown;
+      message?: unknown;
       errorCode?: unknown;
+      code?: unknown;
     };
+    const detail = errorData.error ?? errorData.message;
     const error = new Error(
-      typeof errorData.error === 'string'
-        ? errorData.error
-        : `HTTP ${response.status}`,
+      typeof detail === 'string' ? detail : `HTTP ${response.status}`,
     ) as Error & { status: number; errorCode?: string };
     error.status = response.status;
-    if (typeof errorData.errorCode === 'string')
-      error.errorCode = errorData.errorCode;
+    const errorCode = errorData.errorCode ?? errorData.code;
+    if (typeof errorCode === 'string') error.errorCode = errorCode;
     throw error;
   }
   return (await response.json()) as T;
@@ -3052,9 +3056,12 @@ export default function TabProvider({
             // Meeting agent replies (external send.result) and meeting user
             // messages appended via /api/meeting/send must not interrupt an
             // active @会议助理 streaming turn; write them straight to history.
+            // Peer-review cards are host-written results, not a model turn: as a
+            // streaming row they would leave an idle composer stuck generating.
             if (
               message.meetingMeta?.kind === 'agent-reply' ||
-              message.meetingMeta?.kind === 'user-message'
+              message.meetingMeta?.kind === 'user-message' ||
+              message.peerReviewCard
             ) {
               seenIdsRef.current.add(message.id);
               setHistoryMessages((rows) => upsertMessageById(rows, message));

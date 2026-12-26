@@ -29,6 +29,7 @@ import Tip from '@/components/Tip';
 import { hasRunningSubagentCall } from '@/components/tools/subagentActivity';
 import ToolAttachmentGallery from '@/components/tools/ToolAttachmentGallery';
 import { TurnArtifactCards } from '@/components/TurnArtifactCards';
+import { PeerReviewDecisionCard } from '@/features/peer-review/PeerReviewDecisionCard';
 import { TurnFileEditSummary } from '@/components/TurnFileEditSummary';
 import ImDeliveryReceiptBadge from '@/components/ImDeliveryReceiptBadge';
 import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
@@ -480,6 +481,8 @@ const Message = memo(function Message({
         : undefined,
     [onRetryImDelivery, message.id],
   );
+
+  if (message.peerReviewCard) return <PeerReviewDecisionCard payload={message.peerReviewCard} />;
 
   if (message.role === 'user') {
     const display = userTimelineDisplay(message);

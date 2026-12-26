@@ -190,7 +190,7 @@ function resolveEmployeeRuntimeIdentity(
   return { runtime: 'builtin', runtimeSource: null };
 }
 
-function buildEmployeeSessionTargetPatch(
+export function buildEmployeeSessionTargetPatch(
   target: EmployeeDefaultTarget | undefined,
   teamDefault?: TeamDefaultRuntimeIdentity | null,
 ) {
@@ -273,6 +273,7 @@ function formatEmployeePermissionLabel(
   switch (raw) {
     case 'plan':
     case 'suggest':
+    case 'read-only-unattended':
       return t('agentSettings.permission.plan');
     case 'auto':
     case 'accept-edits':

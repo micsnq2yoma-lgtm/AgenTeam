@@ -103,17 +103,18 @@ describe('builtinTemplates', () => {
     const advisoryTpl = getBuiltinTeamTemplate('advisory-team');
     const advInitial = createDraftMembersFromTemplate(advisoryTpl, defaults, 'zh-CN');
     expect(advInitial.map((m) => m.name)).toEqual(['顾问团队负责人', '资深顾问']);
-    expect(advInitial.map((m) => m.permissionMode)).toEqual(['full_access', 'full_access']);
+    expect(advInitial.map((m) => m.permissionMode)).toEqual(['plan', 'plan']);
     expect(advInitial[1].reasoningEffort).toBe('high');
     const advExtra = createExtraDraftMember(advisoryTpl, advInitial, defaults, 'zh-CN');
     expect(advExtra.name).toBe('资深顾问 2');
-    expect(advExtra.permissionMode).toBe('full_access');
+    expect(advExtra.permissionMode).toBe('plan');
   });
 
-  it('seeds the team AgentConfig with full autonomy, including when no execution target is picked', () => {
+  it('seeds the execution team with full autonomy and the advisory team read-only', () => {
     for (const tpl of BUILTIN_TEAM_TEMPLATES) {
       const [lead] = createDraftMembersFromTemplate(tpl, { runtime: 'builtin', providerId: 'anthropic', model: 'claude-sonnet-4-5' }, 'zh-CN');
-      expect(buildTemplateTeamAgentDefaults(undefined, lead)?.permissionMode).toBe('fullAgency');
+      expect(buildTemplateTeamAgentDefaults(undefined, lead)?.permissionMode)
+        .toBe(tpl.id === 'advisory-team' ? 'plan' : 'fullAgency');
     }
 
     // No runtime/provider/model selected yet: the built-in agent still starts fully autonomous.

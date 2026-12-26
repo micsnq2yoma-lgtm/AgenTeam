@@ -3914,6 +3914,44 @@ describe('TabProvider question receipts and Task history ownership', () => {
     expect(get().streamingMessage?.content).toBe('Part 1 + Part 2');
   });
 
+  it('files a peer-review card straight to history without faking a generating turn', async () => {
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    const sessionId = 'session-peer-review';
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'idle' });
+    const peerReviewCard = {
+      runId: 'run-1', revision: 4, consensusTier: 'unanimous', participatingSeats: ['a', 'b'],
+      absentSeats: [], dimensions: [], markdownFallback: false, draftRefs: [],
+    };
+    const card = {
+      id: 'peer-review-card-run-1', role: 'assistant', content: 'summary',
+      timestamp: new Date(1000).toISOString(), transcriptState: 'complete', peerReviewCard,
+    };
+
+    emit('chat:transcript-operation', { sessionId, operation: { kind: 'message-create', message: card } });
+    // Idle session: the card is not a turn, so the composer stays sendable.
+    expect(get().isLoading).toBe(false);
+    expect(get().streamingMessage).toBeNull();
+    expect(get().historyMessages.map((m) => m.id)).toEqual(['peer-review-card-run-1']);
+    expect(get().historyMessages[0].peerReviewCard).toEqual(peerReviewCard);
+
+    emit('chat:transcript-operation', {
+      sessionId,
+      operation: { kind: 'message-create', message: {
+        id: 'main-turn', role: 'assistant', content: 'Working', timestamp: new Date(2000).toISOString(),
+        transcriptState: 'streaming', turnId: 'turn-1',
+      } },
+    });
+    emit('chat:transcript-operation', {
+      sessionId, operation: { kind: 'message-create', message: { ...card, id: 'peer-review-card-run-2' } },
+    });
+    expect(get().streamingMessage?.id).toBe('main-turn');
+    expect(get().isLoading).toBe(true);
+  });
+
   it('still archives previous streaming message when ordinary Chat message-create arrives without meetingMeta', async () => {
     const { get } = capture();
     await waitFor(() => expect(sseHarness.state.connected).toBe(true));

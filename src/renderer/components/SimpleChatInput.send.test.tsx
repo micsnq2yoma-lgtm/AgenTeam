@@ -169,6 +169,15 @@ function renderInput(props: Partial<React.ComponentProps<typeof SimpleChatInput>
 }
 
 describe('SimpleChatInput send paths', () => {
+  it.each([false, true])('stops only the main turn when busy, otherwise the review (busy=%s)', isLoading => {
+    const onStop = vi.fn();
+    const onStopReview = vi.fn();
+    renderInput({ isLoading, onStop, onStopReview });
+    fireEvent.click(document.querySelector('[data-stop-square]')!.closest('button')!);
+    expect(onStop).toHaveBeenCalledTimes(Number(isLoading));
+    expect(onStopReview).toHaveBeenCalledTimes(Number(!isLoading));
+  });
+
   it.each([
     ['launcher', 'keyboard'], ['launcher', 'button'], ['chat', 'keyboard'], ['chat', 'button'],
   ] as const)('sends a saved managed model while its catalogue is empty in %s via %s', async (mode, method) => {

@@ -1,3 +1,4 @@
+import { PeerReviewToggle, useReviewComposer } from '@/features/peer-review/ReviewComposer';
 import { cancelAndRestoreQueuedMessage, shouldRollbackRewind } from '@/utils/composerRecovery';
 import {
   ANTIGRAVITY_CLI_PROVIDER_ID,
@@ -5697,6 +5698,14 @@ export default function Chat({
   );
 
   // Stable callbacks for SimpleChatInput (extracted from inline arrows to enable memo)
+  const review = useReviewComposer({
+    sessionId, workspacePath: agentDir, messages: historyMessages,
+    currentRuntime, currentProviderId: effectiveModelProvider?.id,
+    currentModelId: inPlaceActiveTarget?.modelId ?? (inputUsesExternalRuntimeControls ? runtimeModel : selectedModel),
+  }, handleSendMessage);
+  const reviewEntry = useMemo(() => (
+    <PeerReviewToggle enabled={review.enabled} onToggle={review.toggle} />
+  ), [review.enabled, review.toggle]);
   const handleStop = useCallback(async () => {
     try {
       const goal = sessionGoalStateRef.current.goal;
@@ -8049,9 +8058,12 @@ export default function Chat({
                       onCancel={() => setQuestionDraft(null)}
                     />
                   )}
+            {!questionTarget && !cronState.config && !goalDraftConfig && review.panel}
             <SimpleChatInput
               ref={chatInputRef}
-              onSend={handleSendMessage}
+              onSend={questionTarget || cronState.config || goalDraftConfig ? handleSendMessage : review.send}
+              toolbarSuffix={questionTarget || cronState.config || goalDraftConfig ? undefined : reviewEntry}
+              onStopReview={review.cancel}
               onStop={handleStop}
               active={isActive}
               sendBlocked={isSessionLoading}
