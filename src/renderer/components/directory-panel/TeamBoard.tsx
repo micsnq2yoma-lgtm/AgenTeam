@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useEmployeeCapsules, type Capsule } from '@/api/employeeCapsules';
-import { AlertIcon, LoaderIcon, TeamIcon, UserIcon } from '@/components/icons';
+import { matterList, subscribeMatterChanged } from '@/api/matterClient';
+import type { MatterRecord } from '../../../shared/types/matter';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { TeamIcon, UserIcon } from '@/components/icons';
 import { useEmployees } from '@/hooks/useEmployees';
 import { useSessionActivity, type SessionActivity } from '@/hooks/useSessionActivity';
-import { usePassiveSessionMetadata } from '@/hooks/useTaskCenterData';
+import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import { formatTime } from '@/utils/taskCenterUtils';
 import { isLeaderEmployee } from '../../../shared/leaderEmployee';
 import { stripSystemWrapper } from '../../../shared/sessionTitle';
-import type { EmployeeRecord } from '../../../shared/types/employee';
 
 type MemberStatus = Capsule['status'] | 'completed' | 'idle';
 
@@ -27,20 +29,35 @@ function resolveMemberStatus(
   return activity === 'completed' ? 'completed' : 'idle';
 }
 
-const STATUS_TONE: Record<MemberStatus, string> = {
-  needs_you: 'rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 font-medium text-[var(--accent-text)]',
-  error: 'text-[var(--error)]',
-  working: 'text-[var(--ink-secondary)]',
-  waiting_agents: 'text-[var(--ink-muted)]',
-  waiting_external: 'text-[var(--ink-muted)]',
-  completed: 'text-[var(--success)]',
-  idle: 'text-[var(--ink-muted)]',
-};
+const RECENT_MS = 30 * 60_000;
+const key = 'workspaceFiles.directory.teamBoard';
 
-/**
- * Live projection of the current team. Mounted only while its tab is visible,
- * and fed exclusively by app-level stores that already push their own changes.
- */
+function publicText(raw = '') {
+  const text = stripSystemWrapper(raw).trim();
+  if (/^(?:<|&lt;|[$>{[]|#!|(?:powershell|pwsh|cmd|bash|node|npm|git|cargo)\s)|agenteam-session-event|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|[a-z]:[\\/]|(?:^|\s)(?:~?\/(?=\S)|\\\\)|\x60\x60\x60/i.test(text)) return '';
+  return text;
+}
+
+function useBoardMatters(enabled: boolean) {
+  const [items, setItems] = useState<MatterRecord[]>([]);
+  useEffect(() => {
+    if (!enabled) return;
+    let generation = 0;
+    const refresh = async () => {
+      const request = ++generation;
+      const next = await matterList().catch(() => []);
+      if (request === generation) setItems(next);
+    };
+    const unsubscribe = subscribeMatterChanged(refresh);
+    void refresh();
+    return () => {
+      generation++;
+      unsubscribe();
+    };
+  }, [enabled]);
+  return items;
+}
+
 export function TeamBoard({
   agentDir,
   teamAgentIds,
@@ -58,7 +75,7 @@ export function TeamBoard({
   const capsules = useEmployeeCapsules(employees);
   const [now, setNow] = useState(() => new Date());
 
-  // Keeps "today / yesterday" labels right across midnight; reads no data.
+  // Re-evaluate recency and decision expiry without polling the store.
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), CLOCK_TICK_MS);
     return () => clearInterval(timer);
@@ -71,6 +88,11 @@ export function TeamBoard({
       ...team.filter((employee) => !isLeaderEmployee(employee)),
     ];
   }, [employees, teamAgentIds]);
+
+  const { sessions } = usePassiveWorkspaceSessions([agentDir]);
+  const byId = useMemo(() => new Map(sessions.map(item => [item.id, item])), [sessions]);
+  const matters = useBoardMatters(members.length > 1);
+  const [expanded, setExpanded] = useState(false);
 
   if (members.length <= 1) {
     return (
@@ -86,110 +108,95 @@ export function TeamBoard({
 
   const rows = members.map((employee) => {
     const capsule = capsules[employee.activeSessionId];
+    const session = byId.get(employee.activeSessionId);
+    const time = session?.lastActiveAt || employee.updatedAt;
     return {
-      employee,
+      employee, session, time, age: now.getTime() - Date.parse(time),
       count: capsule?.count ?? 0,
       status: resolveMemberStatus(activity.get(employee.activeSessionId), capsule),
     };
   });
-  const working = rows.filter((row) => row.status === 'working').length;
-  const awaiting = rows.filter((row) => row.status === 'needs_you').length;
+  const recent = new Set(rows.filter(row => row.status === 'completed' && row.age >= 0 && row.age <= RECENT_MS)
+    .sort((a, b) => a.age - b.age).slice(0, 3));
+  const history = rows.filter(row => row.status === 'idle' || (row.status === 'completed' && !recent.has(row)));
+  const active = rows.filter(row => !history.includes(row));
+  const decisions = matters.flatMap(matter => {
+    if (!teamAgentIds.includes(matter.teamId) || matter.confidenceTier !== 'confirmed'
+      || matter.status !== 'needs_me' || (matter.snoozedUntilMs ?? 0) > now.getTime()) return [];
+    const decision = matter.decisions.find(item => item.status === 'pending' || item.status === 'confirming');
+    if (!decision || decision.status !== 'pending' || (decision.expiresAtMs ?? Infinity) <= now.getTime()) return [];
+    const source = decision.sourceSessionId || matter.sourceAnchor?.sessionId;
+    const member = members.find(person => person.activeSessionId === source)
+      ?? members.find(person => capsules[person.activeSessionId]?.matterId === matter.id
+        && capsules[person.activeSessionId]?.status === 'needs_you')
+      ?? members.find(person => person.id === matter.ownerEmployeeId);
+    if (!member) return [];
+    return [{ id: matter.id, member, target: source || member.activeSessionId,
+      prompt: publicText(decision.prompt) || publicText(matter.title) || t(`${key}.status.needs_you`) }];
+  });
+  const working = rows.filter(row => row.status === 'working').length;
+  const waiting = new Set(rows.filter(row => row.status === 'needs_you').map(row => row.employee.id));
+  for (const item of decisions) waiting.add(item.member.id);
+
+  function renderMember({ employee, session, time, status, count }: typeof rows[number], compact: boolean) {
+    const leader = isLeaderEmployee(employee);
+    const Icon = leader ? TeamIcon : UserIcon;
+    const current = employee.activeSessionId === sessionId;
+    const model = session?.model || employee.defaultTarget?.model;
+    const label = t(`${key}.status.${status}`, { count });
+    const preview = publicText(session?.lastMessagePreview);
+    return (
+      <button type="button" key={employee.id} data-member-kind={leader ? 'leader' : 'member'}
+        data-member-status={status} aria-current={current || undefined}
+        onClick={() => { if (!current) onOpenSession?.(employee.activeSessionId, employee.name); }}
+        className={`block w-full border-t border-[var(--line)] text-left text-sm text-[var(--ink)] focus-visible:outline-offset-[-2px] ${compact ? 'py-2' : 'py-[13px]'} ${current ? 'cursor-default' : 'hover:bg-[var(--hover-bg)]'}`}>
+        <span className="flex items-center gap-[9px]">
+          {model ? <ModelVendorIcon modelId={model} className="size-[18px] shrink-0" /> : <Icon className="size-[18px] shrink-0" />}
+          <span className="min-w-0 flex-1 truncate font-semibold" title={employee.name}>{employee.name}</span>
+          <span className="shrink-0 text-xs tabular-nums text-[var(--ink-muted)]">{compact ? label : formatTime(time, now)}</span>
+        </span>
+        {!compact && (
+          <span className="ml-[27px] mt-[5px] flex items-start justify-between gap-2.5 text-[var(--ink-secondary)]">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <span className={status === 'working' && preview ? 'sr-only' : status === 'error' ? 'text-[var(--error)]' : ''}>{label}</span>
+              {preview && <span className={status === 'working' ? 'line-clamp-2' : 'mt-1 line-clamp-2'} title={preview}>{preview}</span>}
+            </span>
+            {!current && onOpenSession && <span className="shrink-0 text-[var(--accent-text)]">{t(`${key}.locate`)}</span>}
+          </span>
+        )}
+      </button>
+    );
+  }
 
   return (
     <div data-testid="team-board" className="flex h-full min-h-0 flex-col">
-      <div
-        data-testid="team-board-summary"
-        className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-2 pt-3 text-xs text-[var(--ink-muted)]"
-      >
-        <span>{t('workspaceFiles.directory.teamBoard.members', { count: members.length })}</span>
-        <span>{t('workspaceFiles.directory.teamBoard.working', { count: working })}</span>
-        <span className={awaiting > 0 ? 'font-medium text-[var(--accent-text)]' : ''}>
-          {t('workspaceFiles.directory.teamBoard.awaiting', { count: awaiting })}
-        </span>
+      <div data-testid="team-board-summary" className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 px-4 pb-2.5 pt-3 text-xs text-[var(--ink-secondary)]">
+        <span>{t(`${key}.members`, { count: members.length })}</span>
+        <span>{t(`${key}.working`, { count: working })}</span>
+        <span>{t(`${key}.awaiting`, { count: waiting.size })}</span>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-3 pb-3 pt-1">
-        {rows.map(({ employee, status, count }) => (
-          <MemberCard
-            key={employee.id}
-            agentDir={agentDir}
-            employee={employee}
-            status={status}
-            waitingCount={count}
-            isCurrent={employee.activeSessionId === sessionId}
-            now={now}
-            onOpenSession={onOpenSession}
-          />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[18px] pb-3">
+        {decisions.map(({ id, member, target, prompt }) => (
+          <button type="button" key={id} data-testid="board-decision" disabled={!onOpenSession || target === sessionId}
+            onClick={() => onOpenSession?.(target, member.name)}
+            className="block w-full border-t border-[var(--line)] pb-3.5 pt-3 text-left text-sm text-[var(--ink)]">
+            <span className="flex items-start gap-2 font-medium [overflow-wrap:anywhere]">
+              <span aria-hidden className="mt-1.5 size-[7px] shrink-0 rounded-full bg-[var(--error)]" />
+              {prompt}
+            </span>
+            {onOpenSession && target !== sessionId && <span className="ml-[15px] mt-2.5 inline-flex h-8 items-center rounded-lg border border-[var(--line)] px-3 hover:bg-[var(--hover-bg)]">{t(`${key}.decide`)}</span>}
+          </button>
         ))}
+        {active.length > 0 && <section aria-label={t(`${key}.active`)}>{active.map(row => renderMember(row, false))}</section>}
+        {history.length > 0 && (
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
+            className="flex w-full items-center justify-between border-t border-[var(--line)] py-3 text-sm text-[var(--ink-secondary)] hover:text-[var(--ink)]">
+            {t(`${key}.history`, { count: history.length })}
+            <span aria-hidden>{expanded ? '−' : '+'}</span>
+          </button>
+        )}
+        {expanded && history.map(row => renderMember(row, true))}
       </div>
     </div>
-  );
-}
-
-function MemberCard({
-  agentDir,
-  employee,
-  status,
-  waitingCount,
-  isCurrent,
-  now,
-  onOpenSession,
-}: {
-  agentDir: string;
-  employee: EmployeeRecord;
-  status: MemberStatus;
-  waitingCount: number;
-  isCurrent: boolean;
-  now: Date;
-  onOpenSession?: (sessionId: string, title: string) => void;
-}) {
-  const { t } = useTranslation('chat');
-  const session = usePassiveSessionMetadata(agentDir, employee.activeSessionId);
-  const leader = isLeaderEmployee(employee);
-  const MemberIcon = leader ? TeamIcon : UserIcon;
-  const preview = stripSystemWrapper(session?.lastMessagePreview ?? '');
-  // Machine-to-machine envelopes are not something a person can read.
-  const action = preview.startsWith('<') ? '' : preview;
-  const role = employee.roleTitle?.trim();
-  const detail = action || (role !== employee.name ? role : '');
-
-  return (
-    <button
-      type="button"
-      data-member-kind={leader ? 'leader' : 'member'}
-      data-member-status={status}
-      aria-current={isCurrent || undefined}
-      onClick={() => {
-        if (!isCurrent) onOpenSession?.(employee.activeSessionId, employee.name);
-      }}
-      className={`flex w-full shrink-0 items-start gap-2.5 rounded-[var(--radius-lg)] border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-border)]/30 ${
-        isCurrent
-          ? 'cursor-default border-[var(--line)] bg-[var(--paper-inset)]'
-          : 'border-[var(--line-subtle)] hover:border-[var(--line)] hover:bg-[var(--hover-bg)]'
-      }`}
-    >
-      <MemberIcon
-        className={`mt-0.5 h-4 w-4 shrink-0 ${leader ? 'text-[var(--accent-warm)]' : 'text-[var(--ink-muted)]'}`}
-      />
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]" title={employee.name}>
-            {employee.name}
-          </span>
-          <span className={`inline-flex shrink-0 items-center gap-1 text-xs ${STATUS_TONE[status]}`}>
-            {status === 'working' && (
-              <LoaderIcon className="h-3 w-3 animate-spin motion-reduce:animate-none" />
-            )}
-            {status === 'error' && <AlertIcon className="h-3 w-3" />}
-            {t(`workspaceFiles.directory.teamBoard.status.${status}`, { count: waitingCount })}
-          </span>
-        </span>
-        <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-[var(--ink-muted)]">
-          <span className="min-w-0 flex-1 truncate" title={detail || undefined}>{detail}</span>
-          <span className="shrink-0">
-            {formatTime(session?.lastActiveAt ?? employee.updatedAt, now)}
-          </span>
-        </span>
-      </span>
-    </button>
   );
 }
