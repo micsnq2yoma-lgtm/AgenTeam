@@ -30,6 +30,7 @@ import {
   buildSynthesizerSeat,
   evaluatePeerReviewSend,
   resolveAdvisoryTeamCandidates,
+  getPeerReviewPreferences,
   updatePeerReviewPreferences,
   usePeerReviewPreferences,
   type AdvisoryTeamCandidate,
@@ -79,7 +80,7 @@ export interface PeerReviewComposerState {
   closeSetup: () => void;
   openDrawer: () => void;
   closeDrawer: () => void;
-  linkTeam: (teamId: string, roundMode?: PeerReviewRoundMode) => void;
+  linkTeam: (teamId: string, roundMode?: PeerReviewRoundMode, ids?: string[]) => void;
   startReviewForPrompt: (
     text: string,
     opts?: { launch?: InitialMessage['peerReview']; hasAttachments?: boolean; isDecisionTurn?: boolean },
@@ -255,13 +256,15 @@ export function usePeerReviewComposer(
     updatePeerReviewPreferences({ roundMode: next });
   }, []);
 
-  const linkTeam = useCallback((teamId: string, roundMode?: PeerReviewRoundMode) => {
+  const linkTeam = useCallback((teamId: string, roundMode?: PeerReviewRoundMode, ids?: string[]) => {
     updatePeerReviewPreferences({
       linkedTeamId: teamId,
+      ...(ids && { seatsByTeam: { ...getPeerReviewPreferences().seatsByTeam, [teamId]: ids } }),
       ...(pinAfterSetup ? { pinned: true } : {}),
       ...(roundMode ? { roundMode } : {}),
     });
     setPinAfterSetup(false);
+    setDrawerOpen(false);
     setSetupOpen(false);
     setArmedState(true);
   }, [pinAfterSetup]);
@@ -313,6 +316,7 @@ export function usePeerReviewComposer(
               teamId: linkedCandidate.teamId,
               roundMode: opts?.launch?.roundMode ?? prefs.roundMode,
               seats: candidate.snapshot.seats,
+              selectedSeatEmployeeIds: candidate.snapshot.seats.map(s => s.employeeId),
             },
             contextPacket,
             advisoryTeamWorkspacePath: linkedCandidate.workspacePath,

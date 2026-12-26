@@ -1453,44 +1453,34 @@
       "heterogeneous_multi_model": "Different model families"
     },
     "toggle": {
-      "off": "Turn off review",
+      "off": "Close",
       "oneshot": "This turn", "locked": "Pinned", "running": "Reviewing",
       "advisor": "{{vendor}} advisor",
-      "pin": "Keep on",
-      "unpin": "Stop keeping on",
       "attachments": "Reviews don't support attachments yet. Remove them to send",
       "busy": "A review is already running"
     },
-    "chip": {
-      "linked": "Using",
-      "configure": "Configure"
-    },
     "setup": {
+      "effort": { "low": "Low", "medium": "Medium", "high": "High" },
+      "other": "Other members (off by default): {{names}}",
+      "minimum": "Select at least 2 reviewers",
+      "skip": "Off",
       "title": "Create advisory team",
       "lead": "Advisory team lead",
-      "leadHint": "Synthesis, uses the current model",
-      "optional": "Optional",
+      "leadHint": "Summary · Current model",
       "thinking": "Thinking",
-      "model": "Model",
       "rounds": "Review rounds",
-      "calls": "{{total}} model calls per question ({{seats}} seats × {{rounds}} rounds + synthesis)",
+      "calls": "{{total}} calls per question ({{seats}} × {{rounds}} + summary) · Read-only",
       "create": "Create team and turn on",
-      "creating": "Creating",
-      "linkExisting": "Link an existing advisory team",
-      "createNew": "Create a new advisory team",
+      "linkExisting": "Link existing team",
       "team": "Team",
-      "link": "Link and turn on",
-      "linking": "Linking",
-      "addGuardrail": "Enable the no-code-writes guardrail for {{names}}",
-      "noTeam": "No advisory team to link"
+      "link": "Link and turn on"
     },
     "drawer": {
+      "switchTeam": "Switch team",
       "add": "Add seat",
       "title": "Configure advisory team",
-      "seats": "Seats",
-      "builtin": "The review process is managed by the system.",
-      "save": "Save",
-      "saving": "Saving"
+      "builtin": "{{total}} calls · Built-in rules · Read-only",
+      "save": "Save"
     },
     "progress": {
       "phases": {

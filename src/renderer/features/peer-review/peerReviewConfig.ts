@@ -28,6 +28,7 @@ export interface PeerReviewPreferences {
   linkedTeamId: string | null;
   roundMode: PeerReviewRoundMode;
   pinned: boolean;
+  seatsByTeam?: Record<string, string[]>;
 }
 
 const STORAGE_KEY = 'agenteam.peerReview.preferences.v1';
@@ -56,6 +57,8 @@ function readStoredPreferences(): PeerReviewPreferences {
           : null,
       roundMode: parsed.roundMode === 'one_round' ? 'one_round' : 'two_round',
       pinned: parsed.pinned === true,
+      seatsByTeam: Object.fromEntries(Object.entries(parsed.seatsByTeam ?? {}).filter(([, ids]) =>
+        Array.isArray(ids) && ids.every(id => typeof id === 'string'))),
     };
   } catch {
     return { ...DEFAULT_PREFERENCES };
@@ -87,6 +90,7 @@ export function updatePeerReviewPreferences(
     linkedTeamId:
       patch.linkedTeamId !== undefined ? patch.linkedTeamId : cachedPrefs.linkedTeamId,
     roundMode: patch.roundMode ?? cachedPrefs.roundMode,
+    seatsByTeam: patch.seatsByTeam ?? cachedPrefs.seatsByTeam,
     pinned: patch.pinned !== undefined ? patch.pinned : cachedPrefs.pinned,
   };
   writeStoredPreferences(next);
@@ -137,7 +141,6 @@ export interface AdvisoryTeamCandidate {
   employees: EmployeeRecord[];
   moderatorEmployee: EmployeeRecord | null;
   snapshot: PeerReviewSeatSnapshotResult;
-  missingGuardrailEmployees: EmployeeRecord[];
 }
 
 function matchesTeamIdentity(
@@ -187,13 +190,7 @@ export function resolveAdvisoryTeamCandidates(params: {
     });
     if (snapshot.seats.length === 0) continue;
 
-
-    const missingGuardrailEmployees = teamEmployees.filter(
-      (emp) =>
-
-        emp.coordinatorGuardrails?.forbidDirectCodeWrites !== true,
-    );
-    const moderatorEmployee = teamEmployees.find((emp) => isModeratorSeat(emp) || isLeaderEmployee(emp)) ?? null;
+    const moderatorEmployee = teamEmployees.find(isLeaderEmployee) ?? teamEmployees.find(isModeratorSeat) ?? null;
     const templateId = (agent as { templateId?: string } | undefined)?.templateId;
     const isAdvisoryTemplate =
       templateId === ADVISORY_TEAM_TEMPLATE_ID ||
@@ -208,7 +205,6 @@ export function resolveAdvisoryTeamCandidates(params: {
       employees: teamEmployees,
       moderatorEmployee,
       snapshot,
-      missingGuardrailEmployees,
     });
   }
 
@@ -346,4 +342,10 @@ export function evaluatePeerReviewSend(params: {
     return { kind: 'reject', reasonKey: 'peerReview.toggle.attachments' };
   }
   return { kind: 'start_review' };
+}
+
+export function selectedReviewIds(team: AdvisoryTeamCandidate) {
+  const saved = cachedPrefs.seatsByTeam?.[team.teamId];
+  if (!Array.isArray(saved)) return team.snapshot.seats.map(s => s.employeeId);
+  return team.employees.filter(e => e.id !== team.moderatorEmployee?.id && saved.includes(e.id)).map(e => e.id);
 }
