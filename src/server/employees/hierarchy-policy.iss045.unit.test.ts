@@ -591,9 +591,9 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
       expect(c3.response.error?.code).toBe('OWNER_REQUIRED');
 
       const ledgerAfterTurn1 = readHierarchyLedger({ homeDir });
-      const turn1Key = `turn:${lead.teamAgentId}:turn-live-prod-1`;
+      const turn1Key = `turn:${lead.activeSessionId}:turn-live-prod-1`;
       expect(Object.keys(ledgerAfterTurn1.scopes)).toEqual([turn1Key]);
-      expect(ledgerAfterTurn1.scopes[turn1Key]?.dispatchedWorkers).toHaveLength(2);
+      expect(ledgerAfterTurn1.scopes[turn1Key]?.distinctWorkers).toHaveLength(2);
 
       // Switching to next live turn 'turn-live-prod-2' resets per-turn scope -> allowed!
       currentTurnId = 'turn-live-prod-2';
@@ -604,8 +604,8 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
       );
       expect(nextTurnCall.status).toBe(200);
       const ledgerAfterTurn2 = readHierarchyLedger({ homeDir });
-      const turn2Key = `turn:${lead.teamAgentId}:turn-live-prod-2`;
-      expect(ledgerAfterTurn2.scopes[turn2Key]?.dispatchedWorkers).toHaveLength(1);
+      const turn2Key = `turn:${lead.activeSessionId}:turn-live-prod-2`;
+      expect(ledgerAfterTurn2.scopes[turn2Key]?.distinctWorkers).toHaveLength(1);
     } finally {
       __resetRegisteredExecutionTurnIdForTest();
       if (prevDataDir === undefined) delete process.env.AGENTEAM_DATA_DIR;

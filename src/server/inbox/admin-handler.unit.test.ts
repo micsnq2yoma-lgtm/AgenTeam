@@ -24,6 +24,7 @@ vi.mock("../employees/employee-store", () => ({
 }));
 vi.mock("../session-engine/activity-reporter", () => ({
   flushPendingSessionActivityReports: mocks.flushPendingSessionActivityReports,
+  getRegisteredExecutionTurnId: () => undefined,
 }));
 
 import { buildTurnMeta } from "./drain-handler";
