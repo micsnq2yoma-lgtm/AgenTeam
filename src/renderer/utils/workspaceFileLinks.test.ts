@@ -367,3 +367,65 @@ describe('document paths crossing the workspace', () => {
     expect(resolveFileLinkTarget('docs\\..\\..\\outside.md', 'C:\\work', 'native')).toEqual({ scope: 'local', path: 'C:/work/docs\\..\\..\\outside.md' });
   });
 });
+
+describe('Windows drive paths with a leading slash (Antigravity ACP on Windows)', () => {
+  const WINDOWS_WORKSPACE = 'C:\\Users\\me\\work';
+
+  it('resolves an in-workspace "/C:/..." path to a workspace target', () => {
+    expect(resolveFileActionTarget('/C:/Users/me/work/docs/Guide.md', WINDOWS_WORKSPACE)).toEqual({
+      scope: 'workspace',
+      path: 'docs/Guide.md',
+    });
+    expect(resolveFileActionTarget('/C:/Users/me/work/docs/Guide.md', 'C:/Users/me/work')).toEqual({
+      scope: 'workspace',
+      path: 'docs/Guide.md',
+    });
+    expect(resolveFileActionTarget('/C:/Users/me/work/src/a.ts', 'c:/Users/me/Work')).toEqual({
+      scope: 'workspace',
+      path: 'src/a.ts',
+    });
+  });
+
+  it('resolves an out-of-workspace "/D:/..." path to a local target without the leading slash', () => {
+    expect(resolveFileActionTarget('/D:/other/a.txt', WINDOWS_WORKSPACE)).toEqual({
+      scope: 'local',
+      path: 'D:/other/a.txt',
+    });
+  });
+
+  it('normalizes "/C:/..." through the other workspace path helpers', () => {
+    expect(resolveAgainstWorkspace('/C:/Users/me/work/audio/x.mp3', WINDOWS_WORKSPACE))
+      .toBe('C:/Users/me/work/audio/x.mp3');
+    expect(toWorkspaceRelativePath('/C:/Users/me/work/a.txt', WINDOWS_WORKSPACE)).toBe('a.txt');
+    expect(resolveActionPath('/C:/Users/me/work/a.txt', WINDOWS_WORKSPACE)).toBe('a.txt');
+    expect(resolveActionPath('/D:/other/a.txt', WINDOWS_WORKSPACE)).toBe('D:/other/a.txt');
+    expect(resolveFileLinkTarget('/C:/Users/me/work/src/a.ts#L3', WINDOWS_WORKSPACE)).toEqual({
+      scope: 'workspace',
+      path: 'src/a.ts',
+      initialLineNumber: 3,
+    });
+    expect(resolveFileLinkTarget('/D:/other/note.md', WINDOWS_WORKSPACE)).toEqual({
+      scope: 'local',
+      path: 'D:/other/note.md',
+    });
+  });
+
+  it('handles drive-root workspaces', () => {
+    expect(resolveFileActionTarget('/C:/a.md', 'C:/')).toEqual({ scope: 'workspace', path: 'a.md' });
+    expect(resolveFileActionTarget('/D:/other/a.md', 'C:/')).toEqual({ scope: 'local', path: 'D:/other/a.md' });
+  });
+
+  it('leaves POSIX absolute paths untouched', () => {
+    expect(resolveFileActionTarget('/Users/zhihu/Other/file.ts', WORKSPACE)).toEqual({
+      scope: 'local',
+      path: '/Users/zhihu/Other/file.ts',
+    });
+    expect(resolveAgainstWorkspace('/Users/zhihu/Other/x.mp3', WORKSPACE))
+      .toBe('/Users/zhihu/Other/x.mp3');
+    expect(resolveFileActionTarget(`${WORKSPACE}/CLAUDE.md`, WORKSPACE)).toEqual({
+      scope: 'workspace',
+      path: 'CLAUDE.md',
+    });
+    expect(resolveActionPath('/etc/passwd', WORKSPACE)).toBe('/etc/passwd');
+  });
+});

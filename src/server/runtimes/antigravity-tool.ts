@@ -1,5 +1,6 @@
 import type { ToolCallUpdate } from '@agentclientprotocol/sdk/unstable';
 import { createPatch } from 'diff';
+import { normalizeWindowsDriveLeadingSlash } from '../../shared/workspacePath';
 import type { ToolWatchdogHint } from './types';
 
 const nativeToolNames: ReadonlyMap<string, string> = new Map([
@@ -108,13 +109,17 @@ export function presentAntigravityTool(tool: ToolCallUpdate, mcpServerIds: reado
   const location = tool.locations?.[0];
   const changes = tool.content?.flatMap((part) => {
     if (part.type !== 'diff') return [];
+    // ACP on Windows reports drive paths as "/C:/..." — normalize before it
+    // reaches the renderer's workspace/local target resolver.
+    const path = normalizeWindowsDriveLeadingSlash(part.path);
     // FilePatch's shared wire format uses raw file contents for additions and deletions.
-    if (part.oldText == null) return [{ path: part.path, kind: 'add', diff: part.newText }];
-    if (tool.kind === 'delete') return [{ path: part.path, kind: 'delete', diff: part.oldText }];
-    return [{ path: part.path, kind: 'update', diff: createPatch(part.path, part.oldText, part.newText) }];
+    if (part.oldText == null) return [{ path, kind: 'add', diff: part.newText }];
+    if (tool.kind === 'delete') return [{ path, kind: 'delete', diff: part.oldText }];
+    return [{ path, kind: 'update', diff: createPatch(path, part.oldText, part.newText) }];
   }) ?? [];
-  const filePath = string(args.Path ?? args.TargetFile ?? args.file_path)
+  const rawFilePath = string(args.Path ?? args.TargetFile ?? args.file_path)
     ?? location?.path ?? changes[0]?.path;
+  const filePath = rawFilePath ? normalizeWindowsDriveLeadingSlash(rawFilePath) : rawFilePath;
   const cwd = string(args.Cwd ?? args.WorkingDirectory ?? args.cwd);
 
   switch (toolName) {

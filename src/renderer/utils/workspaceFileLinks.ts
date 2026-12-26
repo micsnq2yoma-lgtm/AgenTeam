@@ -1,4 +1,7 @@
-import { normalizeWorkspacePathIdentity } from '../../shared/workspacePath';
+import {
+  normalizeWindowsDriveLeadingSlash,
+  normalizeWorkspacePathIdentity,
+} from '../../shared/workspacePath';
 
 export interface WorkspaceFileLinkTarget {
   path: string;
@@ -40,7 +43,9 @@ export function resolveFileLinkTarget(
   // Protocol/fragment syntax belongs to the encoded reference too. A decoded
   // filename such as `note:12.md` or `#note.md` is an ordinary native filename.
   if (!filePath && hasUnsupportedScheme(referencePath)) return null;
-  const localPath = filePath ?? (format === 'url' ? decodeUriLoose(referencePath) : referencePath);
+  const localPath = normalizeWindowsDriveLeadingSlash(
+    filePath ?? (format === 'url' ? decodeUriLoose(referencePath) : referencePath),
+  );
 
   const initialLineNumber = suffixLine ?? hashLine;
   const relativePath = workspace && !localPath.startsWith('~/') ? toWorkspaceRelativePath(localPath, workspace) : null;
@@ -74,7 +79,7 @@ export function resolveFileActionTarget(
   // Structured tool `file_path` values are native filenames, not Markdown
   // references. Preserve legal POSIX names such as `report:12` / `note#L3`
   // verbatim; only inline/Markdown references opt into line parsing above.
-  const path = rawPath?.trim();
+  const path = normalizeWindowsDriveLeadingSlash(rawPath?.trim() ?? '');
   if (!path || hasUnsupportedScheme(path)) return null;
   const workspaceRelative = workspacePath ? toWorkspaceRelativePath(path, workspacePath) : null;
   if (workspaceRelative) return { scope: 'workspace', path: workspaceRelative };
@@ -98,7 +103,7 @@ export function resolveAgainstWorkspace(
   rawPath: string,
   workspacePath: string | null | undefined,
 ): string | null {
-  const path = rawPath?.trim();
+  const path = normalizeWindowsDriveLeadingSlash(rawPath?.trim() ?? '');
   if (!path) return null;
   if (isAbsolutePath(path)) return path;
   const workspace = workspacePath?.trim();
@@ -156,12 +161,13 @@ export function fileUrlToPath(raw: string): string | null {
 
 /** Native document directory, preserving POSIX backslashes and root markers. */
 export function filePathDirname(path: string): string {
-  const index = isWindowsPath(path)
-    ? Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
-    : path.lastIndexOf('/');
+  const normalized = normalizeWindowsDriveLeadingSlash(path);
+  const index = isWindowsPath(normalized)
+    ? Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'))
+    : normalized.lastIndexOf('/');
   if (index < 0) return '';
-  if (index === 0 || (index === 2 && /^[A-Za-z]:/.test(path))) return path.slice(0, index + 1);
-  return path.slice(0, index);
+  if (index === 0 || (index === 2 && /^[A-Za-z]:/.test(normalized))) return normalized.slice(0, index + 1);
+  return normalized.slice(0, index);
 }
 
 /** Resolve a relative Markdown link at action time, keeping its DOM href intact
@@ -196,7 +202,7 @@ export function toWorkspaceRelativePath(rawPath: string | null | undefined, work
   // Total by construction: a path util must never throw on a missing path —
   // an uncaught throw here reaches the root error boundary and kills the whole
   // app. Callers (file-tool chips) can pass an undefined `file_path`.
-  const path = rawPath?.trim();
+  const path = normalizeWindowsDriveLeadingSlash(rawPath?.trim() ?? '');
   if (!path) return null;
 
   if (isAbsolutePath(path)) {
@@ -223,12 +229,13 @@ export function toWorkspaceRelativePath(rawPath: string | null | undefined, work
  * because the absolute form was sent straight to the rejecting resolver.
  */
 export function resolveActionPath(rawPath: string, workspacePath: string | null | undefined): string {
-  return (workspacePath ? toWorkspaceRelativePath(rawPath, workspacePath) : null) ?? rawPath;
+  const path = normalizeWindowsDriveLeadingSlash(rawPath);
+  return (workspacePath ? toWorkspaceRelativePath(path, workspacePath) : null) ?? path;
 }
 
 function absoluteToWorkspaceRelative(rawPath: string, rawWorkspace: string): string | null {
-  const path = stripTrailingSlash(normalizeSlashes(rawPath));
-  const workspace = stripTrailingSlash(normalizeSlashes(rawWorkspace));
+  const path = stripTrailingSlash(normalizeSlashes(normalizeWindowsDriveLeadingSlash(rawPath)));
+  const workspace = stripTrailingSlash(normalizeSlashes(normalizeWindowsDriveLeadingSlash(rawWorkspace)));
   const comparablePath = normalizeWorkspacePathIdentity(path);
   const comparableWorkspace = normalizeWorkspacePathIdentity(workspace);
 
@@ -264,11 +271,13 @@ function isAbsolutePath(rawPath: string): boolean {
 function normalizeSlashes(rawPath: string): string {
   // This is a native path boundary. Decoding here corrupts literal `%20` names
   // already decoded by the Markdown/file-URL boundary above.
-  return isWindowsPath(rawPath) ? rawPath.replace(/\\/g, '/') : rawPath;
+  const normalized = normalizeWindowsDriveLeadingSlash(rawPath);
+  return isWindowsPath(normalized) ? normalized.replace(/\\/g, '/') : normalized;
 }
 
 function isWindowsPath(path: string): boolean {
-  return /^[A-Za-z]:/.test(path) || path.startsWith('\\\\') || path.startsWith('//');
+  const normalized = normalizeWindowsDriveLeadingSlash(path);
+  return /^[A-Za-z]:/.test(normalized) || normalized.startsWith('\\\\') || normalized.startsWith('//');
 }
 
 function stripTrailingSlash(rawPath: string): string {

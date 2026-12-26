@@ -20,6 +20,20 @@
 // forgotten somewhere — exactly how #320 happened).
 
 /**
+ * Strip a stray leading POSIX slash from a Windows drive path
+ * (`/C:/Users/a.txt` → `C:/Users/a.txt`).
+ *
+ * Why: Antigravity ACP on Windows reports diff and location paths in this mixed
+ * form. Rust `PathBuf::is_absolute()` rejects `/C:/...` with "Path must be
+ * absolute", and workspace-prefix comparison treats it as a POSIX path outside
+ * the workspace. Only single-letter drive roots are touched, so POSIX
+ * `/Users/...` paths are unchanged.
+ */
+export function normalizeWindowsDriveLeadingSlash(path: string): string {
+  return path.replace(/^\/([A-Za-z]:[/\\].*)$/, '$1');
+}
+
+/**
  * Canonical lexical identity for a workspace path. Mirrors the Rust
  * `normalize_workspace_path_identity` in `src-tauri/src/workspace_path.rs`
  * unit tests for the authoritative cases).
