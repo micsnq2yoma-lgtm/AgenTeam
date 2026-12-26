@@ -38,6 +38,13 @@ describe('shouldBlockToolInPlanMode (#295 plan-mode hard gate)', () => {
     }
   });
 
+  it('allows exact managed browser result_read in plan mode while blocking sibling or untrusted MCP tools (ISS-047 D2-A)', () => {
+    expect(shouldBlockToolInPlanMode('mcp__agenteam-browser__result_read', 'plan')).toBe(false);
+    expect(shouldBlockToolInPlanMode('mcp__agenteam-browser__browser_snapshot', 'plan')).toBe(true);
+    expect(shouldBlockToolInPlanMode('mcp__agenteam-browser__browser_click', 'plan')).toBe(true);
+    expect(shouldBlockToolInPlanMode('mcp__playwright__result_read', 'plan')).toBe(true);
+  });
+
   it('never blocks control-transfer tools — they must reach the host for approval', () => {
     for (const tool of PLAN_MODE_HOST_INTERACTION_TOOLS) {
       expect(shouldBlockToolInPlanMode(tool, 'plan')).toBe(false);

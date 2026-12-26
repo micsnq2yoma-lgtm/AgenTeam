@@ -8,6 +8,7 @@ import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 
 import { BrowserContextRegistry } from './context-registry';
 import { verifyBrowserCapability, type VerifiedBrowserCapability } from './capability-client';
+import { BrowserOffloadProbe, isOffloadProbeEnabled } from './offload-probe';
 import { compileBrowserRuntimeSettings } from './runtime-settings';
 
 const MAX_MCP_REQUEST_BYTES = 4 * 1024 * 1024;
@@ -31,6 +32,8 @@ interface HostConnection {
 export interface PlaywrightBrowserHostDependencies {
   verifyCapability(token: string, signal?: AbortSignal): Promise<VerifiedBrowserCapability>;
   registry: BrowserContextRegistry;
+  offloadProbeEnabled?: boolean;
+  offloadProbe?: BrowserOffloadProbe;
 }
 
 export function bindAuthorizedWorkspaceRoot(server: Server, workspacePath: string): void {
@@ -178,6 +181,7 @@ async function readBoundedJsonBody(request: Request): Promise<
 
 export class PlaywrightBrowserHost {
   private readonly dependencies: PlaywrightBrowserHostDependencies;
+  private readonly offloadProbe: BrowserOffloadProbe;
   private readonly allowedHosts: string[];
   private readonly connections = new Map<string, HostConnection>();
   private readonly pendingConnections = new Set<HostConnection>();
@@ -201,7 +205,14 @@ export class PlaywrightBrowserHost {
       registry,
       ...dependencies,
     };
+    this.offloadProbe = dependencies.offloadProbe ?? new BrowserOffloadProbe({
+      enabled: isOffloadProbeEnabled(dependencies.offloadProbeEnabled),
+    });
     this.allowedHosts = [`127.0.0.1:${httpPort}`];
+  }
+
+  getOffloadProbe(): BrowserOffloadProbe {
+    return this.offloadProbe;
   }
 
   async handleRequest(request: Request): Promise<Response> {
@@ -441,7 +452,16 @@ export class PlaywrightBrowserHost {
   /** Product policy at the public MCP transport boundary, including batches. */
   private bindManagedTransport(connection: HostConnection): void {
     const { transport } = connection;
-    const pending = new Map<string | number, { method: string; acquisition?: AbortController }>();
+    const pending = new Map<
+      string | number,
+      {
+        method: string;
+        acquisition?: AbortController;
+        toolName?: string;
+        hasFilenameArg?: boolean;
+        startedAtMs?: number;
+      }
+    >();
     const onmessage = transport.onmessage;
     const send = transport.send.bind(transport);
     transport.send = async (message, options) => {
@@ -454,6 +474,21 @@ export class PlaywrightBrowserHost {
             ...message,
             result: { ...message.result, tools: message.result.tools.filter(tool => tool.name !== 'browser_install') },
           };
+        }
+        // ISS-047 PR 2: Default-off measurement-only probe. Never mutates `message`.
+        if (
+          this.offloadProbe.enabled &&
+          request?.method === 'tools/call' &&
+          request.toolName &&
+          'result' in message
+        ) {
+          this.offloadProbe.observeToolResult({
+            productSessionId: connection.binding.productSessionId,
+            toolName: request.toolName,
+            hasFilenameArg: request.hasFilenameArg === true,
+            result: message.result,
+            durationMs: request.startedAtMs !== undefined ? Date.now() - request.startedAtMs : 0,
+          });
         }
       }
       await send(message, options);
@@ -475,7 +510,21 @@ export class PlaywrightBrowserHost {
       }
       if ('method' in message && 'id' in message) {
         const acquisition = message.method === 'tools/call' ? new AbortController() : undefined;
-        pending.set(message.id, { method: message.method, acquisition });
+        let toolName: string | undefined;
+        let hasFilenameArg: boolean | undefined;
+        let startedAtMs: number | undefined;
+        if (this.offloadProbe.enabled && message.method === 'tools/call') {
+          toolName = typeof message.params?.name === 'string' ? message.params.name : undefined;
+          const rawArgs =
+            message.params?.arguments &&
+            typeof message.params.arguments === 'object' &&
+            !Array.isArray(message.params.arguments)
+              ? (message.params.arguments as Record<string, unknown>)
+              : undefined;
+          hasFilenameArg = typeof rawArgs?.filename === 'string' && rawArgs.filename.trim().length > 0;
+          startedAtMs = Date.now();
+        }
+        pending.set(message.id, { method: message.method, acquisition, toolName, hasFilenameArg, startedAtMs });
         // Notifications can follow this request in the same batch, before
         // Protocol dispatch reaches the lazy Context getter. Keep the signal
         // until the tool replies so that cancellation cannot be forgotten.
@@ -561,6 +610,7 @@ export class PlaywrightBrowserHost {
     await Promise.all([...candidates]
       .filter(connection => connection.binding.productSessionId === productSessionId)
       .map(connection => this.retireConnection(connection)));
+    this.offloadProbe.releaseSession(productSessionId);
     await this.dependencies.registry.closeSessionContext(productSessionId);
   }
 

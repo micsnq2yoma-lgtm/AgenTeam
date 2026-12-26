@@ -53,6 +53,7 @@
  */
 
 import type { PermissionMode } from '../../shared/config-types';
+import { isTrustedManagedReadbackTool } from './managed-readback-policy';
 
 /**
  * The live permission-mode union the sidecar mirror uses. agent-session.ts
@@ -121,10 +122,15 @@ export function isPlanModeInEffect(localMode: string, hookMode: string | undefin
  * `mode` is typed as `string` so this leaf module carries no dependency on
  * agent-session.ts's `PermissionMode` union; only the `'plan'` literal matters.
  */
-export function shouldBlockToolInPlanMode(toolName: string, mode: string): boolean {
+export function shouldBlockToolInPlanMode(
+  toolName: string,
+  mode: string,
+  mcpServerId?: string,
+): boolean {
   if (mode !== 'plan') return false;
   if ((PLAN_MODE_HOST_INTERACTION_TOOLS as readonly string[]).includes(toolName)) return false;
   if ((PLAN_MODE_READONLY_TOOLS as readonly string[]).includes(toolName)) return false;
+  if (isTrustedManagedReadbackTool(toolName, mcpServerId)) return false;
   return true;
 }
 
