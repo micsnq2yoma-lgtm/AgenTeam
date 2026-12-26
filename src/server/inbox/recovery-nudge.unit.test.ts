@@ -378,9 +378,9 @@ describe('deliverInboxReply production recovery-nudge wiring', () => {
     markInboxRequestDispatched(originalId, 'accepted');
 
     // 2. Mock /api/inbox/deliver forwards directly into real handleInboxDrain + admitRequest.
-    let recoveryMsg: PendingInboxMessage | null = null;
+    const capturedRecoveryMsgs: PendingInboxMessage[] = [];
     const srv = await startMockDeliverServer(async (req) => {
-      recoveryMsg = req.message;
+      capturedRecoveryMsgs.push(req.message);
       const drainRes = await handleInboxDrain(
         [req.message],
         async (_text, meta) => {
@@ -411,14 +411,16 @@ describe('deliverInboxReply production recovery-nudge wiring', () => {
         { recoveryDataDir: tempDir, inspectTargetSafety: () => IDLE_SAFE },
       );
       expect(deliveredOk).toBe(true);
-      expect(recoveryMsg?.messageId).toBe(`${originalId}:recovery:1`);
-      expect(recoveryMsg?.replyToRequestMessageId).toBe(originalId);
+      expect(capturedRecoveryMsgs).toHaveLength(1);
+      const recoveryMsg = capturedRecoveryMsgs[0]!;
+      expect(recoveryMsg.messageId).toBe(`${originalId}:recovery:1`);
+      expect(recoveryMsg.replyToRequestMessageId).toBe(originalId);
       expect(injectedMetas).toHaveLength(2);
       expect(injectedMetas[1]?.originalMessageId).toBe(originalId);
 
       // 3. Replaying the exact same recovery message is idempotently deduplicated by SQLite admitRequest.
       const replayRes = await handleInboxDrain(
-        [recoveryMsg!],
+        [recoveryMsg],
         async (_text, meta) => {
           injectedMetas.push(meta);
           return { queued: true };
