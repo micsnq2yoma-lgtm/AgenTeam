@@ -141,7 +141,6 @@ export interface AdvisoryTeamCandidate {
   employees: EmployeeRecord[];
   moderatorEmployee: EmployeeRecord | null;
   snapshot: PeerReviewSeatSnapshotResult;
-  missingGuardrailEmployees: EmployeeRecord[];
 }
 
 function matchesTeamIdentity(
@@ -191,12 +190,6 @@ export function resolveAdvisoryTeamCandidates(params: {
     });
     if (snapshot.seats.length === 0) continue;
 
-
-    const missingGuardrailEmployees = teamEmployees.filter(
-      (emp) =>
-
-        emp.coordinatorGuardrails?.forbidDirectCodeWrites !== true,
-    );
     const moderatorEmployee = teamEmployees.find(isLeaderEmployee) ?? teamEmployees.find(isModeratorSeat) ?? null;
     const templateId = (agent as { templateId?: string } | undefined)?.templateId;
     const isAdvisoryTemplate =
@@ -212,7 +205,6 @@ export function resolveAdvisoryTeamCandidates(params: {
       employees: teamEmployees,
       moderatorEmployee,
       snapshot,
-      missingGuardrailEmployees,
     });
   }
 

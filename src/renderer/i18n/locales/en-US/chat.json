@@ -1456,14 +1456,8 @@
       "off": "Close",
       "oneshot": "This turn", "locked": "Pinned", "running": "Reviewing",
       "advisor": "{{vendor}} advisor",
-      "pin": "Keep on",
-      "unpin": "Stop keeping on",
       "attachments": "Reviews don't support attachments yet. Remove them to send",
       "busy": "A review is already running"
-    },
-    "chip": {
-      "linked": "Using",
-      "configure": "Configure"
     },
     "setup": {
       "effort": { "low": "Low", "medium": "Medium", "high": "High" },
@@ -1473,29 +1467,20 @@
       "title": "Create advisory team",
       "lead": "Advisory team lead",
       "leadHint": "Summary · Current model",
-      "optional": "Optional",
       "thinking": "Thinking",
-      "model": "Model",
       "rounds": "Review rounds",
       "calls": "{{total}} calls per question ({{seats}} × {{rounds}} + summary) · Read-only",
       "create": "Create team and turn on",
-      "creating": "Creating",
       "linkExisting": "Link existing team",
-      "createNew": "Create a new advisory team",
       "team": "Team",
-      "link": "Link and turn on",
-      "linking": "Linking",
-      "addGuardrail": "Enable the no-code-writes guardrail for {{names}}",
-      "noTeam": "No advisory team to link"
+      "link": "Link and turn on"
     },
     "drawer": {
       "switchTeam": "Switch team",
       "add": "Add seat",
       "title": "Configure advisory team",
-      "seats": "Seats",
       "builtin": "{{total}} calls · Built-in rules · Read-only",
-      "save": "Save",
-      "saving": "Saving"
+      "save": "Save"
     },
     "progress": {
       "phases": {

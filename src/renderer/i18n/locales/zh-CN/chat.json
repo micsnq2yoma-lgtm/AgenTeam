@@ -1456,14 +1456,8 @@
       "off": "关闭",
       "oneshot": "本轮", "locked": "常驻", "running": "评审中",
       "advisor": "{{vendor}} 顾问",
-      "pin": "常驻开启",
-      "unpin": "取消常驻",
       "attachments": "评审暂不支持附件，请移除后发送",
       "busy": "已有评审在进行"
-    },
-    "chip": {
-      "linked": "已复用",
-      "configure": "配置"
     },
     "setup": {
       "effort": { "low": "低", "medium": "中", "high": "高" },
@@ -1473,29 +1467,20 @@
       "title": "创建顾问团队",
       "lead": "顾问团队负责人",
       "leadHint": "汇总 · 沿用当前模型",
-      "optional": "可选",
       "thinking": "思考",
-      "model": "模型",
       "rounds": "评审轮次",
       "calls": "每次提问 {{total}} 次调用（{{seats}} 席 × {{rounds}} 轮 + 汇总） · 自动只读隔离",
       "create": "创建顾问团队并开启",
-      "creating": "创建中",
       "linkExisting": "关联已有团队",
-      "createNew": "新建顾问团队",
       "team": "团队",
-      "link": "关联并开启",
-      "linking": "关联中",
-      "addGuardrail": "为 {{names}} 启用禁止写代码护栏",
-      "noTeam": "没有可关联的顾问团队"
+      "link": "关联并开启"
     },
     "drawer": {
       "switchTeam": "切换团队",
       "add": "添加席位",
       "title": "配置顾问团队",
-      "seats": "席位",
       "builtin": "每次提问 {{total}} 次调用 · 内置规范 · 自动只读隔离",
-      "save": "保存",
-      "saving": "保存中"
+      "save": "保存"
     },
     "progress": {
       "phases": {

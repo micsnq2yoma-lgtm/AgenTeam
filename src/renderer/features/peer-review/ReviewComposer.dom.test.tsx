@@ -2,6 +2,7 @@ import { renderHook, act, cleanup, fireEvent, render, screen, waitFor } from '@t
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { provisionTeamFromTemplate } from '../team-templates/templateProvisioner';
 import { i18n } from '@/i18n';
+import { snapshotReviewTeam } from './reviewTeam';
 import { reviewRun, seat } from './peerReviewTestData';
 import { PeerReviewToggle } from './PeerReviewToggle';
 import { useReviewComposer } from './ReviewComposer';
@@ -275,4 +276,29 @@ it('keeps the conversation header outside the review overlay', async () => {
   fireEvent.click(screen.getByText('配置顾问团队'));
   const drawer = await screen.findByTestId('peer-review-config-drawer');
   expect(drawer.parentElement).toHaveStyle({top:'92px',height:'808px',left:'240px',width:'1200px'});
+});
+
+it('clears legacy pin on Close and reopens as a one-shot', async () => {
+  updatePeerReviewPreferences({ linkedTeamId: 'team', pinned: true });
+  render(<Harness />);
+  const trigger = screen.getByRole('button', { name: /常驻/ });
+  await waitFor(() => expect(trigger.querySelector('.peer-review-seats')).toBeTruthy());
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitem', { name: '关闭' }));
+  expect(trigger).toHaveAttribute('aria-pressed', 'false');
+  expect(JSON.parse(localStorage.getItem('agenteam.peerReview.preferences.v1')!).pinned).toBe(false);
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAccessibleName('多模型评审 · 本轮');
+});
+
+it('rejects a stale two-seat snapshot that resolves to just one reviewer', async () => {
+  updatePeerReviewPreferences({ linkedTeamId: 'team' });
+  const { result } = renderHook(() => useReviewComposer({
+    sessionId: null, workspacePath: '/work', messages: [],
+  }, send));
+  await waitFor(() => expect(result.current.review.linkedCandidate).toBeTruthy());
+  const team = result.current.review.linkedCandidate!;
+  await expect(snapshotReviewTeam({
+    ...team, employees: team.employees.filter(e => e.id !== '2'),
+  })).rejects.toThrow();
 });

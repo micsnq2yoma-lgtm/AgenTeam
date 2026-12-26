@@ -27,7 +27,7 @@ export async function snapshotReviewTeam(team: AdvisoryTeamCandidate) {
       };
     });
   const snapshot = buildPeerReviewSeatSpecs({ employees, explicitEmployeeIds });
-  if (!snapshot.seats.length) throw new Error();
+  if (snapshot.seats.length < 2) throw new Error();
   return {
     ...team,
     employees,

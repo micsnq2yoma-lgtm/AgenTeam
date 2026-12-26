@@ -22,7 +22,7 @@ export interface PeerReviewExecutionInput {
 }
 
 export interface PeerReviewStartBody extends PeerReviewExecutionInput {
-  request: CreatePeerReviewRunRequest & { selectedSeatEmployeeIds?: string[] };
+  request: CreatePeerReviewRunRequest;
 }
 
 export interface PeerReviewResumeBody extends PeerReviewExecutionInput {
