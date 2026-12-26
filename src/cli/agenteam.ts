@@ -6463,6 +6463,8 @@ export function buildRequestBody(
       if (flags.executor !== undefined) body.executor = flags.executor;
       if (flags.description !== undefined) body.description = flags.description;
       if (executionMode !== undefined) body.executionMode = executionMode;
+      const endConditions = buildTaskEndConditions(flags);
+      if (endConditions !== undefined) body.endConditions = endConditions;
       if (flags.runMode !== undefined) body.runMode = flags.runMode;
       if (flags.preselectedSessionId !== undefined) {
         body.preselectedSessionId = preselectedSessionId;

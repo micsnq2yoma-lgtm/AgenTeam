@@ -153,6 +153,37 @@ export function isTargetSafeForRecoveryNudge(snapshot: TargetInFlightSafetySnaps
   );
 }
 
+export type LiveTargetSafetyInspector = (
+  sessionId: string,
+) => TargetInFlightSafetySnapshot | Promise<TargetInFlightSafetySnapshot>;
+
+let registeredLiveTargetSafetyInspector: LiveTargetSafetyInspector | null = null;
+
+/**
+ * Register the host sidecar's live SessionEngine safety inspector.
+ * Kept in this leaf module so `inbox/reply-deliver` can query live session
+ * activity without creating a circular dependency on `session-engine`.
+ */
+export function registerLiveTargetSafetyInspector(
+  inspector: LiveTargetSafetyInspector | null,
+): void {
+  registeredLiveTargetSafetyInspector = inspector;
+}
+
+export async function inspectRegisteredTargetSafety(
+  sessionId: string,
+): Promise<TargetInFlightSafetySnapshot> {
+  if (!registeredLiveTargetSafetyInspector) {
+    return {
+      sessionIdle: false,
+      hasActiveTurn: true,
+      hasActiveExternalProcess: false,
+      hasRunningSubtasks: false,
+    };
+  }
+  return await registeredLiveTargetSafetyInspector(sessionId);
+}
+
 /**
  * Evaluate and atomically consume the single recovery nudge budget (<= 1 across restarts)
  * at a turn-settlement event.

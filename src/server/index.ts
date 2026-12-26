@@ -626,6 +626,37 @@ import {
 } from './session-engine';
 import { goalOrchestrator } from './session-engine';
 import { createTaskDispatchGuard } from './session-engine/task-turn-orchestrator';
+import { registerLiveTargetSafetyInspector } from './inbox/recovery-nudge';
+import { projectSessionActivity } from './session-engine/observation';
+
+registerLiveTargetSafetyInspector((sessionId: string) => {
+  const engine = getSessionEngine();
+  if (engine.getRuntimeIdentity().sessionId !== sessionId) {
+    return {
+      sessionIdle: false,
+      hasActiveTurn: true,
+      hasActiveExternalProcess: false,
+      hasRunningSubtasks: false,
+    };
+  }
+  const live = engine.getLiveSessionState();
+  const activity = projectSessionActivity(live);
+  const queued = engine.getQueuedWorkSnapshot?.() ?? [];
+  const hasActiveTurn =
+    live.isBusy
+    || live.sessionState === 'running'
+    || live.sessionState === 'starting'
+    || queued.length > 0;
+  const hasRunningSubtasks = live.hasBackgroundWork === true;
+  const hasActiveExternalProcess =
+    live.sessionState === 'running' || live.sessionState === 'starting';
+  return {
+    sessionIdle: activity === 'idle' && queued.length === 0,
+    hasActiveTurn,
+    hasActiveExternalProcess,
+    hasRunningSubtasks,
+  };
+});
 import { handleSessionEngineQueueRoute } from './routes/session-engine-queue';
 import { handleSessionEngineRuntimeRoute } from './routes/session-engine-runtime';
 import { handleSessionReadRoute } from './routes/session-read';
@@ -1595,6 +1626,13 @@ async function routeAdminApi(
   if (route === 'cron/stop')
     return await api.handleCronStop(
       payload as Parameters<typeof api.handleCronStop>[0],
+      {
+        kind: caller.kind,
+        sessionId:
+          caller.kind === 'internal'
+            ? getSessionEngine().getCurrentSessionContext().sessionId
+            : null,
+      },
     );
   if (route === 'cron/remove')
     return await api.handleCronDelete(
@@ -1838,6 +1876,13 @@ async function routeAdminApi(
   if (route === 'task/stop')
     return await api.handleTaskStop(
       payload as Parameters<typeof api.handleTaskStop>[0],
+      {
+        kind: caller.kind,
+        sessionId:
+          caller.kind === 'internal'
+            ? getSessionEngine().getCurrentSessionContext().sessionId
+            : null,
+      },
     );
   if (route === 'task/runs')
     return await api.handleTaskRuns(
