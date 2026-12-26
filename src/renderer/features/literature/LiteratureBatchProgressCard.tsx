@@ -1,11 +1,8 @@
+import './literatureCards.css';
+import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
 
-import {
-  DownloadIcon,
-  EditIcon,
-  FolderIcon,
-  MoreIcon,
-} from '@/components/icons';
+import { DownloadIcon, EditIcon, FolderIcon, MoreIcon } from '@/components/icons';
 import {
   getLiteratureFailureDisplay,
   summarizeLiteratureJobCounts,
@@ -13,7 +10,7 @@ import {
   type LiteratureJobRecord,
 } from '../../../shared/literatureV2';
 
-export type LiteratureBrowserClaimPhase = 'idle' | 'ask_consent' | 'watching';
+export type LiteratureBrowserClaimPhase = 'idle' | 'ask_consent' | 'watching' | 'manual';
 
 export interface LiteratureBatchProgressCardProps {
   job: LiteratureJobRecord;
@@ -26,6 +23,7 @@ export interface LiteratureBatchProgressCardProps {
   onResolveDisambiguation?: (itemId: string, candidateId: string | 'none') => void;
   onOpenSchoolLogin?: () => void;
   onOpenInUserBrowser?: () => void;
+  onStopClaim?: () => void;
   onConfirmDownloadsClaim?: (allowAutoClaim: boolean) => void;
   onSkipLoginItems?: () => void;
   onRecheckLogin?: () => void;
@@ -40,14 +38,6 @@ export interface LiteratureBatchProgressCardProps {
   ) => void;
   className?: string;
 }
-
-const ACTION_LABELS: Record<'retry' | 'login_institution' | 'open_original' | 'view_file', string> =
-  {
-    retry: '重试',
-    login_institution: '登录学校',
-    open_original: '打开原文',
-    view_file: '查看文件',
-  };
 
 function formatItemTitle(item: LiteratureJobItem): string {
   return item.title?.trim() || item.rawQuery;
@@ -66,16 +56,6 @@ function formatCandidateMeta(
   return parts.join(' · ');
 }
 
-function resolveFailureReason(item: LiteratureJobItem): string {
-  if (item.failureMessage?.trim()) return item.failureMessage.trim();
-  if (item.failureCode) {
-    return getLiteratureFailureDisplay(item.failureCode, {
-      retryAfterIso: item.retryAfterIso,
-    }).message;
-  }
-  return getLiteratureFailureDisplay('no_legal_free_fulltext').message;
-}
-
 function resolveFailureActions(
   item: LiteratureJobItem,
 ): readonly ('retry' | 'login_institution' | 'open_original' | 'view_file')[] {
@@ -85,15 +65,6 @@ function resolveFailureActions(
   }).suggestedActions.slice(0, 2);
 }
 
-/**
- * Slices 2C & 3: Unified batch paper download progress card.
- * - Direct-download papers run immediately without waiting on disambiguation or login.
- * - Disambiguation offers inline choice + "都不是" (never match percentages).
- * - Login-needed papers collapse into a single row with "登录学校" + "用我的浏览器打开"
- *   (including first-time Downloads folder auto-claim consent).
- * - Completed state displays "N 篇已入库", primary CTA "基于这些论文写综述", secondary
- *   "打开文献库", and itemized failure reasons with at most 2 actions per item.
- */
 export function LiteratureBatchProgressCard({
   job,
   hasDownloadsClaimConsent = false,
@@ -102,6 +73,7 @@ export function LiteratureBatchProgressCard({
   onResolveDisambiguation,
   onOpenSchoolLogin,
   onOpenInUserBrowser,
+  onStopClaim,
   onConfirmDownloadsClaim,
   onSkipLoginItems,
   onRecheckLogin,
@@ -113,10 +85,36 @@ export function LiteratureBatchProgressCard({
   onIssueAction,
   className,
 }: LiteratureBatchProgressCardProps) {
+  const { t } = useTranslation('chat', { keyPrefix: 'literatureCards' });
   const [ambigExpanded, setAmbigExpanded] = useState(false);
   const [loginListExpanded, setLoginListExpanded] = useState(false);
   const [browserClaimPhase, setBrowserClaimPhase] = useState<LiteratureBrowserClaimPhase>('idle');
   const [openMenu, setOpenMenu] = useState<'wait' | 'done' | null>(null);
+
+  function menuKeys(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      setOpenMenu(null);
+      event.currentTarget.querySelector('button')?.focus();
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:enabled'),
+    );
+    if (!items.length) return;
+    event.preventDefault();
+    const index = items.findIndex((button) => button === event.target);
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : event.key === 'ArrowDown'
+            ? index + 1
+            : index <= 0
+              ? items.length - 1
+              : index - 1;
+    items[next % items.length].focus();
+  }
 
   const counts = useMemo(() => summarizeLiteratureJobCounts(job.items), [job.items]);
 
@@ -132,10 +130,7 @@ export function LiteratureBatchProgressCard({
     () => job.items.filter((it) => it.status === 'rate_limited'),
     [job.items],
   );
-  const failedItems = useMemo(
-    () => job.items.filter((it) => it.status === 'failed'),
-    [job.items],
-  );
+  const failedItems = useMemo(() => job.items.filter((it) => it.status === 'failed'), [job.items]);
 
   const directActiveCount = counts.downloading + counts.queued;
   const directTotal = counts.completed + directActiveCount;
@@ -154,16 +149,16 @@ export function LiteratureBatchProgressCard({
 
   const handleConsentChoice = (allow: boolean) => {
     onConfirmDownloadsClaim?.(allow);
-    setBrowserClaimPhase('watching');
+    setBrowserClaimPhase(allow ? 'watching' : 'manual');
   };
 
   if (isCompleted) {
     return (
       <section
-        aria-label="下载完成汇总"
+        aria-label={t('done')}
         data-testid="literature-batch-card"
         data-job-status="completed"
-        className={`rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-xs ${className ?? ''}`}
+        className={`literature-inline rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
       >
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2.5">
           <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
@@ -171,78 +166,91 @@ export function LiteratureBatchProgressCard({
               aria-hidden="true"
               className="h-2 w-2 shrink-0 rounded-full bg-[var(--success)]"
             />
-            <span className="tabular-nums">{counts.completed} 篇已入库</span>
+            <span className="tabular-nums">{t('stored', { n: counts.completed })}</span>
           </span>
 
-          <div className="flex items-center gap-2">
-            <button disabled={!onWriteReview}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              disabled={!onWriteReview}
               type="button"
+              aria-label={t('reviewLabel')}
               data-testid="literature-write-review-btn"
               onClick={() => onWriteReview?.()}
-              className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-2.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
+              className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--button-primary-bg)] px-2.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
             >
               <EditIcon className="h-3.5 w-3.5" />
-              <span>基于这些论文写综述</span>
+              <span>{t('review')}</span>
             </button>
-            <button disabled={!onOpenLibrary}
+            <button
+              disabled={!onOpenLibrary}
               type="button"
               data-testid="literature-open-library-btn"
               onClick={() => onOpenLibrary?.()}
-              className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
+              className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
             >
-              打开文献库
+              {t('library')}
             </button>
 
-            <div className="relative inline-flex">
+            <div
+              className="relative inline-flex"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setOpenMenu(null);
+              }}
+              onKeyDown={menuKeys}
+            >
               <button
                 type="button"
-                aria-label="更多操作"
+                aria-label={t('more')}
+                aria-haspopup="menu"
                 aria-expanded={openMenu === 'done'}
                 onClick={() => setOpenMenu((prev) => (prev === 'done' ? null : 'done'))}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
               >
                 <MoreIcon className="h-4 w-4" />
               </button>
               {openMenu === 'done' && (
                 <div
                   role="menu"
-                  className="absolute right-0 top-full z-20 mt-1 flex min-w-[168px] flex-col gap-0.5 rounded-xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] p-1 shadow-md"
+                  className="absolute right-0 top-full z-20 mt-1 flex min-w-[168px] flex-col gap-0.5 rounded-[var(--radius-card)] border border-[var(--line-strong)] bg-[var(--paper-elevated)] p-1 shadow-md"
                 >
-                  <button disabled={!onExportBibtex}
+                  <button
+                    disabled={!onExportBibtex}
                     type="button"
                     role="menuitem"
                     onClick={() => {
                       setOpenMenu(null);
                       onExportBibtex?.();
                     }}
-                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   >
                     <DownloadIcon className="h-3.5 w-3.5" />
-                    <span>导出 BibTeX (.bib)</span>
+                    <span>{t('bib')}</span>
                   </button>
-                  <button disabled={!onExportRis}
+                  <button
+                    disabled={!onExportRis}
                     type="button"
                     role="menuitem"
                     onClick={() => {
                       setOpenMenu(null);
                       onExportRis?.();
                     }}
-                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   >
                     <DownloadIcon className="h-3.5 w-3.5" />
-                    <span>导出 RIS (.ris)</span>
+                    <span>{t('ris')}</span>
                   </button>
-                  <button disabled={!onAddToKnowledgeBase}
+                  <button
+                    disabled={!onAddToKnowledgeBase}
                     type="button"
                     role="menuitem"
                     onClick={() => {
                       setOpenMenu(null);
                       onAddToKnowledgeBase?.();
                     }}
-                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   >
                     <FolderIcon className="h-3.5 w-3.5" />
-                    <span>加入知识库</span>
+                    <span>{t('knowledge')}</span>
                   </button>
                 </div>
               )}
@@ -251,9 +259,9 @@ export function LiteratureBatchProgressCard({
         </div>
 
         {failedItems.length > 0 && (
-          <div className="space-y-2 px-4 py-3">
-            <div className="text-xs font-semibold text-[var(--ink-secondary)] tabular-nums">
-              {failedItems.length} 篇需要处理
+          <div className="space-y-2.5 px-4 py-3">
+            <div className="text-xs leading-[1.55] font-semibold text-[var(--ink-secondary)] tabular-nums">
+              {t('issues', { n: failedItems.length })}
             </div>
             <div className="divide-y divide-[var(--line-subtle)]">
               {failedItems.map((item) => {
@@ -262,25 +270,27 @@ export function LiteratureBatchProgressCard({
                   <div
                     key={item.itemId}
                     data-testid={`literature-issue-row-${item.itemId}`}
-                    className="flex items-center justify-between gap-3 py-2"
+                    className="flex flex-wrap items-center justify-between gap-3 py-2"
                   >
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="truncate text-sm font-medium text-[var(--ink)]">
+                    <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
+                      <span className="truncate text-sm leading-[1.55] font-medium text-[var(--ink)]">
                         {formatItemTitle(item)}
                       </span>
-                      <span className="text-xs text-[var(--ink-muted)]">
-                        {resolveFailureReason(item)}
+                      <span className="text-xs leading-[1.55] text-[var(--ink-muted)]">
+                        {item.failureMessage?.trim() ||
+                          t(item.failureCode ?? 'no_legal_free_fulltext') +
+                            (item.retryAfterIso ? ' · ' + item.retryAfterIso : '')}
                       </span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {actions.map((act) => (
                         <button
                           key={act}
                           type="button"
                           onClick={() => onIssueAction?.(item, act)}
-                          className="inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
+                          className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
                         >
-                          {ACTION_LABELS[act]}
+                          {t(act)}
                         </button>
                       ))}
                     </div>
@@ -296,10 +306,10 @@ export function LiteratureBatchProgressCard({
 
   return (
     <section
-      aria-label={isWaitingUser ? '等待学校登录' : '清单下载进度'}
+      aria-label={isWaitingUser ? (counts.loginNeeded ? t('waiting') : t('confirm')) : t('batch')}
       data-testid="literature-batch-card"
       data-job-status={isWaitingUser ? 'waiting_user' : 'running'}
-      className={`rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-xs ${className ?? ''}`}
+      className={`literature-inline rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
     >
       {/* Header */}
       <div className="flex min-h-11 items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2.5">
@@ -312,28 +322,38 @@ export function LiteratureBatchProgressCard({
           />
           <span className="tabular-nums">
             {isWaitingUser && counts.loginNeeded > 0
-              ? `已完成 ${counts.completed} 篇 · ${counts.loginNeeded} 篇需要学校登录`
-              : '正在下载'}
+              ? t('loginTitle', {
+                  n: counts.completed,
+                  login: counts.loginNeeded,
+                })
+              : isWaitingUser
+                ? t('confirm')
+                : t('running')}
           </span>
         </span>
         <span className="text-xs tabular-nums text-[var(--ink-muted)]">
           {directActiveCount > 0
-            ? `已完成 ${counts.completed} / ${directTotal} 篇直达论文 · 共 ${counts.total} 篇`
-            : `共 ${counts.total} 篇`}
+            ? t('summary', {
+                n: counts.completed,
+                directTotal,
+                total: counts.total,
+              })
+            : t('total', { total: counts.total })}
         </span>
       </div>
 
       {/* Progress bar */}
-      <div className="border-b border-[var(--line-subtle)] px-4 pb-3 pt-2.5">
+      <div className="border-b border-[var(--line-subtle)] px-4 pb-3">
         <div
           role="progressbar"
+          aria-label={t('progress')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progressPct}
           className="h-1 overflow-hidden rounded-full bg-[var(--usage-track)]"
         >
           <div
-            className={`h-full rounded-full transition-[width] duration-200 ${
+            className={`h-full rounded-full motion-safe:transition-[width] duration-200 ${
               isWaitingUser ? 'bg-[var(--accent-warm)]' : 'bg-[var(--status-running)]'
             }`}
             style={{ width: `${progressPct}%` }}
@@ -345,7 +365,7 @@ export function LiteratureBatchProgressCard({
         {/* Direct downloads summary */}
         {directTotal > 0 && (
           <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <div className="flex items-center gap-2 text-sm text-[var(--ink)]">
+            <div className="flex min-h-7 items-center gap-2 text-sm text-[var(--ink)]">
               <span
                 aria-hidden="true"
                 className={`h-2 w-2 shrink-0 rounded-full ${
@@ -354,34 +374,40 @@ export function LiteratureBatchProgressCard({
               />
               <span className="tabular-nums">
                 {directActiveCount > 0
-                  ? `${directTotal} 篇直达论文正在后台下载（已入库 ${counts.completed} 篇，${directActiveCount} 篇进行中）`
-                  : `${counts.completed} 篇直达论文已核对入库`}
+                  ? t('direct', {
+                      directTotal,
+                      n: counts.completed,
+                      directActiveCount,
+                    })
+                  : t('verified', { n: counts.completed })}
               </span>
             </div>
-            <span className="font-mono text-xs text-[var(--ink-muted)]">papers/</span>
+            {directActiveCount > 0 && (
+              <span className="font-mono text-xs text-[var(--ink-muted)]">papers/</span>
+            )}
           </div>
         )}
 
-        {/* Disambiguation section (inline 2-choice + 都不是, zero match %) */}
+        {/* Disambiguation section (inline 2-choice + {t('neither')}, zero match %) */}
         {disambiguationItems.length > 0 && (
           <div className="space-y-2.5 px-4 py-3">
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-sm text-[var(--ink)]">
+              <div className="flex min-h-7 items-center gap-2 text-sm text-[var(--ink)]">
                 <span
                   aria-hidden="true"
                   className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-warm)]"
                 />
                 <span className="tabular-nums">
-                  {disambiguationItems.length} 篇题名有多个匹配（点选即加入下载，不阻塞其他论文）
+                  {t('matches', { n: disambiguationItems.length })}
                 </span>
               </div>
               <button
                 type="button"
                 aria-expanded={ambigExpanded}
                 onClick={() => setAmbigExpanded((prev) => !prev)}
-                className="inline-flex h-7 shrink-0 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
+                className="inline-flex h-7 shrink-0 items-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
               >
-                {ambigExpanded ? '收起' : '点选确认'}
+                {ambigExpanded ? t('collapse') : t('choose')}
               </button>
             </div>
 
@@ -391,28 +417,28 @@ export function LiteratureBatchProgressCard({
                   <div
                     key={item.itemId}
                     data-testid={`literature-disambig-${item.itemId}`}
-                    className="space-y-2 rounded-lg border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] p-3"
+                    className="space-y-1.5 rounded-[var(--radius-control)] border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-3 py-2"
                   >
-                    <div className="text-xs font-semibold text-[var(--ink-secondary)]">
+                    <div className="text-xs leading-[1.55] font-semibold text-[var(--ink-secondary)]">
                       {item.rawQuery}
                     </div>
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       {(item.candidates ?? []).map((cand) => (
                         <button
                           key={cand.id}
                           type="button"
                           onClick={() => onResolveDisambiguation?.(item.itemId, cand.id)}
-                          className="flex w-full items-start gap-2 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-2 text-left transition-colors hover:border-[var(--accent-warm)]"
+                          className="flex w-full items-start gap-2 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--accent-warm)]"
                         >
                           <span
                             aria-hidden="true"
                             className="mt-1 h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--ink-muted)]"
                           />
                           <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-medium leading-snug text-[var(--ink)]">
+                            <span className="block text-sm font-medium leading-[1.38] text-[var(--ink)]">
                               {cand.title}
                             </span>
-                            <span className="mt-0.5 block text-xs text-[var(--ink-muted)]">
+                            <span className="mt-0.5 block text-xs leading-[1.55] text-[var(--ink-muted)]">
                               {formatCandidateMeta(cand.authors, cand.year, cand.journal)}
                             </span>
                           </span>
@@ -421,18 +447,18 @@ export function LiteratureBatchProgressCard({
                       <button
                         type="button"
                         onClick={() => onResolveDisambiguation?.(item.itemId, 'none')}
-                        className="flex w-full items-start gap-2 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-2 text-left transition-colors hover:border-[var(--line-strong)]"
+                        className="flex w-full items-start gap-2 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-1.5 text-left transition-colors hover:border-[var(--line-strong)]"
                       >
                         <span
                           aria-hidden="true"
                           className="mt-1 h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--ink-muted)]"
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-medium text-[var(--ink)]">
-                            都不是
+                          <span className="block text-sm font-medium leading-[1.38] text-[var(--ink)]">
+                            {t('neither')}
                           </span>
-                          <span className="mt-0.5 block text-xs text-[var(--ink-muted)]">
-                            跳过此条，不加入下载
+                          <span className="mt-0.5 block text-xs leading-[1.55] text-[var(--ink-muted)]">
+                            {t('skipOne')}
                           </span>
                         </span>
                       </button>
@@ -450,148 +476,180 @@ export function LiteratureBatchProgressCard({
             {browserClaimPhase === 'ask_consent' ? (
               <div
                 data-testid="literature-downloads-consent"
-                className="space-y-2.5 rounded-lg border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-3.5 py-3"
+                className="space-y-2.5 rounded-[var(--radius-control)] border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-3.5 py-3"
               >
-                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-semibold leading-[1.55] text-[var(--ink)]">
                   <span
                     aria-hidden="true"
                     className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-warm)]"
                   />
-                  <span>自动认领下载文件夹里的新论文？</span>
+                  <span>{t('ask')}</span>
                 </div>
-                <p className="text-xs text-[var(--ink-secondary)]">
-                  仅在当前等待期间留意「下载」文件夹新增的 PDF 或 CAJ，核对题名后复制进工作区，不移动原文件。
-                </p>
+                <p className="text-xs leading-[1.55] text-[var(--ink-secondary)]">{t('scope')}</p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleConsentChoice(true)}
-                    className="inline-flex h-7 items-center rounded-lg bg-[var(--accent-warm)] px-2.5 text-xs font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)]"
+                    className="inline-flex h-7 items-center rounded-[var(--radius-control)] bg-[var(--accent-warm)] px-2.5 text-xs font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)]"
                   >
-                    允许
+                    {t('allow')}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleConsentChoice(false)}
-                    className="inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
+                    className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
                   >
-                    我自己拖进来
+                    {t('drag')}
                   </button>
                 </div>
               </div>
-            ) : browserClaimPhase === 'watching' ? (
+            ) : browserClaimPhase === 'watching' || browserClaimPhase === 'manual' ? (
               <div
-                data-testid="literature-downloads-watching"
-                className="space-y-2 rounded-lg border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-3.5 py-3"
+                data-testid={
+                  browserClaimPhase === 'manual'
+                    ? 'literature-manual'
+                    : 'literature-downloads-watching'
+                }
+                className="space-y-2.5 rounded-[var(--radius-control)] border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-3.5 py-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-semibold leading-[1.55] text-[var(--ink)]">
                     <span
                       aria-hidden="true"
                       className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-running)]"
                     />
                     <span className="tabular-nums">
-                      正在等待下载（已自动认领 {claimedCount} / {loginItems.length} 篇）
+                      {browserClaimPhase === 'manual'
+                        ? t('manual')
+                        : t('watch', {
+                            claimedCount,
+                            total: loginItems.length,
+                          })}
                     </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setBrowserClaimPhase('idle')}
-                    className="inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
+                    onClick={() => {
+                      onStopClaim?.();
+                      setBrowserClaimPhase('idle');
+                    }}
+                    className="inline-flex h-7 items-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
                   >
-                    返回登录选项
+                    {t('back')}
                   </button>
                 </div>
-                <p className="text-xs text-[var(--ink-secondary)]">
-                  {lastClaimedFileName
-                    ? `已认领并核对入库：${lastClaimedFileName}。也可直接将 PDF 拖入此卡片。`
-                    : '请在浏览器中保存 PDF 至「下载」文件夹，或直接将 PDF 拖入此卡片。'}
+                <p className="text-xs leading-[1.55] text-[var(--ink-secondary)]">
+                  {browserClaimPhase === 'manual'
+                    ? null
+                    : lastClaimedFileName
+                      ? t('copied', { lastClaimedFileName })
+                      : t('save')}
                 </p>
               </div>
             ) : (
-              <div className="space-y-2.5 rounded-lg border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-3.5 py-3">
+              <div
+                className={
+                  isWaitingUser
+                    ? 'space-y-2.5 rounded-[var(--radius-control)] border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-3.5 py-3'
+                    : 'space-y-2.5'
+                }
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-semibold leading-[1.55] text-[var(--ink)]">
                     <span
                       aria-hidden="true"
                       className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-warm)]"
                     />
-                    <span className="tabular-nums">{loginItems.length} 篇需要学校登录</span>
+                    <span className="tabular-nums">{t('login', { n: loginItems.length })}</span>
                     <button
                       type="button"
                       aria-expanded={loginListExpanded}
                       onClick={() => setLoginListExpanded((prev) => !prev)}
                       className="rounded-md px-1.5 py-0.5 text-xs font-normal text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                     >
-                      {loginListExpanded ? '收起篇目' : '展开篇目'}
+                      {loginListExpanded ? t('hide') : t('show')}
                     </button>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button disabled={!onOpenSchoolLogin}
+                    <button
+                      disabled={!onOpenSchoolLogin}
                       type="button"
                       onClick={() => onOpenSchoolLogin?.()}
-                      className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-lg bg-[var(--accent-warm)] px-2.5 text-xs font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)]"
+                      className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-[var(--radius-control)] bg-[var(--accent-warm)] px-2.5 text-xs font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)]"
                     >
-                      登录学校
+                      {t('login_institution')}
                     </button>
-                    <button disabled={!onOpenInUserBrowser}
-                      type="button"
-                      onClick={handleUseMyBrowser}
-                      className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
-                    >
-                      用我的浏览器打开
-                    </button>
+                    {isWaitingUser && (
+                      <>
+                        <button
+                          disabled={!onOpenInUserBrowser}
+                          type="button"
+                          onClick={handleUseMyBrowser}
+                          className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
+                        >
+                          {t('browser')}
+                        </button>
 
-                    <div className="relative inline-flex">
-                      <button
-                        type="button"
-                        aria-label="更多选项"
-                        aria-expanded={openMenu === 'wait'}
-                        onClick={() => setOpenMenu((prev) => (prev === 'wait' ? null : 'wait'))}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
-                      >
-                        <MoreIcon className="h-4 w-4" />
-                      </button>
-                      {openMenu === 'wait' && (
                         <div
-                          role="menu"
-                          className="absolute right-0 top-full z-20 mt-1 flex min-w-[148px] flex-col gap-0.5 rounded-xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] p-1 shadow-md"
+                          className="relative inline-flex"
+                          onBlur={(event) => {
+                            if (!event.currentTarget.contains(event.relatedTarget))
+                              setOpenMenu(null);
+                          }}
+                          onKeyDown={menuKeys}
                         >
                           <button
                             type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setOpenMenu(null);
-                              onSkipLoginItems?.();
-                            }}
-                            className="flex h-8 w-full items-center rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                            aria-label={t('options')}
+                            aria-haspopup="menu"
+                            aria-expanded={openMenu === 'wait'}
+                            onClick={() => setOpenMenu((prev) => (prev === 'wait' ? null : 'wait'))}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                           >
-                            跳过这 {loginItems.length} 篇
+                            <MoreIcon className="h-4 w-4" />
                           </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setOpenMenu(null);
-                              onRecheckLogin?.();
-                            }}
-                            className="flex h-8 w-full items-center rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
-                          >
-                            重新检查
-                          </button>
+                          {openMenu === 'wait' && (
+                            <div
+                              role="menu"
+                              className="absolute right-0 top-full z-20 mt-1 flex min-w-[148px] flex-col gap-0.5 rounded-[var(--radius-card)] border border-[var(--line-strong)] bg-[var(--paper-elevated)] p-1 shadow-md"
+                            >
+                              <button
+                                type="button"
+                                disabled={!onSkipLoginItems} role="menuitem"
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  onSkipLoginItems?.();
+                                }}
+                                className="disabled:opacity-50 flex h-8 w-full items-center rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                              >
+                                {t('skip', { n: loginItems.length })}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!onRecheckLogin} role="menuitem"
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  onRecheckLogin?.();
+                                }}
+                                className="disabled:opacity-50 flex h-8 w-full items-center rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                              >
+                                {t('check')}
+                              </button>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                <p className="text-xs text-[var(--ink-secondary)]">
-                  登录一次后，同一出版商的论文将自动继续收取全文。
-                </p>
+                {isWaitingUser && (
+                  <p className="text-xs leading-[1.55] text-[var(--ink-secondary)]">{t('after')}</p>
+                )}
 
                 {loginListExpanded && (
-                  <ul className="space-y-1 border-t border-[var(--line-subtle)] pt-2 text-xs text-[var(--ink-secondary)]">
+                  <ul className="space-y-1 border-t border-[var(--line-subtle)] pt-2 text-xs leading-[1.55] text-[var(--ink-secondary)]">
                     {loginItems.map((it) => (
                       <li key={it.itemId} className="truncate">
                         · {formatItemTitle(it)}
@@ -606,28 +664,33 @@ export function LiteratureBatchProgressCard({
 
         {/* Publisher rate-limit cooldown notice */}
         {rateLimitedItems.length > 0 && (
-          <div className="flex items-center gap-2 px-4 py-3 text-xs text-[var(--ink-muted)]">
+          <div className="flex items-center gap-2 px-4 py-3 [&>span:last-child]:flex [&>span:last-child]:min-h-7 [&>span:last-child]:items-center text-sm text-[var(--ink-muted)]">
             <span
               aria-hidden="true"
               className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-warm)]"
             />
             <span>
               {rateLimitedItems[0]?.retryAfterIso
-                ? `${rateLimitedItems.length} 篇因出版商暂时限制了下载已暂停，预计 ${rateLimitedItems[0].retryAfterIso} 后自动继续`
-                : `${rateLimitedItems.length} 篇因出版商暂时限制了下载已暂停，稍后自动继续`}
+                ? t('laterAt', {
+                    n: rateLimitedItems.length,
+                    time: rateLimitedItems[0].retryAfterIso,
+                  })
+                : t('later', { n: rateLimitedItems.length })}
             </span>
           </div>
         )}
 
         {/* Unavailable / failed summary while batch is still in progress */}
         {failedItems.length > 0 && (
-          <div className="flex items-center gap-2 px-4 py-3 text-xs text-[var(--ink-muted)]">
+          <div className="flex items-center gap-2 px-4 py-3 [&>span:last-child]:flex [&>span:last-child]:min-h-7 [&>span:last-child]:items-center text-sm text-[var(--ink-muted)]">
             <span
               aria-hidden="true"
               className="h-2 w-2 shrink-0 rounded-full bg-[var(--ink-faint)]"
             />
             <span className="tabular-nums">
-              {failedItems.length} 篇暂未拿到全文（完成后可在下方逐条处理）
+              {failedItems.every((item) => item.failureCode === 'no_legal_free_fulltext')
+                ? t('noFree', { n: failedItems.length })
+                : t('failed', { n: failedItems.length })}
             </span>
           </div>
         )}

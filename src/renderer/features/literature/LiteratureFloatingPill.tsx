@@ -1,3 +1,5 @@
+import './literatureCards.css';
+import { useTranslation } from 'react-i18next';
 import { ChevronRightIcon } from '@/components/icons';
 
 export interface LiteratureFloatingPillProps {
@@ -27,6 +29,7 @@ export function LiteratureFloatingPill({
   onJumpToCard,
   className,
 }: LiteratureFloatingPillProps) {
+  const { t } = useTranslation('chat', { keyPrefix: 'literatureCards' });
   if (isCardVisible || !needsUserAction) {
     return null;
   }
@@ -38,9 +41,9 @@ export function LiteratureFloatingPill({
       type="button"
       data-testid="literature-floating-pill"
       data-pill-tone={tone}
-      aria-label={`返回论文任务：${label}`}
+      aria-label={t('jump', { label })}
       onClick={onJumpToCard}
-      className={`inline-flex h-9 items-center gap-2 rounded-full border bg-[var(--paper-elevated)] px-3.5 text-xs font-semibold text-[var(--ink)] shadow-md transition-colors ${
+      className={`literature-inline inline-flex h-9 items-center gap-2 rounded-full border bg-[var(--paper-elevated)] px-3.5 text-xs font-semibold text-[var(--ink)] shadow-[var(--theme-shadow-md)] max-w-[calc(100%-3rem)] transition-colors ${
         isRunningTone
           ? 'border-[var(--status-running)] hover:bg-[var(--hover-bg)]'
           : 'border-[var(--accent-warm)] hover:bg-[var(--accent-warm-subtle)]'
@@ -53,8 +56,8 @@ export function LiteratureFloatingPill({
           isRunningTone ? 'bg-[var(--status-running)]' : 'bg-[var(--accent-warm)]'
         }`}
       />
-      <span className="tabular-nums">{label}</span>
-      <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+      <span className="truncate tabular-nums">{label}</span>
+      <ChevronRightIcon className="size-[13px] shrink-0 text-[var(--ink-muted)]" />
     </button>
   );
 }

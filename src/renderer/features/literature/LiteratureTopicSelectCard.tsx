@@ -1,3 +1,5 @@
+import './literatureCards.css';
+import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
 
 import { DownloadIcon } from '@/components/icons';
@@ -32,6 +34,7 @@ export function LiteratureTopicSelectCard({
   submitting = false,
   className,
 }: LiteratureTopicSelectCardProps) {
+  const { t } = useTranslation('chat', { keyPrefix: 'literatureCards' });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     () => new Set(candidates.filter((c) => c.defaultChecked).map((c) => c.id)),
   );
@@ -56,20 +59,20 @@ export function LiteratureTopicSelectCard({
 
   return (
     <section
-      aria-label="候选论文列表"
+      aria-label={t('list')}
       data-testid="literature-topic-select-card"
-      className={`overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-xs ${className ?? ''}`}
+      className={`literature-inline overflow-hidden rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
     >
       <div className="flex min-h-11 items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2.5">
         <span className="text-sm font-semibold text-[var(--ink)]">
-          候选论文（{candidates.length} 篇）
+          {t('candidates', { total: candidates.length })}
         </span>
         <span className="text-xs tabular-nums text-[var(--ink-muted)]">
-          已勾选 {pickedCount} 篇
+          {t('selected', { pickedCount })}
         </span>
       </div>
 
-      <div className="divide-y divide-[var(--line-subtle)]">
+      <div className="divide-y divide-[var(--line-subtle)] border-b border-[var(--line-subtle)]">
         {candidates.map((candidate) => {
           const checked = selectedIds.has(candidate.id);
           const metaParts = [
@@ -87,12 +90,13 @@ export function LiteratureTopicSelectCard({
               <input
                 type="checkbox"
                 checked={checked}
+                disabled={submitting}
                 onChange={() => toggleCandidate(candidate.id)}
                 className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent)]"
               />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="text-sm font-medium leading-snug text-[var(--ink)]">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <span className="min-w-0 flex-1 basis-40 text-sm font-medium leading-[1.4] text-[var(--ink)]">
                     {candidate.title}
                   </span>
                   <span
@@ -102,10 +106,10 @@ export function LiteratureTopicSelectCard({
                         : 'bg-[var(--paper-inset)] text-[var(--ink-secondary)]'
                     }`}
                   >
-                    {needsLogin ? '需学校登录' : '开放全文'}
+                    {needsLogin ? t('school') : t('open')}
                   </span>
                 </div>
-                <span className="text-xs text-[var(--ink-muted)]">{metaParts.join(' · ')}</span>
+                <span className="text-xs leading-[1.55] text-[var(--ink-muted)]">{metaParts.join(' · ')}</span>
               </div>
             </label>
           );
@@ -113,16 +117,16 @@ export function LiteratureTopicSelectCard({
       </div>
 
       <div className="flex items-center justify-between gap-3 border-t border-[var(--line)] px-4 py-2.5">
-        <span className="text-xs text-[var(--ink-muted)]">勾选后直接下载全文至当前工作区</span>
+        <span className="text-xs leading-[1.55] text-[var(--ink-muted)]">{t('hint')}</span>
         <button
           type="button"
           data-testid="literature-topic-download-btn"
           disabled={pickedCount === 0 || submitting}
           onClick={() => onDownloadSelected(activeSelectedIds)}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 text-sm font-medium tabular-nums text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex shrink-0 h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--button-primary-bg)] px-3 text-sm font-medium tabular-nums text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
         >
-          <DownloadIcon className="h-3.5 w-3.5" />
-          <span>下载 {pickedCount} 篇</span>
+          <DownloadIcon className="size-[15px]" />
+          <span>{t('download', { count: pickedCount })}</span>
         </button>
       </div>
     </section>
