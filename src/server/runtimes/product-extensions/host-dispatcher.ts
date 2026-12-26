@@ -4,7 +4,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getBuiltinMcpInstance } from '../../tools/builtin-mcp-registry';
 import { getImBridgeToolServer } from '../../tools/im-bridge-tools';
 import { AGENTEAM_TOOL_CALL_TIMEOUT_MS } from '../../session-core/tool-call-policy';
-import { maybeSpill } from '../../utils/large-value-store';
+import { truncateUtf8HeadTail } from '../../utils/large-value-store';
 import type {
   ProductDynamicToolSpec,
   ProductExtensionComponentResult,
@@ -132,7 +132,40 @@ async function connectServer(
   }
 }
 
-async function mapMcpResult(
+/** Call-wide UTF-8 inline text budget across all text/resource items returned by a single host tool call. */
+export const HOST_TOOL_MAX_TOTAL_TEXT_BYTES = 256 * 1024;
+
+function allocateTextBudgets(blockBytes: readonly number[], maxTotalBytes: number): number[] {
+  const budgets = new Array<number>(blockBytes.length).fill(0);
+  const pending = blockBytes.map((bytes, index) => ({ index, bytes }));
+  let remaining = Math.max(0, Math.floor(maxTotalBytes));
+
+  while (pending.length > 0) {
+    const fairShare = Math.floor(remaining / pending.length);
+    let settledAny = false;
+    for (let i = pending.length - 1; i >= 0; i -= 1) {
+      if (pending[i].bytes <= fairShare) {
+        budgets[pending[i].index] = pending[i].bytes;
+        remaining -= pending[i].bytes;
+        pending.splice(i, 1);
+        settledAny = true;
+      }
+    }
+    if (!settledAny) break;
+  }
+
+  if (pending.length > 0) {
+    const base = Math.floor(remaining / pending.length);
+    let extra = remaining % pending.length;
+    for (const item of pending) {
+      budgets[item.index] = base + (extra > 0 ? 1 : 0);
+      if (extra > 0) extra -= 1;
+    }
+  }
+  return budgets;
+}
+
+function mapMcpResult(
   result: {
     isError?: boolean;
     content?: Array<
@@ -143,34 +176,39 @@ async function mapMcpResult(
       | { type: 'resource_link'; name: string; uri: string }
     >;
   },
-  sessionId: string,
-): Promise<ProductHostToolResult> {
-  const contentItems: ProductHostToolResult['contentItems'] = [];
+  maxTotalTextBytes = HOST_TOOL_MAX_TOTAL_TEXT_BYTES,
+): ProductHostToolResult {
+  type NormalizedItem =
+    | { kind: 'text'; text: string; bytes: number }
+    | { kind: 'passthrough'; item: ProductHostToolResult['contentItems'][number] };
+
+  const normalized: NormalizedItem[] = [];
   for (const item of result.content ?? []) {
     if (item.type === 'text') {
-      const spilled = await maybeSpill(item.text, {
-        mimetype: 'text/plain; charset=utf-8',
-        sessionId,
-      });
-      contentItems.push({
-        type: 'text',
-        text: 'inline' in spilled
-          ? item.text
-          : `${spilled.preview}\n\n[完整结果已保存为 AgenTeam ref: ${spilled.id}]`,
+      normalized.push({
+        kind: 'text',
+        text: item.text,
+        bytes: Buffer.byteLength(item.text, 'utf-8'),
       });
       continue;
     }
     if (item.type === 'image') {
-      contentItems.push({
-        type: 'image',
-        dataUrl: `data:${item.mimeType};base64,${item.data}`,
+      normalized.push({
+        kind: 'passthrough',
+        item: {
+          type: 'image',
+          dataUrl: `data:${item.mimeType};base64,${item.data}`,
+        },
       });
       continue;
     }
     if (item.type === 'audio') {
-      contentItems.push({
-        type: 'audio',
-        dataUrl: `data:${item.mimeType};base64,${item.data}`,
+      normalized.push({
+        kind: 'passthrough',
+        item: {
+          type: 'audio',
+          dataUrl: `data:${item.mimeType};base64,${item.data}`,
+        },
       });
       continue;
     }
@@ -179,22 +217,56 @@ async function mapMcpResult(
       const resourceText = typeof resource.text === 'string'
         ? resource.text
         : `[MCP resource ${resource.uri}]`;
-      const spilled = await maybeSpill(resourceText, {
-        mimetype: 'text/plain; charset=utf-8',
-        sessionId,
-      });
-      contentItems.push({
-        type: 'text',
-        text: 'inline' in spilled
-          ? resourceText
-          : `${spilled.preview}\n\n[完整结果已保存为 AgenTeam ref: ${spilled.id}]`,
+      normalized.push({
+        kind: 'text',
+        text: resourceText,
+        bytes: Buffer.byteLength(resourceText, 'utf-8'),
       });
       continue;
     }
     if (item.type === 'resource_link') {
-      contentItems.push({ type: 'text', text: `[MCP resource ${item.name}: ${item.uri}]` });
+      const linkText = `[MCP resource ${item.name}: ${item.uri}]`;
+      normalized.push({
+        kind: 'text',
+        text: linkText,
+        bytes: Buffer.byteLength(linkText, 'utf-8'),
+      });
     }
   }
+
+  const textEntries = normalized.filter(
+    (entry): entry is Extract<NormalizedItem, { kind: 'text' }> => entry.kind === 'text',
+  );
+  const totalCallTextBytes = textEntries.reduce((sum, entry) => sum + entry.bytes, 0);
+  const budgets =
+    totalCallTextBytes > maxTotalTextBytes
+      ? allocateTextBudgets(textEntries.map((entry) => entry.bytes), maxTotalTextBytes)
+      : null;
+
+  const limitKiB = Math.round(maxTotalTextBytes / 1024);
+  const contentItems: ProductHostToolResult['contentItems'] = [];
+  let textCursor = 0;
+  for (const entry of normalized) {
+    if (entry.kind === 'passthrough') {
+      contentItems.push(entry.item);
+      continue;
+    }
+    const budget = budgets ? budgets[textCursor] : entry.bytes;
+    textCursor += 1;
+    if (!budgets || entry.bytes <= budget) {
+      contentItems.push({ type: 'text', text: entry.text });
+      continue;
+    }
+    const truncated = truncateUtf8HeadTail(entry.text, {
+      maxBytes: budget,
+      headRatio: 0.5,
+      preferNewline: true,
+      formatOmissionNotice: ({ totalBytes, omittedBytes, omittedLines }) =>
+        `\n...[已省略中间 ${omittedBytes} 字节（共 ${omittedLines} 行，原始块 ${totalBytes} 字节 / 本次工具输出总计 ${totalCallTextBytes} 字节，超出 ${limitKiB} KiB 内联上限）；已保留首尾内容，如需中间明细请缩小查询范围或分页调用]...\n`,
+    });
+    contentItems.push({ type: 'text', text: truncated.text });
+  }
+
   if (contentItems.length === 0) {
     contentItems.push({ type: 'text', text: result.isError ? 'Host tool failed without output.' : 'Host tool completed.' });
   }
@@ -210,7 +282,6 @@ class McpHostToolDispatcher implements ProductHostToolDispatcher {
   constructor(
     tools: readonly ConnectedMcpTool[],
     private readonly connections: readonly ConnectedServer[],
-    private readonly sessionId: string,
   ) {
     this.tools = new Map(tools.map(tool => [tool.exposedName, tool]));
     this.descriptors = tools.map(tool => tool.descriptor);
@@ -242,7 +313,7 @@ class McpHostToolDispatcher implements ProductHostToolDispatcher {
         maxTotalTimeout: AGENTEAM_TOOL_CALL_TIMEOUT_MS,
       },
     );
-    return mapMcpResult(result as Parameters<typeof mapMcpResult>[0], this.sessionId);
+    return mapMcpResult(result as Parameters<typeof mapMcpResult>[0]);
   }
 
   dispose(reason: string): void {
@@ -334,7 +405,7 @@ export async function attachProductHostTools<T extends ProductHostToolInventory>
     for (const connection of connections) void releaseConnection(connection);
     return { ...input.snapshot, components: reports };
   }
-  const dispatcher = new McpHostToolDispatcher(tools, connections, input.sessionId);
+  const dispatcher = new McpHostToolDispatcher(tools, connections);
   return {
     ...input.snapshot,
     dynamicTools: [...dispatcher.descriptors],

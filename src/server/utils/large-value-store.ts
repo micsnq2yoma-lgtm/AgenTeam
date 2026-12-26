@@ -45,14 +45,37 @@ interface RefMeta extends LargeValueRef {
 export interface MaybeSpillOptions {
   /** Default 256 KiB. Values at-or-below this are returned inline. */
   inlineMaxBytes?: number;
-  /** Default 8 KiB. Head bytes captured into `LargeValueRef.preview`. */
+  /** Default 8 KiB. Preview UTF-8 byte budget captured into `LargeValueRef.preview`. */
   previewBytes?: number;
+  /** Default `'head'`. `'head-tail'` preserves both head and tail within `previewBytes`. */
+  previewMode?: "head" | "head-tail";
   /** Mimetype tag for the payload (e.g. `text/plain`, `application/json`, `image/png`). */
   mimetype: string;
   /** Default 1h. TTL for the ref before automatic GC. */
   ttlMs?: number;
   /** Optional session tag — `clearSessionRefs(sessionId)` evicts refs by this tag. */
   sessionId?: string;
+}
+
+export interface TruncateUtf8HeadTailNoticeInfo {
+  totalBytes: number;
+  omittedBytes: number;
+  omittedLines: number;
+}
+
+export interface TruncateUtf8HeadTailOptions {
+  maxBytes: number;
+  headRatio?: number;
+  preferNewline?: boolean;
+  formatOmissionNotice?: (info: TruncateUtf8HeadTailNoticeInfo) => string;
+}
+
+export interface TruncateUtf8HeadTailResult {
+  text: string;
+  truncated: boolean;
+  totalBytes: number;
+  omittedBytes: number;
+  omittedLines: number;
 }
 
 const DEFAULT_INLINE_MAX_BYTES = 256 * 1024; // 256 KiB
@@ -107,26 +130,299 @@ function isTextMimetype(mimetype: string): boolean {
   );
 }
 
+function utf8ByteLengthOfCodePoint(cp: number): number {
+  if (cp <= 0x7f) return 1;
+  if (cp <= 0x7ff) return 2;
+  if (cp <= 0xffff) return 3;
+  return 4;
+}
+
+function countNewlines(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 0x0a) count += 1;
+  }
+  return count;
+}
+
+function utf8LeadByteExpectedLength(leadByte: number): number {
+  if ((leadByte & 0x80) === 0) return 1;
+  if ((leadByte & 0xe0) === 0xc0) return 2;
+  if ((leadByte & 0xf0) === 0xe0) return 3;
+  if ((leadByte & 0xf8) === 0xf0) return 4;
+  return 1;
+}
+
+/**
+ * Slices the longest prefix whose UTF-8 byte length is `<= maxBytes` without
+ * ever splitting a UTF-8 multi-byte sequence or a UTF-16 surrogate pair.
+ */
+export function sliceUtf8Prefix(
+  input: string | Uint8Array,
+  maxBytes: number,
+): string {
+  const limit = Math.max(0, Math.floor(maxBytes));
+  if (limit === 0) return "";
+
+  if (typeof input === "string") {
+    if (Buffer.byteLength(input, "utf-8") <= limit) return input;
+    let bytes = 0;
+    let i = 0;
+    while (i < input.length) {
+      const cp = input.codePointAt(i)!;
+      const step = cp > 0xffff ? 2 : 1;
+      const charBytes = utf8ByteLengthOfCodePoint(cp);
+      if (bytes + charBytes > limit) break;
+      bytes += charBytes;
+      i += step;
+    }
+    return input.slice(0, i);
+  }
+
+  let end = Math.min(input.byteLength, limit);
+  if (end < input.byteLength) {
+    // Walk back across up to 3 trailing continuation bytes (10xxxxxx) to inspect the lead byte.
+    let leadIdx = end - 1;
+    let walked = 0;
+    while (leadIdx > 0 && walked < 3 && (input[leadIdx] & 0xc0) === 0x80) {
+      leadIdx -= 1;
+      walked += 1;
+    }
+    const leadByte = input[leadIdx];
+    if ((leadByte & 0xc0) === 0x80) {
+      // Truncated inside continuation bytes with no lead byte in window.
+      end = leadIdx;
+    } else {
+      const expected = utf8LeadByteExpectedLength(leadByte);
+      if (leadIdx + expected > end) {
+        end = leadIdx;
+      }
+    }
+  }
+  const decoded = new TextDecoder("utf-8", { fatal: false }).decode(
+    input.subarray(0, end),
+  );
+  // Invalid non-UTF-8 bytes decode into 3-byte U+FFFD replacement chars and can
+  // expand past `limit`; re-cap on the decoded string to preserve the hard bound.
+  return Buffer.byteLength(decoded, "utf-8") <= limit
+    ? decoded
+    : sliceUtf8Prefix(decoded, limit);
+}
+
+/**
+ * Slices the longest suffix whose UTF-8 byte length is `<= maxBytes` without
+ * ever splitting a UTF-8 multi-byte sequence or a UTF-16 surrogate pair.
+ */
+export function sliceUtf8Suffix(
+  input: string | Uint8Array,
+  maxBytes: number,
+): string {
+  const limit = Math.max(0, Math.floor(maxBytes));
+  if (limit === 0) return "";
+
+  if (typeof input === "string") {
+    if (Buffer.byteLength(input, "utf-8") <= limit) return input;
+    let bytes = 0;
+    let i = input.length;
+    while (i > 0) {
+      const lo = input.charCodeAt(i - 1);
+      let step = 1;
+      let charBytes: number;
+      if (lo >= 0xdc00 && lo <= 0xdfff && i >= 2) {
+        const hi = input.charCodeAt(i - 2);
+        if (hi >= 0xd800 && hi <= 0xdbff) {
+          step = 2;
+          charBytes = 4;
+        } else {
+          charBytes = 3;
+        }
+      } else {
+        charBytes = utf8ByteLengthOfCodePoint(lo);
+      }
+      if (bytes + charBytes > limit) break;
+      bytes += charBytes;
+      i -= step;
+    }
+    return input.slice(i);
+  }
+
+  let start = input.byteLength <= limit ? 0 : input.byteLength - limit;
+  if (start > 0) {
+    while (start < input.byteLength && (input[start] & 0xc0) === 0x80) {
+      start += 1;
+    }
+  }
+  const decoded = new TextDecoder("utf-8", { fatal: false }).decode(
+    input.subarray(start),
+  );
+  // Invalid non-UTF-8 bytes decode into 3-byte U+FFFD replacement chars and can
+  // expand past `limit`; re-cap on the decoded string to preserve the hard bound.
+  return Buffer.byteLength(decoded, "utf-8") <= limit
+    ? decoded
+    : sliceUtf8Suffix(decoded, limit);
+}
+
+function alignHeadToNewline(head: string): string {
+  const headBytes = Buffer.byteLength(head, "utf-8");
+  const maxTrimBytes = Math.min(256, Math.floor(headBytes * 0.2));
+  if (maxTrimBytes <= 0) return head;
+  const lastNl = head.lastIndexOf("\n");
+  if (lastNl < 0) return head;
+  const trimmedBytes = Buffer.byteLength(head.slice(lastNl + 1), "utf-8");
+  if (trimmedBytes <= maxTrimBytes) {
+    return head.slice(0, lastNl + 1);
+  }
+  return head;
+}
+
+function alignTailToNewline(tail: string): string {
+  const tailBytes = Buffer.byteLength(tail, "utf-8");
+  const maxTrimBytes = Math.min(256, Math.floor(tailBytes * 0.2));
+  if (maxTrimBytes <= 0) return tail;
+  const firstNl = tail.indexOf("\n");
+  if (firstNl < 0) return tail;
+  const trimmedBytes = Buffer.byteLength(tail.slice(0, firstNl + 1), "utf-8");
+  if (trimmedBytes <= maxTrimBytes) {
+    return tail.slice(firstNl + 1);
+  }
+  return tail;
+}
+
+function defaultOmissionNotice(info: TruncateUtf8HeadTailNoticeInfo): string {
+  return `\n...[已省略中间 ${info.omittedBytes} 字节（共 ${info.omittedLines} 行，原始总计 ${info.totalBytes} 字节）；已保留首尾内容]...\n`;
+}
+
+/**
+ * Truncates `text` to strictly `<= maxBytes` UTF-8 bytes while preserving both
+ * head and tail context, never splitting UTF-8 characters or UTF-16 surrogate pairs.
+ */
+export function truncateUtf8HeadTail(
+  text: string,
+  options: TruncateUtf8HeadTailOptions,
+): TruncateUtf8HeadTailResult {
+  const maxBytes = Math.max(0, Math.floor(options.maxBytes));
+  const totalBytes = Buffer.byteLength(text, "utf-8");
+  if (totalBytes <= maxBytes) {
+    return {
+      text,
+      truncated: false,
+      totalBytes,
+      omittedBytes: 0,
+      omittedLines: 0,
+    };
+  }
+  if (maxBytes === 0) {
+    return {
+      text: "",
+      truncated: true,
+      totalBytes,
+      omittedBytes: totalBytes,
+      omittedLines: countNewlines(text),
+    };
+  }
+
+  const formatNotice = options.formatOmissionNotice ?? defaultOmissionNotice;
+  const worstCaseNoticeBytes = Buffer.byteLength(
+    formatNotice({
+      totalBytes,
+      omittedBytes: totalBytes,
+      omittedLines: totalBytes,
+    }),
+    "utf-8",
+  );
+
+  // If maxBytes is too small to even fit the omission notice + meaningful body,
+  // safely degrade to a strict UTF-8 prefix slice <= maxBytes.
+  if (worstCaseNoticeBytes >= maxBytes) {
+    const prefix = sliceUtf8Prefix(text, maxBytes);
+    const omittedSlice = text.slice(prefix.length);
+    return {
+      text: prefix,
+      truncated: true,
+      totalBytes,
+      omittedBytes: Buffer.byteLength(omittedSlice, "utf-8"),
+      omittedLines: countNewlines(omittedSlice),
+    };
+  }
+
+  const headRatio = Math.min(0.9, Math.max(0.1, options.headRatio ?? 0.5));
+  const preferNewline = options.preferNewline !== false;
+  let contentBudget = maxBytes - worstCaseNoticeBytes;
+
+  const buildParts = (budget: number) => {
+    const headBudget = Math.floor(budget * headRatio);
+    const tailBudget = budget - headBudget;
+    let head = sliceUtf8Prefix(text, headBudget);
+    let tail = sliceUtf8Suffix(text, tailBudget);
+    if (preferNewline) {
+      head = alignHeadToNewline(head);
+      tail = alignTailToNewline(tail);
+    }
+    // Guard against overlap when input shrinks near boundary.
+    if (head.length + tail.length > text.length) {
+      tail = text.slice(head.length);
+    }
+    const omittedSlice = text.slice(head.length, text.length - tail.length);
+    const omittedBytes = Buffer.byteLength(omittedSlice, "utf-8");
+    const omittedLines = countNewlines(omittedSlice);
+    const notice = formatNotice({ totalBytes, omittedBytes, omittedLines });
+    return { head, tail, notice, omittedBytes, omittedLines };
+  };
+
+  let parts = buildParts(contentBudget);
+  let combined = `${parts.head}${parts.notice}${parts.tail}`;
+  let combinedBytes = Buffer.byteLength(combined, "utf-8");
+  if (combinedBytes > maxBytes) {
+    const excess = combinedBytes - maxBytes;
+    contentBudget = Math.max(0, contentBudget - excess);
+    parts = buildParts(contentBudget);
+    combined = `${parts.head}${parts.notice}${parts.tail}`;
+    combinedBytes = Buffer.byteLength(combined, "utf-8");
+    if (combinedBytes > maxBytes) {
+      combined = sliceUtf8Prefix(text, maxBytes);
+      const omittedSlice = text.slice(combined.length);
+      return {
+        text: combined,
+        truncated: true,
+        totalBytes,
+        omittedBytes: Buffer.byteLength(omittedSlice, "utf-8"),
+        omittedLines: countNewlines(omittedSlice),
+      };
+    }
+  }
+
+  return {
+    text: combined,
+    truncated: true,
+    totalBytes,
+    omittedBytes: parts.omittedBytes,
+    omittedLines: parts.omittedLines,
+  };
+}
+
 function buildPreview(
   value: string | Uint8Array,
   mimetype: string,
   previewBytes: number,
+  previewMode: "head" | "head-tail" = "head",
 ): string {
   if (typeof value === "string") {
-    if (value.length <= previewBytes) return value;
-    return value.slice(0, previewBytes);
+    if (previewMode === "head-tail") {
+      return truncateUtf8HeadTail(value, { maxBytes: previewBytes }).text;
+    }
+    return sliceUtf8Prefix(value, previewBytes);
   }
   // Uint8Array path.
-  const head = value.subarray(0, previewBytes);
   if (isTextMimetype(mimetype)) {
-    try {
-      return new TextDecoder("utf-8", { fatal: false }).decode(head);
-    } catch {
-      // Fall through to base64.
+    if (previewMode === "head-tail") {
+      const decoded = new TextDecoder("utf-8", { fatal: false }).decode(value);
+      return truncateUtf8HeadTail(decoded, { maxBytes: previewBytes }).text;
     }
+    return sliceUtf8Prefix(value, previewBytes);
   }
   // Binary preview — base64 of head bytes. Renderers can show it as a thumbnail
   // or simply as a "head" indicator in tooling.
+  const head = value.subarray(0, previewBytes);
   return Buffer.from(head).toString("base64");
 }
 
@@ -273,7 +569,12 @@ export async function maybeSpill(
 
   const dir = ensureRefsDir();
   const expiresAt = Date.now() + ttlMs;
-  const preview = buildPreview(value, opts.mimetype, previewBytes);
+  const preview = buildPreview(
+    value,
+    opts.mimetype,
+    previewBytes,
+    opts.previewMode ?? "head",
+  );
 
   try {
     return await commitRef(dir, value, (id) => {
