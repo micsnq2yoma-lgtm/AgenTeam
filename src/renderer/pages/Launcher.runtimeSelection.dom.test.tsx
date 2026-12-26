@@ -57,6 +57,9 @@ vi.mock('@/config/services/employeeService', async importOriginal => ({
     id: 'advisor', name: 'Advisor', teamAgentId: 'agent-1', activeSessionId: 'advisor-session',
     coordinatorGuardrails: { forbidDirectCodeWrites: true },
     defaultTarget: { runtime: 'builtin', model: 'deepseek-chat', providerId: 'deepseek' },
+  }, {
+    id: 'advisor-2', name: 'Advisor Two', teamAgentId: 'agent-1', activeSessionId: 'advisor-session-2',
+    defaultTarget: { runtime: 'builtin', model: 'deepseek-chat', providerId: 'deepseek' },
   }],
 }));
 vi.mock('@/config/useConfigData', () => ({

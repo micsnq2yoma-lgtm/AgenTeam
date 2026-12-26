@@ -1,61 +1,60 @@
-import CustomSelect from '@/components/CustomSelect';
+import { getSessions } from '@/api/sessionClient';
+import { resolveEffectiveEmployeeTarget } from '../../../shared/employeeEffectiveTarget';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { ADVISORY_TEAM_TEMPLATE_ID } from '../../../shared/advisoryTeamPolicy';
 import {
-  ADVISORY_TEAM_COORDINATOR_GUARDRAILS,
-  ADVISORY_TEAM_TEMPLATE_ID,
-} from '../../../shared/advisoryTeamPolicy';
-import { SYSTEM_CODEX_PROVIDER_ID, ANTIGRAVITY_CLI_PROVIDER_ID, CLAUDE_CODE_CLI_PROVIDER_ID } from '../../../shared/executionTarget';
+  SYSTEM_CODEX_PROVIDER_ID,
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+} from '../../../shared/executionTarget';
 import { CC_MODELS } from '../../../shared/types/runtime';
 import type { PeerReviewRoundMode } from '../../../shared/types/peer-review';
 
-import { CloseIcon, ShieldCheckIcon, TeamIcon } from '@/components/icons';
+import { CloseIcon, UserIcon, PlusIcon, ChevronRightIcon } from '@/components/icons';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { isProviderAvailable } from '@/config/configService';
-import { updateEmployee } from '@/config/services/employeeService';
+import { selectedReviewIds } from './peerReviewConfig';
+import { saveReviewSeats, type SeatEditState } from './saveReviewSeats';
+import { formatReasoningEffortLabel } from '@/components/chat-input/ChatModelPickerPopover';
+import { reasoningEffortChoices } from '../../../shared/reasoningEffort';
+import { ReviewSelect } from './ReviewSelect';
 import { suggestUniqueProjectDisplayName } from '../../../shared/projectDisplayName';
 import { useConfig } from '@/hooks/useConfig';
 import {
-  createDraftMembersFromTemplate, createExtraDraftMember,
+  createDraftMembersFromTemplate,
+  createExtraDraftMember,
   getBuiltinTeamTemplate,
   getTemplateModePrompts,
   resolvePromptLocale,
   type TemplateMemberDraft,
 } from '@/features/team-templates/builtinTemplates';
-import {
-  findAvailablePath,
-  resolveDefaultParentDir,
-} from '@/features/team-templates/teamFolderPath';
+import { findAvailablePath, resolveDefaultParentDir } from '@/features/team-templates/teamFolderPath';
 import { MemberModelPicker } from '@/features/team-templates/TemplateConfigView';
 import { provisionTeamFromTemplate } from '@/features/team-templates/templateProvisioner';
 import { useTemplateModelCatalogs } from '@/features/team-templates/useTemplateModelCatalogs';
 
 import { peerReviewErrorMessage } from './peerReviewClient';
-import {
-  estimatePeerReviewCalls,
-  type AdvisoryTeamCandidate,
-} from './peerReviewConfig';
+import { estimatePeerReviewCalls, type AdvisoryTeamCandidate } from './peerReviewConfig';
 
 export interface PeerReviewSetupCardProps {
+  team?: AdvisoryTeamCandidate;
+  configure: boolean;
+  onTeam: (id: string) => void;
   candidates: readonly AdvisoryTeamCandidate[];
   initialRoundMode: PeerReviewRoundMode;
-  onLinked: (teamId: string, roundMode: PeerReviewRoundMode) => void;
+  onLinked: (teamId: string, roundMode: PeerReviewRoundMode, ids?: string[]) => void;
   onPickerOpen?: (open: boolean) => void;
   onClose: () => void;
 }
 
-/**
- * Setup popover shown when peer review is enabled for the first
- * time without a linked advisory team. Supports creating a new persistent
- * read-only advisory team OR explicitly linking an existing team (0 bytes
- * written to existing soul/rule files; moderator seat excluded by default).
- *
- * Hard invariant: default review prompts are host-managed and NEVER displayed.
- */
 export function PeerReviewSetupCard({
   candidates,
+  team,
+  configure,
+  onTeam,
   initialRoundMode,
   onLinked,
   onPickerOpen,
@@ -71,24 +70,21 @@ export function PeerReviewSetupCard({
     refreshConfig,
   } = useConfig();
 
-  const [mode, setMode] = useState<'create' | 'link'>(
-    candidates.length > 0 ? 'link' : 'create',
-  );
+  const [mode, setMode] = useState<'create' | 'link'>(candidates.length > 0 ? 'link' : 'create');
   const [roundMode, setRoundMode] = useState<PeerReviewRoundMode>(initialRoundMode);
-  const [selectedTeamId, setSelectedTeamId] = useState<string>(
-    candidates[0]?.teamId ?? '',
-  );
-  const [enableGuardrails, setEnableGuardrails] = useState(false);
+  const dialog = useRef<HTMLElement>(null);
+  useEffect(() => {
+    dialog.current?.querySelector<HTMLButtonElement>('header button')?.focus({ preventScroll: true });
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const catalogs = useTemplateModelCatalogs(mode === 'create');
+  const catalogs = useTemplateModelCatalogs(configure || mode === 'create');
   const availableProviders = useMemo(
     () =>
       catalogs.visibleProviders.filter(
         (provider) =>
-          isProviderAvailable(provider, apiKeys, providerVerifyStatus) &&
-          provider.models.length > 0,
+          isProviderAvailable(provider, apiKeys, providerVerifyStatus) && provider.models.length > 0,
       ),
     [apiKeys, catalogs.visibleProviders, providerVerifyStatus],
   );
@@ -107,33 +103,44 @@ export function PeerReviewSetupCard({
       if (!index) return member;
       const vendor = vendors[index - 1];
       const pattern = [/gpt/i, /gemini/i, /claude/i][index - 1];
-      const provider = availableProviders.find(p => p.models.some(m => pattern.test(m.model)));
-      const model = provider?.models.find(m => pattern.test(m.model))?.model;
+      const provider = availableProviders.find((p) => p.models.some((m) => pattern.test(m.model)));
+      const model = provider?.models.find((m) => pattern.test(m.model))?.model;
       const cli = [
-        { runtime: 'codex', providerId: SYSTEM_CODEX_PROVIDER_ID, model: catalogs.codexCliCatalog?.models?.[0]?.value },
-        { runtime: 'antigravity', providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: catalogs.antigravityCatalog?.models?.[0]?.value },
-        { runtime: 'claude-code', providerId: CLAUDE_CODE_CLI_PROVIDER_ID, model: catalogs.runtimeDetections?.['claude-code']?.installed ? CC_MODELS[0]?.value : undefined },
+        {
+          runtime: 'codex',
+          providerId: SYSTEM_CODEX_PROVIDER_ID,
+          model: catalogs.codexCliCatalog?.models?.[0]?.value,
+        },
+        {
+          runtime: 'antigravity',
+          providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+          model: catalogs.antigravityCatalog?.models?.[0]?.value,
+        },
+        {
+          runtime: 'claude-code',
+          providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
+          model: catalogs.runtimeDetections?.['claude-code']?.installed ? CC_MODELS[0]?.value : undefined,
+        },
       ][index - 1];
-      const target = provider && model
-        ? { runtime: isRuntimeBackedProvider(provider) ? 'codex' : 'builtin', providerId: provider.id, model }
-        : cli.model ? { ...cli, model: cli.model } : {};
-      return { ...member, ...target, name: t('peerReview.toggle.advisor', { vendor }) };
+      const target =
+        provider && model
+          ? {
+              runtime: isRuntimeBackedProvider(provider) ? 'codex' : 'builtin',
+              providerId: provider.id,
+              model,
+            }
+          : cli.model
+            ? { ...cli, model: cli.model }
+            : {};
+      return {
+        ...member,
+        ...target,
+        name: t('peerReview.toggle.advisor', { vendor }),
+      };
     });
   });
-  const [selected, setSelected] = useState(() => new Set(draftMembers.slice(1, 3).map(m => m.localId)));
-  const votingDraftMembers = draftMembers.filter(m => selected.has(m.localId));
-
-  const activeCandidate = useMemo(
-    () => candidates.find((item) => item.teamId === selectedTeamId) ?? candidates[0] ?? null,
-    [candidates, selectedTeamId],
-  );
-
-  const seatCount =
-    mode === 'create'
-      ? votingDraftMembers.length
-      : (activeCandidate?.snapshot.seats.length ?? 0);
-  const roundCount = roundMode === 'two_round' ? 2 : 1;
-  const totalCalls = estimatePeerReviewCalls(seatCount, roundMode);
+  const [selected, setSelected] = useState(() => new Set(draftMembers.slice(1, 3).map((m) => m.localId)));
+  const votingDraftMembers = draftMembers.filter((m) => selected.has(m.localId));
 
   const handleCreate = async () => {
     if (busy) return;
@@ -154,13 +161,20 @@ export function PeerReviewSetupCard({
         teamMd: prompts.teamMd[locale],
         soulMd: prompts.soulMd[locale],
         memoryMd: prompts.memoryMd[locale],
-        members: [draftMembers[0], ...votingDraftMembers].map((member) => ({ ...member, permissionMode: 'plan' })),
+        members: [draftMembers[0], ...votingDraftMembers].map((member) => ({
+          ...member,
+          permissionMode: 'plan',
+        })),
         language: i18n.language,
         addProject,
         removeProject,
         refreshConfig,
       });
-      onLinked(result.teamAgentId, roundMode);
+      onLinked(
+        result.teamAgentId,
+        roundMode,
+        result.employees?.slice(1).map((e) => e.id),
+      );
     } catch (err) {
       setError(peerReviewErrorMessage(err, t('peerReview.failed')));
     } finally {
@@ -168,238 +182,345 @@ export function PeerReviewSetupCard({
     }
   };
 
-  const handleLink = async () => {
-    if (busy || !activeCandidate) return;
-    setBusy(true);
-    setError(null);
-    try {
-      if (enableGuardrails && activeCandidate.missingGuardrailEmployees.length > 0) {
-        await Promise.all(
-          activeCandidate.missingGuardrailEmployees.map((emp) =>
-            updateEmployee(emp.id, {
-              coordinatorGuardrails: {
-                ...emp.coordinatorGuardrails,
-                ...ADVISORY_TEAM_COORDINATOR_GUARDRAILS,
-              },
-            }),
-          ),
+  const creating = mode === 'create';
+  const [expanded, setExpanded] = useState(false);
+  const [checked, setChecked] = useState(() => new Set(team ? selectedReviewIds(team) : []));
+  const [seats, setSeats] = useState<SeatEditState[]>(() =>
+    (team?.employees ?? [])
+      .filter((e) => e.id !== team?.moderatorEmployee?.id)
+      .map((e) => ({
+        employeeId: e.id,
+        dirty: false,
+        draft: {
+          localId: e.id,
+          roleKind: 'member',
+          avatarBadge: '',
+          imDefaultReceiver: false,
+          removable: false,
+          name: e.name,
+          roleTitle: e.roleTitle ?? '',
+          runtime: e.defaultTarget?.runtime ?? 'builtin',
+          providerId: e.defaultTarget?.providerId ?? '',
+          model: e.defaultTarget?.model ?? '',
+          reasoningEffort: e.defaultTarget?.reasoningEffort ?? 'medium',
+          permissionMode: 'plan',
+          identityPrompt: '',
+        },
+      })),
+  );
+  useEffect(() => {
+    if (!team || creating) return;
+    let current = true;
+    void getSessions(team.workspacePath)
+      .then((sessions) => {
+        if (!current || !Array.isArray(sessions)) return;
+        setSeats((prev) =>
+          prev.map((seat) => {
+            const emp = team.employees.find((e) => e.id === seat.employeeId);
+            if (!emp || seat.dirty) return seat;
+            const target = resolveEffectiveEmployeeTarget(
+              emp,
+              sessions.find((s) => s.id === emp.activeSessionId),
+            );
+            return target
+              ? {
+                  ...seat,
+                  draft: {
+                    ...seat.draft,
+                    runtime: target.runtime ?? seat.draft.runtime,
+                    providerId: target.providerId ?? '',
+                    model: target.model ?? '',
+                    reasoningEffort: target.reasoningEffort ?? 'medium',
+                  },
+                }
+              : seat;
+          }),
         );
-      }
-      onLinked(activeCandidate.teamId, roundMode);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [team, creating]);
+  const others = seats.filter((s) => team?.snapshot.excludedModeratorIds.includes(s.employeeId));
+  const count = creating ? selected.size : checked.size;
+  const rounds = roundMode === 'two_round' ? 2 : 1;
+  const save = async () => {
+    if (busy || count < 2) return;
+    if (creating) return handleCreate();
+    if (!team) return;
+    setBusy(true);
+    try {
+      const active = seats.filter((s) => checked.has(s.employeeId));
+      const ids = configure ? await saveReviewSeats(team, active) : active.map((s) => s.employeeId);
+      onLinked(team.teamId, roundMode, ids);
     } catch (err) {
       setError(peerReviewErrorMessage(err, t('peerReview.failed')));
     } finally {
       setBusy(false);
     }
   };
-
+  const edit = (id: string, patch: Partial<TemplateMemberDraft>) => {
+    if (creating) setDraftMembers((prev) => prev.map((m) => (m.localId === id ? { ...m, ...patch } : m)));
+    else
+      setSeats((prev) =>
+        prev.map((s) => (s.employeeId === id ? { ...s, dirty: true, draft: { ...s.draft, ...patch } } : s)),
+      );
+  };
+  const row = (m: TemplateMemberDraft) => {
+    const id = m.localId;
+    const enabled = (creating ? selected : checked).has(id);
+    const effort = m.reasoningEffort || 'default';
+    const label = (level: string) =>
+      t('peerReview.setup.thinking') +
+      ' ' +
+      t('peerReview.setup.effort.' + level, { defaultValue: formatReasoningEffortLabel(level, t) });
+    const choices = reasoningEffortChoices(
+      m.runtime,
+      availableProviders.find((p) => p.id === m.providerId)?.apiProtocol,
+      m.providerId,
+      m.model,
+    );
+    return (
+      <div className="sr" key={id}>
+        <label className="min-w-0">
+          <input
+            type="checkbox"
+            aria-label={m.name}
+            checked={enabled}
+            disabled={busy}
+            onChange={() => {
+              const next = new Set(creating ? selected : checked);
+              if (enabled) next.delete(id);
+              else next.add(id);
+              (creating ? setSelected : setChecked)(next);
+            }}
+          />
+          <ModelVendorIcon modelId={m.model} modelName={m.name} className="size-[17px] shrink-0" />
+          <b className="truncate">{m.name}</b>
+        </label>
+        <span className="sp" />
+        {!enabled ? (
+          <small>{t('peerReview.setup.skip')}</small>
+        ) : !configure && !creating ? (
+          <small className="truncate">
+            {m.model} · {label(effort)}
+          </small>
+        ) : (
+          <div className="pr-pickers">
+            <MemberModelPicker
+              member={m}
+              onOpenChange={onPickerOpen}
+              availableProviders={availableProviders}
+              runtimeDetections={catalogs.runtimeDetections}
+              antigravityCatalog={catalogs.antigravityCatalog}
+              codexCliCatalog={catalogs.codexCliCatalog}
+              disabled={busy}
+              onSelect={(sel) =>
+                edit(id, {
+                  runtime: sel.runtime,
+                  providerId: sel.providerId,
+                  model: sel.model,
+                  reasoningEffort: sel.defaultReasoningEffort ?? effort,
+                })
+              }
+              onReasoningEffortChange={(reasoningEffort) => edit(id, { reasoningEffort })}
+            />
+            <ReviewSelect
+              ariaLabel={m.name + ' ' + t('peerReview.setup.thinking')}
+              value={effort}
+              disabled={busy}
+              options={Array.from(new Set(['default', ...(choices ?? []), effort])).map((value) => ({
+                value,
+                label: label(value),
+              }))}
+              onChange={(reasoningEffort) => edit(id, { reasoningEffort })}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
+  const title = t(
+    configure ? 'peerReview.drawer.title' : creating ? 'peerReview.setup.title' : 'peerReview.name',
+  );
   return (
     <section
-      aria-label={t('peerReview.setup.title')}
-      data-testid="peer-review-setup-card"
-      className="bg-[var(--paper-elevated)] p-3.5 text-sm text-[var(--ink)] shadow-sm"
+      ref={dialog}
+      role="dialog"
+      aria-label={title}
+      aria-modal={configure}
+      data-testid={configure ? 'peer-review-config-drawer' : 'peer-review-setup-card'}
+      className="pr-card overflow-y-auto"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-medium">
-          <TeamIcon className="size-4 shrink-0 text-[var(--accent)]" />
-          <span>{t(mode === 'create' ? 'peerReview.setup.title' : 'peerReview.setup.linkExisting')}</span>
-        </div>
-        <div className="flex items-center gap-1.5">
+      <header className="hd">
+        <b>{title}</b>
+        {!creating && team && (
+          <ReviewSelect
+            className="pr-team"
+            ariaLabel={t('peerReview.setup.team')}
+            value={team.teamId}
+            options={candidates.map((c) => ({
+              value: c.teamId,
+              label: c.name,
+            }))}
+            disabled={busy}
+            onChange={onTeam}
+          />
+        )}
+        <span className="sp" />
+        {!configure && candidates.length > 0 && (
           <button
             type="button"
+            className="tx-b"
             disabled={busy}
             onClick={() => {
+              setMode(creating ? 'link' : 'create');
               setError(null);
-              setMode(mode === 'create' ? 'link' : 'create');
             }}
-            className="rounded-md px-2 py-1 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--hover-bg)] motion-reduce:transition-none"
           >
-            {t(
-              mode === 'create'
-                ? 'peerReview.setup.linkExisting'
-                : 'peerReview.setup.createNew',
-            )}
+            {t(creating ? 'peerReview.setup.linkExisting' : 'peerReview.setup.title')}
           </button>
-          <button
-            type="button"
-            disabled={busy}
-            aria-label={t('peerReview.close')}
-            onClick={onClose}
-            className="inline-flex size-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] motion-reduce:transition-none"
-          >
-            <CloseIcon className="size-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {mode === 'create' ? (
-        <div className="mt-3 space-y-2.5">
-          <div className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)]">
-            <div className="flex items-center justify-between px-3 py-2 text-xs">
-              {t('peerReview.setup.lead')}<span className="text-[var(--ink-muted)]">{t('peerReview.setup.leadHint')}</span>
-            </div>
-            {draftMembers.slice(1).map((member, index) => (
-              <div key={member.localId} className="flex min-h-11 items-center justify-between gap-2 px-3 py-1.5">
-                <label className="flex w-2/5 items-center gap-2 text-xs font-medium">
-                  <input type="checkbox" checked={selected.has(member.localId)} disabled={busy}
-                    className="accent-[var(--accent)]"
-                    onChange={() => {
-                      const next = new Set(selected);
-                      if (next.has(member.localId)) next.delete(member.localId);
-                      else next.add(member.localId);
-                      setSelected(next);
-                    }} />
-                  <ModelVendorIcon modelId={['gpt-4o', 'gemini', 'claude'][index]} className="size-4" />
-                  {member.name}
-                </label>
-                {!selected.has(member.localId) ? <span className="text-xs text-[var(--ink-muted)]">{t('peerReview.setup.optional')}</span> :
-                <MemberModelPicker onOpenChange={onPickerOpen}
-                  member={member}
-                  availableProviders={availableProviders}
-                  runtimeDetections={catalogs.runtimeDetections}
-                  antigravityCatalog={catalogs.antigravityCatalog}
-                  codexCliCatalog={catalogs.codexCliCatalog}
-                  disabled={busy}
-                  onSelect={(sel) => {
-                    setDraftMembers((prev) =>
-                      prev.map((item) =>
-                        item.localId === member.localId
-                          ? {
-                              ...item,
-                              runtime: sel.runtime,
-                              providerId: sel.providerId,
-                              model: sel.model,
-                              reasoningEffort: sel.defaultReasoningEffort ?? item.reasoningEffort,
-                            }
-                          : item,
-                      ),
-                    );
-                  }}
-                  onReasoningEffortChange={(effort) => {
-                    setDraftMembers((prev) =>
-                      prev.map((item) =>
-                        item.localId === member.localId
-                          ? { ...item, reasoningEffort: effort }
-                          : item,
-                      ),
-                    );
-                  }}
-                />}
-              </div>
-            ))}
+        )}
+        <button type="button" className="tx-b" onClick={onClose} aria-label={t('peerReview.toggle.off')}>
+          <CloseIcon className="size-4" />
+        </button>
+      </header>
+      <div className="sl">
+        {!configure && (
+          <div className="sr">
+            <UserIcon className="size-4" />
+            <b>{t('peerReview.setup.lead')}</b>
+            <span className="sp" />
+            <small>{t('peerReview.setup.leadHint')}</small>
           </div>
-        </div>
-      ) : (
-        <div className="mt-3 space-y-2.5">
-          {candidates.length === 0 ? (
-            <p className="text-xs text-[var(--ink-muted)]">{t('peerReview.setup.noTeam')}</p>
-          ) : (
-            <>
-              <label className="flex items-center gap-2 text-xs">
-                <span className="shrink-0 text-[var(--ink-muted)]">
-                  {t('peerReview.setup.team')}
-                </span>
-                <CustomSelect value={activeCandidate?.teamId ?? ''} disabled={busy}
-                  options={candidates.map(item => ({value: item.teamId, label: item.name}))}
-                  onChange={setSelectedTeamId} />
-              </label>
-
-              {activeCandidate && (
-                <div className="space-y-2 rounded-xl border border-[var(--line)] px-3 py-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {activeCandidate.snapshot.seats.map((seat) => (
-                      <span
-                        key={seat.seatId}
-                        className="inline-flex items-center gap-1 rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink)]"
-                      >
-                        {seat.modelId && (
-                          <ModelVendorIcon
-                            modelId={seat.modelId}
-                            modelName={seat.displayName}
-                            className="size-3 shrink-0"
-                          />
-                        )}
-                        <span>{seat.displayName}</span>
-                      </span>
-                    ))}
-                    <span className="ml-auto text-xs text-[var(--ink-muted)]">
-                      {t(`peerReview.diversity.${activeCandidate.snapshot.panelDiversity}`)}
-                    </span>
-                  </div>
-
-                  {activeCandidate.missingGuardrailEmployees.length > 0 && (
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-muted)]">
-                      <input
-                        type="checkbox"
-                        checked={enableGuardrails}
-                        disabled={busy}
-                        onChange={(event) => setEnableGuardrails(event.target.checked)}
-                        className="accent-[var(--accent)]"
-                      />
-                      <ShieldCheckIcon className="size-3.5 shrink-0 text-[var(--accent)]" />
-                      <span>
-                        {t('peerReview.setup.addGuardrail', {
-                          names: activeCandidate.missingGuardrailEmployees
-                            .map((emp) => emp.name)
-                            .join('、'),
-                        })}
-                      </span>
-                    </label>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2.5">
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs text-[var(--ink-muted)]">{t('peerReview.setup.rounds')}</span>
-          {(['one_round', 'two_round'] as const).map((option) => (
+        )}
+        {creating
+          ? draftMembers.slice(1).map(row)
+          : seats.filter((s) => !others.includes(s)).map((s) => row(s.draft))}
+        {!creating && others.length > 0 && (
+          <>
             <button
-              key={option}
               type="button"
-              disabled={busy}
-              aria-pressed={roundMode === option}
-              onClick={() => setRoundMode(option)}
-              className={`rounded-md border px-2 py-0.5 text-xs font-medium transition-colors motion-reduce:transition-none ${
-                roundMode === option
-                  ? 'border-[var(--accent)] bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
-                  : 'border-[var(--line)] text-[var(--ink-muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
-              }`}
+              className="oth"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
             >
-              {t(`peerReview.rounds.${option}`)}
+              <ChevronRightIcon className="ic size-3" />
+              <span className="truncate">
+                {t('peerReview.setup.other', {
+                  names: others.map((s) => s.draft.name).join('、'),
+                })}
+              </span>
+            </button>
+            {expanded && others.map((s) => row(s.draft))}
+          </>
+        )}
+      </div>
+      {configure && (
+        <ReviewSelect
+          className="pr-add"
+          triggerIcon={<PlusIcon className="size-3.5" />}
+          value=""
+          placeholder={t('peerReview.drawer.add')}
+          disabled={busy || seats.some((s) => s.isNew)}
+          options={['GPT', 'Gemini', 'Claude', 'DeepSeek'].map((value) => ({
+            value,
+            label: value,
+          }))}
+          onChange={(vendor) => {
+            const draft = createExtraDraftMember(
+              template,
+              seats.map((s) => s.draft),
+              catalogs.defaultModelSelection,
+              i18n.language,
+            );
+            const preset = draftMembers.find((m) => m.name.includes(vendor));
+            const provider = availableProviders.find((p) =>
+              p.models.some((m) => m.model.toLowerCase().includes(vendor.toLowerCase())),
+            );
+            const model = provider?.models.find((m) => m.model.toLowerCase().includes(vendor.toLowerCase()));
+            const target =
+              provider && model
+                ? {
+                    providerId: provider.id,
+                    model: model.model,
+                    runtime: isRuntimeBackedProvider(provider) ? 'codex' : 'builtin',
+                  }
+                : preset
+                  ? {
+                      runtime: preset.runtime,
+                      providerId: preset.providerId,
+                      model: preset.model,
+                    }
+                  : {};
+            setSeats([
+              ...seats,
+              {
+                employeeId: draft.localId,
+                dirty: true,
+                isNew: true,
+                draft: {
+                  ...draft,
+                  ...target,
+                  name: t('peerReview.toggle.advisor', { vendor }),
+                },
+              },
+            ]);
+            setChecked(new Set([...checked, draft.localId]));
+          }}
+        />
+      )}
+      <div className="rw">
+        {t('peerReview.setup.rounds')}
+        <div className="sg" role="radiogroup" aria-label={t('peerReview.setup.rounds')} data-r={rounds}>
+          {(['one_round', 'two_round'] as const).map((r) => (
+            <button
+              key={r}
+              role="radio"
+              type="button"
+              aria-checked={roundMode === r}
+              tabIndex={roundMode === r ? 0 : -1}
+              disabled={busy}
+              onClick={() => setRoundMode(r)}
+              onKeyDown={(e) => {
+                if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+                e.preventDefault();
+                setRoundMode(r === 'one_round' ? 'two_round' : 'one_round');
+                e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('[tabindex="-1"]')?.focus();
+              }}
+            >
+              {t('peerReview.rounds.' + r)}
             </button>
           ))}
         </div>
-
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-[var(--ink-muted)]">
-            {t('peerReview.setup.calls', {
-              total: totalCalls,
-              seats: seatCount,
-              rounds: roundCount,
-            })}
-          </span>
-          <button
-            type="button"
-            disabled={busy || !seatCount || (mode === 'link' && (!activeCandidate || (!enableGuardrails && activeCandidate.missingGuardrailEmployees.length > 0)))}
-            onClick={() => void (mode === 'create' ? handleCreate() : handleLink())}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
-          >
-            {mode === 'create'
-              ? t(busy ? 'peerReview.setup.creating' : 'peerReview.setup.create')
-              : t(busy ? 'peerReview.setup.linking' : 'peerReview.setup.link')}
-          </button>
-        </div>
       </div>
-
-      {error && (
-        <p role="alert" className="mt-2 text-xs text-[var(--error)]">
-          {error}
-        </p>
-      )}
+      <footer className="ftr">
+        <span aria-live="polite" className={count < 2 ? 'warn' : ''}>
+          {count < 2
+            ? t('peerReview.setup.minimum')
+            : t(configure ? 'peerReview.drawer.builtin' : 'peerReview.setup.calls', {
+                total: estimatePeerReviewCalls(count, roundMode),
+                seats: count,
+                rounds,
+              })}
+        </span>
+        <button
+          type="button"
+          className="pr-submit rounded-[8px]"
+          disabled={busy || count < 2}
+          onClick={() => void save()}
+        >
+          {t(
+            configure
+              ? 'peerReview.drawer.save'
+              : creating
+                ? 'peerReview.setup.create'
+                : 'peerReview.setup.link',
+          )}
+        </button>
+      </footer>
+      {error && <p role="alert">{error}</p>}
     </section>
   );
 }

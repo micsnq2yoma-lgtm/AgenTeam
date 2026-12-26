@@ -1453,7 +1453,7 @@
       "heterogeneous_multi_model": "Different model families"
     },
     "toggle": {
-      "off": "Turn off review",
+      "off": "Close",
       "oneshot": "This turn", "locked": "Pinned", "running": "Reviewing",
       "advisor": "{{vendor}} advisor",
       "pin": "Keep on",
@@ -1466,17 +1466,21 @@
       "configure": "Configure"
     },
     "setup": {
+      "effort": { "low": "Low", "medium": "Medium", "high": "High" },
+      "other": "Other members (off by default): {{names}}",
+      "minimum": "Select at least 2 reviewers",
+      "skip": "Off",
       "title": "Create advisory team",
       "lead": "Advisory team lead",
-      "leadHint": "Synthesis, uses the current model",
+      "leadHint": "Summary · Current model",
       "optional": "Optional",
       "thinking": "Thinking",
       "model": "Model",
       "rounds": "Review rounds",
-      "calls": "{{total}} model calls per question ({{seats}} seats × {{rounds}} rounds + synthesis)",
+      "calls": "{{total}} calls per question ({{seats}} × {{rounds}} + summary) · Read-only",
       "create": "Create team and turn on",
       "creating": "Creating",
-      "linkExisting": "Link an existing advisory team",
+      "linkExisting": "Link existing team",
       "createNew": "Create a new advisory team",
       "team": "Team",
       "link": "Link and turn on",
@@ -1485,10 +1489,11 @@
       "noTeam": "No advisory team to link"
     },
     "drawer": {
+      "switchTeam": "Switch team",
       "add": "Add seat",
       "title": "Configure advisory team",
       "seats": "Seats",
-      "builtin": "The review process is managed by the system.",
+      "builtin": "{{total}} calls · Built-in rules · Read-only",
       "save": "Save",
       "saving": "Saving"
     },
