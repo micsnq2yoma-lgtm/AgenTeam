@@ -386,47 +386,17 @@ html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan {
   html[data-theme-id='agenteam-warm'] .theme-launcher-hero-slogan { font-size: 17px; }
 }
 
-/* Share the palette between the sidebar footer and launcher team selector. */
+/* Selected multi-model review remains independent of navigation surfaces. */
 html[data-theme-id='agenteam-warm'][data-color-scheme='light'] {
-  --sidebar-footer-active-bg: #f2cfb9;
-  --sidebar-footer-active-ink: #73331e;
-  --sidebar-footer-active-border: #bd7753;
-  --sidebar-footer-active-shadow: 0 2px 6px rgb(112 55 26 / 10%);
-}
-
-html[data-theme-id='agenteam-warm'][data-color-scheme='light'] [data-global-sidebar-footer-actions],
-html[data-theme-id='agenteam-warm'][data-color-scheme='light'] .launcher-composer-band {
-  --dock-idle-bg: #fbf6ed;
-  --dock-idle-ink: #634d41;
-  --dock-idle-edge: #e6d9ca;
-  --dock-hover-bg: #f7e6d7;
-  --dock-hover-ink: #854329;
-  --dock-hover-edge: #deb49a;
-  --dock-active-bg: var(--sidebar-footer-active-bg);
-  --dock-active-ink: var(--sidebar-footer-active-ink);
-  --dock-active-edge: var(--sidebar-footer-active-border);
-  --dock-tile: #fff9ef;
-  --dock-shadow: var(--sidebar-footer-active-shadow);
+  --peer-review-active-bg: #f2cfb9;
+  --peer-review-active-ink: #73331e;
+  --peer-review-active-border: #bd7753;
+  --peer-review-active-shadow: 0 2px 6px rgb(112 55 26 / 10%);
 }
 
 html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] {
-  --sidebar-footer-active-bg: #593523;
-  --sidebar-footer-active-ink: #ffe0ca;
-  --sidebar-footer-active-border: #ce835c;
-  --sidebar-footer-active-shadow: 0 2px 6px rgb(13 7 4 / 32%);
-}
-
-html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] [data-global-sidebar-footer-actions],
-html[data-theme-id='agenteam-warm'][data-color-scheme='dark'] .launcher-composer-band {
-  --dock-idle-bg: #29231f;
-  --dock-idle-ink: #e3d3c4;
-  --dock-idle-edge: #41362e;
-  --dock-hover-bg: #402e25;
-  --dock-hover-ink: #ffcfaf;
-  --dock-hover-edge: #80563e;
-  --dock-active-bg: var(--sidebar-footer-active-bg);
-  --dock-active-ink: var(--sidebar-footer-active-ink);
-  --dock-active-edge: var(--sidebar-footer-active-border);
-  --dock-tile: #f5e6d4;
-  --dock-shadow: var(--sidebar-footer-active-shadow);
+  --peer-review-active-bg: #593523;
+  --peer-review-active-ink: #ffe0ca;
+  --peer-review-active-border: #ce835c;
+  --peer-review-active-shadow: 0 2px 6px rgb(13 7 4 / 32%);
 }

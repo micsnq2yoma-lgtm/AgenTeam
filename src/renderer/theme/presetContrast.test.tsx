@@ -239,8 +239,8 @@ describe('production Theme contrast', () => {
       expect(values.get('--hover-bg'), surface).toBe('#ffffff');
       expect(values.get('--selected-bg'), surface).toBe('#ffffff');
       if (surface.includes('sidebar')) {
-        expect(values.get('--sidebar-footer-hover-bg')).toBe('var(--hover-bg)');
-        expect(values.has('--sidebar-footer-active-bg')).toBe(false);
+        expect(values.has('--sidebar-footer-hover-bg')).toBe(false);
+        expect(values.has('--peer-review-active-bg')).toBe(false);
       }
     }
     expect(tokens.get('--hover-bg')).not.toBe('#ffffff');
@@ -856,96 +856,96 @@ it.each([
   expect([...declarations.values()].join(' ')).not.toContain('var(--accent)');
 });
 
-it.each(['light', 'dark'] as const)('isolates Warm footer colors and maintains AA in %s', scheme => {
+it.each(['light', 'dark'] as const)('isolates Warm review colors and maintains AA in %s', scheme => {
   const css = readFileSync(resolve(import.meta.dirname, 'themes/agenteam-warm.css'), 'utf8');
   const root = tokensFor(css, 'agenteam-warm', scheme);
   const scope = `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}']`;
-  const colors = new Map<string, string>();
-  parse(css).walkDecls(/^--dock-/, declaration => {
-    const rule = declaration.parent;
-    if (rule?.type !== 'rule') throw new Error('Expected a scoped footer declaration');
-    expect(rule.selector).toMatch(/^html\[data-theme-id='agenteam-warm'\]\[data-color-scheme='(light|dark)'\]/);
-    if (!rule.selector.startsWith(scope)) return;
-    expect(rule.selectors).toEqual([`${scope} [data-global-sidebar-footer-actions]`, `${scope} .launcher-composer-band`]);
-    colors.set(declaration.prop, declaration.value);
-  });
   const light = scheme === 'light';
   const shared = new Map<string, string>();
-  parse(css).walkDecls(/^--sidebar-footer-active-/, decl => {
+  parse(css).walkDecls(/^--peer-review-active-/, decl => {
     const rule = decl.parent;
     if (rule?.type !== 'rule') throw new Error('Missing shared palette scope');
     expect(rule.selector).toMatch(/^html\[data-theme-id='agenteam-warm'\]\[data-color-scheme='(light|dark)'\]$/);
     if (rule.selector === scope) shared.set(decl.prop, decl.value);
   });
   expect(Object.fromEntries(shared)).toEqual({
-    '--sidebar-footer-active-bg': light ? '#f2cfb9' : '#593523',
-    '--sidebar-footer-active-border': light ? '#bd7753' : '#ce835c',
-    '--sidebar-footer-active-ink': light ? '#73331e' : '#ffe0ca',
-    '--sidebar-footer-active-shadow': light ? '0 2px 6px rgb(112 55 26 / 10%)' : '0 2px 6px rgb(13 7 4 / 32%)',
+    '--peer-review-active-bg': light ? '#f2cfb9' : '#593523',
+    '--peer-review-active-border': light ? '#bd7753' : '#ce835c',
+    '--peer-review-active-ink': light ? '#73331e' : '#ffe0ca',
+    '--peer-review-active-shadow': light ? '0 2px 6px rgb(112 55 26 / 10%)' : '0 2px 6px rgb(13 7 4 / 32%)',
   });
-  for (const [local, key] of Object.entries({
-    '--dock-active-bg': 'bg', '--dock-active-edge': 'border', '--dock-active-ink': 'ink', '--dock-shadow': 'shadow',
-  })) {
-    const token = `--sidebar-footer-active-${key}`;
-    expect(colors.get(local)).toBe(`var(${token})`);
-    colors.set(local, shared.get(token)!);
-  }
-  const fills = ['idle', 'hover', 'active'].map(state => {
-    const fill = colors.get(`--dock-${state}-bg`)!;
-    const ink = colors.get(`--dock-${state}-ink`)!;
-    expect(fill).toMatch(/^#[\da-f]{6}$/i);
-    expect(ink).toMatch(/^#[\da-f]{6}$/i);
-    expect(contrast(ink, fill)).toBeGreaterThanOrEqual(4.5);
-    return fill;
-  });
-  expect(contrast(colors.get('--dock-active-ink')!, fills[0]!)).toBeGreaterThanOrEqual(4.5);
-  expect(new Set(fills).size).toBe(3);
+  expect(contrast(shared.get('--peer-review-active-ink')!, shared.get('--peer-review-active-bg')!)).toBeGreaterThanOrEqual(4.5);
   expect(contrast(root.get('--accent')!, root.get('--global-sidebar-bg')!)).toBeGreaterThanOrEqual(3);
 });
 
-it('binds Warm footer states to the launcher, island and rail', () => {
+it.each([
+  ['agenteam-warm', 'light', '.launcher-composer-band', '#2a2723', '#2a2723', '#ffffff', '0 1px 2px rgb(42 39 35 / 0.05)', '#ffffff', 'rgb(70 56 42 / 0.14)', '0 1px 2px rgb(42 39 35 / 0.06)'],
+  ['agenteam-warm', 'light', '[data-global-sidebar-footer-actions]', '#45403a', '#2a2723', '#ffffff', '0 1px 2px rgb(42 39 35 / 0.05)', '#ffffff', 'rgb(70 56 42 / 0.14)', '0 1px 2px rgb(42 39 35 / 0.06)'],
+  ['agenteam-warm', 'dark', '.launcher-composer-band', '#f1ece5', '#f1ece5', '#272420', 'none', '#302c27', 'rgb(255 242 228 / 0.16)', 'none'],
+  ['agenteam-warm', 'dark', '[data-global-sidebar-footer-actions]', '#c5bdb3', '#f1ece5', '#272420', 'none', '#302c27', 'rgb(255 242 228 / 0.16)', 'none'],
+  ['agenteam-light', 'light', '.launcher-composer-band', '#191919', '#191919', '#ffffff', '0 1px 2px rgb(0 0 0 / 0.06)', '#ffffff', 'rgb(0 0 0 / 0.10)', '0 1px 2px rgb(0 0 0 / 0.06)'],
+  ['agenteam-light', 'light', '[data-global-sidebar-footer-actions]', '#3d3d3d', '#191919', 'rgb(0 0 0 / 0.05)', 'none', 'rgb(0 0 0 / 0.10)', 'transparent', 'none'],
+  ['agenteam-light', 'dark', '.launcher-composer-band', '#efefef', '#ffffff', '#2e2e2e', 'none', '#383838', 'rgb(255 255 255 / 0.12)', 'none'],
+  ['agenteam-light', 'dark', '[data-global-sidebar-footer-actions]', '#b8b8b8', '#ffffff', 'rgb(255 255 255 / 0.075)', 'none', 'rgb(255 255 255 / 0.15)', 'transparent', 'none'],
+  ['court', 'light', '.launcher-composer-band', '#000000', '#000000', '#ffffff', '0 1px 2px rgb(15 23 42 / 0.06)', '#ffffff', 'rgb(15 23 42 / 0.12)', '0 1px 2px rgb(15 23 42 / 0.06)'],
+  ['court', 'light', '[data-global-sidebar-footer-actions]', '#3b4152', '#000000', '#ffffff', '0 1px 2px rgb(15 23 42 / 0.06)', '#ffffff', 'rgb(15 23 42 / 0.12)', '0 1px 2px rgb(15 23 42 / 0.06)'],
+  ['court', 'dark', '.launcher-composer-band', '#f2f2f2', '#f2f2f2', '#1a1d24', 'none', '#22252d', 'rgb(255 255 255 / 0.15)', 'none'],
+  ['court', 'dark', '[data-global-sidebar-footer-actions]', '#a8a8a8', '#f2f2f2', '#1a1d24', 'none', '#22252d', 'rgb(255 255 255 / 0.15)', 'none'],
+])('locks %s %s %s idle, hover and active colors', (theme, scheme, region, ...values) => {
   const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
-  const bindings = new Map<string, string>();
-  css.walkDecls(decl => {
-    if (!decl.value.includes('var(--dock-')) return;
-    const rule = decl.parent;
-    if (rule?.type !== 'rule') throw new Error('Missing footer state selector');
-    let scope = rule;
-    while (scope.parent?.type === 'rule') scope = scope.parent;
-    expect(scope.selectors).toEqual(['light', 'dark'].flatMap(scheme => [
-      `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}'] [data-global-sidebar-footer-actions]`,
-      `html[data-theme-id='agenteam-warm'][data-color-scheme='${scheme}'] .launcher-composer-band`,
-    ]));
-    if (decl.prop === 'background-color' && !rule.selector.includes('text-')) bindings.set(decl.value, rule.selector);
+  const palette = new Map<string, string>();
+  const scope = `html[data-theme-id='${theme}'][data-color-scheme='${scheme}'] ${region}`;
+  css.walkRules(rule => {
+    if (!rule.selectors.includes(scope)) return;
+    rule.walkDecls(/^--dock-/, decl => { palette.set(decl.prop, decl.value); });
   });
-  expect(bindings.get('var(--dock-idle-bg)')).toContain('.workspace-selector-trigger');
-  for (const trigger of ['global-account', 'global-sidebar-plugins', 'global-sidebar-settings']) {
-    expect(bindings.get('var(--dock-idle-bg)')).toContain(`[data-${trigger}-trigger]`);
+  expect(['idle-ink', 'hover-ink', 'hover-bg', 'hover-shadow', 'active-bg', 'active-border', 'active-shadow']
+    .map(key => palette.get(`--dock-${key}`))).toEqual(values);
+  if (theme === 'agenteam-warm') {
+    const [idle, ink, hover, , active] = values;
+    expect(contrast(idle, scheme === 'light' ? '#f5f3ee' : '#1a1815')).toBeGreaterThanOrEqual(4.5);
+    for (const fill of [hover, active]) expect(contrast(ink, fill)).toBeGreaterThanOrEqual(4.5);
   }
-  for (const state of [':hover', ':focus-visible']) {
-    expect(bindings.get('var(--dock-hover-bg)')).toContain(state);
+});
+
+it('isolates peer review and prioritizes open controls over hover', () => {
+  const css = readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8');
+  expect(css).toContain('--radius-control: 8px');
+  const review = css.slice(css.indexOf(".peer-review-trigger[aria-pressed='true']"), css.indexOf("html[data-theme-id='court'] .peer-review-trigger .peer-review-seats"));
+  expect(review).toContain('var(--peer-review-active-bg, var(--selected-bg))');
+  expect(review).toContain('background: var(--selected-bg)');
+  expect(review).toContain('background: var(--accent-warm-subtle)');
+  expect(review).not.toMatch(/--dock-|--sidebar-footer-/);
+  const controls = css.slice(css.indexOf('.launcher-composer-band .workspace-selector-trigger,'), css.indexOf('.sidebar-island-account:hover .sidebar-island-account-label'));
+  for (const state of [':hover', ':focus-visible', ':active', 'data-island-open', 'data-island-active', 'aria-expanded', 'aria-current']) {
+    expect(controls).toContain(state);
   }
-  for (const state of [':active', 'data-island-open', 'data-island-active', 'aria-expanded', 'aria-current']) {
-    expect(bindings.get('var(--dock-active-bg)')).toContain(state);
+  expect(controls).not.toContain('--peer-review-');
+  for (const selector of ['.sidebar-island-account', '.sidebar-island-plugins', '.sidebar-island-settings']) {
+    expect(controls).toContain(selector);
   }
+  for (const token of ['hover-bg', 'hover-ink', 'hover-shadow', 'active-bg', 'active-border', 'active-shadow']) {
+    expect(controls).toContain(`var(--dock-${token},`);
+  }
+  expect(controls.indexOf('var(--dock-active-bg, var(--selected-bg))')).toBeGreaterThan(controls.indexOf('var(--dock-hover-bg, var(--hover-bg))'));
 });
 
 it('keeps the neutral active palette on the document for controls outside the sidebar', () => {
   const css = parse(readFileSync(resolve(import.meta.dirname, '../index.css'), 'utf8'));
   const declarations: string[] = [];
-  css.walkDecls(/^--sidebar-footer-active-/, decl => {
+  css.walkDecls(/^--peer-review-active-/, decl => {
     const rule = decl.parent;
     if (rule?.type !== 'rule') throw new Error('Missing document scope');
     declarations.push(`${rule.selector} ${decl.prop}: ${decl.value}`);
   });
   expect(declarations).toEqual([
-    ':root --sidebar-footer-active-bg: color-mix(in srgb, var(--ink) 10%, var(--paper-inset))',
-    ':root --sidebar-footer-active-border: color-mix(in srgb, var(--ink) 12%, var(--line-strong))',
-    ':root --sidebar-footer-active-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 10%, transparent)',
-    ':root --sidebar-footer-active-ink: var(--ink)',
-    "html[data-color-scheme='dark'] --sidebar-footer-active-bg: color-mix(in srgb, var(--ink) 11%, var(--paper-elevated))",
-    "html[data-color-scheme='dark'] --sidebar-footer-active-border: color-mix(in srgb, var(--ink) 16%, var(--line-strong))",
-    "html[data-color-scheme='dark'] --sidebar-footer-active-shadow: 0 2px 10px color-mix(in srgb, var(--paper-inset) 80%, transparent)",
-    "html[data-color-scheme='dark'] --sidebar-footer-active-ink: var(--ink)",
+    ':root --peer-review-active-bg: color-mix(in srgb, var(--ink) 10%, var(--paper-inset))',
+    ':root --peer-review-active-border: color-mix(in srgb, var(--ink) 12%, var(--line-strong))',
+    ':root --peer-review-active-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 10%, transparent)',
+    ':root --peer-review-active-ink: var(--ink)',
+    "html[data-color-scheme='dark'] --peer-review-active-bg: color-mix(in srgb, var(--ink) 11%, var(--paper-elevated))",
+    "html[data-color-scheme='dark'] --peer-review-active-border: color-mix(in srgb, var(--ink) 16%, var(--line-strong))",
+    "html[data-color-scheme='dark'] --peer-review-active-shadow: 0 2px 10px color-mix(in srgb, var(--paper-inset) 80%, transparent)",
+    "html[data-color-scheme='dark'] --peer-review-active-ink: var(--ink)",
   ]);
 });

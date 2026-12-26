@@ -719,6 +719,7 @@ it.each([
   "html[data-theme-id='agenteam-warm']",
   "html[data-theme-id='agenteam-light'][data-color-scheme='light']",
   "html[data-theme-id='court'][data-color-scheme='dark']",
+  "html[data-theme-id='agenteam-warm'][data-color-scheme='light']",
 ])('rejects a Warm footer override under %s', selector => {
   expect(() => validateThemeDefinition({
     ...agenTeamWarmTheme,
@@ -726,11 +727,11 @@ it.each([
   })).toThrow('unsupported or unscoped selector');
 });
 
-it.each(['--ink: red', 'color: red', '--sidebar-footer-active-bg: red'])(
-  'rejects an extra declaration in the shared Warm palette: %s',
+it.each(['--ink: red', 'color: red', '--dock-active-bg: red', '--sidebar-footer-active-bg: red', '--peer-review-active-bg: red'])(
+  'rejects an extra declaration in the Warm review palette: %s',
   extra => {
     const stylesheetText = agenTeamWarmTheme.stylesheetText.replace(
-      '--sidebar-footer-active-bg:', `${extra}; --sidebar-footer-active-bg:`,
+      '--peer-review-active-bg:', `${extra}; --peer-review-active-bg:`,
     );
     expect(() => validateThemeDefinition({ ...agenTeamWarmTheme, stylesheetText }))
       .toThrow('unsupported or unscoped selector');
