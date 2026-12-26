@@ -26,7 +26,13 @@ it('renders a single actionable employee status or nothing', async () => {
     expect(inner).toHaveTextContent(label);
     const isPriority = status === 'error' || status === 'needs_you';
     expect(button).toHaveClass(isPriority ? 'max-w-[76px]' : 'max-w-[116px]');
-    expect(button.querySelector('[data-session-spinner]')).toBeNull();
+    const spinner = button.querySelector('[data-session-spinner]');
+    if (status === 'working') {
+      expect(spinner).toBeInTheDocument();
+      expect(spinner).toHaveClass('motion-safe:animate-spin');
+    } else {
+      expect(spinner).toBeNull();
+    }
     // Priority capsules keep pill padding/background snug on the inner span so min-w never stretches the colored pill.
     expect(button).not.toHaveClass('px-1.5');
     expect(inner?.classList.contains('px-1.5')).toBe(isPriority);
@@ -40,5 +46,8 @@ it('renders a single actionable employee status or nothing', async () => {
   await i18n.changeLanguage('en-US');
   view.rerender(<EmployeeCapsule {...props} capsule={{ status: 'working', matterId: null, count: 0 }} />);
   expect(screen.getByRole('button', { name: 'Working' })).toHaveClass('min-w-[4.75em]', 'justify-end');
+  expect(screen.getByRole('button', { name: 'Working' }).querySelector('[data-session-spinner]')).toBeInTheDocument();
+  view.rerender(<EmployeeCapsule {...props} capsule={{ status: 'working', matterId: null, count: 0 }} hasRunningBackgroundTag />);
+  expect(screen.getByRole('button', { name: 'Working' }).querySelector('[data-session-spinner]')).toBeNull();
   await i18n.changeLanguage('zh-CN');
 });

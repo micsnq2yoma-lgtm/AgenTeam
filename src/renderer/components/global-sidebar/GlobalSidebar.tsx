@@ -4118,6 +4118,9 @@ function SessionRow({
           data-global-sidebar-session-date
           title={statusLabel}
         >
+          {activity === 'running' && !resolvedTags.some((tag) => tag.type === 'background' && (tag.status ?? 'running') === 'running') && (
+            <LoaderIcon data-session-spinner aria-hidden="true" className="size-3 shrink-0 motion-safe:animate-spin" />
+          )}
           {waiting ? (
             <span className="block truncate rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
               {t('globalSidebar.activity.waitingLabel')}
@@ -4137,7 +4140,12 @@ function SessionRow({
           )}
         </span>}
       </button>
-      <EmployeeCapsule capsule={capsule} onSession={onOpen} onMatter={onMatter} />
+      <EmployeeCapsule
+        capsule={capsule}
+        hasRunningBackgroundTag={resolvedTags.some((tag) => tag.type === 'background' && (tag.status ?? 'running') === 'running')}
+        onSession={onOpen}
+        onMatter={onMatter}
+      />
       <div
         className="shrink-0 items-center justify-end gap-0.5"
         data-global-sidebar-session-action-overlay

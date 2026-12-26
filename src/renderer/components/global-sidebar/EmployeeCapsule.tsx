@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { LoaderIcon } from '@/components/icons';
 import type { Capsule } from '@/api/employeeCapsules';
 import { isSupportedLocale } from '../../../shared/i18n';
 
@@ -11,8 +12,9 @@ export function getSidebarTailMinWidthClass(locale: string): string {
   return locale === 'zh-CN' ? 'min-w-[3.25em]' : 'min-w-[4.75em]';
 }
 
-export function EmployeeCapsule({ capsule, onSession, onMatter }: {
+export function EmployeeCapsule({ capsule, hasRunningBackgroundTag = false, onSession, onMatter }: {
   capsule?: Capsule;
+  hasRunningBackgroundTag?: boolean;
   onSession: () => void;
   onMatter: (id: string) => void;
 }) {
@@ -42,6 +44,9 @@ export function EmployeeCapsule({ capsule, onSession, onMatter }: {
       onPointerDown={(event) => event.stopPropagation()}
       onClick={() => matterId ? onMatter(matterId) : onSession()}
     >
+      {status === 'working' && !hasRunningBackgroundTag && (
+        <LoaderIcon data-session-spinner aria-hidden="true" className="size-3 shrink-0 motion-safe:animate-spin" />
+      )}
       <span className={`truncate ${pillTone}`.trim()}>{label}</span>
     </button>
   );
