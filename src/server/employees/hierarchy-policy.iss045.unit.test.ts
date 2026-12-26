@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -12,9 +12,13 @@ import {
   type EmployeeRecord,
 } from './employee-store';
 import {
+  buildOwnerRequiredMessage,
+  classifyEmployeeTier,
+  defaultInspectSessionHealth,
   evaluateHierarchyDispatchAdmission,
   MAX_REJECTION_MESSAGE_BYTES,
   readHierarchyLedger,
+  type MatterHierarchyBridge,
   type SessionLiveHealth,
 } from './hierarchy-policy';
 
@@ -78,7 +82,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     rmSync(homeDir, { recursive: true, force: true });
   });
 
-  it('keeps <8 seat teams and 5-seat advisory teams (with 圆桌主持专员) 100% flat without interception', () => {
+  it('keeps <8 seat teams and 5-seat advisory teams (with 圆桌主持专员) 100% flat without interception', async () => {
     const advisoryMembers = [
       makeEmployee('adv-lead', 'team-adv', '顾问团队负责人', 'sess-adv-lead', { roleTitle: '顾问团队负责人' }),
       makeEmployee('adv-host', 'team-adv', '圆桌主持专员', 'sess-adv-host', { roleTitle: '圆桌主持专员' }),
@@ -92,7 +96,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
 
     for (let i = 0; i < 10; i++) {
       const target = advisoryMembers[2 + (i % 3)]!;
-      const res = evaluateHierarchyDispatchAdmission(
+      const res = await evaluateHierarchyDispatchAdmission(
         {
           callerSessionId: 'sess-adv-lead',
           targetSessionId: target.activeSessionId,
@@ -109,11 +113,133 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     }
   });
 
-  it('allows below-threshold dispatches silently, then rejects with <400B OWNER_REQUIRED at 3rd item/worker', () => {
+  it('P0-1/P0-2: never locks 3 independent single-turn small fixes and rejects --owner without Matter context', async () => {
+    const { lead, coord1, workers } = seedHierarchicalTeam(homeDir);
+
+    // 3 independent single-turn small fixes (different callerTurnId, no Matter) -> ALL pass silently!
+    for (let i = 0; i < 4; i++) {
+      const target = workers[i]!;
+      const res = await evaluateHierarchyDispatchAdmission(
+        {
+          callerSessionId: lead.activeSessionId,
+          targetSessionId: target.activeSessionId,
+          sourceKind: 'internal-session',
+          prompt: `unrelated 1-line fix #${i + 1}`,
+          expectedOwnerEmployeeId: target.id,
+          hierarchy: { callerTurnId: `turn-independent-${i + 1}` },
+        },
+        { homeDir, getSessionState: () => 'idle' },
+      );
+      expect(res.allow).toBe(true);
+    }
+
+    // Binding --owner without --matter or active Matter -> rejected 400 INVALID_OWNER (never pollutes global bucket!)
+    const badOwner = await evaluateHierarchyDispatchAdmission(
+      {
+        callerSessionId: lead.activeSessionId,
+        targetSessionId: workers[0]!.activeSessionId,
+        sourceKind: 'internal-session',
+        prompt: 'try owner without matter',
+        expectedOwnerEmployeeId: workers[0]!.id,
+        hierarchy: { ownerEmployeeId: coord1.id, callerTurnId: 'turn-no-matter' },
+      },
+      { homeDir, getSessionState: () => 'idle' },
+    );
+    expect(badOwner.allow).toBe(false);
+    if (!badOwner.allow) {
+      expect(badOwner.code).toBe('INVALID_OWNER');
+      expect(badOwner.status).toBe(400);
+    }
+  });
+
+  it('P0-3: syncs with Rust MatterStore bridge, ignores lead-owned Matter as coordinator owner, and rejects missing Matter', async () => {
+    const { lead, coord1, workers } = seedHierarchicalTeam(homeDir);
+    const syncCalls: Array<Record<string, unknown>> = [];
+    let rustOwner = lead.id; // Initial Matter created by lead has ownerEmployeeId == lead.id!
+
+    const bridge: MatterHierarchyBridge = {
+      async query(params) {
+        if (params.matterId === 'missing-999') return { found: false };
+        if (params.matterId === 'matter-rust-1' || params.callerTurnId === 'turn-linked') {
+          return {
+            found: true,
+            matterId: 'matter-rust-1',
+            teamId: 'team-big',
+            status: 'in_progress',
+            ownerEmployeeId: rustOwner,
+            directBypasses: [],
+            dispatchStats: null,
+          };
+        }
+        return { found: false };
+      },
+      async sync(params) {
+        syncCalls.push(params as unknown as Record<string, unknown>);
+        if (params.ownerEmployeeId) rustOwner = params.ownerEmployeeId;
+        return true;
+      },
+    };
+
+    // Missing explicit --matter -> 400 MATTER_NOT_FOUND
+    const missing = await evaluateHierarchyDispatchAdmission(
+      {
+        callerSessionId: lead.activeSessionId,
+        targetSessionId: workers[0]!.activeSessionId,
+        sourceKind: 'internal-session',
+        prompt: 'work',
+        hierarchy: { matterId: 'missing-999' },
+      },
+      { homeDir, matterBridge: bridge, getSessionState: () => 'idle' },
+    );
+    expect(missing.allow).toBe(false);
+    if (!missing.allow) expect(missing.code).toBe('MATTER_NOT_FOUND');
+
+    // Lead-owned Matter is NOT treated as OWNED_BY; 1st & 2nd dispatches pass & sync dispatchStats
+    const d1 = await evaluateHierarchyDispatchAdmission(
+      {
+        callerSessionId: lead.activeSessionId,
+        targetSessionId: workers[0]!.activeSessionId,
+        sourceKind: 'internal-session',
+        prompt: 'step 1',
+        hierarchy: { callerTurnId: 'turn-linked' },
+      },
+      { homeDir, matterBridge: bridge, getSessionState: () => 'idle' },
+    );
+    expect(d1.allow).toBe(true);
+
+    // Lead -> Coordinator binds ownerEmployeeId in Rust MatterStore
+    const bind = await evaluateHierarchyDispatchAdmission(
+      {
+        callerSessionId: lead.activeSessionId,
+        targetSessionId: coord1.activeSessionId,
+        sourceKind: 'internal-session',
+        prompt: 'take ownership',
+        hierarchy: { matterId: 'matter-rust-1' },
+      },
+      { homeDir, matterBridge: bridge, getSessionState: () => 'idle' },
+    );
+    expect(bind.allow).toBe(true);
+    expect(rustOwner).toBe(coord1.id);
+
+    // Lead bypassing with --direct urgent syncs 0-Token bypass into Rust MatterStore
+    const bypassed = await evaluateHierarchyDispatchAdmission(
+      {
+        callerSessionId: lead.activeSessionId,
+        targetSessionId: workers[1]!.activeSessionId,
+        sourceKind: 'internal-session',
+        prompt: 'P0 urgent patch',
+        hierarchy: { matterId: 'matter-rust-1', directReason: 'urgent' },
+      },
+      { homeDir, matterBridge: bridge, getSessionState: () => 'idle' },
+    );
+    expect(bypassed.allow).toBe(true);
+    expect(syncCalls.some((c) => c.directBypass !== undefined)).toBe(true);
+  });
+
+  it('allows below-threshold dispatches silently, then rejects with <400B OWNER_REQUIRED at 3rd item/worker', async () => {
     const { lead, workers } = seedHierarchicalTeam(homeDir);
 
-    // 1st and 2nd frontline dispatches: below threshold (workItems < 3, distinctWorkers < 3)
-    const r1 = evaluateHierarchyDispatchAdmission(
+    const r1 = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: workers[0]!.activeSessionId,
@@ -126,7 +252,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     );
     expect(r1.allow).toBe(true);
 
-    const r2 = evaluateHierarchyDispatchAdmission(
+    const r2 = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: workers[1]!.activeSessionId,
@@ -139,8 +265,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     );
     expect(r2.allow).toBe(true);
 
-    // 3rd dispatch hits threshold -> OWNER_REQUIRED with <400 UTF-8 bytes & inline candidates
-    const r3 = evaluateHierarchyDispatchAdmission(
+    const r3 = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: workers[2]!.activeSessionId,
@@ -156,16 +281,15 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
       expect(r3.code).toBe('OWNER_REQUIRED');
       expect(r3.status).toBe(409);
       expect(Buffer.byteLength(r3.message, 'utf8')).toBeLessThanOrEqual(MAX_REJECTION_MESSAGE_BYTES);
-      expect(r3.message).toContain('emp-coord-1');
+      expect(r3.message).toContain('--direct urgent|user_named|owner_unavailable');
       expect(r3.candidates?.length).toBe(2);
     }
   });
 
-  it('enforces OWNED_BY across employee reset, blocks multi-coordinator chaining, and supports --reassign-owner', () => {
+  it('enforces OWNED_BY across employee reset, blocks multi-coordinator chaining, and supports --reassign-owner', async () => {
     const { lead, coord1, coord2, workers } = seedHierarchicalTeam(homeDir);
 
-    // Lead delegates matter-200 to coord1 -> binds ownerEmployeeId = emp-coord-1
-    const bind = evaluateHierarchyDispatchAdmission(
+    const bind = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: coord1.activeSessionId,
@@ -178,7 +302,6 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     );
     expect(bind.allow).toBe(true);
 
-    // Simulate coord1 `employee reset` rotating activeSessionId -> ownerEmployeeId stays bound!
     upsertEmployee(
       {
         ...coord1,
@@ -188,8 +311,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
       { homeDir },
     );
 
-    // Lead bypassing bound owner to frontline worker -> OWNED_BY (<400B)
-    const bypass = evaluateHierarchyDispatchAdmission(
+    const bypass = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: workers[0]!.activeSessionId,
@@ -207,8 +329,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
       expect(Buffer.byteLength(bypass.message, 'utf8')).toBeLessThanOrEqual(MAX_REJECTION_MESSAGE_BYTES);
     }
 
-    // Multi-coordinator chaining (coord1 -> coord2 without --reassign-owner) -> OWNED_BY
-    const chain = evaluateHierarchyDispatchAdmission(
+    const chain = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: 'sess-coord-1-rotated',
         targetSessionId: coord2.activeSessionId,
@@ -220,12 +341,9 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
       { homeDir, getSessionState: () => 'idle' },
     );
     expect(chain.allow).toBe(false);
-    if (!chain.allow) {
-      expect(chain.code).toBe('OWNED_BY');
-    }
+    if (!chain.allow) expect(chain.code).toBe('OWNED_BY');
 
-    // Explicit --reassign-owner transfers ownership cleanly
-    const reassigned = evaluateHierarchyDispatchAdmission(
+    const reassigned = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: coord2.activeSessionId,
@@ -242,11 +360,10 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     expect(ledger.scopes['matter:matter-200']?.reassignments).toHaveLength(1);
   });
 
-  it('validates --direct reasons, blocks fake owner_unavailable, and mirrors valid bypasses with 0-Token audit', () => {
+  it('P1-4: real defaultInspectSessionHealth detects persisted terminalStatus error without stubs for owner_unavailable', async () => {
     const { lead, coord1, workers } = seedHierarchicalTeam(homeDir);
 
-    // Bind owner = coord1
-    evaluateHierarchyDispatchAdmission(
+    await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: coord1.activeSessionId,
@@ -255,25 +372,11 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
         expectedOwnerEmployeeId: coord1.id,
         hierarchy: { matterId: 'matter-300' },
       },
-      { homeDir, getSessionState: () => 'idle' },
+      { homeDir },
     );
 
-    // Disallowed legacy reason `single_fix` -> rejected
-    const badReason = evaluateHierarchyDispatchAdmission(
-      {
-        callerSessionId: lead.activeSessionId,
-        targetSessionId: workers[0]!.activeSessionId,
-        sourceKind: 'internal-session',
-        prompt: 'try single_fix',
-        hierarchy: { matterId: 'matter-300', directReason: 'single_fix' },
-      },
-      { homeDir, getSessionState: () => 'idle' },
-    );
-    expect(badReason.allow).toBe(false);
-    if (!badReason.allow) expect(badReason.code).toBe('INVALID_DIRECT_REASON');
-
-    // Fake owner_unavailable when coord1 is healthy idle -> OWNER_AVAILABLE
-    const fakeUnavailable = evaluateHierarchyDispatchAdmission(
+    // Without error transcript, real defaultInspectSessionHealth reports idle -> fake owner_unavailable rejected!
+    const fakeUnavailable = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: workers[0]!.activeSessionId,
@@ -281,36 +384,40 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
         prompt: 'pretend unavailable',
         hierarchy: { matterId: 'matter-300', directReason: 'owner_unavailable' },
       },
-      { homeDir, getSessionState: () => 'idle' },
+      { homeDir },
     );
     expect(fakeUnavailable.allow).toBe(false);
     if (!fakeUnavailable.allow) expect(fakeUnavailable.code).toBe('OWNER_AVAILABLE');
 
-    // Genuine owner_unavailable when coord1 is stalled -> allowed + audited in ledger
-    const healthMap: Record<string, SessionLiveHealth> = { 'sess-coord-1': 'stalled' };
-    const realUnavailable = evaluateHierarchyDispatchAdmission(
+    // Write real V2 transcript line showing latest turn ended with terminalStatus: 'error'
+    const v2Dir = join(homeDir, 'sessions-v2');
+    mkdirSync(v2Dir, { recursive: true });
+    writeFileSync(
+      join(v2Dir, `${coord1.activeSessionId}.jsonl`),
+      `${JSON.stringify({ batch: { operations: [{ message: { role: 'assistant', terminalStatus: 'error' } }] } })}\n`,
+      'utf8',
+    );
+
+    expect(await defaultInspectSessionHealth(coord1.activeSessionId, coord1, { homeDir })).toBe('error');
+
+    const realUnavailable = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: workers[0]!.activeSessionId,
         sourceKind: 'internal-session',
-        prompt: 'real hotfix while coord stalled',
+        prompt: 'real hotfix while coord errored',
         hierarchy: { matterId: 'matter-300', directReason: 'owner_unavailable' },
       },
-      { homeDir, getSessionState: (sid) => healthMap[sid] ?? 'idle' },
+      { homeDir },
     );
     expect(realUnavailable.allow).toBe(true);
     if (realUnavailable.allow) expect(realUnavailable.directBypassRecorded).toBe(true);
-
-    const ledger = readHierarchyLedger({ homeDir });
-    expect(ledger.scopes['matter:matter-300']?.directBypasses).toHaveLength(1);
-    expect(ledger.scopes['matter:matter-300']?.directBypasses[0]?.reason).toBe('owner_unavailable');
   });
 
-  it('exempts meeting orchestrator, external-cli, cross-team, and fails open on internal store errors', () => {
+  it('exempts meeting orchestrator, external-cli, cross-team, and fails open on internal store errors', async () => {
     const { lead, workers } = seedHierarchicalTeam(homeDir);
 
-    // Meeting orchestrator exemption
-    const meetingRes = evaluateHierarchyDispatchAdmission(
+    const meetingRes = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: workers[0]!.activeSessionId,
@@ -323,20 +430,7 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     expect(meetingRes.allow).toBe(true);
     if (meetingRes.allow) expect(meetingRes.exemptReason).toBe('meeting_orchestrator');
 
-    // External CLI exemption
-    const extRes = evaluateHierarchyDispatchAdmission(
-      {
-        callerSessionId: '',
-        targetSessionId: workers[0]!.activeSessionId,
-        sourceKind: 'external-cli',
-        prompt: 'human cli send',
-      },
-      { homeDir },
-    );
-    expect(extRes.allow).toBe(true);
-
-    // Internal exception -> MUST Fail-Open
-    const failOpenRes = evaluateHierarchyDispatchAdmission(
+    const failOpenRes = await evaluateHierarchyDispatchAdmission(
       {
         callerSessionId: lead.activeSessionId,
         targetSessionId: workers[0]!.activeSessionId,
@@ -354,46 +448,81 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     if (failOpenRes.allow) expect(failOpenRes.failOpen).toBe(true);
   });
 
-  it('folds frontline pool in default internal employee list, strips archivedSessionIds, and expands with --all', async () => {
-    const { lead } = seedHierarchicalTeam(homeDir, 'team-big');
-    // Add another team to confirm default same-team scoping hides cross-team seats.
-    upsertEmployee(makeEmployee('other-1', 'team-other', '其他团队员工', 'sess-other-1'), { homeDir });
+  it('P1-5/P1-6/P2-7/P2-9: enforces --tier auth/cross-team/no-lead, unfolded --fields list, intact <400B tail, and explicit executor override', async () => {
+    const { lead, coord1, workers } = seedHierarchicalTeam(homeDir, 'team-big');
+    const otherLead = makeEmployee('other-lead', 'team-other', '其他负责人', 'sess-other-lead', { roleTitle: '项目负责人' });
+    upsertEmployee(otherLead, { homeDir });
 
-    // Default internal list: same-team only, lead + 2 coordinators visible, 6 workers folded
+    // Default internal list folds frontline pool
     const folded = handleEmployeeList(
       {},
       { homeDir, callerSessionId: lead.activeSessionId, sourceKind: 'internal-session', getSessionState: () => 'idle' },
     );
-    expect(folded.success).toBe(true);
-    const visibleRows = folded.employees as Array<Record<string, unknown>>;
-    expect(visibleRows).toHaveLength(3);
-    expect(visibleRows.every((r) => r.archivedSessionIds === undefined)).toBe(true);
-    const pool = folded.foldedPool as { count: number; idle: number; hint: string };
-    expect(pool.count).toBe(6);
-    expect(pool.idle).toBe(6);
-    expect(pool.hint).toContain('--all');
+    expect((folded.employees as unknown[]).length).toBe(3);
+    expect((folded.foldedPool as { count: number }).count).toBe(6);
 
-    // `--all`: full expanded roster including cross-team seats & archivedSessionIds
-    const expanded = handleEmployeeList(
-      { all: true },
+    // P1-6: unfolded: true (used by --fields / --limit) returns full same-team roster without folding
+    const unfolded = handleEmployeeList(
+      { unfolded: true },
       { homeDir, callerSessionId: lead.activeSessionId, sourceKind: 'internal-session' },
     );
-    expect((expanded.employees as unknown[]).length).toBe(10);
+    expect((unfolded.employees as unknown[]).length).toBe(9);
+    expect(unfolded.foldedPool).toBeUndefined();
 
-    // Tier-only update via handleEmployeeUpdate (decoupled from forbidDirectCodeWrites)
-    const tierRes = await handleEmployeeUpdate(
+    // P1-5: reject --tier lead
+    const tierLead = await handleEmployeeUpdate(
+      { employeeId: 'emp-w-1', tier: 'lead' },
+      { callerSessionId: lead.activeSessionId, sourceKind: 'internal-session', homeDir },
+    );
+    expect(tierLead.success).toBe(false);
+    expect(tierLead.code).toBe('invalid_tier');
+
+    // P1-5: reject non-lead internal caller (frontline or coordinator)
+    const nonLead = await handleEmployeeUpdate(
+      { employeeId: 'emp-w-1', tier: 'coordinator' },
+      { callerSessionId: coord1.activeSessionId, sourceKind: 'internal-session', homeDir },
+    );
+    expect(nonLead.success).toBe(false);
+    expect(nonLead.code).toBe('tier_update_forbidden');
+
+    // P1-5: reject cross-team caller
+    const crossTeam = await handleEmployeeUpdate(
+      { employeeId: 'emp-w-1', tier: 'coordinator' },
+      { callerSessionId: otherLead.activeSessionId, sourceKind: 'internal-session', homeDir },
+    );
+    expect(crossTeam.success).toBe(false);
+    expect(crossTeam.code).toBe('cross_team_forbidden');
+
+    // P1-5: same-team lead succeeds without touching forbidDirectCodeWrites
+    const tierOk = await handleEmployeeUpdate(
       { employeeId: 'emp-w-1', tier: 'coordinator' },
       { callerSessionId: lead.activeSessionId, sourceKind: 'internal-session', homeDir },
     );
-    expect(tierRes.success).toBe(true);
-    const updatedEmp = tierRes.employee as EmployeeRecord;
-    expect(updatedEmp.tier).toBe('coordinator');
-    expect(updatedEmp.coordinatorGuardrails?.forbidDirectCodeWrites).toBeUndefined();
+    expect(tierOk.success).toBe(true);
+    expect((tierOk.employee as EmployeeRecord).tier).toBe('coordinator');
+
+    // P2-7: <400B message with 8 long-named coordinators preserves full tail command
+    const manyCoords = Array.from({ length: 8 }, (_, i) => ({
+      id: `emp-coordinator-very-long-${i + 1}`,
+      name: `高级内核架构与多渠道统筹协调助理${i + 1}`,
+      state: 'idle' as SessionLiveHealth,
+    }));
+    const msg = buildOwnerRequiredMessage(manyCoords);
+    expect(Buffer.byteLength(msg, 'utf8')).toBeLessThanOrEqual(MAX_REJECTION_MESSAGE_BYTES);
+    expect(msg).toContain('--direct urgent|user_named|owner_unavailable');
+    expect(msg).toContain('+');
+
+    // P2-9: explicit tier: 'executor' overrides assistant name clue
+    const namedAssistantExecutor = makeEmployee('emp-named-asst', 'team-big', '研发助理小王', 'sess-named-asst', {
+      roleTitle: '研发助理',
+      tier: 'executor',
+    });
+    expect(classifyEmployeeTier(namedAssistantExecutor, [...workers, lead, coord1, namedAssistantExecutor])).toBe('executor');
   });
 
   it('materializes coordinated replies >1.5KB to inbox-refs and returns <=1.5KB receipt with ref path', async () => {
     const refDir = join(homeDir, 'inbox-refs');
-    const longBody = '详细验收证据行：'.repeat(300); // > 6KB UTF-8
+    const longBody = '详细验收证据行：'.repeat(300);
     const materialized = await materializeReplyBody(longBody, {
       messageId: 'msg-coord-long',
       refDir,

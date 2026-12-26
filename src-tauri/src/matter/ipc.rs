@@ -11,6 +11,31 @@ pub(crate) fn goal_waiting(session: &str, turn: &str) -> Result<bool, String> {
     store()?.goal_waiting(session, turn)
 }
 
+pub(crate) fn hierarchy_query(
+    team_id: &str,
+    matter_id: Option<&str>,
+    caller_session_id: &str,
+    caller_turn_id: Option<&str>,
+) -> Result<Value, String> {
+    store()?.hierarchy_query(team_id, matter_id, caller_session_id, caller_turn_id)
+}
+
+pub(crate) fn hierarchy_sync(
+    team_id: &str,
+    matter_id: &str,
+    owner_employee_id: Option<String>,
+    direct_bypass: Option<Value>,
+    dispatch_stats: Option<Value>,
+) -> Result<Value, String> {
+    store()?.hierarchy_sync(
+        team_id,
+        matter_id,
+        owner_employee_id,
+        direct_bypass,
+        dispatch_stats,
+    )
+}
+
 pub(super) fn initialized() -> Option<&'static MatterStore> {
     STORE.get()?.as_ref().ok()
 }

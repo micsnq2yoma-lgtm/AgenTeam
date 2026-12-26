@@ -704,6 +704,14 @@ fn build_management_router() -> Router {
         .route("/api/dispatch/{action}", post(matter::schedule).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/api/matter/{action}", post(matter::handle).layer(DefaultBodyLimit::max(256 * 1024)))
         .route(
+            "/api/internal/matter/hierarchy-query",
+            post(matter::hierarchy_query).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/internal/matter/hierarchy-sync",
+            post(matter::hierarchy_sync).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
             "/api/agent-network/discovery",
             post(agent_network_discovery_handler),
         )

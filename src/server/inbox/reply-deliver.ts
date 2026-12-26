@@ -31,7 +31,7 @@ import {
   type MaterializedReply,
   type ReplyPayload,
 } from './reply-body';
-import { readEmployeesStore } from '../employees/employee-store';
+import { readEmployeesStore, resolveAgenTeamHomeDir } from '../employees/employee-store';
 import { analyzeTeamHierarchy, readHierarchyLedger } from '../employees/hierarchy-policy';
 import { settlePersistedInboxTurnMetas } from './turn-meta-store';
 import {
@@ -308,14 +308,18 @@ export async function deliverInboxReply(
     let maxInlineBytes: number | undefined;
     if (inboxMeta.resultMode === undefined) {
       try {
-        const store = readEmployeesStore({ readOnly: true });
+        const homeDir = resolveAgenTeamHomeDir();
+        const store = readEmployeesStore({ homeDir, readOnly: true });
         const deletedIds = new Set(store.deletedEmployeeIds);
         const active = store.employees.filter((e) => !deletedIds.has(e.id));
         const sender = active.find((e) => e.activeSessionId === currentSessionId);
         const receiver = active.find((e) => e.activeSessionId === inboxMeta.fromSessionId);
         if (sender && receiver && sender.teamAgentId && sender.teamAgentId === receiver.teamAgentId) {
           const teamEmps = active.filter((e) => e.teamAgentId === sender.teamAgentId);
-          const { isHierarchical, tiers } = analyzeTeamHierarchy(teamEmps, readHierarchyLedger());
+          const { isHierarchical, tiers } = analyzeTeamHierarchy(
+            teamEmps,
+            readHierarchyLedger({ homeDir }),
+          );
           if (
             isHierarchical
             && (tiers.get(sender.id) === 'coordinator' || tiers.get(receiver.id) === 'coordinator' || tiers.get(receiver.id) === 'lead')

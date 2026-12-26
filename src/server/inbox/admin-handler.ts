@@ -25,7 +25,9 @@ import {
   markInboxRequestDispatched,
   markInboxRequestSettled,
   registerInboxRequest,
+  resolveSessionOwnership,
 } from './delivery-guard';
+import { getSessionEngine } from '../session-engine';
 import type { InboxRequestRecord } from './delivery-guard';
 import { getSessionMetadata, getSessionData } from '../SessionStore';
 import type {
@@ -316,33 +318,63 @@ export async function handleAdminInbox(
     sourceKind === 'external-cli' ? false : body.replyBack !== false;
   const requestMessageId = body.messageId?.trim() || randomUUID();
 
+  // P2-8: Run read-only ownership pre-check BEFORE hierarchy admission so
+  // deleted/archived targets still get canonical 410 / 409 ARCHIVED routing
+  // hints from `registerInboxRequest` instead of a misleading hierarchy error.
+  let targetOwnershipOkForHierarchy = true;
+  try {
+    const preOwnership = resolveSessionOwnership(body.toSessionId);
+    if (preOwnership.deleted || preOwnership.status === 'archived') {
+      targetOwnershipOkForHierarchy = false;
+    }
+  } catch {
+    // Fail-open to let registerInboxRequest handle authoritative checks.
+  }
+
+  let liveCallerTurnId: string | undefined = body.hierarchy?.callerTurnId;
+  if (!liveCallerTurnId && sourceKind === 'internal-session') {
+    try {
+      const engine = getSessionEngine() as { getExecutionTurnId?: () => string | null };
+      const tid = engine.getExecutionTurnId?.();
+      if (typeof tid === 'string' && tid.trim()) liveCallerTurnId = tid.trim();
+    } catch {
+      // Session engine may not be initialized in unit tests.
+    }
+  }
+
   // ISS-045 Wave 2: Unified server-side hierarchy dispatch admission (shared by
-  // `employee send` and `session send`). Runs before inbox registration so
-  // rejected dispatches never create pending requests. Fail-open on internal error.
-  const hierarchyDecision = evaluateHierarchyDispatchAdmission(
-    {
-      callerSessionId,
-      targetSessionId: body.toSessionId,
-      sourceKind,
-      prompt: body.prompt,
-      expectedOwnerEmployeeId: body.expectedOwnerEmployeeId,
-      hierarchy: body.hierarchy,
-    },
-    {
-      getCallerSessionKind: (sid) => getSessionMetadata(sid)?.sessionKind,
-    },
-  );
-  if (!hierarchyDecision.allow) {
-    return {
-      status: hierarchyDecision.status,
-      response: {
-        delivered: false,
-        messageId: requestMessageId,
-        error: { code: hierarchyDecision.code, message: hierarchyDecision.message },
-        ...(hierarchyDecision.ownerEmployeeId ? { employeeId: hierarchyDecision.ownerEmployeeId } : {}),
-        ...(hierarchyDecision.candidates ? { candidates: hierarchyDecision.candidates } : {}),
+  // `employee send` and `session send`). Runs after ownership pre-check and
+  // before inbox registration so rejected dispatches never create pending requests.
+  if (targetOwnershipOkForHierarchy) {
+    const hierarchyDecision = await evaluateHierarchyDispatchAdmission(
+      {
+        callerSessionId,
+        targetSessionId: body.toSessionId,
+        sourceKind,
+        prompt: body.prompt,
+        expectedOwnerEmployeeId: body.expectedOwnerEmployeeId,
+        hierarchy: {
+          ...body.hierarchy,
+          ...(liveCallerTurnId ? { callerTurnId: liveCallerTurnId } : {}),
+          requestMessageId,
+        },
       },
-    };
+      {
+        getCallerSessionKind: (sid) => getSessionMetadata(sid)?.sessionKind,
+      },
+    );
+    if (!hierarchyDecision.allow) {
+      return {
+        status: hierarchyDecision.status,
+        response: {
+          delivered: false,
+          messageId: requestMessageId,
+          error: { code: hierarchyDecision.code, message: hierarchyDecision.message },
+          ...(hierarchyDecision.ownerEmployeeId ? { employeeId: hierarchyDecision.ownerEmployeeId } : {}),
+          ...(hierarchyDecision.candidates ? { candidates: hierarchyDecision.candidates } : {}),
+        },
+      };
+    }
   }
 
   const callerIdentity = sourceKind === 'external-cli'

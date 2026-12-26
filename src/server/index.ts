@@ -1974,7 +1974,14 @@ async function routeAdminApi(
   if (route === 'employee/list') {
     const { handleEmployeeList } = await import('./employees/admin-handlers');
     return handleEmployeeList(
-      payload as { teamId?: string; teamAgentId?: string; all?: boolean; fields?: string[]; limit?: number },
+      payload as {
+        teamId?: string;
+        teamAgentId?: string;
+        all?: boolean;
+        unfolded?: boolean;
+        fields?: string[];
+        limit?: number;
+      },
       {
         callerSessionId: getRuntimeSessionIdForRequest(),
         sourceKind,

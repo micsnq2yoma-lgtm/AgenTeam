@@ -1429,7 +1429,10 @@ export function printResult(
   }
   if (group === 'employee' && action === 'list') {
     const employees = Array.isArray(result.data) ? (result.data as Array<Record<string, unknown>>) : [];
-    if (employees.length === 0) {
+    const foldedPool = result.foldedPool as
+      | { count?: number; idle?: number; running?: number; hint?: string }
+      | undefined;
+    if (employees.length === 0 && !foldedPool) {
       console.log('No agents found.');
       return;
     }
@@ -1438,6 +1441,12 @@ export function printResult(
       const target = emp.defaultTarget as { executor?: string; modelId?: string } | undefined;
       const engine = target?.executor ? `  [${target.executor}${target.modelId ? `/${target.modelId}` : ''}]` : '';
       console.log(`  ${String(emp.id ?? '?')}  ${String(emp.name ?? '?')}${role}  team:${String(emp.teamAgentId ?? '?')}${engine}  session:${String(emp.activeSessionId ?? '?')}`);
+    }
+    if (foldedPool && typeof foldedPool.count === 'number' && foldedPool.count > 0) {
+      const idle = Number(foldedPool.idle ?? 0);
+      const running = Number(foldedPool.running ?? 0);
+      const hint = foldedPool.hint || 'Use --all to list all frontline seats';
+      console.log(`  [frontline pool folded] ${foldedPool.count} seats (idle: ${idle}, running: ${running}) — ${hint}`);
     }
     return;
   }
@@ -5546,9 +5555,11 @@ export function buildRequestBody(
             : typeof flags.teamAgentId === 'string' && flags.teamAgentId.trim()
               ? flags.teamAgentId.trim()
               : undefined;
+      const unfolded = flags.fields !== undefined || flags.limit !== undefined;
       return {
         ...(teamId ? { teamId } : {}),
         ...(flags.all === true ? { all: true } : {}),
+        ...(unfolded ? { unfolded: true } : {}),
       };
     }
     if (action === 'show') {

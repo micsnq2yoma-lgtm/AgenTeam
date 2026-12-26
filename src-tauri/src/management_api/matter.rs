@@ -1521,6 +1521,70 @@ pub(crate) fn desktop_plan_source(session: &str) -> Option<Value> {
     Some(input)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct HierarchyQueryRequest {
+    team_id: String,
+    #[serde(default)]
+    matter_id: Option<String>,
+    #[serde(default)]
+    caller_session_id: String,
+    #[serde(default)]
+    caller_turn_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct HierarchySyncRequest {
+    team_id: String,
+    matter_id: String,
+    #[serde(default)]
+    owner_employee_id: Option<String>,
+    #[serde(default)]
+    direct_bypass: Option<Value>,
+    #[serde(default)]
+    dispatch_stats: Option<Value>,
+}
+
+pub(super) async fn hierarchy_query(
+    Json(req): Json<HierarchyQueryRequest>,
+) -> (StatusCode, HeaderMap, Json<Value>) {
+    match crate::matter::ipc::hierarchy_query(
+        req.team_id.trim(),
+        req.matter_id.as_deref(),
+        req.caller_session_id.trim(),
+        req.caller_turn_id.as_deref(),
+    ) {
+        Ok(data) => no_store_json(StatusCode::OK, json!({ "ok": true, "data": data })),
+        Err(error) => no_store_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "ok": false, "error": error }),
+        ),
+    }
+}
+
+pub(super) async fn hierarchy_sync(
+    Json(req): Json<HierarchySyncRequest>,
+) -> (StatusCode, HeaderMap, Json<Value>) {
+    match crate::matter::ipc::hierarchy_sync(
+        req.team_id.trim(),
+        req.matter_id.trim(),
+        req.owner_employee_id,
+        req.direct_bypass,
+        req.dispatch_stats,
+    ) {
+        Ok(data) => no_store_json(StatusCode::OK, json!({ "ok": true, "data": data })),
+        Err(error) => {
+            let status = if error == "Matter not found" {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            no_store_json(status, json!({ "ok": false, "error": error }))
+        }
+    }
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn dispatch_resume_is_forbidden_even_before_resolving_caller() {

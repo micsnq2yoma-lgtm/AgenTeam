@@ -1,22 +1,31 @@
 // ISS-045 Wave 2: Unified server-side hierarchy dispatch admission, persistent
-// coordinator tier classification, matter ownerEmployeeId binding, 0-Token
-// direct bypass audit ledger, and frontline pool folding.
+// coordinator tier classification, Rust MatterStore single-writer bridge,
+// real session health inspection, 0-Token direct bypass audit ledger, and
+// frontline pool folding.
 //
 // Hard invariants:
 // 1. Strictly decoupled from `forbidDirectCodeWrites` (never mutates guardrails).
 // 2. Never builds a fixed `reportsTo` tree (frontline executors are a shared pool).
 // 3. Flat teams (< 8 active seats, 0 active coordinators, or advisory teams)
 //    pass through 100% untouched.
-// 4. All OWNER_REQUIRED / OWNED_BY rejection messages are strictly < 400 UTF-8 bytes.
-// 5. Any unexpected internal error (I/O, JSON parse, store error) MUST Fail-Open
+// 4. Matter-scoped accounting: explicit `--matter` or live `(session, turn)`
+//    Matter binds to Rust `MatterStore`; unassociated single-turn small fixes
+//    isolate per-turn (`turn:<session>:<turnOrMsg>`) so 3 independent small
+//    fixes NEVER lock each other out.
+// 5. All OWNER_REQUIRED / OWNED_BY rejection messages are strictly < 400 UTF-8
+//    bytes AND preserve the full copyable tail command without truncation.
+// 6. Any unexpected internal error (I/O, JSON parse, store error) MUST Fail-Open
 //    with a WARN log so core dispatch is never blocked by governance helpers.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isLeaderEmployee } from '../../shared/leaderEmployee';
 import type { EmployeeTier } from '../../shared/types/employee';
 import type { InboxSourceKind } from '../inbox/types';
+import { managementApi } from '../utils/management-api-client';
+import { readLatestSessionResult, readSessionActivity } from '../session-observation';
 import {
+  isSessionDeleted,
   readEmployeesStore,
   resolveAgenTeamHomeDir,
   type EmployeeRecord,
@@ -72,6 +81,46 @@ export interface DirectBypassAuditEntry {
   summary: string;
 }
 
+export interface MatterDispatchStatsSnapshot {
+  workItems: number;
+  distinctWorkers: string[];
+  roundTrips: number;
+}
+
+export interface MatterHierarchyQueryResult {
+  found: boolean;
+  matterId?: string;
+  teamId?: string;
+  status?: string;
+  ownerEmployeeId?: string;
+  directBypasses?: Array<Record<string, unknown>>;
+  dispatchStats?: MatterDispatchStatsSnapshot | null;
+}
+
+export interface MatterHierarchyBridge {
+  query: (params: {
+    teamId: string;
+    matterId?: string;
+    callerSessionId: string;
+    callerTurnId?: string;
+  }) => Promise<MatterHierarchyQueryResult | null>;
+  sync: (params: {
+    teamId: string;
+    matterId: string;
+    ownerEmployeeId?: string;
+    directBypass?: {
+      atMs: number;
+      callerSessionId: string;
+      callerEmployeeId?: string;
+      targetEmployeeId: string;
+      targetSessionId: string;
+      reason: DirectBypassReason;
+      summary?: string;
+    };
+    dispatchStats?: MatterDispatchStatsSnapshot;
+  }) => Promise<boolean>;
+}
+
 export interface MatterScopeLedgerEntry {
   scopeKey: string;
   teamAgentId: string;
@@ -114,15 +163,22 @@ export interface HierarchyDispatchOptions {
   reassignOwnerEmployeeId?: string;
   directReason?: string;
   meetingExempt?: boolean;
+  callerTurnId?: string;
+  requestMessageId?: string;
 }
 
 export interface HierarchyAdmissionDeps extends EmployeeStoreOptions {
-  /** Override live session state lookup (defaults to reading sessions.json / 'idle'). */
-  getSessionState?: (sessionId: string, employee: EmployeeRecord) => SessionLiveHealth;
+  /** Override live session state lookup (defaults to real activity + latest result probe). */
+  getSessionState?: (
+    sessionId: string,
+    employee: EmployeeRecord,
+  ) => SessionLiveHealth | Promise<SessionLiveHealth>;
   /** Override store reader (used in Fail-Open fault-injection tests). */
   readStore?: typeof readEmployeesStore;
   /** Optional session kind lookup for meeting exemption. */
   getCallerSessionKind?: (sessionId: string) => string | undefined;
+  /** Optional Rust MatterStore bridge (defaults to HTTP management API when port is set). */
+  matterBridge?: MatterHierarchyBridge;
   nowMs?: () => number;
 }
 
@@ -133,12 +189,19 @@ export type HierarchyAdmissionResult =
       failOpen?: boolean;
       directBypassRecorded?: boolean;
       ownerEmployeeId?: string;
+      matterId?: string;
       coordinated?: boolean;
     }
   | {
       allow: false;
       status: number;
-      code: 'OWNER_REQUIRED' | 'OWNED_BY' | 'INVALID_DIRECT_REASON' | 'OWNER_AVAILABLE' | 'INVALID_OWNER';
+      code:
+        | 'OWNER_REQUIRED'
+        | 'OWNED_BY'
+        | 'INVALID_DIRECT_REASON'
+        | 'OWNER_AVAILABLE'
+        | 'INVALID_OWNER'
+        | 'MATTER_NOT_FOUND';
       message: string;
       ownerEmployeeId?: string;
       candidates?: Array<{ id: string; name: string; state: SessionLiveHealth }>;
@@ -272,26 +335,214 @@ export function analyzeTeamHierarchy(
   return { isHierarchical, tiers, leads, coordinators, executors };
 }
 
-export function defaultInspectSessionHealth(
+function createDefaultMatterBridge(): MatterHierarchyBridge | undefined {
+  if (!process.env.AGENTEAM_MANAGEMENT_PORT?.trim()) return undefined;
+  return {
+    async query(params) {
+      try {
+        const resp = await managementApi(
+          '/api/internal/matter/hierarchy-query',
+          'POST',
+          params,
+          { timeoutMs: 2_000 },
+        );
+        if (resp.ok !== true || !resp.data || typeof resp.data !== 'object') return null;
+        return resp.data as MatterHierarchyQueryResult;
+      } catch {
+        return null;
+      }
+    },
+    async sync(params) {
+      try {
+        const resp = await managementApi(
+          '/api/internal/matter/hierarchy-sync',
+          'POST',
+          params,
+          { timeoutMs: 2_000 },
+        );
+        return resp.ok === true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+function inspectPersistedUnhealthyRequestState(
+  sessionId: string,
+  options?: EmployeeStoreOptions,
+): 'needs_check' | 'stalled' | null {
+  try {
+    const reqDir = join(resolveAgenTeamHomeDir(options?.homeDir), 'inbox-requests');
+    if (!existsSync(reqDir)) return null;
+    let latestTs = -1;
+    let latestState: 'needs_check' | 'stalled' | null = null;
+    for (const file of readdirSync(reqDir)) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const rec = JSON.parse(readFileSync(join(reqDir, file), 'utf8')) as {
+          toSessionId?: string;
+          state?: string;
+          reason?: string;
+          updatedAtMs?: number;
+        };
+        if (rec.toSessionId !== sessionId) continue;
+        const ts = typeof rec.updatedAtMs === 'number' ? rec.updatedAtMs : 0;
+        if (ts < latestTs) continue;
+        latestTs = ts;
+        if (rec.state === 'needs_check') {
+          latestState = 'needs_check';
+        } else if (
+          typeof rec.reason === 'string'
+          && (rec.reason.includes('recovery_budget_exhausted') || rec.reason.includes('stalled'))
+        ) {
+          latestState = 'stalled';
+        } else {
+          latestState = null;
+        }
+      } catch {
+        // ignore unreadable request file
+      }
+    }
+    return latestState;
+  } catch {
+    return null;
+  }
+}
+
+function inspectPersistedLatestTerminalStatus(
+  sessionId: string,
+  options?: EmployeeStoreOptions,
+): 'error' | 'stopped' | null {
+  try {
+    const dataDir = resolveAgenTeamHomeDir(options?.homeDir);
+    // Check V2 transcript tail for terminalStatus on the latest assistant message.
+    const v2Path = join(dataDir, 'sessions-v2', `${sessionId}.jsonl`);
+    if (existsSync(v2Path)) {
+      const lines = readFileSync(v2Path, 'utf8').split(/\r?\n/).filter(Boolean);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        try {
+          const parsed = JSON.parse(lines[i]!) as {
+            batch?: { operations?: Array<{ message?: Record<string, unknown>; details?: Record<string, unknown> }> };
+            terminalStatus?: unknown;
+          };
+          const ops = parsed.batch?.operations;
+          if (Array.isArray(ops)) {
+            for (let j = ops.length - 1; j >= 0; j--) {
+              const status = ops[j]?.message?.terminalStatus ?? ops[j]?.details?.terminalStatus;
+              if (status === 'error' || status === 'stopped') return status;
+              if (status === 'complete') return null;
+            }
+          }
+          if (parsed.terminalStatus === 'error' || parsed.terminalStatus === 'stopped') {
+            return parsed.terminalStatus;
+          }
+          if (parsed.terminalStatus === 'complete') return null;
+        } catch {
+          // ignore malformed line
+        }
+      }
+    }
+    // Fallback to V1 session JSON if present.
+    const v1Path = join(dataDir, 'sessions', `${sessionId}.json`);
+    if (existsSync(v1Path)) {
+      const parsed = JSON.parse(readFileSync(v1Path, 'utf8')) as {
+        terminalStatus?: unknown;
+        messages?: Array<{ role?: string; terminalStatus?: unknown }>;
+      };
+      if (parsed.terminalStatus === 'error' || parsed.terminalStatus === 'stopped') {
+        return parsed.terminalStatus;
+      }
+      if (Array.isArray(parsed.messages)) {
+        for (let i = parsed.messages.length - 1; i >= 0; i--) {
+          const msg = parsed.messages[i];
+          if (msg?.role !== 'assistant') continue;
+          if (msg.terminalStatus === 'error' || msg.terminalStatus === 'stopped') {
+            return msg.terminalStatus;
+          }
+          return null;
+        }
+      }
+    }
+  } catch {
+    // ignore read failure
+  }
+  return null;
+}
+
+/**
+ * Synchronous persisted session health probe for sync list views (`handleEmployeeList`).
+ */
+export function inspectPersistedSessionHealthSync(
   sessionId: string,
   _employee: EmployeeRecord,
   options?: EmployeeStoreOptions,
 ): SessionLiveHealth {
   try {
-    const sessionsPath = join(resolveAgenTeamHomeDir(options?.homeDir), 'sessions.json');
-    if (!existsSync(sessionsPath)) return 'idle';
-    const rows = JSON.parse(readFileSync(sessionsPath, 'utf8')) as Array<Record<string, unknown>>;
-    if (!Array.isArray(rows)) return 'idle';
-    const match = rows.find((row) => row && row.id === sessionId);
-    if (!match) return 'idle';
-    if (match.archived === true) return 'archived';
-    const rawState = String(match.liveSessionState ?? match.state ?? match.status ?? '').trim().toLowerCase();
-    if (rawState === 'running' || rawState === 'busy') return 'running';
-    if (rawState === 'waiting_user_action') return 'waiting_user_action';
-    if (rawState === 'error' || rawState === 'failed') return 'error';
-    if (rawState === 'stopped') return 'stopped';
-    if (rawState === 'stalled') return 'stalled';
-    if (rawState === 'needs_check') return 'needs_check';
+    if (!sessionId.trim()) return 'archived';
+    if (isSessionDeleted(sessionId, options)) return 'archived';
+    const diskTerminal = inspectPersistedLatestTerminalStatus(sessionId, options);
+    if (diskTerminal === 'error' || diskTerminal === 'stopped') return diskTerminal;
+    const requestHealth = inspectPersistedUnhealthyRequestState(sessionId, options);
+    if (requestHealth) return requestHealth;
+    return 'idle';
+  } catch {
+    return 'idle';
+  }
+}
+
+/**
+ * Real session health inspector (P1-4): checks deletion/archive, live activity
+ * via `readSessionActivity` (with 1.5s timeout), latest turn terminal status
+ * (`readLatestSessionResult` / persisted transcript), and `needs_check`/`stalled`
+ * inbox request state.
+ */
+export async function defaultInspectSessionHealth(
+  sessionId: string,
+  _employee: EmployeeRecord,
+  options?: EmployeeStoreOptions,
+): Promise<SessionLiveHealth> {
+  try {
+    if (!sessionId.trim()) return 'archived';
+    if (isSessionDeleted(sessionId, options)) return 'archived';
+
+    let liveState: 'idle' | 'running' | 'waiting_user_action' = 'idle';
+    if (process.env.AGENTEAM_MANAGEMENT_PORT?.trim()) {
+      try {
+        const activity = await Promise.race([
+          readSessionActivity(sessionId),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_500)),
+        ]);
+        if (activity) {
+          liveState = activity.state;
+        }
+      } catch {
+        // Fall through to persisted inspection.
+      }
+    }
+    if (liveState === 'running' || liveState === 'waiting_user_action') {
+      return liveState;
+    }
+
+    // Check persisted transcript / latest result when not actively running.
+    const diskTerminal = inspectPersistedLatestTerminalStatus(sessionId, options);
+    if (diskTerminal === 'error' || diskTerminal === 'stopped') {
+      return diskTerminal;
+    }
+    if (!options?.homeDir) {
+      try {
+        const latest = await readLatestSessionResult(sessionId);
+        if (latest.terminalStatus === 'error' || latest.terminalStatus === 'stopped') {
+          return latest.terminalStatus;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const requestHealth = inspectPersistedUnhealthyRequestState(sessionId, options);
+    if (requestHealth) return requestHealth;
+
     return 'idle';
   } catch {
     return 'idle';
@@ -308,25 +559,56 @@ function fitUtf8ByteBudget(text: string, maxBytes = MAX_REJECTION_MESSAGE_BYTES)
   return `${sliced}${suffix}`;
 }
 
-function buildOwnerRequiredMessage(
+/**
+ * P2-7: Preserves full prefix AND full copyable tail command without truncation;
+ * trims ONLY the middle candidate list (+N) to fit strictly <= 399 UTF-8 bytes.
+ */
+export function buildOwnerRequiredMessage(
   candidates: Array<{ id: string; name: string; state: SessionLiveHealth }>,
 ): string {
-  const shown = candidates.slice(0, 4).map((c) => `${c.id}(${c.name}:${c.state})`).join(', ');
   const firstId = candidates[0]?.id ?? '<coordId>';
-  const msg =
-    `OWNER_REQUIRED: 达分层门槛(>=3项/3工位/8往返)。候选助理: ${shown}。`
-    + `请改派: employee send ${firstId} -p "..." 或加 --owner ${firstId} / --direct urgent|user_named|owner_unavailable`;
-  return fitUtf8ByteBudget(msg);
+  const prefix = 'OWNER_REQUIRED: 达门槛(>=3项/3工位/8往返)。候选: ';
+  const tail = `。改派: employee send ${firstId} -p "..." 或 --owner ${firstId} / --direct urgent|user_named|owner_unavailable`;
+  const fixedBytes = Buffer.byteLength(prefix, 'utf8') + Buffer.byteLength(tail, 'utf8');
+  const middleBudget = MAX_REJECTION_MESSAGE_BYTES - fixedBytes;
+
+  if (middleBudget <= 12) {
+    return fitUtf8ByteBudget(`${prefix}${firstId}${tail}`);
+  }
+
+  const parts: string[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]!;
+    const item = `${c.id}(${c.name}:${c.state})`;
+    const remaining = candidates.length - (i + 1);
+    const moreSuffix = remaining > 0 ? ` +${remaining}` : '';
+    const trial = [...parts, item].join(', ') + moreSuffix;
+    if (Buffer.byteLength(trial, 'utf8') <= middleBudget) {
+      parts.push(item);
+    } else {
+      break;
+    }
+  }
+  const omitted = candidates.length - parts.length;
+  const middle =
+    parts.length > 0
+      ? `${parts.join(', ')}${omitted > 0 ? ` +${omitted}` : ''}`
+      : fitUtf8ByteBudget(`${firstId}${candidates.length > 1 ? ` +${candidates.length - 1}` : ''}`, middleBudget);
+  return `${prefix}${middle}${tail}`;
 }
 
-function buildOwnedByMessage(
+export function buildOwnedByMessage(
   owner: { id: string; name: string; state: SessionLiveHealth },
   multiCoordinatorChain: boolean,
 ): string {
-  const msg = multiCoordinatorChain
-    ? `OWNED_BY: 事项已归口 ${owner.id}(${owner.name}:${owner.state})，禁止多助理互传。移交请用 --reassign-owner <id>`
-    : `OWNED_BY: 事项已归口 ${owner.id}(${owner.name}:${owner.state})。请发给归口人: employee send ${owner.id} -p "..." 或 --direct urgent`;
-  return fitUtf8ByteBudget(msg);
+  const prefix = 'OWNED_BY: 事项归口 ';
+  const tail = multiCoordinatorChain
+    ? '，禁多助理互传。移交: --reassign-owner <id>'
+    : `。请发: employee send ${owner.id} -p "..." 或 --direct urgent`;
+  const fixedBytes = Buffer.byteLength(prefix, 'utf8') + Buffer.byteLength(tail, 'utf8');
+  const middleBudget = Math.max(16, MAX_REJECTION_MESSAGE_BYTES - fixedBytes);
+  const middle = fitUtf8ByteBudget(`${owner.id}(${owner.name}:${owner.state})`, middleBudget);
+  return `${prefix}${middle}${tail}`;
 }
 
 function summarizePrompt(prompt: string): string {
@@ -334,7 +616,7 @@ function summarizePrompt(prompt: string): string {
   return clean.length <= 80 ? clean : `${clean.slice(0, 77)}...`;
 }
 
-export function evaluateHierarchyDispatchAdmission(
+export async function evaluateHierarchyDispatchAdmission(
   params: {
     callerSessionId: string;
     targetSessionId: string;
@@ -344,7 +626,7 @@ export function evaluateHierarchyDispatchAdmission(
     hierarchy?: HierarchyDispatchOptions;
   },
   deps: HierarchyAdmissionDeps = {},
-): HierarchyAdmissionResult {
+): Promise<HierarchyAdmissionResult> {
   try {
     // 1. Exemptions: non-internal, meeting, self-nudge.
     if (params.sourceKind !== 'internal-session') {
@@ -421,20 +703,65 @@ export function evaluateHierarchyDispatchAdmission(
     ledger.stats.totalEvaluated += 1;
     ledgerDirty = true;
 
-    const inspectHealth = (emp: EmployeeRecord): SessionLiveHealth =>
+    const inspectHealth = async (emp: EmployeeRecord): Promise<SessionLiveHealth> =>
       deps.getSessionState
-        ? deps.getSessionState(emp.activeSessionId, emp)
-        : defaultInspectSessionHealth(emp.activeSessionId, emp, { homeDir: deps.homeDir });
+        ? await deps.getSessionState(emp.activeSessionId, emp)
+        : await defaultInspectSessionHealth(emp.activeSessionId, emp, { homeDir: deps.homeDir });
 
-    const matterId = params.hierarchy?.matterId?.trim() || undefined;
-    const scopeKey = matterId
-      ? `matter:${matterId}`
-      : `team:${callerEmp.teamAgentId}:lead:${callerTier === 'lead' ? callerEmp.id : 'default'}`;
+    const coordinatorMap = new Map(coordinators.map((c) => [c.id, c]));
+
+    // P0-1 / P0-2 / P0-3: Resolve effective Matter via Rust MatterStore bridge.
+    const bridge = deps.matterBridge ?? createDefaultMatterBridge();
+    const explicitMatterId = params.hierarchy?.matterId?.trim() || undefined;
+    const callerTurnId = params.hierarchy?.callerTurnId?.trim() || undefined;
+    let effectiveMatterId: string | undefined = explicitMatterId;
+    let rustMatterSnapshot: MatterHierarchyQueryResult | null = null;
+
+    if (bridge) {
+      rustMatterSnapshot = await bridge.query({
+        teamId: callerEmp.teamAgentId,
+        ...(explicitMatterId ? { matterId: explicitMatterId } : {}),
+        callerSessionId: params.callerSessionId,
+        ...(callerTurnId ? { callerTurnId } : {}),
+      });
+      if (explicitMatterId && rustMatterSnapshot && !rustMatterSnapshot.found) {
+        return {
+          allow: false,
+          status: 400,
+          code: 'MATTER_NOT_FOUND',
+          message: fitUtf8ByteBudget(
+            `MATTER_NOT_FOUND: 事项 ${explicitMatterId} 不存在或不属于当前团队。`,
+          ),
+        };
+      }
+      if (!effectiveMatterId && rustMatterSnapshot?.found && rustMatterSnapshot.matterId) {
+        effectiveMatterId = rustMatterSnapshot.matterId;
+      }
+    }
+
+    // P0-1 / P0-2: Without a Matter context, NEVER bind/reassign ownerEmployeeId
+    // and NEVER fall back to a team-global permanent bucket! Isolate per turn.
+    const explicitOwnerId = params.hierarchy?.ownerEmployeeId?.trim() || undefined;
+    const reassignOwnerId = params.hierarchy?.reassignOwnerEmployeeId?.trim() || undefined;
+    if (!effectiveMatterId && (explicitOwnerId || reassignOwnerId)) {
+      return {
+        allow: false,
+        status: 400,
+        code: 'INVALID_OWNER',
+        message: fitUtf8ByteBudget(
+          'INVALID_OWNER: 绑定或移交归口人必须指定 --matter <matterId> 或在关联活跃事项的回合内发起。',
+        ),
+      };
+    }
+
+    const scopeKey = effectiveMatterId
+      ? `matter:${effectiveMatterId}`
+      : `turn:${params.callerSessionId}:${callerTurnId || params.hierarchy?.requestMessageId || 'ephemeral'}`;
 
     const scope: MatterScopeLedgerEntry = ledger.scopes[scopeKey] ?? {
       scopeKey,
       teamAgentId: callerEmp.teamAgentId,
-      ...(matterId ? { matterId } : {}),
+      ...(effectiveMatterId ? { matterId: effectiveMatterId } : {}),
       workItems: 0,
       distinctWorkers: [],
       roundTrips: 0,
@@ -442,10 +769,60 @@ export function evaluateHierarchyDispatchAdmission(
       updatedAtMs: now,
     };
 
-    const coordinatorMap = new Map(coordinators.map((c) => [c.id, c]));
+    // Hydrate from authoritative Rust MatterStore snapshot when present.
+    // CRITICAL (P0-3): Only treat Rust `ownerEmployeeId` as a bound coordinator
+    // owner when it actually belongs to a team coordinator (NOT the team lead!).
+    if (rustMatterSnapshot?.found) {
+      const rustOwner = rustMatterSnapshot.ownerEmployeeId?.trim();
+      if (rustOwner && coordinatorMap.has(rustOwner)) {
+        scope.ownerEmployeeId = rustOwner;
+      }
+      const rs = rustMatterSnapshot.dispatchStats;
+      if (rs) {
+        scope.workItems = Math.max(scope.workItems, Number(rs.workItems ?? 0));
+        scope.roundTrips = Math.max(scope.roundTrips, Number(rs.roundTrips ?? 0));
+        for (const w of rs.distinctWorkers ?? []) {
+          if (!scope.distinctWorkers.includes(w)) scope.distinctWorkers.push(w);
+        }
+      }
+    }
 
-    // Handle explicit --reassign-owner
-    const reassignOwnerId = params.hierarchy?.reassignOwnerEmployeeId?.trim();
+    const syncToRustMatter = async (opts: {
+      ownerEmployeeId?: string;
+      directBypass?: DirectBypassAuditEntry;
+      syncStats?: boolean;
+    }): Promise<void> => {
+      if (!bridge || !effectiveMatterId) return;
+      await bridge.sync({
+        teamId: callerEmp.teamAgentId,
+        matterId: effectiveMatterId,
+        ...(opts.ownerEmployeeId ? { ownerEmployeeId: opts.ownerEmployeeId } : {}),
+        ...(opts.directBypass
+          ? {
+              directBypass: {
+                atMs: opts.directBypass.atMs,
+                callerSessionId: opts.directBypass.callerSessionId,
+                callerEmployeeId: opts.directBypass.callerEmployeeId,
+                targetEmployeeId: opts.directBypass.targetEmployeeId,
+                targetSessionId: opts.directBypass.targetSessionId,
+                reason: opts.directBypass.reason,
+                summary: opts.directBypass.summary,
+              },
+            }
+          : {}),
+        ...(opts.syncStats
+          ? {
+              dispatchStats: {
+                workItems: scope.workItems,
+                distinctWorkers: [...scope.distinctWorkers],
+                roundTrips: scope.roundTrips,
+              },
+            }
+          : {}),
+      });
+    };
+
+    // Handle explicit --reassign-owner (matter context guaranteed above)
     if (reassignOwnerId) {
       const canReassign =
         callerTier === 'lead' || (scope.ownerEmployeeId && scope.ownerEmployeeId === callerEmp.id);
@@ -470,11 +847,11 @@ export function evaluateHierarchyDispatchAdmission(
       scope.updatedAtMs = now;
       ledger.scopes[scopeKey] = scope;
       writeHierarchyLedger(ledger, { homeDir: deps.homeDir });
-      return { allow: true, ownerEmployeeId: reassignOwnerId, coordinated: true };
+      await syncToRustMatter({ ownerEmployeeId: reassignOwnerId });
+      return { allow: true, ownerEmployeeId: reassignOwnerId, matterId: effectiveMatterId, coordinated: true };
     }
 
-    // Handle explicit --owner
-    const explicitOwnerId = params.hierarchy?.ownerEmployeeId?.trim();
+    // Handle explicit --owner (matter context guaranteed above)
     if (explicitOwnerId) {
       if (!coordinatorMap.has(explicitOwnerId)) {
         return {
@@ -490,6 +867,7 @@ export function evaluateHierarchyDispatchAdmission(
         scope.ownerEmployeeId = explicitOwnerId;
         scope.updatedAtMs = now;
         ledger.scopes[scopeKey] = scope;
+        await syncToRustMatter({ ownerEmployeeId: explicitOwnerId });
       }
     }
 
@@ -502,30 +880,46 @@ export function evaluateHierarchyDispatchAdmission(
 
     // Lead -> Coordinator -> allowed & binds ownerEmployeeId if matter scope is unbound.
     if (callerTier === 'lead' && targetTier === 'coordinator') {
-      if (!scope.ownerEmployeeId && matterId) {
+      let boundOwner: string | undefined;
+      if (!scope.ownerEmployeeId && effectiveMatterId) {
         scope.ownerEmployeeId = targetEmp.id;
+        boundOwner = targetEmp.id;
       }
       scope.roundTrips += 1;
       scope.updatedAtMs = now;
       ledger.scopes[scopeKey] = scope;
       writeHierarchyLedger(ledger, { homeDir: deps.homeDir });
-      return { allow: true, ownerEmployeeId: scope.ownerEmployeeId ?? targetEmp.id, coordinated: true };
+      await syncToRustMatter({ ownerEmployeeId: boundOwner, syncStats: true });
+      return {
+        allow: true,
+        ownerEmployeeId: scope.ownerEmployeeId ?? targetEmp.id,
+        matterId: effectiveMatterId,
+        coordinated: true,
+      };
     }
 
     // Coordinator -> Executor -> normal delegated execution, always allowed.
     if (callerTier === 'coordinator' && targetTier === 'executor') {
+      let boundOwner: string | undefined;
       scope.workItems += 1;
       scope.roundTrips += 1;
       if (!scope.distinctWorkers.includes(targetEmp.id)) {
         scope.distinctWorkers.push(targetEmp.id);
       }
-      if (!scope.ownerEmployeeId && matterId) {
+      if (!scope.ownerEmployeeId && effectiveMatterId) {
         scope.ownerEmployeeId = callerEmp.id;
+        boundOwner = callerEmp.id;
       }
       scope.updatedAtMs = now;
       ledger.scopes[scopeKey] = scope;
       writeHierarchyLedger(ledger, { homeDir: deps.homeDir });
-      return { allow: true, ownerEmployeeId: scope.ownerEmployeeId ?? callerEmp.id, coordinated: true };
+      await syncToRustMatter({ ownerEmployeeId: boundOwner, syncStats: true });
+      return {
+        allow: true,
+        ownerEmployeeId: scope.ownerEmployeeId ?? callerEmp.id,
+        matterId: effectiveMatterId,
+        coordinated: true,
+      };
     }
 
     // Coordinator -> Another Coordinator on an owned matter -> FORBIDDEN (no chaining).
@@ -535,12 +929,12 @@ export function evaluateHierarchyDispatchAdmission(
       && scope.ownerEmployeeId
       && callerEmp.id !== targetEmp.id
     ) {
-      const ownerEmp = coordinatorMap.get(scope.ownerEmployeeId) ?? {
+      const ownerEmp = coordinatorMap.get(scope.ownerEmployeeId) ?? ({
         id: scope.ownerEmployeeId,
         name: scope.ownerEmployeeId,
         activeSessionId: '',
-      } as EmployeeRecord;
-      const ownerState = ownerEmp.activeSessionId ? inspectHealth(ownerEmp) : 'unknown';
+      } as EmployeeRecord);
+      const ownerState = ownerEmp.activeSessionId ? await inspectHealth(ownerEmp) : 'unknown';
       ledger.stats.totalOwnedByRejected += 1;
       writeHierarchyLedger(ledger, { homeDir: deps.homeDir });
       return {
@@ -577,7 +971,8 @@ export function evaluateHierarchyDispatchAdmission(
         scope.updatedAtMs = now;
         ledger.scopes[scopeKey] = scope;
         writeHierarchyLedger(ledger, { homeDir: deps.homeDir });
-        return { allow: true, exemptReason: 'below_threshold' };
+        await syncToRustMatter({ syncStats: true });
+        return { allow: true, exemptReason: 'below_threshold', matterId: effectiveMatterId };
       }
 
       // Gate triggered: check --direct bypass if provided.
@@ -596,7 +991,7 @@ export function evaluateHierarchyDispatchAdmission(
         if (rawDirect === 'owner_unavailable') {
           if (scope.ownerEmployeeId) {
             const ownerEmp = activeEmployees.find((e) => e.id === scope.ownerEmployeeId);
-            const ownerState = ownerEmp ? inspectHealth(ownerEmp) : 'archived';
+            const ownerState = ownerEmp ? await inspectHealth(ownerEmp) : 'archived';
             if (ownerEmp && !UNAVAILABLE_HEALTH_STATES.has(ownerState)) {
               return {
                 allow: false,
@@ -609,58 +1004,62 @@ export function evaluateHierarchyDispatchAdmission(
               };
             }
           } else {
-            const healthyCoord = coordinators.find((c) => !UNAVAILABLE_HEALTH_STATES.has(inspectHealth(c)));
-            if (healthyCoord) {
-              const st = inspectHealth(healthyCoord);
-              return {
-                allow: false,
-                status: 409,
-                code: 'OWNER_AVAILABLE',
-                message: fitUtf8ByteBudget(
-                  `OWNER_AVAILABLE: 候选助理 ${healthyCoord.id}(${healthyCoord.name}) 当前健康(${st})，禁止伪造 owner_unavailable。`,
-                ),
-              };
+            for (const c of coordinators) {
+              const st = await inspectHealth(c);
+              if (!UNAVAILABLE_HEALTH_STATES.has(st)) {
+                return {
+                  allow: false,
+                  status: 409,
+                  code: 'OWNER_AVAILABLE',
+                  message: fitUtf8ByteBudget(
+                    `OWNER_AVAILABLE: 候选助理 ${c.id}(${c.name}) 当前健康(${st})，禁止伪造 owner_unavailable。`,
+                  ),
+                };
+              }
             }
           }
         }
 
-        // Valid audited --direct bypass: 0-Token mirror into ledger (never wakes coordinator).
-        scope.workItems = nextWorkItems;
-        if (!scope.distinctWorkers.includes(targetEmp.id)) {
-          scope.distinctWorkers.push(targetEmp.id);
-        }
-        scope.roundTrips = nextRoundTrips;
-        scope.directBypasses.push({
+        // Valid audited --direct bypass: 0-Token mirror into ledger + Rust MatterStore.
+        const bypassEntry: DirectBypassAuditEntry = {
           atMs: now,
           teamAgentId: callerEmp.teamAgentId,
           scopeKey,
-          ...(matterId ? { matterId } : {}),
+          ...(effectiveMatterId ? { matterId: effectiveMatterId } : {}),
           callerSessionId: params.callerSessionId,
           callerEmployeeId: callerEmp.id,
           targetEmployeeId: targetEmp.id,
           targetSessionId: params.targetSessionId,
           reason: rawDirect,
           summary: summarizePrompt(params.prompt),
-        });
+        };
+        scope.workItems = nextWorkItems;
+        if (!scope.distinctWorkers.includes(targetEmp.id)) {
+          scope.distinctWorkers.push(targetEmp.id);
+        }
+        scope.roundTrips = nextRoundTrips;
+        scope.directBypasses.push(bypassEntry);
         scope.updatedAtMs = now;
         ledger.scopes[scopeKey] = scope;
         ledger.stats.totalDirectBypasses += 1;
         writeHierarchyLedger(ledger, { homeDir: deps.homeDir });
+        await syncToRustMatter({ directBypass: bypassEntry, syncStats: true });
         return {
           allow: true,
           directBypassRecorded: true,
+          matterId: effectiveMatterId,
           ...(scope.ownerEmployeeId ? { ownerEmployeeId: scope.ownerEmployeeId } : {}),
         };
       }
 
       // Reject: OWNED_BY if bound, else OWNER_REQUIRED.
       if (scope.ownerEmployeeId) {
-        const ownerEmp = activeEmployees.find((e) => e.id === scope.ownerEmployeeId) ?? {
+        const ownerEmp = activeEmployees.find((e) => e.id === scope.ownerEmployeeId) ?? ({
           id: scope.ownerEmployeeId,
           name: scope.ownerEmployeeId,
           activeSessionId: '',
-        } as EmployeeRecord;
-        const ownerState = ownerEmp.activeSessionId ? inspectHealth(ownerEmp) : 'unknown';
+        } as EmployeeRecord);
+        const ownerState = ownerEmp.activeSessionId ? await inspectHealth(ownerEmp) : 'unknown';
         ledger.stats.totalOwnedByRejected += 1;
         writeHierarchyLedger(ledger, { homeDir: deps.homeDir });
         return {
@@ -675,11 +1074,10 @@ export function evaluateHierarchyDispatchAdmission(
         };
       }
 
-      const candidates = coordinators.map((c) => ({
-        id: c.id,
-        name: c.name,
-        state: inspectHealth(c),
-      }));
+      const candidates: Array<{ id: string; name: string; state: SessionLiveHealth }> = [];
+      for (const c of coordinators) {
+        candidates.push({ id: c.id, name: c.name, state: await inspectHealth(c) });
+      }
       ledger.stats.totalOwnerRequired += 1;
       writeHierarchyLedger(ledger, { homeDir: deps.homeDir });
       return {
@@ -706,13 +1104,13 @@ export function evaluateHierarchyDispatchAdmission(
 
 export function buildFoldedFrontlinePoolSummary(
   executors: readonly EmployeeRecord[],
-  inspectHealth: (emp: EmployeeRecord) => SessionLiveHealth,
+  states: ReadonlyMap<string, SessionLiveHealth>,
 ): FoldedFrontlinePoolSummary {
   let idle = 0;
   let running = 0;
   const byRuntimeModel: Record<string, number> = {};
   for (const emp of executors) {
-    const state = inspectHealth(emp);
+    const state = states.get(emp.id) ?? 'idle';
     if (state === 'running' || state === 'waiting_user_action') running += 1;
     else idle += 1;
     const rt = emp.defaultTarget?.executor ?? 'unknown';

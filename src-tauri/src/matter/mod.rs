@@ -879,6 +879,107 @@ impl MatterStore {
         state.save(&row)?;
         row.projection(&self.root)
     }
+
+    /// ISS-045 Wave 2: Read-only lookup of an active team Matter by explicit
+    /// `matter_id` or by live `(caller_session_id, caller_turn_id)` binding.
+    pub(crate) fn hierarchy_query(
+        &self,
+        team_id: &str,
+        matter_id: Option<&str>,
+        caller_session_id: &str,
+        caller_turn_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let state = self.lock()?;
+        let is_active = |row: &MatterRecord| {
+            row.team_id == team_id
+                && !matches!(row.status, Status::Archived | Status::Delivered)
+                && row.visible(None)
+        };
+        let found = if let Some(id) = matter_id.map(str::trim).filter(|s| !s.is_empty()) {
+            state.snapshot.records.get(id).filter(|row| is_active(row))
+        } else {
+            let turn = caller_turn_id.map(str::trim).filter(|s| !s.is_empty());
+            state
+                .snapshot
+                .records
+                .values()
+                .filter(|row| {
+                    if !is_active(row) {
+                        return false;
+                    }
+                    let matches_turn = turn.is_some_and(|t| {
+                        row.source_anchor.session_id == caller_session_id
+                            && (row.source_anchor.turn_id == t
+                                || row
+                                    .host_trace
+                                    .as_ref()
+                                    .is_some_and(|ht| ht.source_turn_ids.iter().any(|x| x == t)))
+                    });
+                    let matches_pending = row
+                        .host_trace
+                        .as_ref()
+                        .is_some_and(|ht| ht.pending.values().any(|sid| sid == caller_session_id));
+                    matches_turn || matches_pending
+                })
+                .max_by_key(|row| row.updated_at_ms)
+        };
+        match found {
+            Some(row) => Ok(json!({
+                "found": true,
+                "matterId": row.id,
+                "teamId": row.team_id,
+                "status": row.status,
+                "ownerEmployeeId": row.owner_employee_id,
+                "directBypasses": row.direct_bypasses,
+                "dispatchStats": row.dispatch_stats,
+            })),
+            None => Ok(json!({ "found": false })),
+        }
+    }
+
+    /// ISS-045 Wave 2: Single-writer atomic update of Matter `ownerEmployeeId`,
+    /// 0-Token `directBypasses` audit mirror, and `dispatchStats`.
+    pub(crate) fn hierarchy_sync(
+        &self,
+        team_id: &str,
+        matter_id: &str,
+        owner_employee_id: Option<String>,
+        direct_bypass: Option<Value>,
+        dispatch_stats: Option<Value>,
+    ) -> Result<Value, String> {
+        let mut state = self.lock()?;
+        let mut row = state
+            .snapshot
+            .records
+            .get(matter_id)
+            .filter(|r| r.team_id == team_id)
+            .cloned()
+            .ok_or_else(|| "Matter not found".to_string())?;
+        if let Some(owner) = owner_employee_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            row.owner_employee_id = owner;
+        }
+        if let Some(bypass_val) = direct_bypass {
+            let bypass: MatterDirectBypass = serde_json::from_value(bypass_val).map_err(err)?;
+            row.direct_bypasses.push(bypass);
+        }
+        if let Some(stats_val) = dispatch_stats {
+            let stats: MatterDispatchStats = serde_json::from_value(stats_val).map_err(err)?;
+            row.dispatch_stats = Some(stats);
+        }
+        row.bump();
+        state.save(&row)?;
+        Ok(json!({
+            "ok": true,
+            "matterId": row.id,
+            "revision": row.revision,
+            "ownerEmployeeId": row.owner_employee_id,
+            "directBypassCount": row.direct_bypasses.len(),
+            "dispatchStats": row.dispatch_stats,
+        }))
+    }
 }
 
 /// Runs one host input against a store of its own, for tests of the callers.
