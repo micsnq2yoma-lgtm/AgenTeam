@@ -2237,7 +2237,7 @@ export default memo(function GlobalSidebar({
                   aria-label={t('globalSidebar.capabilities')}
                   data-island-active={expanded && (activeView === 'capabilities' || activeView === 'bots') ? 'true' : undefined}
                   className={expanded
-                    ? 'sidebar-island-plugins global-sidebar-row relative inline-flex h-[34px] min-w-0 flex-1 items-center justify-center gap-2 rounded-full px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
+                    ? 'sidebar-island-plugins global-sidebar-row relative inline-flex h-[34px] min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
                     : `global-sidebar-row relative flex h-9 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         activeView === 'capabilities' || activeView === 'bots'
                           ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
@@ -2275,7 +2275,7 @@ export default memo(function GlobalSidebar({
                   aria-label={t('globalSidebar.settings')}
                   data-island-active={expanded && activeView === 'settings' ? 'true' : undefined}
                   className={expanded
-                    ? 'sidebar-island-settings global-sidebar-row relative inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
+                    ? 'sidebar-island-settings global-sidebar-row relative inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
                     : `global-sidebar-row relative flex h-8 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         activeView === 'settings'
                           ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
@@ -3698,8 +3698,7 @@ function WaitingActivityDot() {
   );
 }
 
-function CompletedUnreadDot({ className = '', ...props }: {
-  className?: string;
+function CompletedUnreadDot(props: {
   'data-workspace-completed-dot'?: 'true';
   'data-session-status-dot'?: 'completed';
 }) {
@@ -3711,7 +3710,7 @@ function CompletedUnreadDot({ className = '', ...props }: {
       role="img"
       aria-label={label}
       title={label}
-      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success)] ${className}`}
+      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success)]"
     />
   );
 }
@@ -4110,7 +4109,7 @@ function SessionRow({
           </span>
         )}
         {completedUnread && capsule && (
-          <span className="global-sidebar-session-idle-tail ml-auto inline-flex shrink-0">
+          <span className="global-sidebar-session-idle-tail ml-auto inline-flex shrink-0 items-center">
             <CompletedUnreadDot data-session-status-dot="completed" />
           </span>
         )}
@@ -4129,11 +4128,11 @@ function SessionRow({
             </span>
           ) : (
             <span
-              className={`inline-block whitespace-nowrap text-right ${getSidebarTailMinWidthClass(locale)}`}
+              className={`inline-flex items-center justify-end gap-1.5 whitespace-nowrap text-right ${getSidebarTailMinWidthClass(locale)}`}
               data-global-sidebar-session-date-text
             >
-              {completedUnread && <CompletedUnreadDot data-session-status-dot="completed" className="mr-1 align-middle" />}
-              {formatTime(session.lastActiveAt, new Date(), locale)}
+              {completedUnread && <CompletedUnreadDot data-session-status-dot="completed" />}
+              <span>{formatTime(session.lastActiveAt, new Date(), locale)}</span>
             </span>
           )}
         </span>}

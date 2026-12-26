@@ -16,6 +16,8 @@ describe('WorkspaceSelector (launcher variant)', () => {
   it('shows a dropdown chevron and fits the launcher band', () => {
     render(<WorkspaceSelector projects={[project]} selectedProject={project} onSelect={vi.fn()} />);
     const trigger = screen.getByTitle('/work/test');
+    expect(trigger).toHaveClass('workspace-selector-trigger');
+    expect(trigger).not.toHaveClass('rounded-full');
     expect(trigger.querySelector('svg.rotate-180')).not.toBeNull();
     expect(trigger).toHaveClass('h-7', 'rounded-lg', 'pl-1.5', 'pr-2', 'hover:bg-[var(--hover-bg)]', 'focus-visible:outline-2');
   });

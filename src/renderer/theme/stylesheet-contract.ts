@@ -1,3 +1,5 @@
+import { CANONICAL_THEME_ID } from '../../shared/theme';
+
 /** A declaration block from the restricted Theme stylesheet grammar. */
 export interface ThemeCssBlock {
   prelude: string;
@@ -193,6 +195,7 @@ function normalizeSelector(selector: string): string | null {
   if (
     /^html\[data-theme-id='[a-z0-9-]+'\](?:\[data-color-scheme='(?:light|dark)'\])?(?: \.(?:theme-product-wordmark|theme-launcher-hero-(?:title|slogan)))?$/.test(normalized)
     || /^html\[data-color-scheme='(?:light|dark)'\]$/.test(normalized)
+    || /^html\[data-theme-id='[a-z0-9-]+'\]\[data-color-scheme='(?:light|dark)'\] (?:\[data-global-sidebar-footer-actions\]|\.launcher-composer-band)$/.test(normalized)
     || normalized === ':root'
     || /^\.(?:theme-product-wordmark|theme-launcher-hero-(?:title|slogan))$/.test(normalized)
   ) {
@@ -224,13 +227,31 @@ export function selectorListContainsExact(prelude: string, expectedSelector: str
   });
 }
 
+/** Only this complete, flat palette may live outside the paired canonical fallback. */
+export function isSharedActivePalette(block: ThemeCssBlock): boolean {
+  const exactScheme = ['light', 'dark'].some(scheme => selectorListExactlyMatches(block.prelude, [
+    `html[data-theme-id='${CANONICAL_THEME_ID}'][data-color-scheme='${scheme}']`,
+  ]));
+  if (!exactScheme) return false;
+  const remaining = new Set(['bg', 'border', 'shadow', 'ink']);
+  for (const declaration of block.body.split(';')) {
+    if (!declaration.trim()) continue;
+    const match = declaration.trim().match(/^--sidebar-footer-active-(bg|border|shadow|ink):\s*([^!;:{}\\]+)$/);
+    if (!match || !match[2].trim() || !remaining.delete(match[1])) return false;
+  }
+  return remaining.size === 0;
+}
+
 export function collectContractBlocks(
   blocks: readonly ThemeCssBlock[],
   targetSelector: string,
   acceptedSelectorLists: readonly (readonly string[])[],
   path: string,
 ): ThemeCssBlock[] {
-  const matchingBlocks = blocks.filter(block => selectorListContainsExact(block.prelude, targetSelector));
+  // Shared control colors must never supply a required fallback or adapter token.
+  const matchingBlocks = blocks.filter(block =>
+    selectorListContainsExact(block.prelude, targetSelector) && !isSharedActivePalette(block),
+  );
   const unexpectedBlock = matchingBlocks.find(block => (
     !acceptedSelectorLists.some(selectors => selectorListExactlyMatches(block.prelude, selectors))
   ));

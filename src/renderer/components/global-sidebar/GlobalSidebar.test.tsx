@@ -2013,7 +2013,7 @@ describe('GlobalSidebar rail flyout', () => {
       expect(action).toHaveClass('global-sidebar-nav-row');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
-    expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-full', 'flex-1');
+    expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-lg', 'flex-1');
 
     const activeRow = workspaceListScope().getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const inactiveRow = screen.getByText('Project two').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
@@ -2027,7 +2027,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(inactiveTitle?.className).not.toContain('group-focus-within/workspace:font-medium');
     const settingsButton = screen.getByRole('button', { name: '设置' });
     expect(settingsButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
-    expect(settingsButton).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-full');
+    expect(settingsButton).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-lg');
     expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
     const workspaceFade = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-fade]');
     expect(workspaceFade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-6');
@@ -2400,7 +2400,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSession).toHaveClass('w-full', 'gap-1.5');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-date]')).toHaveClass('ml-auto');
     const dateText = firstSessionRow?.querySelector('[data-global-sidebar-session-date-text]');
-    expect(dateText).toHaveClass('inline-block', 'whitespace-nowrap', 'text-right', 'min-w-[3.25em]');
+    expect(dateText).toHaveClass('inline-flex', 'items-center', 'justify-end', 'gap-1.5', 'whitespace-nowrap', 'text-right', 'min-w-[3.25em]');
     const actionOverlay = firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]');
     expect(actionOverlay).not.toHaveClass('absolute');
     expect(actionOverlay).toHaveClass('shrink-0', 'items-center');
@@ -2733,6 +2733,27 @@ describe('GlobalSidebar rail flyout', () => {
       ...meetingTab, id: `tab-${sessionId}`, view: 'chat', agentDir: '/work/project-one', sessionId,
     }) as unknown as Tab;
 
+    it('centers the completed dot and timestamp together without shifting ordinary dates', () => {
+      seed();
+      mocks.activity = new Map([['done', 'completed']]);
+      renderSidebar();
+      expandAllTeamCards();
+      for (const title of ['done', 'other']) {
+        const date = row(title).querySelector('[data-global-sidebar-session-date-text]')!;
+        expect(date).toHaveClass('inline-flex', 'items-center', 'justify-end', 'gap-1.5', 'whitespace-nowrap', 'text-right');
+        expect(date).not.toHaveClass('inline-block');
+        expect(date).not.toHaveClass('align-middle');
+        expect(date.lastElementChild).toHaveTextContent(/\S/);
+        if (title === 'done') {
+          expect(date.firstElementChild).toBe(dot(title));
+          expect(dot(title)).not.toHaveClass('align-middle');
+          expect(dot(title)).not.toHaveClass('mr-1');
+        } else {
+          expect(dot(title)).toBeNull();
+        }
+      }
+    });
+
     it('signals completed-unread with the dot alone and keeps the title at normal weight until the row is read', () => {
       seed();
       mocks.activity = new Map([['done', 'completed']]);
@@ -2793,7 +2814,7 @@ describe('GlobalSidebar rail flyout', () => {
       mocks.activity = new Map([['done', 'completed']]);
       const { view, headerDot } = renderCollapsed();
       expect(headerDot()).toHaveClass('h-1.5', 'w-1.5', 'rounded-full', 'bg-[var(--success)]');
-      expect(headerDot()!.closest('[data-global-sidebar-workspace-activity]')).not.toBeNull();
+      expect(headerDot()!.closest('[data-global-sidebar-workspace-activity]')).toHaveClass('flex', 'items-center');
       for (const status of ['running', 'waiting_for_user'] as const) {
         mocks.activity = new Map<string, SessionActivity>([['done', 'completed'], ['other', status]]);
         view.rerender(sidebar());
@@ -2983,7 +3004,10 @@ describe('GlobalSidebar rail flyout', () => {
     const favRow = screen.getByText('Fav').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(favRow.querySelector('[data-global-sidebar-session-date]')).not.toHaveClass('pr-8');
     expect(favRow.querySelector('[data-global-sidebar-session-date-text]')).toHaveClass(
-      'inline-block',
+      'inline-flex',
+      'items-center',
+      'justify-end',
+      'gap-1.5',
       'whitespace-nowrap',
       'text-right',
       'min-w-[3.25em]',
@@ -3664,11 +3688,12 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(toolbarButtons).toHaveLength(3);
     for (const button of [accountBtn, pluginsBtn, settingsBtn]) {
       expect(button).toHaveAttribute('data-global-sidebar-footer-button');
-      expect(button).toHaveClass('h-[34px]', 'rounded-full');
+      expect(button).toHaveClass('h-[34px]', 'rounded-lg');
+      expect(button).not.toHaveClass('rounded-full');
     }
 
-    // Left (Account): scroll-reveal capsule showing signed-out "登录" label inside the scroll slot.
-    expect(accountBtn).toHaveClass('sidebar-island-account', 'rounded-full');
+    // Left (Account): scroll-reveal button showing signed-out "登录" label inside the scroll slot.
+    expect(accountBtn).toHaveClass('sidebar-island-account', 'rounded-lg');
     expect(accountBtn.querySelector('.border-dashed')).toBeNull();
     const scrollLabel = accountBtn.querySelector('[data-global-account-scroll-label]') as HTMLElement;
     expect(scrollLabel).not.toBeNull();
@@ -3700,7 +3725,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     }
 
     // Right (Settings): circular button with rotating gear icon and active indicator.
-    expect(settingsBtn).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-full');
+    expect(settingsBtn).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-lg');
     expect(settingsBtn.querySelector('.app-icon-settings')).toHaveClass('sidebar-island-settings-icon');
     expect(settingsBtn).toHaveAttribute('aria-current', 'page');
     expect(settingsBtn).toHaveAttribute('data-island-active', 'true');
@@ -3718,7 +3743,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(onOpenSettings).toHaveBeenLastCalledWith();
   });
 
-  it('marks the footer plugins pill active on capabilities view and keeps neutral gray hover/active styling across all three footer buttons in light and dark modes', () => {
+  it('marks the footer plugins control active and keeps the shared neutral baseline for optional themes', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem('agenteam:global-sidebar-v2', JSON.stringify({
       manualMode: 'expanded',
@@ -3739,7 +3764,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(pluginsBtn).toHaveAttribute('data-island-active', 'true');
     expect(settingsBtn).not.toHaveAttribute('data-island-active');
     for (const btn of [accountBtn, pluginsBtn, settingsBtn]) {
-      expect(btn).toHaveClass('h-[34px]', 'rounded-full');
+      expect(btn).toHaveClass('h-[34px]', 'rounded-lg');
     }
 
     const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8').replace(/\r\n/g, '\n');
@@ -3751,7 +3776,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const islandCss = indexCss.slice(islandSectionStart, islandSectionEnd);
     expect(islandCss).toContain('--sidebar-footer-ctrl-bg:');
     expect(islandCss).toContain('--sidebar-footer-hover-bg:');
-    expect(islandCss).toContain('--sidebar-footer-active-bg:');
+    expect(islandCss).not.toContain('--sidebar-footer-active-bg:');
     expect(islandCss).toContain("html[data-color-scheme='dark'] .sidebar-dynamic-island");
     expect(islandCss).not.toContain('--button-dark-bg');
 
@@ -3773,9 +3798,6 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       '--sidebar-footer-hover-bg',
       '--sidebar-footer-hover-border',
       '--sidebar-footer-hover-shadow',
-      '--sidebar-footer-active-bg',
-      '--sidebar-footer-active-border',
-      '--sidebar-footer-active-shadow',
     ] as const;
 
     for (const block of [lightBlock, darkBlock]) {
@@ -3784,6 +3806,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
         expect(match, `missing ${token}`).not.toBeNull();
         expect(match![1], `${token} must use neutral gray instead of --accent`).not.toMatch(/var\(--accent/);
       }
+    }
+
+    for (const token of ['bg', 'border', 'shadow', 'ink']) {
+      expect(islandCss).toContain(`var(--sidebar-footer-active-${token})`);
     }
 
     // Account avatar hover/open halo and all footer island active/hover rules must stay neutral gray.
