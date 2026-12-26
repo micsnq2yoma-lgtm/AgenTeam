@@ -22,6 +22,23 @@ const SYSTEM_BOOTSTRAP_CONFIG_KEYS = new Set<string>([
   'themeOnboardingCompleted',
 ]);
 
+// The sidecar can migrate runtime preferences before the renderer seeds
+// onboarding. Only the exact empty v1 migration (including theme normalization)
+// is bootstrap data. A real agent, changed preference or extra key is history.
+const EMPTY_MIGRATION_KEYS = new Set([
+  ...SYSTEM_BOOTSTRAP_CONFIG_KEYS,
+  'agentRuntimePreferenceSchemaVersion', 'agents', 'themeId', 'appearanceMode', 'themeSelectionExplicit',
+]);
+
+function isEmptyRuntimeMigration(raw: Record<string, unknown>): boolean {
+  return raw.agentRuntimePreferenceSchemaVersion === 1
+    && Array.isArray(raw.agents) && raw.agents.length === 0
+    && raw.themeId === DEFAULT_THEME_ID
+    && raw.appearanceMode === DEFAULT_APPEARANCE_MODE
+    && raw.themeSelectionExplicit === false
+    && Object.keys(raw).every(key => EMPTY_MIGRATION_KEYS.has(key));
+}
+
 export interface LoadedThemeOnboardingState {
   isFreshInstall: boolean;
   themeOnboardingCompleted: boolean;
@@ -47,6 +64,7 @@ export function hasExistingUserConfig(
   if (rawConfig.themeOnboardingCompleted === true) {
     return true;
   }
+  if (isEmptyRuntimeMigration(rawConfig)) return false;
   return Object.keys(rawConfig).some((key) => !SYSTEM_BOOTSTRAP_CONFIG_KEYS.has(key));
 }
 

@@ -1,4 +1,10 @@
+import { normalizeThemeConfigRecord } from '../../../shared/theme';
+import { shouldShowFirstRunThemeOnboarding } from '../../../shared/themeOnboarding';
 import * as browserMock from '@/utils/browserMock';
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(),
+  invoke: vi.fn(),
+}));
 vi.mock('@tauri-apps/api/path', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/path')>(),
   join: async (...parts: string[]) => parts.join('/'),
@@ -13,6 +19,7 @@ import {
   notifyConfigChanged,
   atomicModifyConfig,
   CONFIG_CHANGED_EVENT,
+  ensureBundledWorkspace,
   ensureManagedCodexProviderDevGateDefault,
   loadAppConfig,
   purgeRetiredProviderConfig,
@@ -285,6 +292,94 @@ describe('purgeRetiredProviderConfig', () => {
 });
 
 describe('first-run theme onboarding startup race protection (P0)', () => {
+  function startupDisk(initial: Record<string, unknown> | null = null) {
+    let disk = initial;
+    const projects: Project[] = [];
+    vi.spyOn(configStore, 'isBrowserDevMode').mockReturnValue(false);
+    vi.spyOn(configStore, 'withConfigLock').mockImplementation(fn => fn());
+    vi.spyOn(configStore, 'ensureConfigDir').mockResolvedValue();
+    vi.spyOn(configStore, 'getConfigDir').mockResolvedValue('/test');
+    vi.spyOn(configStore, 'safeLoadJson').mockImplementation(async () => structuredClone(disk) as never);
+    vi.spyOn(configStore, 'safeWriteJson').mockImplementation(async (_path, data) => {
+      disk = JSON.parse(JSON.stringify(data));
+    });
+    vi.spyOn(projectService, 'loadProjects').mockResolvedValue(projects);
+    return {
+      projects,
+      read: () => disk,
+      migrate() {
+        disk = { ...normalizeThemeConfigRecord(disk ?? {}), agents: [], agentRuntimePreferenceSchemaVersion: 1 };
+      },
+    };
+  }
+
+  it.each(['before load', 'between load and gate', 'after gate'])('keeps onboarding when sidecar migrates %s', async order => {
+    const disk = startupDisk();
+    const fresh = {
+      themeId: 'agenteam-light', appearanceMode: 'light', themeSelectionExplicit: false, themeOnboardingCompleted: false,
+    };
+    if (order === 'before load') disk.migrate();
+    expect(await loadAppConfig()).toMatchObject(fresh);
+    if (order === 'between load and gate') disk.migrate();
+    await ensureManagedCodexProviderDevGateDefault();
+    if (order === 'after gate') disk.migrate();
+    disk.projects.push({ path: '/test/projects/atmer' } as Project);
+    const [snapshot, updated] = await Promise.all([
+      loadAppConfig(),
+      atomicModifyConfig(config => ({ ...config, defaultWorkspacePath: '/test/projects/atmer' })),
+    ]);
+    for (const config of [snapshot, updated, await loadAppConfig()]) {
+      expect(config).toMatchObject(fresh);
+      expect(shouldShowFirstRunThemeOnboarding(config)).toBe(true);
+    }
+    expect(disk.read()).toMatchObject(fresh);
+  });
+
+  it('persists the pending theme when bundled workspace initialization writes the full config', async () => {
+    const disk = startupDisk();
+    disk.migrate();
+    await ensureManagedCodexProviderDevGateDefault();
+    const core = await import('@tauri-apps/api/core');
+    const project = { id: 'preset', path: '/test/projects/atmer' } as Project;
+    vi.mocked(core.invoke).mockResolvedValueOnce({ path: project.path, is_new: true });
+    vi.spyOn(configStore, 'withProjectsLock').mockImplementation(fn => fn());
+    vi.spyOn(projectService, 'addProject').mockImplementation(async () => {
+      disk.projects.push(project);
+      return project;
+    });
+    vi.spyOn(projectService, 'patchProject').mockResolvedValue(project);
+    expect(await ensureBundledWorkspace()).toBe(true);
+    expect(disk.read()).toMatchObject({
+      defaultWorkspacePath: project.path, themeOnboardingCompleted: false,
+      themeId: 'agenteam-light', appearanceMode: 'light', themeSelectionExplicit: false,
+    });
+  });
+
+  it('keeps the explicit theme and skips onboarding on upgrade', async () => {
+    const preferences = { uiLanguage: 'en-US', themeId: 'agenteam-light', themeSelectionExplicit: true, appearanceMode: 'dark' };
+    const disk = startupDisk(preferences);
+    disk.migrate();
+    await ensureManagedCodexProviderDevGateDefault();
+    expect(await loadAppConfig()).toMatchObject({ ...preferences, themeOnboardingCompleted: true });
+  });
+
+  it.each(['empty', 'gate', 'migration'])('preserves real project history with %s config', async kind => {
+    const disk = startupDisk(kind === 'gate' ? { managedCodexProviderDevGate: true } : null);
+    if (kind === 'migration') disk.migrate();
+    disk.projects.push({ path: '/test/projects/real' } as Project);
+    await ensureManagedCodexProviderDevGateDefault();
+    expect((await loadAppConfig()).themeOnboardingCompleted).toBe(true);
+  });
+
+  it('keeps interrupted bootstrap eligible but respects an explicit dismissal', async () => {
+    const disk = startupDisk({ managedCodexProviderDevGate: false });
+    await ensureManagedCodexProviderDevGateDefault();
+    expect(disk.read()).toMatchObject({ managedCodexProviderDevGate: false, themeOnboardingCompleted: false });
+    await atomicModifyConfig(config => ({ ...config, themeOnboardingCompleted: true }));
+    await ensureManagedCodexProviderDevGateDefault();
+    expect(shouldShowFirstRunThemeOnboarding(await loadAppConfig())).toBe(false);
+  });
+
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('keeps fresh install in onboarding (agenteam-light + light) even after bundled default assistant workspace is added to projects.json', async () => {
