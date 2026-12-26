@@ -339,7 +339,8 @@ function JobCard({ job }: { job: Job }) {
   const { jobId: id, items } = job;
   const { generation, ...claim } = useDownloadClaim(
     h.props.workspace,
-    !job.requiresConfirmation &&
+    h.props.enabled &&
+      !job.requiresConfirmation &&
       job.status !== 'completed' &&
       items.some((i) => i.status === 'login_needed'),
     h.fail,
@@ -382,7 +383,7 @@ function JobCard({ job }: { job: Job }) {
       key={generation}
       {...claim}
       job={job}
-      onOpenInUserBrowser={login ? () => launch(original(login)!) : undefined}
+      onOpenInUserBrowser={h.props.enabled && login ? () => launch(original(login)!) : undefined}
       onResolveDisambiguation={(item, c) =>
         void h.run(() => api.resolveLiteratureDisambiguation(id, item, c))
       }

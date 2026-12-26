@@ -1,3 +1,4 @@
+import './literatureCards.css';
 import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
 
@@ -60,7 +61,7 @@ export function LiteratureTopicSelectCard({
     <section
       aria-label={t('list')}
       data-testid="literature-topic-select-card"
-      className={`overflow-hidden rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
+      className={`literature-inline overflow-hidden rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
     >
       <div className="flex min-h-11 items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2.5">
         <span className="text-sm font-semibold text-[var(--ink)]">

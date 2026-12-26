@@ -369,6 +369,8 @@ it('recovers after a failed list request and ignores a different workspace', asy
 });
 it('only starts collecting after explicit consent and stops on return', async () => {
   jobs({});
+  services.invoke.mockImplementation(async (...args: unknown[]) =>
+    args[0] === 'cmd_literature_claim_poll_once' ? [{fileName: 'Trial.pdf'}] : {});
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   Object.defineProperty(navigator, 'locks', { configurable: true, value: {
     request: (_name: string, _options: unknown, run: (lock: object) => Promise<void>) => run({}),
@@ -384,9 +386,13 @@ it('only starts collecting after explicit consent and stops on return', async ()
   fireEvent.click(screen.getByText('用我的浏览器打开'));
   fireEvent.click(await screen.findByText('允许'));
   await waitFor(() => expect(services.invoke).toHaveBeenCalledWith('cmd_literature_claim_start_wait', { targetDir: 'C:/project/papers' }));
+  expect(await screen.findByText(/Trial.pdf/, {}, {timeout: 4000})).toHaveTextContent('已复制');
+  expect(screen.getByTestId('literature-downloads-watching')).toHaveTextContent('已自动认领 1 / 1 篇');
   fireEvent.click(screen.getByText('返回登录选项'));
   await waitFor(() => expect(services.invoke).toHaveBeenCalledWith('cmd_literature_claim_stop_wait'));
   expect(open).toHaveBeenCalledWith('https://publisher.example/p', '_blank', 'noopener,noreferrer');
+  expect(services.invoke).toHaveBeenCalledWith('cmd_literature_claim_set_consent', {consented: false});
+  services.invoke.mockResolvedValue({});
   open.mockRestore();
   Reflect.deleteProperty(navigator, 'locks');
 });

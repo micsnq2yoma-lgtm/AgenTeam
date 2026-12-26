@@ -1,3 +1,4 @@
+import './literatureCards.css';
 import { useTranslation } from 'react-i18next';
 import { ChevronRightIcon } from '@/components/icons';
 
@@ -42,7 +43,7 @@ export function LiteratureFloatingPill({
       data-pill-tone={tone}
       aria-label={t('jump', { label })}
       onClick={onJumpToCard}
-      className={`inline-flex h-9 items-center gap-2 rounded-full border bg-[var(--paper-elevated)] px-3.5 text-xs font-semibold text-[var(--ink)] shadow-[var(--theme-shadow-md)] max-w-[calc(100%-3rem)] transition-colors ${
+      className={`literature-inline inline-flex h-9 items-center gap-2 rounded-full border bg-[var(--paper-elevated)] px-3.5 text-xs font-semibold text-[var(--ink)] shadow-[var(--theme-shadow-md)] max-w-[calc(100%-3rem)] transition-colors ${
         isRunningTone
           ? 'border-[var(--status-running)] hover:bg-[var(--hover-bg)]'
           : 'border-[var(--accent-warm)] hover:bg-[var(--accent-warm-subtle)]'

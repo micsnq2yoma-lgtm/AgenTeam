@@ -1,3 +1,4 @@
+import './literatureCards.css';
 import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
 
@@ -157,7 +158,7 @@ export function LiteratureBatchProgressCard({
         aria-label={t('done')}
         data-testid="literature-batch-card"
         data-job-status="completed"
-        className={`rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
+        className={`literature-inline rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
       >
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2.5">
           <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
@@ -308,7 +309,7 @@ export function LiteratureBatchProgressCard({
       aria-label={isWaitingUser ? (counts.loginNeeded ? t('waiting') : t('confirm')) : t('batch')}
       data-testid="literature-batch-card"
       data-job-status={isWaitingUser ? 'waiting_user' : 'running'}
-      className={`rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
+      className={`literature-inline rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[var(--theme-shadow-xs)] [overflow-wrap:anywhere] ${className ?? ''}`}
     >
       {/* Header */}
       <div className="flex min-h-11 items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2.5">
@@ -615,23 +616,23 @@ export function LiteratureBatchProgressCard({
                             >
                               <button
                                 type="button"
-                                role="menuitem"
+                                disabled={!onSkipLoginItems} role="menuitem"
                                 onClick={() => {
                                   setOpenMenu(null);
                                   onSkipLoginItems?.();
                                 }}
-                                className="flex h-8 w-full items-center rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                                className="disabled:opacity-50 flex h-8 w-full items-center rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                               >
                                 {t('skip', { n: loginItems.length })}
                               </button>
                               <button
                                 type="button"
-                                role="menuitem"
+                                disabled={!onRecheckLogin} role="menuitem"
                                 onClick={() => {
                                   setOpenMenu(null);
                                   onRecheckLogin?.();
                                 }}
-                                className="flex h-8 w-full items-center rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                                className="disabled:opacity-50 flex h-8 w-full items-center rounded-[var(--radius-control)] px-2.5 text-left text-xs leading-[1.55] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                               >
                                 {t('check')}
                               </button>

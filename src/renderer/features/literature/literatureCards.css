@@ -1,0 +1,15 @@
+/* Court maps accent-warm to its blue brand. The approved literature
+   waiting state stays caramel across themes. Scope it to these controls. */
+html[data-theme-id='court'][data-color-scheme='light'] .literature-inline {
+  --accent-warm: #b8593a;
+  --accent-warm-hover: #a34d31;
+  --accent-warm-subtle: rgb(184 89 58 / 9%);
+  --accent-warm-muted: rgb(184 89 58 / 18%);
+}
+
+html[data-theme-id='court'][data-color-scheme='dark'] .literature-inline {
+  --accent-warm: #d97757;
+  --accent-warm-hover: #e48b6e;
+  --accent-warm-subtle: rgb(217 119 87 / 14%);
+  --accent-warm-muted: rgb(217 119 87 / 24%);
+}
