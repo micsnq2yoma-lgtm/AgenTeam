@@ -1,6 +1,10 @@
+import { useTranslation } from 'react-i18next';
 import { copyPlainText } from '@/utils/clipboard';
 import {
+  lazy,
+  Suspense,
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -36,6 +40,8 @@ import {
 } from './index';
 import { openExternal } from '@/utils/openExternal';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
+
+const PdfViewer = lazy(() => import('@/components/richdoc/PdfViewer'));
 
 type Props = {
   workspace: string;
@@ -182,6 +188,7 @@ export function LiteratureHost(props: Props) {
   return <Context.Provider value={host}>{props.children}</Context.Provider>;
 }
 export function LiteraturePill() {
+  const { t } = useTranslation('chat');
   const h = useLiterature();
   const j = h?.pending;
   if (!h || !j) return null;
@@ -192,7 +199,7 @@ export function LiteraturePill() {
       className="pointer-events-auto absolute bottom-32 right-4 z-30"
       needsUserAction
       isCardVisible={local && h.hidden !== j.jobId}
-      label={count ? count + ' 篇论文等你登录' : '论文等你确认'}
+      label={count ? t('literatureHost.login', { count }) : t('literatureHost.confirm')}
       onJumpToCard={() => {
         if (!local) {
           h.props.jump(j.sessionId!);
@@ -205,10 +212,11 @@ export function LiteraturePill() {
   );
 }
 function Retry() {
+  const { t } = useTranslation('chat');
   const h = useLiterature();
   return h?.error ? (
     <button className="p-2 text-xs text-[var(--accent)]" onClick={h.retry}>
-      文献加载或操作失败，重试
+      {t('literatureHost.retry')}
     </button>
   ) : null;
 }
@@ -220,7 +228,7 @@ function candidates(items: Job['items']) {
     year: i.year,
     journal: i.journal,
     access: i.pmcid || i.arxivId ? ('open' as const) : ('school_login' as const),
-    defaultChecked: true,
+    defaultChecked: !!(i.pmcid || i.arxivId),
   }));
 }
 export function LiteratureCards() {
@@ -260,26 +268,25 @@ export function LiteratureCards() {
           pmcid: c.ids.pmcid,
           arxivId: c.ids.arxiv,
         }));
-        if (
-          h.own.some(
-            (j) =>
-              j.kind === 'search' &&
-              j.items.some((i) => records.some((r) => r.rawQuery === i.rawQuery)),
-          )
-        )
-          return null;
+        const remaining = records.filter(
+          (r) =>
+            !h.own.some(
+              (j) => j.kind === 'search' && j.items.some((i) => i.rawQuery === r.rawQuery),
+            ),
+        );
+        if (!remaining.length) return null;
         return (
           <LiteratureTopicSelectCard
-            key={key}
+            key={key + JSON.stringify(remaining.map((r) => r.itemId))}
             submitting={h.busy}
-            candidates={records.map((r, k) => ({
+            candidates={remaining.map((r) => ({
               id: r.itemId,
               title: r.title,
               authors: r.authors.join(', '),
               year: r.year,
               journal: r.journal,
-              access: items[k].oa ? 'open' : 'school_login',
-              defaultChecked: items[k].oa,
+              access: items[Number(r.itemId)].oa ? 'open' : 'school_login',
+              defaultChecked: items[Number(r.itemId)].oa,
             }))}
             onDownloadSelected={(ids) =>
               void h.run(() =>
@@ -288,7 +295,7 @@ export function LiteratureCards() {
                   origin: 'user_specified',
                   sessionId: session,
                   workspaceDir: workspace,
-                  items: records
+                  items: remaining
                     .filter((r) => ids.includes(r.itemId))
                     .map(({ itemId: _, ...item }) => item),
                 }),
@@ -404,6 +411,7 @@ function JobCard({ job }: { job: Job }) {
   );
 }
 export function LiteraturePane() {
+  const { t } = useTranslation('chat');
   const h = useLiterature();
   if (!h) return null;
   const {
@@ -421,14 +429,14 @@ export function LiteraturePane() {
     <div className="absolute inset-0 flex min-h-0 flex-col overflow-auto bg-[var(--paper)] text-sm">
       <Retry />
       {h.loading ? (
-        <span className="p-3">加载中…</span>
+        <span className="p-3">{t('literatureHost.loading')}</span>
       ) : view?.review || entry ? (
         <button className="p-2 text-left" onClick={() => select({ active: view?.paper })}>
-          ‹ 文献库
+          {t('literatureHost.back')}
         </button>
       ) : (
         <button className="p-2 text-right" onClick={() => select({ review: true })}>
-          综述溯源
+          {t('literatureHost.trace')}
         </button>
       )}
       {view?.review ? (
@@ -450,7 +458,7 @@ export function LiteraturePane() {
             />
           )
         ) : (
-          <p className="p-3">暂无带出处的综述</p>
+          <p className="p-3">{t('literatureHost.empty')}</p>
         )
       ) : entry ? (
         <Reader key={paperId(entry) + ':' + h.version} entry={entry} />
@@ -467,18 +475,20 @@ export function LiteraturePane() {
   );
 }
 function Reader({ entry: e }: { entry: Entry }) {
+  const { t } = useTranslation('chat');
   const h = useLiterature()!;
   const { workspace, open } = h.props;
-  const { readPreview, readFileAsBlobUrl } = useWorkspaceFileService(workspace);
+  const { readPreview, downloadFileBytes } = useWorkspaceFileService(workspace);
   const md = paperPath(workspace, e.localMdPath, 'md');
   const pdf = paperPath(workspace, e.localPdfPath, 'pdf');
   const [body, setBody] = useState('');
-  const [src, setSrc] = useState('');
+  const [bytes, setBytes] = useState<ArrayBuffer>();
+  const [pdfError, setPdfError] = useState(false);
+  const reportPdfError = useCallback(() => setPdfError(true), []);
   const url = original(e);
   const { fail } = h;
   useEffect(() => {
-    let disposed = false,
-      revoke: (() => void) | undefined;
+    let disposed = false;
     if (md)
       void readPreview({ path: md })
         .then((r) => {
@@ -488,22 +498,17 @@ function Reader({ entry: e }: { entry: Entry }) {
           if (!disposed) fail(true);
         });
     if (pdf)
-      void readFileAsBlobUrl({ path: pdf })
-        .then((r) => {
-          if (disposed) r.revoke();
-          else {
-            revoke = r.revoke;
-            setSrc(r.blobUrl);
-          }
+      void downloadFileBytes({ path: pdf })
+        .then((data) => {
+          if (!disposed) setBytes(data);
         })
         .catch(() => {
-          if (!disposed) fail(true);
+          if (!disposed) setPdfError(true);
         });
     return () => {
       disposed = true;
-      revoke?.();
     };
-  }, [md, pdf, readPreview, readFileAsBlobUrl, fail]);
+  }, [md, pdf, readPreview, downloadFileBytes, fail]);
   const file = md || pdf;
   return (
     <LiteraturePaperReader
@@ -515,11 +520,21 @@ function Reader({ entry: e }: { entry: Entry }) {
         year: e.year,
         doi: e.doi,
         bodyText: body,
-        issueReason: !file ? '暂无全文' : undefined,
+        issueReason: !file ? t('literatureHost.unavailable') : undefined,
         bodyOriginLabel: e.fulltextOrigin === 'pdf_converted' ? '由 PDF 转换' : undefined,
         pdfFileName: pdf?.split('/').pop(),
-        pdfSlot: src ? (
-          <iframe title={e.title} className="h-full min-h-80 w-full" src={src} />
+        pdfSlot: pdf ? (
+          pdfError ? (
+            <button onClick={h.retry}>{t('literatureHost.pdfError')}</button>
+          ) : bytes ? (
+            <div className="relative flex h-96 min-h-0 flex-col">
+              <Suspense fallback={<span>{t('literatureHost.loading')}</span>}>
+                <PdfViewer bytes={bytes} onError={reportPdfError} onEmpty={reportPdfError} />
+              </Suspense>
+            </div>
+          ) : (
+            <span>{t('literatureHost.loading')}</span>
+          )
         ) : undefined,
       }}
       onCopyBibtex={e.bibtex ? () => h.copy(e.bibtex) : undefined}

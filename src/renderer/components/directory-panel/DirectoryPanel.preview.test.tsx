@@ -1,7 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TreeListItem, VisibleTreeRow } from '../workspace-tree/treeTypes';
+import { LiteratureHost, LiteratureCards } from '@/features/literature/LiteratureHost';
 import DirectoryPanel from './DirectoryPanel';
+
+vi.mock('@/api/literatureV2', () => ({
+  fetchLiteratureLedger: async () => ({ success: true, index: { entries: [
+    { bibKey: 'test', title: 'Paper', authors: [], localMdPath: '/workspace/papers/test.md' },
+  ] } }),
+  fetchLiteratureJobs: async () => ({ success: true, jobs: [{ job: {
+    workspaceDir: '/workspace', sessionId: 's', jobId: 'j', kind: 'single', status: 'completed',
+    items: [{ itemId: 'i', status: 'completed', bibKey: 'test' }],
+  } }] }),
+}));
 
 const mocks = vi.hoisted(() => ({
   files: {
@@ -34,6 +45,25 @@ describe('directory preview delegation', () => {
       ] },
     });
     mocks.files.readPreview.mockRejectedValue('max 2 MiB');
+  });
+
+  it('opens a paper in the real directory panel and returns to the workspace', async () => {
+    mocks.files.readPreview.mockResolvedValue({ content: 'Body from the workspace' });
+    render(
+      <LiteratureHost workspace="/workspace" session="s" messages={[]} enabled={false}
+        refresh={0} expand={vi.fn()} jump={vi.fn()} open={vi.fn()}>
+        <LiteratureCards />
+        <DirectoryPanel agentDir="/workspace" />
+      </LiteratureHost>,
+    );
+    fireEvent.click(await screen.findByTestId('literature-single-paper-row'));
+    expect(await screen.findByText('Body from the workspace')).toBeTruthy();
+    expect(mocks.files.readPreview).toHaveBeenCalledWith({ path: 'papers/test.md' });
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(tabs[0]);
+    expect(screen.queryByTestId('literature-paper-reader')).toBeNull();
+    mocks.files.readPreview.mockClear();
   });
 
   it('sends an HTML target to Chat without a source-read gate', async () => {

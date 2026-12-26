@@ -179,7 +179,7 @@ export function LiteratureBatchProgressCard({
               type="button"
               data-testid="literature-write-review-btn"
               onClick={() => onWriteReview?.()}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-2.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
+              className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-2.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
             >
               <EditIcon className="h-3.5 w-3.5" />
               <span>基于这些论文写综述</span>
@@ -188,7 +188,7 @@ export function LiteratureBatchProgressCard({
               type="button"
               data-testid="literature-open-library-btn"
               onClick={() => onOpenLibrary?.()}
-              className="inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
+              className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
             >
               打开文献库
             </button>
@@ -215,7 +215,7 @@ export function LiteratureBatchProgressCard({
                       setOpenMenu(null);
                       onExportBibtex?.();
                     }}
-                    className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   >
                     <DownloadIcon className="h-3.5 w-3.5" />
                     <span>导出 BibTeX (.bib)</span>
@@ -227,7 +227,7 @@ export function LiteratureBatchProgressCard({
                       setOpenMenu(null);
                       onExportRis?.();
                     }}
-                    className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   >
                     <DownloadIcon className="h-3.5 w-3.5" />
                     <span>导出 RIS (.ris)</span>
@@ -239,7 +239,7 @@ export function LiteratureBatchProgressCard({
                       setOpenMenu(null);
                       onAddToKnowledgeBase?.();
                     }}
-                    className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                   >
                     <FolderIcon className="h-3.5 w-3.5" />
                     <span>加入知识库</span>
@@ -531,14 +531,14 @@ export function LiteratureBatchProgressCard({
                     <button disabled={!onOpenSchoolLogin}
                       type="button"
                       onClick={() => onOpenSchoolLogin?.()}
-                      className="inline-flex h-7 items-center rounded-lg bg-[var(--accent-warm)] px-2.5 text-xs font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)]"
+                      className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-lg bg-[var(--accent-warm)] px-2.5 text-xs font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)]"
                     >
                       登录学校
                     </button>
                     <button disabled={!onOpenInUserBrowser}
                       type="button"
                       onClick={handleUseMyBrowser}
-                      className="inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
+                      className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center rounded-lg border border-[var(--line)] bg-[var(--button-secondary-bg)] px-2.5 text-xs font-medium text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)]"
                     >
                       用我的浏览器打开
                     </button>

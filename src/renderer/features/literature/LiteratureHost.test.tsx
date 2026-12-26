@@ -5,7 +5,22 @@ import { DirectoryPanelTabs } from '@/components/directory-panel/DirectoryPanelT
 import * as api from '@/api/literatureV2';
 import type { Message } from '@/types/chat';
 
+const services = vi.hoisted(() => ({
+  readPreview: vi.fn(async () => ({ content: 'Body from disk' })),
+  downloadFileBytes: vi.fn(async () => new ArrayBuffer(42)),
+  readFileAsBlobUrl: vi.fn(async () => ({ blobUrl: 'blob:unsupported', revoke: vi.fn() })),
+  invoke: vi.fn(async () => ({})),
+}));
+vi.mock('@/hooks/useWorkspaceFileService', () => ({ useWorkspaceFileService: () => services }));
+vi.mock('@/components/richdoc/PdfViewer', () => ({
+  default: ({ bytes }: { bytes: ArrayBuffer }) => <div>PDF bytes {bytes.byteLength}</div>,
+}));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: services.invoke }));
 vi.mock('@/api/literatureV2', () => ({
+  skipLiteratureJobLogin: vi.fn(async () => ({ success: true })),
+  resumeLiteratureJobLogin: vi.fn(async () => ({ success: true })),
+  resolveLiteratureDisambiguation: vi.fn(async () => ({ success: true })),
+  confirmLiteratureJob: vi.fn(async () => ({ success: true })),
   fetchLiteratureLedger: vi.fn(async () => ({
     success: true,
     index: { entries: [] },
@@ -181,5 +196,174 @@ it('opens a structured citation in the trace pane', async () => {
   fireEvent.click(await screen.findByTestId('literature-cite-ref-x'));
   expect((await screen.findByTestId('literature-trace-highlight')).textContent).toContain(
     'Original passage',
+  );
+});
+
+function jobs(...overrides: Record<string, unknown>[]) {
+  vi.mocked(api.fetchLiteratureJobs).mockResolvedValue({
+    success: true,
+    jobs: overrides.map((o) => ({
+      job: {
+        jobId: 'j',
+        workspaceDir: props.workspace,
+        sessionId: 's',
+        kind: 'batch',
+        status: 'waiting_user',
+        items: [
+          {
+            itemId: '1',
+            status: 'login_needed',
+            rawQuery: 'A',
+            landingUrl: 'https://publisher.example/p',
+          },
+        ],
+        ...o,
+      },
+    })),
+  } as unknown as api.LiteratureJobsListResponse);
+}
+it('loads PDF-only papers through the canvas viewer without framing blob URLs', async () => {
+  const entry = {
+    bibKey: 'p',
+    title: 'Study',
+    authors: [],
+    localPdfPath: 'C:/project/papers/p.pdf',
+  };
+  vi.mocked(api.fetchLiteratureLedger).mockResolvedValueOnce({
+    success: true,
+    index: { entries: [entry] },
+  } as unknown as api.LiteratureLedgerResponse);
+  const { container } = render(
+    <LiteratureHost {...props}>
+      <LiteraturePane />
+    </LiteratureHost>,
+  );
+  fireEvent.click(await screen.findByTestId('literature-library-row-p'));
+  expect(await screen.findByText('PDF bytes 42')).toBeTruthy();
+  expect(services.downloadFileBytes).toHaveBeenCalledWith({ path: 'papers/p.pdf' });
+  expect(container.querySelector('iframe')).toBeNull();
+});
+it('skips and rechecks via distinct routes and opens the native login window', async () => {
+  jobs({});
+  render(
+    <LiteratureHost {...props}>
+      <LiteratureCards />
+    </LiteratureHost>,
+  );
+  fireEvent.click(await screen.findByText('登录学校'));
+  await waitFor(() =>
+    expect(services.invoke).toHaveBeenCalledWith('cmd_literature_open_login_window', {
+      url: 'https://publisher.example/p',
+      targetDir: 'C:/project/papers',
+    }),
+  );
+  for (const label of ['跳过这 1 篇', '重新检查']) {
+    fireEvent.click(screen.getByRole('button', { name: '更多选项' }));
+    fireEvent.click(screen.getByText(label));
+    if (label === '重新检查')
+      await waitFor(() =>
+        expect(api.resumeLiteratureJobLogin).toHaveBeenCalledWith('j', {
+          includeRateLimited: false,
+        }),
+      );
+    else await waitFor(() => expect(api.skipLiteratureJobLogin).toHaveBeenCalledWith('j'));
+  }
+});
+it('routes disambiguation and excludes other workspaces', async () => {
+  const amb = {
+    items: [
+      {
+        itemId: 'a',
+        rawQuery: 'A',
+        status: 'disambiguation_needed',
+        candidates: [{ id: 'c', title: 'Candidate', authors: [] }],
+      },
+    ],
+  };
+  jobs(amb, { ...amb, jobId: 'x', workspaceDir: 'D:/private' });
+  render(
+    <LiteratureHost {...props}>
+      <LiteratureCards />
+    </LiteratureHost>,
+  );
+  fireEvent.click(await screen.findByText('点选确认'));
+  fireEvent.click(screen.getByText('都不是'));
+  await waitFor(() =>
+    expect(api.resolveLiteratureDisambiguation).toHaveBeenCalledWith('j', 'a', 'none'),
+  );
+});
+it('shows only a jump for a waiting job from another session', async () => {
+  jobs({ sessionId: 'another' });
+  render(
+    <LiteratureHost {...props}>
+      <LiteraturePill />
+      <LiteratureCards />
+    </LiteratureHost>,
+  );
+  fireEvent.click(await screen.findByTestId('literature-floating-pill'));
+  expect(props.jump).toHaveBeenCalledWith('another');
+  expect(screen.queryByTestId('literature-batch-card')).toBeNull();
+});
+it('confirms existing selections without defaulting to school login', async () => {
+  jobs({
+    requiresConfirmation: true,
+    items: [
+      { itemId: 'open', pmcid: 'PMC1', status: 'queued', rawQuery: 'Open' },
+      { itemId: 'school', status: 'queued', rawQuery: 'Other' },
+    ],
+  });
+  render(
+    <LiteratureHost {...props}>
+      <LiteratureCards />
+    </LiteratureHost>,
+  );
+  fireEvent.click(await screen.findByTestId('literature-topic-download-btn'));
+  await waitFor(() => expect(api.confirmLiteratureJob).toHaveBeenCalledWith('j', ['open']));
+});
+
+it('retries a failed item with its source identifiers in the same session', async () => {
+  jobs({
+    status: 'completed',
+    items: [
+      {
+        itemId: 'a',
+        rawQuery: 'Query',
+        doi: '10.1/failed',
+        status: 'failed',
+        failureCode: 'network_offline',
+      },
+    ],
+  });
+  render(
+    <LiteratureHost {...props}>
+      <LiteratureCards />
+    </LiteratureHost>,
+  );
+  fireEvent.click(await screen.findByText('重试'));
+  await waitFor(() =>
+    expect(api.createLiteratureJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 's',
+        workspaceDir: props.workspace,
+        kind: 'single',
+        items: [expect.objectContaining({ doi: '10.1/failed' })],
+      }),
+    ),
+  );
+});
+it('recovers after a failed list request and ignores a different workspace', async () => {
+  vi.mocked(api.fetchLiteratureLedger).mockRejectedValueOnce(new Error('offline'));
+  render(
+    <LiteratureHost {...props}>
+      <LiteraturePane />
+    </LiteratureHost>,
+  );
+  fireEvent.click(
+    await screen.findByText(/加载或操作失败|literatureHost.retry|Literature request failed/),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByText(/加载或操作失败|literatureHost.retry|Literature request failed/),
+    ).toBeNull(),
   );
 });

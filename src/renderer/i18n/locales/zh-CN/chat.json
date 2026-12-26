@@ -360,6 +360,17 @@
     "updateFailed": "目标更新失败",
     "empty": "目标不能为空"
   },
+  "literatureHost": {
+    "login": "{{count}} 篇论文等你登录",
+    "confirm": "论文等你确认",
+    "retry": "文献加载或操作失败，重试",
+    "loading": "加载中…",
+    "back": "‹ 文献库",
+    "trace": "综述溯源",
+    "empty": "暂无带出处的综述",
+    "unavailable": "暂无全文",
+    "pdfError": "PDF 读取失败，重试"
+  },
   "workspaceFiles": {
     "common": {
       "more": "更多",

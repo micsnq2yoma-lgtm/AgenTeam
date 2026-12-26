@@ -70,7 +70,10 @@ export function literatureResults(messages: Message[]) {
       if (
         tool?.result &&
         /literature\.mjs["']?\s+fetch\b/i.test(
-          JSON.stringify(tool.parsedInput ?? tool.inputJson ?? '').replaceAll('\\', ''),
+          JSON.stringify(tool.parsedInput ?? tool.inputJson ?? tool.input ?? '').replaceAll(
+            '\\',
+            '',
+          ),
         )
       ) {
         const hit = z
@@ -84,7 +87,10 @@ export function literatureResults(messages: Message[]) {
       if (
         tool?.result &&
         /literature\.mjs["']?\s+search\b/i.test(
-          JSON.stringify(tool.parsedInput ?? tool.inputJson ?? '').replaceAll('\\', ''),
+          JSON.stringify(tool.parsedInput ?? tool.inputJson ?? tool.input ?? '').replaceAll(
+            '\\',
+            '',
+          ),
         )
       ) {
         const data = search.safeParse(parse(tool.result));
@@ -126,11 +132,8 @@ export function ris(e: Entry) {
     .join('\r\n');
 }
 export function original(e: Pick<LiteratureJobItem, 'doi' | 'landingUrl'>) {
-  return e.doi
-    ? 'https://doi.org/' + e.doi
-    : /^https?:\/\//i.test(e.landingUrl ?? '')
-      ? e.landingUrl
-      : undefined;
+  if (e.landingUrl && /^https?:\/\//i.test(e.landingUrl)) return e.landingUrl;
+  return e.doi ? 'https://doi.org/' + e.doi : undefined;
 }
 export const normalize = (dir: string) =>
   dir.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();

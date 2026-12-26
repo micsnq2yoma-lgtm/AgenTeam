@@ -141,7 +141,7 @@ export function LiteraturePaperReader({
             type="button"
             data-testid="literature-ask-paper-btn"
             onClick={() => onAskPaper?.(paper)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-2.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
+            className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-2.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
           >
             <MessageIcon className="h-3.5 w-3.5" />
             <span>问这篇论文</span>
@@ -170,7 +170,7 @@ export function LiteraturePaperReader({
                     setMenuOpen(false);
                     onCopyBibtex?.(paper);
                   }}
-                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                  className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                 >
                   <CopyIcon className="h-3.5 w-3.5" />
                   <span>复制 BibTeX 引用</span>
@@ -182,7 +182,7 @@ export function LiteraturePaperReader({
                     setMenuOpen(false);
                     onCopyRis?.(paper);
                   }}
-                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                  className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                 >
                   <CopyIcon className="h-3.5 w-3.5" />
                   <span>复制 RIS 引用</span>
@@ -194,7 +194,7 @@ export function LiteraturePaperReader({
                     setMenuOpen(false);
                     onAddToKnowledgeBase?.(paper);
                   }}
-                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                  className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                 >
                   <FolderIcon className="h-3.5 w-3.5" />
                   <span>加入知识库</span>
@@ -206,7 +206,7 @@ export function LiteraturePaperReader({
                     setMenuOpen(false);
                     onOpenExternal?.(paper);
                   }}
-                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                  className="disabled:cursor-not-allowed disabled:opacity-50 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                 >
                   <ExternalIcon className="h-3.5 w-3.5" />
                   <span>用其他应用打开</span>
