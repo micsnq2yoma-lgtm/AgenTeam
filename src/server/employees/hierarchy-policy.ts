@@ -415,44 +415,81 @@ function inspectPersistedLatestTerminalStatus(
 ): 'error' | 'stopped' | null {
   try {
     const dataDir = resolveAgenTeamHomeDir(options?.homeDir);
-    // Check V2 transcript tail for terminalStatus on the latest assistant message.
+    // Replay V2 transcript operations in chronological order so we inspect ONLY
+    // the latest turn (`turn-update.turn.status`) or latest assistant message
+    // (`message-append` / `message-update`). Never walk backward past a newer
+    // healthy turn into stale historical errors.
     const v2Path = join(dataDir, 'sessions-v2', `${sessionId}.jsonl`);
     if (existsSync(v2Path)) {
       const lines = readFileSync(v2Path, 'utf8').split(/\r?\n/).filter(Boolean);
-      for (let i = lines.length - 1; i >= 0; i--) {
+      const turnStatuses = new Map<string, string>();
+      let lastTurnId: string | null = null;
+      const messages = new Map<string, { role?: string; terminalStatus?: string }>();
+      let lastAssistantId: string | null = null;
+
+      for (const line of lines) {
         try {
-          const parsed = JSON.parse(lines[i]!) as {
-            batch?: { operations?: Array<{ message?: Record<string, unknown>; details?: Record<string, unknown> }> };
-            terminalStatus?: unknown;
+          const parsed = JSON.parse(line) as {
+            batch?: {
+              operations?: Array<{
+                kind?: string;
+                turn?: { id?: string; status?: string };
+                messageId?: string;
+                message?: { id?: string; role?: string; terminalStatus?: string };
+                details?: { terminalStatus?: string };
+              }>;
+            };
           };
           const ops = parsed.batch?.operations;
-          if (Array.isArray(ops)) {
-            for (let j = ops.length - 1; j >= 0; j--) {
-              const status = ops[j]?.message?.terminalStatus ?? ops[j]?.details?.terminalStatus;
-              if (status === 'error' || status === 'stopped') return status;
-              if (status === 'complete') return null;
+          if (!Array.isArray(ops)) continue;
+          for (const op of ops) {
+            if (op.kind === 'turn-update' && op.turn?.id) {
+              if (typeof op.turn.status === 'string') {
+                turnStatuses.set(op.turn.id, op.turn.status);
+              }
+              lastTurnId = op.turn.id;
+            } else if (op.kind === 'message-append' && op.message?.id) {
+              messages.set(op.message.id, {
+                role: op.message.role,
+                terminalStatus: op.message.terminalStatus,
+              });
+              if (op.message.role === 'assistant') {
+                lastAssistantId = op.message.id;
+              }
+            } else if (op.kind === 'message-update' && op.messageId) {
+              const existing = messages.get(op.messageId) ?? {};
+              if (typeof op.details?.terminalStatus === 'string') {
+                existing.terminalStatus = op.details.terminalStatus;
+              }
+              messages.set(op.messageId, existing);
             }
           }
-          if (parsed.terminalStatus === 'error' || parsed.terminalStatus === 'stopped') {
-            return parsed.terminalStatus;
-          }
-          if (parsed.terminalStatus === 'complete') return null;
         } catch {
           // ignore malformed line
         }
       }
+
+      if (lastTurnId !== null) {
+        const status = turnStatuses.get(lastTurnId);
+        if (status === 'error' || status === 'stopped') return status;
+        return null;
+      }
+      if (lastAssistantId !== null) {
+        const status = messages.get(lastAssistantId)?.terminalStatus;
+        if (status === 'error' || status === 'stopped') return status;
+        return null;
+      }
+      return null;
     }
-    // Fallback to V1 session JSON if present.
+
+    // Fallback to V1 session JSON if present: inspect ONLY the latest assistant message.
     const v1Path = join(dataDir, 'sessions', `${sessionId}.json`);
     if (existsSync(v1Path)) {
       const parsed = JSON.parse(readFileSync(v1Path, 'utf8')) as {
         terminalStatus?: unknown;
         messages?: Array<{ role?: string; terminalStatus?: unknown }>;
       };
-      if (parsed.terminalStatus === 'error' || parsed.terminalStatus === 'stopped') {
-        return parsed.terminalStatus;
-      }
-      if (Array.isArray(parsed.messages)) {
+      if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
         for (let i = parsed.messages.length - 1; i >= 0; i--) {
           const msg = parsed.messages[i];
           if (msg?.role !== 'assistant') continue;
@@ -461,6 +498,9 @@ function inspectPersistedLatestTerminalStatus(
           }
           return null;
         }
+      }
+      if (parsed.terminalStatus === 'error' || parsed.terminalStatus === 'stopped') {
+        return parsed.terminalStatus;
       }
     }
   } catch {

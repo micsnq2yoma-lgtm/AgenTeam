@@ -1,11 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { handleAdminInbox } from '../inbox/admin-handler';
 import {
   COORDINATED_REPLY_MAX_BYTES,
   materializeReplyBody,
 } from '../inbox/reply-body';
+import {
+  __resetRegisteredExecutionTurnIdForTest,
+  createSessionActivityReporter,
+} from '../session-engine/activity-reporter';
+import { encodeTranscriptBatch } from '../session-transcript/codec';
 import { handleEmployeeList, handleEmployeeUpdate } from './admin-handlers';
 import {
   upsertEmployee,
@@ -360,8 +367,9 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     expect(ledger.scopes['matter:matter-200']?.reassignments).toHaveLength(1);
   });
 
-  it('P1-4: real defaultInspectSessionHealth detects persisted terminalStatus error without stubs for owner_unavailable', async () => {
-    const { lead, coord1, workers } = seedHierarchicalTeam(homeDir);
+  it('P1-4 / R2-Fix2: real V2 encodeTranscriptBatch turn-update error is detected and newer complete turn clears stale error (non-sticky)', async () => {
+    const { lead, coord1, coord2, workers } = seedHierarchicalTeam(homeDir);
+    const nowIso = new Date().toISOString();
 
     await evaluateHierarchyDispatchAdmission(
       {
@@ -389,12 +397,36 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     expect(fakeUnavailable.allow).toBe(false);
     if (!fakeUnavailable.allow) expect(fakeUnavailable.code).toBe('OWNER_AVAILABLE');
 
-    // Write real V2 transcript line showing latest turn ended with terminalStatus: 'error'
+    // Scenario A (builtin V2): real encodeTranscriptBatch with turn-update status='error'
+    // (message itself has NO terminalStatus).
     const v2Dir = join(homeDir, 'sessions-v2');
     mkdirSync(v2Dir, { recursive: true });
+    const coord1V2 = join(v2Dir, `${coord1.activeSessionId}.jsonl`);
     writeFileSync(
-      join(v2Dir, `${coord1.activeSessionId}.jsonl`),
-      `${JSON.stringify({ batch: { operations: [{ message: { role: 'assistant', terminalStatus: 'error' } }] } })}\n`,
+      coord1V2,
+      encodeTranscriptBatch({
+        id: 'b-err-1',
+        mode: 'delta',
+        fromRevision: 0,
+        revision: 1,
+        operations: [
+          {
+            kind: 'message-append',
+            message: {
+              id: 'asst-1',
+              role: 'assistant',
+              content: '',
+              timestamp: nowIso,
+              turnId: 't1',
+              transcriptState: 'complete',
+            },
+          },
+          {
+            kind: 'turn-update',
+            turn: { id: 't1', startedAt: nowIso, status: 'error' },
+          },
+        ],
+      }),
       'utf8',
     );
 
@@ -412,6 +444,177 @@ describe('ISS-045 Wave 2 unified hierarchy dispatch admission, folding & short r
     );
     expect(realUnavailable.allow).toBe(true);
     if (realUnavailable.allow) expect(realUnavailable.directBypassRecorded).toBe(true);
+
+    // Scenario B (non-sticky recovery): newer turn-update status='complete' clears stale error!
+    appendFileSync(
+      coord1V2,
+      encodeTranscriptBatch({
+        id: 'b-ok-2',
+        mode: 'delta',
+        fromRevision: 1,
+        revision: 2,
+        operations: [
+          {
+            kind: 'turn-update',
+            turn: { id: 't2', startedAt: nowIso, status: 'complete' },
+          },
+        ],
+      }),
+      'utf8',
+    );
+    expect(await defaultInspectSessionHealth(coord1.activeSessionId, coord1, { homeDir })).toBe('idle');
+    const afterRecover = await evaluateHierarchyDispatchAdmission(
+      {
+        callerSessionId: lead.activeSessionId,
+        targetSessionId: workers[1]!.activeSessionId,
+        sourceKind: 'internal-session',
+        prompt: 'stale owner_unavailable after recovery',
+        hierarchy: { matterId: 'matter-300', directReason: 'owner_unavailable' },
+      },
+      { homeDir },
+    );
+    expect(afterRecover.allow).toBe(false);
+    if (!afterRecover.allow) expect(afterRecover.code).toBe('OWNER_AVAILABLE');
+
+    // Scenario C (external runtime without turn-update): new healthy assistant message clears prior error!
+    const coord2V2 = join(v2Dir, `${coord2.activeSessionId}.jsonl`);
+    writeFileSync(
+      coord2V2,
+      encodeTranscriptBatch({
+        id: 'b-ext-1',
+        mode: 'delta',
+        fromRevision: 0,
+        revision: 1,
+        operations: [
+          {
+            kind: 'message-append',
+            message: {
+              id: 'ext-asst-1',
+              role: 'assistant',
+              content: 'failed',
+              timestamp: nowIso,
+              transcriptState: 'complete',
+            },
+          },
+          {
+            kind: 'message-update',
+            messageId: 'ext-asst-1',
+            details: { terminalStatus: 'error' },
+          },
+        ],
+      }),
+      'utf8',
+    );
+    expect(await defaultInspectSessionHealth(coord2.activeSessionId, coord2, { homeDir })).toBe('error');
+    appendFileSync(
+      coord2V2,
+      encodeTranscriptBatch({
+        id: 'b-ext-2',
+        mode: 'delta',
+        fromRevision: 1,
+        revision: 2,
+        operations: [
+          {
+            kind: 'message-append',
+            message: {
+              id: 'ext-asst-2',
+              role: 'assistant',
+              content: 'healthy again',
+              timestamp: nowIso,
+              transcriptState: 'complete',
+            },
+          },
+        ],
+      }),
+      'utf8',
+    );
+    expect(await defaultInspectSessionHealth(coord2.activeSessionId, coord2, { homeDir })).toBe('idle');
+  });
+
+  it('R2-Fix1: handleAdminInbox reads live getExecutionTurnId() from activity-reporter without body.hierarchy.callerTurnId', async () => {
+    const { lead, workers } = seedHierarchicalTeam(homeDir);
+    const prevDataDir = process.env.AGENTEAM_DATA_DIR;
+    const prevPort = process.env.AGENTEAM_MANAGEMENT_PORT;
+    const queriedTurns: Array<string | undefined> = [];
+
+    const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const body = chunks.length ? (JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>) : {};
+        if (req.url === '/api/internal/matter/hierarchy-query') {
+          queriedTurns.push(body.callerTurnId as string | undefined);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, data: { found: false } }));
+          return;
+        }
+        if (req.url === '/api/inbox/deliver') {
+          const msg = body.message as { messageId: string };
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, outcome: { status: 'delivered', message_id: msg.messageId } }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address();
+    if (!addr || typeof addr === 'string') throw new Error('bind failed');
+
+    let currentTurnId = 'turn-live-prod-1';
+    createSessionActivityReporter(
+      () => ({
+        getLiveSessionState: () => ({ phase: 'running' }) as never,
+        getSessionCompletionTerminal: () => null,
+        getExecutionTurnId: () => currentTurnId,
+      }),
+      async () => {},
+    );
+    process.env.AGENTEAM_DATA_DIR = homeDir;
+    process.env.AGENTEAM_MANAGEMENT_PORT = String(addr.port);
+
+    try {
+      // Same live turn 'turn-live-prod-1', NO --matter and NO body.hierarchy.callerTurnId:
+      // 1st & 2nd dispatches succeed; 3rd dispatch hits 409 OWNER_REQUIRED!
+      const c1 = await handleAdminInbox(
+        lead.activeSessionId,
+        { toSessionId: workers[0]!.activeSessionId, prompt: 'w1', replyBack: true },
+        'internal-session',
+      );
+      expect(c1.status).toBe(200);
+      const c2 = await handleAdminInbox(
+        lead.activeSessionId,
+        { toSessionId: workers[1]!.activeSessionId, prompt: 'w2', replyBack: true },
+        'internal-session',
+      );
+      expect(c2.status).toBe(200);
+      const c3 = await handleAdminInbox(
+        lead.activeSessionId,
+        { toSessionId: workers[2]!.activeSessionId, prompt: 'w3', replyBack: true },
+        'internal-session',
+      );
+      expect(c3.status).toBe(409);
+      expect(c3.response.error?.code).toBe('OWNER_REQUIRED');
+      expect(queriedTurns).toEqual(['turn-live-prod-1', 'turn-live-prod-1', 'turn-live-prod-1']);
+
+      // Switching to next live turn 'turn-live-prod-2' resets per-turn scope -> allowed!
+      currentTurnId = 'turn-live-prod-2';
+      const nextTurnCall = await handleAdminInbox(
+        lead.activeSessionId,
+        { toSessionId: workers[3]!.activeSessionId, prompt: 'independent small fix', replyBack: true },
+        'internal-session',
+      );
+      expect(nextTurnCall.status).toBe(200);
+      expect(queriedTurns[3]).toBe('turn-live-prod-2');
+    } finally {
+      __resetRegisteredExecutionTurnIdForTest();
+      if (prevDataDir === undefined) delete process.env.AGENTEAM_DATA_DIR;
+      else process.env.AGENTEAM_DATA_DIR = prevDataDir;
+      if (prevPort === undefined) delete process.env.AGENTEAM_MANAGEMENT_PORT;
+      else process.env.AGENTEAM_MANAGEMENT_PORT = prevPort;
+      await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
+    }
   });
 
   it('exempts meeting orchestrator, external-cli, cross-team, and fails open on internal store errors', async () => {

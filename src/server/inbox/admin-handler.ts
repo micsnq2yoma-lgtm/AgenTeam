@@ -12,7 +12,10 @@
 import { randomUUID } from 'crypto';
 import { cancellableFetch } from '../utils/cancellation';
 import { managementRequestHeaders } from '../utils/management-api-client';
-import { flushPendingSessionActivityReports } from '../session-engine/activity-reporter';
+import {
+  flushPendingSessionActivityReports,
+  getRegisteredExecutionTurnId,
+} from '../session-engine/activity-reporter';
 import { sanitizeInboxLabel } from './sanitize-label';
 import { deriveSessionLabel } from './derive-label';
 import { isSessionDeleted } from '../employees/employee-store';
@@ -330,7 +333,9 @@ export async function handleAdminInbox(
     // Fail-open to let registerInboxRequest handle authoritative checks.
   }
 
-  const liveCallerTurnId: string | undefined = body.hierarchy?.callerTurnId;
+  const liveCallerTurnId =
+    body.hierarchy?.callerTurnId?.trim()
+    || (sourceKind === 'internal-session' ? getRegisteredExecutionTurnId() : undefined);
 
   // ISS-045 Wave 2: Unified server-side hierarchy dispatch admission (shared by
   // `employee send` and `session send`). Runs after ownership pre-check and
