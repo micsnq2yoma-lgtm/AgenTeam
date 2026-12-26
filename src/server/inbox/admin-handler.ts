@@ -405,16 +405,22 @@ export async function handleAdminInbox(
     };
   }
 
+  let activityConfirmed = false;
   try {
     await flushPendingSessionActivityReports();
-  } catch {
-    markInboxRequestSettled(requestMessageId, 'failed', { reason: 'activity_unconfirmed' });
-    return {
-      status: 503,
-      response: { delivered: false, error: { code: 'delivery_failed', message: 'Session activity unconfirmed' } },
-    };
+    activityConfirmed = true;
+  } catch (err) {
+    // Activity confirmation is only required to mint optional mail delegation
+    // provenance for callerSidecarId. Omit callerSidecarId (fail-closed for mail
+    // delegation) instead of blocking session/send or employee/send delivery.
+    console.warn(
+      '[inbox/admin] Session activity unconfirmed before inbox dispatch; omitting callerSidecarId delegation provenance:',
+      err instanceof Error ? err.message : String(err),
+    );
   }
-  const callerSidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim() || undefined;
+  const callerSidecarId = activityConfirmed
+    ? (process.env.AGENTEAM_SIDECAR_ID?.trim() || undefined)
+    : undefined;
   let resp: Response;
   try {
     resp = await cancellableFetch(

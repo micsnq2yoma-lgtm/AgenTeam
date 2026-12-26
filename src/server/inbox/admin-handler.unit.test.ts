@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getSessionMetadata: vi.fn(),
   getSessionData: vi.fn(),
   isSessionDeleted: vi.fn(),
+  flushPendingSessionActivityReports: vi.fn(),
 }));
 
 vi.mock("../utils/cancellation", () => ({
@@ -21,6 +22,9 @@ vi.mock("../SessionStore", () => ({
 vi.mock("../employees/employee-store", () => ({
   isSessionDeleted: mocks.isSessionDeleted,
 }));
+vi.mock("../session-engine/activity-reporter", () => ({
+  flushPendingSessionActivityReports: mocks.flushPendingSessionActivityReports,
+}));
 
 import { buildTurnMeta } from "./drain-handler";
 import { handleAdminInbox } from "./admin-handler";
@@ -29,8 +33,10 @@ describe("handleAdminInbox delivery acknowledgement", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.AGENTEAM_MANAGEMENT_PORT = "43123";
+    delete process.env.AGENTEAM_SIDECAR_ID;
     mocks.getSessionMetadata.mockReturnValue({ agentDir: "/target/workspace" });
     mocks.isSessionDeleted.mockReturnValue(false);
+    mocks.flushPendingSessionActivityReports.mockResolvedValue(undefined);
   });
 
   it("binds the requested mode to the serialized request ID through admission", async () => {
@@ -171,6 +177,86 @@ describe("handleAdminInbox delivery acknowledgement", () => {
       },
     });
     expect(mocks.cancellableFetch).not.toHaveBeenCalled();
+  });
+
+  it("delivers inbox request without callerSidecarId when session activity confirmation fails", async () => {
+    const root = mkdtempSync(join(tmpdir(), "admin-handler-unconfirmed-"));
+    vi.stubEnv("AGENTEAM_DATA_DIR", root);
+    try {
+      process.env.AGENTEAM_SIDECAR_ID = "sidecar-lingering-1";
+      mocks.flushPendingSessionActivityReports.mockRejectedValueOnce(new Error("Session activity unconfirmed"));
+      mocks.cancellableFetch.mockResolvedValueOnce(
+        Response.json({
+          ok: true,
+          outcome: { status: "delivered", message_id: "msg-wakeup-1" },
+        }),
+      );
+
+      const result = await handleAdminInbox(
+        "source-session",
+        {
+          messageId: "msg-wakeup-1",
+          toSessionId: "reaped-target-session",
+          prompt: "Wake up target session",
+          replyBack: true,
+        },
+        "internal-session",
+      );
+
+      expect(result).toMatchObject({
+        status: 200,
+        response: {
+          delivered: true,
+          messageId: "msg-wakeup-1",
+        },
+      });
+      expect(mocks.cancellableFetch).toHaveBeenCalledTimes(1);
+      const body = JSON.parse(mocks.cancellableFetch.mock.calls[0][1].body as string);
+      expect(body.resumeWorkspacePath).toBe("/target/workspace");
+      expect(body.callerSidecarId).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves callerSidecarId when session activity confirmation succeeds", async () => {
+    const root = mkdtempSync(join(tmpdir(), "admin-handler-confirmed-"));
+    vi.stubEnv("AGENTEAM_DATA_DIR", root);
+    try {
+      process.env.AGENTEAM_SIDECAR_ID = "sidecar-active-1";
+      mocks.flushPendingSessionActivityReports.mockResolvedValueOnce(undefined);
+      mocks.cancellableFetch.mockResolvedValueOnce(
+        Response.json({
+          ok: true,
+          outcome: { status: "delivered", message_id: "msg-delegated-1" },
+        }),
+      );
+
+      const result = await handleAdminInbox(
+        "source-session",
+        {
+          messageId: "msg-delegated-1",
+          toSessionId: "target-session",
+          prompt: "Check mail",
+          replyBack: true,
+        },
+        "internal-session",
+      );
+
+      expect(result).toMatchObject({
+        status: 200,
+        response: {
+          delivered: true,
+          messageId: "msg-delegated-1",
+        },
+      });
+      const body = JSON.parse(mocks.cancellableFetch.mock.calls[0][1].body as string);
+      expect(body.callerSidecarId).toBe("sidecar-active-1");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
