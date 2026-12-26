@@ -1896,11 +1896,19 @@ fn iss045_matter_owner_direct_bypasses_and_legacy_deserialization() {
     assert_eq!(fetched["directBypasses"][0]["targetEmployeeId"], "emp-worker-1");
     assert_eq!(fetched["dispatchStats"]["roundTrips"], 4);
 
-    // Legacy JSON without directBypasses / dispatchStats still deserializes losslessly.
-    let mut legacy_val = fetched.clone();
+    // Legacy persisted MatterRecord JSON without directBypasses / dispatchStats
+    // still deserializes losslessly.
+    let raw_record = reopened
+        .lock()
+        .unwrap()
+        .snapshot
+        .records
+        .get(&id)
+        .unwrap()
+        .clone();
+    let mut legacy_val = serde_json::to_value(&raw_record).unwrap();
     legacy_val.as_object_mut().unwrap().remove("directBypasses");
     legacy_val.as_object_mut().unwrap().remove("dispatchStats");
-    legacy_val.as_object_mut().unwrap().remove("attribution");
     let decoded: MatterRecord = serde_json::from_value(legacy_val).unwrap();
     assert_eq!(decoded.owner_employee_id, "emp-coord-2");
     assert!(decoded.direct_bypasses.is_empty());
