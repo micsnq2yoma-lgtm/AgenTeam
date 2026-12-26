@@ -1,5 +1,5 @@
 import { resetPeerReviewPreferencesForTest } from '@/features/peer-review/peerReviewConfig';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
@@ -118,9 +118,9 @@ function renderLauncher() {
 }
 
 describe('Launcher runtime display', () => {
-  it('links a team from the launcher and hands the review to the first message', async () => {
+  it('keeps the launcher review draft after rejection and retries with the same team and rounds', async () => {
     await i18n.changeLanguage('zh-CN');
-    const launch = vi.fn().mockResolvedValue(true);
+    const launch = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
     render(<ThemeRuntimeProvider selection={{ themeId: 'agenteam-warm', appearanceMode: 'light' }}>
       <ToastProvider><ImagePreviewProvider>
         <Launcher onLaunchProject={launch} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
@@ -133,10 +133,21 @@ describe('Launcher runtime display', () => {
     fireEvent.click(await screen.findByText('关联并开启'));
     const textarea = screen.getByRole('textbox');
     fireEvent.change(textarea, { target: { value: 'review first prompt' } });
-    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
-    await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
-    expect(launch.mock.calls[0][1].peerReview).toEqual({ teamId: 'agent-1', roundMode: 'two_round' });
+    await act(async () => {
+      fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+    });
+    expect(launch).toHaveBeenCalledOnce();
+    expect(textarea).toHaveValue('review first prompt');
+    expect(screen.getByRole('button', { name: '多模型评审 · 本轮', pressed: true })).toBeVisible();
 
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    for (const [, message] of launch.mock.calls) {
+      expect(message).toMatchObject({
+        text: 'review first prompt',
+        peerReview: { teamId: 'agent-1', roundMode: 'two_round' },
+      });
+    }
   });
   beforeEach(async () => {
     resetPeerReviewPreferencesForTest();
