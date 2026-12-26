@@ -58,6 +58,13 @@
     "view": "View"
   },
   "globalSidebar": {
+    "shortStatus": {
+      "confirm": "Confirm",
+      "waiting_agents_one": "Waiting 1",
+      "waiting_agents_other": "Waiting {{count}}",
+      "compact": "Waiting {{count}}",
+      "waiting_external": "Waiting"
+    },
     "capsule": {
       "needs_you": "Needs you",
       "error": "Error",

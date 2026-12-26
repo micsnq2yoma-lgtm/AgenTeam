@@ -73,8 +73,9 @@ import { APP_SHELL_POPOVER_CHROME } from '@/components/global-sidebar/appShellPo
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import SessionStatsModal from '@/components/SessionStatsModal';
 import SessionContextMenu from '@/components/SessionContextMenu';
+import { formatSidebarTime } from './formatSidebarTime';
 import SessionTagBadge from '@/components/SessionTagBadge';
-import { EmployeeCapsule, getSidebarTailMinWidthClass, SidebarSessionSpinner } from './EmployeeCapsule';
+import { EmployeeCapsule, SidebarSessionSpinner } from './EmployeeCapsule';
 import {
   clampHoverPreviewPosition,
   notifyHoverPreviewOpened,
@@ -2661,7 +2662,7 @@ function WorkspaceTree({
   onDeleteSession,
   onNestedInteractionChange,
 }: WorkspaceTreeProps) {
-  const { t } = useTranslation('app');
+  const { t, i18n } = useTranslation('app');
   const { t: tLauncher } = useTranslation('launcher');
   const chatExpandedSet = useMemo(() => new Set(chatExpandedWorkspaceKeys), [chatExpandedWorkspaceKeys]);
   const meetingExpandedSet = useMemo(() => new Set(meetingExpandedWorkspaceKeys), [meetingExpandedWorkspaceKeys]);
@@ -2837,7 +2838,7 @@ function WorkspaceTree({
         // Chat labels start 3rem from the list edge. Tree controls share the
         // members' 2rem branch indent, while plain rows already inherit it.
         const pagingInset = faceMode === 'meeting' ? 'pl-[30px]' : leaderSessions.length ? 'pl-10' : 'pl-2';
-        const pagingClassName = `flex h-8 w-full items-center gap-2 rounded-lg ${pagingInset} pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]`;
+        const pagingClassName = `flex h-8 w-full items-center gap-2 rounded-lg ${pagingInset} pr-2 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]`;
         const hasTreeContent = leaderSessions.length === 0
           || Boolean(workspaceSessionState?.error)
           || memberAll.length > 0;
@@ -3014,10 +3015,14 @@ function WorkspaceTree({
                           className={pagingClassName}
                           data-global-sidebar-load-more
                         >
-                          <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
-                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                            <span>{t('globalSidebar.earlierCount', { count: hiddenMemberCount })}</span>
+                          <span className="flex min-w-0 flex-1 items-center gap-1">
+                            <span className="truncate">{t('globalSidebar.loadMore')}</span>
                             <ChevronDownIcon className="h-3 w-3 shrink-0" />
+                          </span>
+                          <span className="sidebar-tail text-xs tabular-nums text-[var(--ink-muted)]" lang={i18n.language}>
+                            <span className="sidebar-badges" />
+                            <span className="sidebar-dot" />
+                            <span className="sidebar-value">{t('globalSidebar.earlierCount', { count: hiddenMemberCount })}</span>
                           </span>
                         </button>
                       )}
@@ -3036,7 +3041,7 @@ function WorkspaceTree({
             type="button"
             onClick={onToggleArchived}
             aria-expanded={archivedExpanded}
-            className="group/disclosure flex h-8 w-full items-center gap-3 rounded-lg pl-4 pr-3 text-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+            className="group/disclosure flex h-8 w-full items-center gap-3 rounded-lg pl-4 pr-2 text-sm text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
             data-global-sidebar-archived-toggle
           >
             <SidebarDisclosureSlot expanded={archivedExpanded} group="archived">
@@ -3474,7 +3479,7 @@ function WorkspaceRow({
   const displayName = resolveTeamDisplayName({ project });
   const locale = isSupportedLocale(i18n.language) ? i18n.language : 'zh-CN';
   const morandiIndex = getTeamMorandiToneIndex(project.agentId ?? project.id ?? project.path);
-  const formattedTime = latestActiveAt ? formatTime(latestActiveAt, new Date(), locale) : '';
+  const formattedTime = latestActiveAt ? formatSidebarTime(latestActiveAt, new Date(), locale) : '';
 
   const setMenu = useCallback((open: boolean) => {
     setMenuOpen(open);
@@ -3487,7 +3492,7 @@ function WorkspaceRow({
       role="treeitem"
       aria-expanded={expanded}
       aria-current={active ? 'page' : undefined}
-      className={`global-sidebar-team-card global-sidebar-row global-sidebar-resource-row group/workspace relative flex select-none items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors ${
+      className={`global-sidebar-team-card global-sidebar-row global-sidebar-resource-row group/workspace relative flex select-none items-center gap-2.5 rounded-xl pl-2.5 pr-2 py-2 transition-colors ${
         active ? 'is-active' : ''
       }`}
       data-menu-open={menuOpen || undefined}
@@ -3936,6 +3941,18 @@ function SessionRow({
   const hoverStatusLabel = capsule
     ? t(`globalSidebar.capsule.${capsule.status}`, { count: capsule.count })
     : statusLabel;
+  const priority = waiting || capsule?.status === 'needs_you' || capsule?.status === 'error';
+  const spinner = (capsule?.status === 'working' || activity === 'running')
+    && !resolvedTags.some(tag => tag.type === 'background' && (tag.status ?? 'running') === 'running');
+  const badgeTitle = [
+    session.pinnedAt && tLauncher('rightRail.pinned'),
+    ...resolvedTags.map(tag => {
+      if (tag.type === 'background') return t('sessionTags.backgroundRunning');
+      if (tag.type === 'im') return tag.warning ? `${tag.platform} · ${t('sessionTags.imQuotaWarning')}` : tag.platform;
+      return t(`sessionTags.${tag.type}`, { defaultValue: tag.type });
+    }),
+    spinner && t('globalSidebar.capsule.working'),
+  ].filter(Boolean).join(' · ');
   const hoverPreviewText = (session.lastMessagePreview ?? '').trim() || undefined;
   const visibleHoverPreview = !active && !menuOpen && !dragGhost ? hoverPreview : null;
 
@@ -4037,13 +4054,15 @@ function SessionRow({
       aria-current={active ? 'page' : undefined}
       className={
         isLeader && !active
-          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-1 text-[var(--ink)]'
-          : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-1 transition-colors ${
+          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-2 text-[var(--ink)]'
+          : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center gap-1.5 pl-2 pr-2 transition-colors ${
               active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
             }`
       }
       data-menu-open={menuOpen || undefined}
       data-global-sidebar-session-row
+      data-priority={priority || undefined}
+      title={badgeTitle || undefined}
       data-global-sidebar-leader-row={isLeader || undefined}
       data-session-activity={activity ?? (unreadNotificationCount > 0 ? 'unread' : 'idle')}
       onMouseEnter={scheduleHoverPreview}
@@ -4082,70 +4101,52 @@ function SessionRow({
           triggerPopout();
         }}
         aria-description={statusLabel}
-        title={statusLabel}
-        className="flex h-full w-full min-w-[44px] flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+        title={[hoverStatusLabel, badgeTitle].filter(Boolean).join(' · ') || undefined}
+        className="sidebar-session-open flex h-full w-full min-w-0 flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
       >
         <OverflowNameTooltip
           label={displayTitle}
           tooltipLabel={fullTitle}
           contentIsTruncated={displayTitle !== fullTitle}
           delayMs={1_000}
-          className={`global-sidebar-label min-w-[44px] flex-1 truncate text-sm ${
+          className={`global-sidebar-label min-w-0 flex-1 truncate text-sm ${
             active || waiting ? 'font-semibold' : isLeader ? 'font-medium' : ''
           }`}
           data-global-sidebar-session-title
         />
-        {(session.pinnedAt || resolvedTags.length > 0) && (
-          <span className="global-sidebar-session-idle-tail inline-flex shrink-0 items-center gap-1.5">
-            {session.pinnedAt && (
-              <PinIcon
-                role="img"
-                aria-label={tLauncher('rightRail.pinned')}
-                className="h-3 w-3 shrink-0 text-[var(--ink-muted)]"
-                data-global-sidebar-session-pinned
-              />
-            )}
-            {resolvedTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
-          </span>
-        )}
-        {completedUnread && capsule && (
-          <span className="global-sidebar-session-idle-tail ml-auto inline-flex shrink-0 items-center">
-            <CompletedUnreadDot data-session-status-dot="completed" />
-          </span>
-        )}
-        {!capsule && <span
-          className={`ml-auto inline-flex items-center gap-1 text-xs tabular-nums text-[var(--ink-muted)] ${waiting ? 'min-w-0 max-w-[72px] shrink' : 'shrink-0 global-sidebar-session-idle-tail'}`}
-          data-global-sidebar-session-date
-          title={statusLabel}
-        >
-          {activity === 'running' && !resolvedTags.some((tag) => tag.type === 'background' && (tag.status ?? 'running') === 'running') && (
-            <SidebarSessionSpinner />
+      </button>
+      <div className="sidebar-tail text-xs tabular-nums text-[var(--ink-muted)]" lang={locale}>
+        <span className="sidebar-badges">
+          {session.pinnedAt && (
+            <span className="sidebar-pin">
+              <PinIcon role="img" aria-label={tLauncher('rightRail.pinned')} data-global-sidebar-session-pinned />
+            </span>
           )}
-          {waiting ? (
-            <span className="block truncate rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
-              {t('globalSidebar.activity.waitingLabel')}
+          {resolvedTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
+          {spinner && <SidebarSessionSpinner />}
+        </span>
+        <span className="sidebar-dot">
+          {completedUnread && <CompletedUnreadDot data-session-status-dot="completed" />}
+        </span>
+        <div className="sidebar-value" data-global-sidebar-session-date title={hoverStatusLabel}>
+          {capsule ? (
+            <EmployeeCapsule capsule={capsule} onSession={onOpen} onMatter={onMatter} />
+          ) : waiting ? (
+            <span className="sidebar-status-pill rounded bg-[var(--accent-warm-subtle)] font-medium text-[var(--ink)]"
+              title={t('globalSidebar.activity.waitingLabel')} aria-label={t('globalSidebar.activity.waitingLabel')}>
+              <span className="sidebar-status-text">{t('globalSidebar.shortStatus.confirm')}</span>
             </span>
           ) : unreadNotificationCount > 0 && !completedUnread ? (
-            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent-warm-subtle)] px-1 font-semibold text-[var(--accent-warm)]">
-              {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
+            <span className="sidebar-status-pill rounded-full bg-[var(--accent-warm-subtle)] font-semibold text-[var(--accent-warm)]">
+              <span className="sidebar-status-text">{unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}</span>
             </span>
           ) : (
-            <span
-              className={`inline-flex items-center justify-end gap-1.5 whitespace-nowrap text-right ${getSidebarTailMinWidthClass(locale)}`}
-              data-global-sidebar-session-date-text
-            >
-              {completedUnread && <CompletedUnreadDot data-session-status-dot="completed" />}
-              <span>{formatTime(session.lastActiveAt, new Date(), locale)}</span>
+            <span className="inline-flex items-center justify-end whitespace-nowrap text-right" data-global-sidebar-session-date-text>
+              <span>{formatSidebarTime(session.lastActiveAt, new Date(), locale)}</span>
             </span>
           )}
-        </span>}
-      </button>
-      <EmployeeCapsule
-        capsule={capsule}
-        hasRunningBackgroundTag={resolvedTags.some((tag) => tag.type === 'background' && (tag.status ?? 'running') === 'running')}
-        onSession={onOpen}
-        onMatter={onMatter}
-      />
+        </div>
+      </div>
       <div
         className="shrink-0 items-center justify-end gap-0.5"
         data-global-sidebar-session-action-overlay

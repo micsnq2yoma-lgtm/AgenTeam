@@ -2379,12 +2379,12 @@ describe('GlobalSidebar rail flyout', () => {
     const firstSession = screen.getByRole('button', { name: /Session 1/ });
     expect(firstSession.className).toContain('focus-visible:ring-2');
     expect(firstSession.firstElementChild?.textContent).toBe('Session 1');
-    expect(within(firstSession).getByRole('img', { name: 'Telegram' })).toHaveAttribute('data-session-tag', 'im');
-    expect(within(firstSession).getByRole('img', { name: String(i18n.t('app:sessionTags.cron')) })).toHaveAttribute('data-session-tag', 'cron');
+    expect(within(firstSession.closest<HTMLElement>('[data-global-sidebar-session-row]')!).getByRole('img', { name: 'Telegram' })).toHaveAttribute('data-session-tag', 'im');
+    expect(within(firstSession.closest<HTMLElement>('[data-global-sidebar-session-row]')!).getByRole('img', { name: String(i18n.t('app:sessionTags.cron')) })).toHaveAttribute('data-session-tag', 'cron');
     // Completed background session removes its background badge immediately while keeping completion state intact.
-    expect(firstSession.querySelector('[data-session-tag="background"]')).toBeNull();
+    expect(firstSession.closest('[data-global-sidebar-session-row]')!.querySelector('[data-session-tag="background"]')).toBeNull();
     const secondSession = screen.getByRole('button', { name: /Session 2/ });
-    const runningBgBadge = within(secondSession).getByRole('img', { name: String(i18n.t('app:sessionTags.backgroundRunning')) });
+    const runningBgBadge = within(secondSession.closest<HTMLElement>('[data-global-sidebar-session-row]')!).getByRole('img', { name: String(i18n.t('app:sessionTags.backgroundRunning')) });
     expect(runningBgBadge).toHaveAttribute('data-session-tag', 'background');
     expect(runningBgBadge).toHaveAttribute('data-session-tag-status', 'running');
     expect(secondSession.closest('[data-global-sidebar-session-row]')?.querySelectorAll('svg.app-icon-background-progress')).toHaveLength(1);
@@ -2399,14 +2399,14 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('text-xs');
     expect(screen.getByRole('img', { name: 'Telegram' })).toHaveClass('h-5', 'w-5', 'rounded-md');
     expect(firstSession).toHaveClass('w-full', 'gap-1.5');
-    expect(firstSessionRow?.querySelector('[data-global-sidebar-session-date]')).toHaveClass('ml-auto');
+    expect(firstSessionRow?.querySelector('[data-global-sidebar-session-date]')).toHaveClass('sidebar-value');
     const dateText = firstSessionRow?.querySelector('[data-global-sidebar-session-date-text]');
-    expect(dateText).toHaveClass('inline-flex', 'items-center', 'justify-end', 'gap-1.5', 'whitespace-nowrap', 'text-right', 'min-w-[3.25em]');
+    expect(dateText).toHaveClass('inline-flex', 'items-center', 'justify-end', 'whitespace-nowrap', 'text-right');
     const actionOverlay = firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]');
     expect(actionOverlay).not.toHaveClass('absolute');
     expect(actionOverlay).toHaveClass('shrink-0', 'items-center');
     const sessionDate = firstSessionRow?.querySelector('[data-global-sidebar-session-date]');
-    expect(sessionDate).toHaveClass('text-xs', 'global-sidebar-session-idle-tail');
+    expect(sessionDate?.closest('.sidebar-tail')).toHaveClass('text-xs');
     const sessionMore = within(firstSessionRow as HTMLElement).getByRole('button', { name: String(i18n.t('launcher:rightRail.more')) });
     expect(firstSessionRow).not.toHaveAttribute('data-menu-open', 'true');
     fireEvent.click(sessionMore);
@@ -2693,11 +2693,11 @@ describe('GlobalSidebar rail flyout', () => {
       view.container.querySelector(`[data-global-sidebar-session-row][data-session-activity="${name}"]`)!;
 
     const runningRow = rowByActivity('running');
-    const runningSpinner = runningRow.querySelector('[data-global-sidebar-session-date] [data-session-spinner]');
+    const runningSpinner = runningRow.querySelector('.sidebar-badges [data-session-spinner]');
     expect(runningSpinner).toBeInTheDocument();
     const progress = runningSpinner?.querySelector('svg.app-icon-background-progress');
     expect(progress).toHaveClass('animate-spin', 'motion-reduce:animate-none');
-    expect(progress).toHaveAttribute('width', '14');
+    expect(progress).toHaveAttribute('width', '13');
     expect(runningSpinner).toHaveClass('h-5', 'w-5', 'shrink-0', 'items-center', 'justify-center', 'bg-[var(--paper-elevated)]');
     expect(runningSpinner).toHaveAttribute('aria-hidden', 'true');
     const waitRow = rowByActivity('waiting_for_user');
@@ -2746,12 +2746,12 @@ describe('GlobalSidebar rail flyout', () => {
       expandAllTeamCards();
       for (const title of ['done', 'other']) {
         const date = row(title).querySelector('[data-global-sidebar-session-date-text]')!;
-        expect(date).toHaveClass('inline-flex', 'items-center', 'justify-end', 'gap-1.5', 'whitespace-nowrap', 'text-right');
+        expect(date).toHaveClass('inline-flex', 'items-center', 'justify-end', 'whitespace-nowrap', 'text-right');
         expect(date).not.toHaveClass('inline-block');
         expect(date).not.toHaveClass('align-middle');
         expect(date.lastElementChild).toHaveTextContent(/\S/);
         if (title === 'done') {
-          expect(date.firstElementChild).toBe(dot(title));
+          expect(date.closest('.sidebar-tail')?.querySelector('.sidebar-dot > span')).toBe(dot(title));
           expect(dot(title)).not.toHaveClass('align-middle');
           expect(dot(title)).not.toHaveClass('mr-1');
         } else {
@@ -2768,8 +2768,8 @@ describe('GlobalSidebar rail flyout', () => {
       expect(dot('done')).toHaveClass('h-1.5', 'w-1.5', 'rounded-full', 'bg-[var(--success)]');
       expect(dot('done')).toHaveAttribute('aria-label', label());
       expect(dot('done')).toHaveAttribute('title', label());
-      expect(dot('done')!.closest('[data-global-sidebar-session-date-text]')).not.toBeNull();
-      expect(dot('done')!.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
+      expect(dot('done')!.closest('.sidebar-dot')).not.toBeNull();
+      expect(dot('done')!.closest('.sidebar-tail')).not.toBeNull();
       const title = () => row('done').querySelector('[data-global-sidebar-session-title]');
       // Completed-unread rows keep the same normal weight (and ink) as any other inactive session.
       expect(title()).not.toHaveClass('font-semibold');
@@ -3013,10 +3013,8 @@ describe('GlobalSidebar rail flyout', () => {
       'inline-flex',
       'items-center',
       'justify-end',
-      'gap-1.5',
       'whitespace-nowrap',
       'text-right',
-      'min-w-[3.25em]',
     );
 
     await act(async () => {
@@ -3116,7 +3114,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toBeNull();
 
     const loadMoreBtn = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
-    expect(loadMoreBtn).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMoreBtn).toHaveClass('pl-2', 'pr-2', 'text-sm', 'font-normal');
     expect(loadMoreBtn.firstElementChild?.tagName).toBe('SPAN');
     expect(loadMoreBtn.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
     expect(loadMoreBtn).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 3 })));
@@ -3412,7 +3410,7 @@ describe('GlobalSidebar rail flyout', () => {
     expandAllTeamCards();
     const loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
     expect(loadMore).toBeInTheDocument();
-    expect(loadMore).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMore).toHaveClass('pl-2', 'pr-2', 'text-sm', 'font-normal');
     expect(loadMore.firstElementChild?.tagName).toBe('SPAN');
     expect(loadMore.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
     expect(loadMore).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 2 })));
@@ -3473,7 +3471,7 @@ describe('GlobalSidebar rail flyout', () => {
       expect(document.querySelectorAll('[data-global-sidebar-load-more]')).toHaveLength(1);
       expect(loadMore).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
       expect(loadMore).toHaveTextContent(countLabel(8));
-      expect(loadMore).toHaveClass('pl-2', 'pr-3', 'text-sm', 'font-normal');
+      expect(loadMore).toHaveClass('pl-2', 'pr-2', 'text-sm', 'font-normal');
       expect(loadMore.firstElementChild?.tagName).toBe('SPAN');
       expect(loadMore.querySelector('svg')).toBeTruthy();
       expect(document.querySelector('[data-global-sidebar-earlier-section]')).toBeNull();
@@ -4147,7 +4145,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(leaderRow)).toBe(false);
     expect(leaderRow).toHaveAttribute('data-global-sidebar-leader-row', 'true');
     expect(leaderRow).toHaveAttribute('aria-current', 'page');
-    expect(leaderRow).toHaveClass('global-sidebar-resource-row', 'h-8', 'pl-2', 'pr-1');
+    expect(leaderRow).toHaveClass('global-sidebar-resource-row', 'h-8', 'pl-2', 'pr-2');
     expect(leaderRow).not.toHaveClass('global-sidebar-leader-row');
     expect(leaderRow.querySelector('.tabular-nums')).toHaveClass('text-[var(--ink-muted)]');
     expect(leaderSection).toHaveClass('ml-2', 'gap-0.5', 'pt-0.5');
@@ -4163,9 +4161,13 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(memberTree!.contains(memberRow)).toBe(true);
     expect(memberTree!.contains(pinnedPlainRow)).toBe(true);
     expect(memberRow).not.toHaveAttribute('data-global-sidebar-leader-row');
-    expect(memberRow).toHaveClass('h-8', 'global-sidebar-resource-row', 'gap-1.5', 'pl-2', 'pr-1');
+    expect(memberRow).toHaveClass('h-8', 'global-sidebar-resource-row', 'gap-1.5', 'pl-2', 'pr-2');
     expect(memberRow.querySelector('[data-global-sidebar-session-status-slot]')).toBeNull();
 
+    for (const row of [leaderRow, memberRow, pinnedPlainRow]) {
+      const slots = row.querySelector('.sidebar-tail')!.children;
+      expect(Array.from(slots, slot => slot.className)).toEqual(['sidebar-badges', 'sidebar-dot', 'sidebar-value']);
+    }
     expect(pinnedPlainRow).not.toHaveAttribute('data-global-sidebar-leader-row');
     expect(pinnedPlainRow).toHaveClass('global-sidebar-resource-row');
 
@@ -5061,7 +5063,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     });
   });
 
-  it('keeps the running badge after the title in the Scheme C collapsible tail', () => {
+  it('keeps the running badge after the title in the Scheme A badge slot', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-scheme-c', name: 'SchemeC', path: '/work/scheme-c' });
     const now = Date.now();
@@ -5085,7 +5087,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     );
     mocks.taskData.sessionTagsMap = new Map([
       ['sess-dense-run', [
-        { type: 'im', platform: '飞书', icon: '/feishu.jpeg' },
+        { type: 'im', platform: '微信', icon: '/weixin.jpeg', warning: true },
         { type: 'background', status: 'running' },
       ]],
     ]);
@@ -5105,18 +5107,20 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(bgBadge).toHaveAttribute('data-session-tag-status', 'running');
     expect(bgBadge.querySelector('svg.app-icon-background-progress.animate-spin')).toBeInTheDocument();
     expect(titleEl.compareDocumentPosition(bgBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(bgBadge.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
+    expect(bgBadge.closest('.sidebar-tail')).not.toBeNull();
+    expect(denseRow.title).toContain('微信 · 微信推送额度已耗尽，请在微信发任意消息续期');
+    expect(denseRow.title).toContain('后台运行中');
     expect(denseRow.querySelectorAll('[data-session-tag="background"]')).toHaveLength(1);
 
-    // Idle secondary tail items (pin, channel badge, time slot) are grouped for whole-group flip on hover/menu-open.
+    // Scheme A reserves the ordinary tail width while actions overlay its three slots.
     const pinEl = denseRow.querySelector('[data-global-sidebar-session-pinned]') as HTMLElement;
     const imBadgeEl = denseRow.querySelector('[data-session-tag="im"]') as HTMLElement;
     const dateEl = denseRow.querySelector('[data-global-sidebar-session-date]') as HTMLElement;
-    expect(pinEl.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
-    expect(imBadgeEl.closest('.global-sidebar-session-idle-tail')).not.toBeNull();
-    expect(dateEl).toHaveClass('global-sidebar-session-idle-tail');
+    expect(pinEl.closest('.sidebar-tail')).not.toBeNull();
+    expect(imBadgeEl.closest('.sidebar-tail')).not.toBeNull();
+    expect(dateEl.closest('.sidebar-tail')).not.toBeNull();
 
-    // Action overlay is an in-flow flex sibling (no absolute overlay covering right badges) and locks open with data-menu-open.
+    // CSS places actions over the reserved idle tail, and in flow before priority text.
     const actionsEl = denseRow.querySelector('[data-global-sidebar-session-action-overlay]') as HTMLElement;
     expect(actionsEl).not.toHaveClass('absolute');
     const moreBtn = within(actionsEl).getByRole('button', { name: String(i18n.t('launcher:rightRail.more')) });
@@ -5126,33 +5130,16 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     fireEvent.click(moreBtn);
     expect(denseRow).toHaveAttribute('data-menu-open', 'true');
 
-    // High-priority waiting row keeps its waiting label outside idle-tail, protects the title
-    // with min-w-[44px], and lets the waiting badge shrink first so narrow 224px meeting child rows
-    // (especially en-US "Needs input" on hover) never squeeze the title below 44px or clip actions.
     const waitRow = screen.getByRole('button', { name: /等待拍板/ }).closest('[data-global-sidebar-session-row]') as HTMLElement;
-    const waitTriggerBtn = waitRow.querySelector('button') as HTMLElement;
-    expect(waitTriggerBtn).toHaveClass('min-w-[44px]');
-    const waitTitleEl = waitRow.querySelector('[data-global-sidebar-session-title]') as HTMLElement;
-    expect(waitTitleEl).toHaveClass('min-w-[44px]', 'flex-1', 'truncate');
-    const waitDateEl = waitRow.querySelector('[data-global-sidebar-session-date]') as HTMLElement;
-    expect(waitDateEl).not.toHaveClass('global-sidebar-session-idle-tail');
-    expect(waitDateEl).toHaveClass('min-w-0', 'max-w-[72px]', 'shrink');
-    expect(waitDateEl).not.toHaveClass('shrink-0');
-    expect(waitDateEl.querySelector('span.truncate')).not.toBeNull();
-
-    // CSS contract: no legacy margin-inline-end squeeze hack; whole-group flip hides idle-tail
-    // and passive capsules (working / waiting_agents / waiting_external), keeping needs_you & error visible.
+    expect(waitRow).toHaveAttribute('data-priority', 'true');
+    expect(waitRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('min-w-0', 'flex-1', 'truncate');
+    expect(waitRow.querySelector('.sidebar-value')).toHaveTextContent('待确认');
+    expect(waitRow.querySelector('.sidebar-value .truncate')).toBeNull();
+    expect(pinEl.closest('.sidebar-pin')).toBe(denseRow.querySelector('.sidebar-badges')?.firstElementChild);
     const indexCss = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
-    expect(indexCss).not.toContain('margin-inline-end: calc(2 * var(--global-sidebar-action-size)');
-    expect(indexCss).toContain('.global-sidebar-session-idle-tail');
-    expect(indexCss).toContain(".global-sidebar-capsule[data-capsule-status='working']");
-    expect(indexCss).toContain(".global-sidebar-capsule[data-capsule-status='waiting_agents']");
-    expect(indexCss).toContain(".global-sidebar-capsule[data-capsule-status='waiting_external']");
-    expect(indexCss).not.toContain(".global-sidebar-capsule[data-capsule-status='needs_you']");
-    expect(indexCss).not.toContain(".global-sidebar-capsule[data-capsule-status='error']");
-    expect(indexCss).toMatch(
-      /\[data-global-sidebar-session-row\]:is\(:hover, :focus-within, \[data-menu-open='true'\]\)\s+\.global-sidebar-capsule\s*\{\s*min-width:\s*0;/,
-    );
+    expect(indexCss).toContain('&:not([data-priority]) > .sidebar-tail { visibility: hidden; }');
+    expect(indexCss).toContain('&[data-priority] :is(.sidebar-badges, .sidebar-dot) { display: none; }');
+    expect(indexCss).toContain('position: static; z-index: 1');
   });
 
   it('shows 220ms silent hover preview card for non-active rows, cancels on early leave, closes on Escape, and coexists with #573 completed unread dot', () => {
@@ -5247,4 +5234,16 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
       vi.useRealTimers();
     }
   });
+});
+
+it('aligns session, team and paging tails without moving titles on hover', () => {
+  const styles = readFileSync('src/renderer/index.css', 'utf8');
+  const source = readFileSync('src/renderer/components/global-sidebar/GlobalSidebar.tsx', 'utf8');
+  const narrow = styles.split('@container sidebar-list (max-width: 240px) {')[1].split('\n}')[0];
+  expect(narrow).toContain('[data-global-sidebar-session-row][data-priority] > [data-global-sidebar-session-action-overlay] > :not(:first-child) { display: none; }');
+  for (const rule of ['auto 6px var(--tail-w)', '--tail-w: 3.4em', '--tail-w: 5em', 'column-gap: 6px', 'gap: 4px', 'visibility: hidden', 'max-width: 240px', 'nth-last-child(n + 2)', 'nth-last-child(n + 3)']) expect(styles).toContain(rule);
+  expect(source).toContain('${pagingInset} pr-2');
+  expect(source).toContain('pl-4 pr-2');
+  expect(source).toContain('pl-2.5 pr-2');
+  expect(source).toMatch(/globalSidebar.loadMore[\s\S]*?ChevronDownIcon[\s\S]*?globalSidebar.earlierCount/);
 });
