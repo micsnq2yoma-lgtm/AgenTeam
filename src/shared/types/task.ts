@@ -266,6 +266,8 @@ export interface TaskLastExecution {
   durationMs: number;
   sessionId?: string;
   error?: string;
+  errorCode?: string;
+  abortedMidTurn?: boolean;
   /** Immutable notification decision at settlement; absent on older executions. */
   notification?: {
     events: string[];

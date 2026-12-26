@@ -140,11 +140,15 @@ export function buildTurnMeta(msg: PendingInboxMessage): InboxTurnMeta | undefin
   if (!msg.fromSessionId) {
     throw new Error('replyBack requires an internal source Session');
   }
+  const correlatedRequestId =
+    msg.replyToRequestMessageId?.trim()
+    || (msg.sessionEvent?.type === 'send.request' ? msg.sessionEvent.replyToRequestMessageId?.trim() : undefined)
+    || msg.messageId;
   return {
     fromSessionId: msg.fromSessionId,
     fromLabel: msg.fromLabel,
     replyBack: true,
-    originalMessageId: msg.messageId,
+    originalMessageId: correlatedRequestId,
     ...(mode ? { resultMode: mode } : {}),
     originalSnippet: buildInReplyToSnippet(msg.text),
     ...(networkReturn ? { networkReturn } : {}),

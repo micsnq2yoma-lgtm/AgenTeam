@@ -44,6 +44,8 @@ interface SessionEventBase {
 
 export interface SendRequestEvent extends SessionEventBase {
   type: 'send.request';
+  /** Original dispatched request id correlated by a bounded recovery nudge. */
+  replyToRequestMessageId?: string;
   resultMode?: import('../../shared/inboxResultMode').InboxResultMode;
   sourceSessionId?: string;
   targetSessionId: string;
@@ -60,6 +62,7 @@ export interface SendResultEvent extends SessionEventBase {
   status: SessionEventStatus;
   terminalReason?: string;
   errorCode?: string;
+  stalledCode?: string;
   payload: string;
 }
 
@@ -246,6 +249,7 @@ function renderOpenTag(event: RenderableSessionEvent): string {
     event.type === 'send.result' ? attr('status', event.status) : null,
     event.type === 'send.result' ? attr('terminal_reason', event.terminalReason) : null,
     event.type === 'send.result' ? attr('error_code', event.errorCode) : null,
+    event.type === 'send.result' ? attr('stalled_code', event.stalledCode) : null,
     isWatchEvent(event) ? attr('watch_id', event.watchId) : null,
     isWatchEvent(event)
       ? attr('target_state_at_registration', event.targetStateAtRegistration)

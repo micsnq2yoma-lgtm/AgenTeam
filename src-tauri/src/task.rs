@@ -147,6 +147,10 @@ pub struct TaskLastExecution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aborted_mid_turn: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification: Option<notification::NotificationDecision>,
 }
 
@@ -157,6 +161,8 @@ pub(crate) struct TaskExecutionSettlement {
     pub duration_ms: u64,
     pub session_id: Option<String>,
     pub error: Option<String>,
+    pub error_code: Option<String>,
+    pub aborted_mid_turn: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -4163,7 +4169,23 @@ impl TaskStore {
         input: TaskUpdateStatusInput,
         task_control: &crate::task_scheduler::TaskControlGuard,
     ) -> Result<(Task, StatusTransition), String> {
-        self.commit_status(input, task_control, TransitionIntent::Normal).await
+        self.update_status_with_task_control_held_and_stop_options(
+            input,
+            task_control,
+            &crate::task_scheduler::TaskStopOptions::default(),
+        )
+        .await
+        .map(|(task, transition, _)| (task, transition))
+    }
+
+    pub(crate) async fn update_status_with_task_control_held_and_stop_options(
+        &self,
+        input: TaskUpdateStatusInput,
+        task_control: &crate::task_scheduler::TaskControlGuard,
+        stop_options: &crate::task_scheduler::TaskStopOptions,
+    ) -> Result<(Task, StatusTransition, crate::task_scheduler::TaskStopOutcome), String> {
+        self.commit_status(input, task_control, TransitionIntent::Normal, stop_options)
+            .await
     }
 
     async fn commit_status(
@@ -4171,7 +4193,8 @@ impl TaskStore {
         input: TaskUpdateStatusInput,
         task_control: &crate::task_scheduler::TaskControlGuard,
         intent: TransitionIntent,
-    ) -> Result<(Task, StatusTransition), String> {
+        stop_options: &crate::task_scheduler::TaskStopOptions,
+    ) -> Result<(Task, StatusTransition, crate::task_scheduler::TaskStopOutcome), String> {
         // `Deleted` is reserved for `delete()`.
         if input.status == TaskStatus::Deleted {
             return Err(String::from(TaskOpError::invalid_transition(
@@ -4260,24 +4283,31 @@ impl TaskStore {
             source.map(|s| s.as_str())
         );
 
-        let stop_error = if matches!(
+        let (stop_outcome, stop_error) = if matches!(
             to,
             TaskStatus::Stopped | TaskStatus::Blocked | TaskStatus::Archived | TaskStatus::Done
         ) {
-            crate::task_scheduler::get_task_scheduler()
-                .stop_with_control_held(&updated.id, task_control)
+            match crate::task_scheduler::get_task_scheduler()
+                .stop_with_control_held_and_options(&updated.id, task_control, stop_options)
                 .await
-                .err()
+            {
+                Ok(outcome) => (outcome, None),
+                Err(error) => (
+                    crate::task_scheduler::TaskStopOutcome::default(),
+                    Some(error),
+                ),
+            }
         } else {
-            None
+            (crate::task_scheduler::TaskStopOutcome::default(), None)
         };
-        // An ambiguous exact stop still owns the durable Activation Event.
-        // Only clear that outbox after Runtime termination was confirmed.
-        let pending_cancel_error = if should_cancel_pending_after_transition(
-            to,
-            updated.effective_trigger().is_command(),
-            stop_error.is_none(),
-        ) {
+        // An ambiguous exact stop or preserved self-stop turn still owns the
+        // durable Activation Event until settlement completes.
+        let pending_cancel_error = if !stop_outcome.current_turn_preserved
+            && should_cancel_pending_after_transition(
+                to,
+                updated.effective_trigger().is_command(),
+                stop_error.is_none(),
+            ) {
             self.cancel_pending_activation(&updated.id)
                 .await
                 .err()
@@ -4318,7 +4348,7 @@ impl TaskStore {
             return Err(error);
         }
 
-        Ok((updated, transition))
+        Ok((updated, transition, stop_outcome))
     }
 
     // ---- Execution bookkeeping ----
@@ -4628,6 +4658,8 @@ impl TaskStore {
             duration_ms: settlement.duration_ms,
             session_id: settlement.session_id,
             error: settlement.error,
+            error_code: settlement.error_code,
+            aborted_mid_turn: settlement.aborted_mid_turn,
             notification: None,
         });
         if let Some(event_id) = activation_event_id {
@@ -6381,6 +6413,8 @@ mod tests {
             duration_ms: 12,
             session_id: Some("test-session".to_string()),
             error: None,
+            error_code: None,
+            aborted_mid_turn: None,
         }
     }
 
@@ -7343,6 +7377,8 @@ mod tests {
                         duration_ms: attempt,
                         session_id: Some(format!("failed-{attempt}")),
                         error: Some("temporary failure".to_string()),
+                        error_code: None,
+                        aborted_mid_turn: None,
                     },
                     None,
                 )

@@ -332,7 +332,7 @@ export function createTaskTurnOrchestrator() {
             };
           }
 
-          setCronTaskContext(payload.taskId, payload.aiCanExit ?? false, effectiveSessionId);
+          setCronTaskContext(payload.taskId, payload.aiCanExit ?? false, effectiveSessionId, payload.queueId);
           let admissionAttempted = false;
           try {
             const wrappedPrompt = buildCronTaskReminder({

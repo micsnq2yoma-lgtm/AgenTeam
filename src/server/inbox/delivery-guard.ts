@@ -126,6 +126,7 @@ export type InboxRequestState =
   | 'pending_dispatch'
   | 'awaiting_reply'
   | 'replied'
+  | 'needs_check'
   | 'accepted_no_reply'
   | 'late_dropped'
   | 'session_gone'
@@ -204,6 +205,7 @@ export type RegisterInboxResult =
 
 const TERMINAL_STATES: ReadonlySet<InboxRequestState> = new Set([
   'replied',
+  'needs_check',
   'accepted_no_reply',
   'late_dropped',
   'session_gone',
@@ -1320,7 +1322,7 @@ export function markInboxRequestDispatched(
 
 export function markInboxRequestSettled(
   messageId: string,
-  terminal: 'replied' | 'late_dropped' | 'session_gone' | 'failed' | 'accepted_no_reply' | 'rejected' | 'expired',
+  terminal: 'replied' | 'needs_check' | 'late_dropped' | 'session_gone' | 'failed' | 'accepted_no_reply' | 'rejected' | 'expired',
   options?: InboxGuardOptions & { reason?: string },
 ): InboxRequestRecord | null {
   const root = resolveGuardRoot(options);
@@ -1336,7 +1338,12 @@ export function markInboxRequestSettled(
     writeRecord(root, record);
     return record;
   }
-  if (terminal === 'replied' || terminal === 'late_dropped' || terminal === 'accepted_no_reply') {
+  if (
+    terminal === 'replied'
+    || terminal === 'needs_check'
+    || terminal === 'late_dropped'
+    || terminal === 'accepted_no_reply'
+  ) {
     record.admission = 'accepted';
   } else if (!record.dispatchedAtMs && terminal !== 'expired') {
     record.admission = 'failed';

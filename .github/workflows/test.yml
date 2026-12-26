@@ -392,7 +392,7 @@ jobs:
           & $testExecutable 'updater::'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $allSuiteResults = @()
-          foreach ($suite in @('workspace_path::', 'mail_service::commands::consent::tests::', 'management_api::mail::tests::', 'resource_download::', 'cliproxy::', 'peer_review::')) {
+          foreach ($suite in @('workspace_path::', 'mail_service::commands::consent::tests::', 'management_api::mail::tests::', 'resource_download::', 'cliproxy::', 'peer_review::', 'task_scheduler::tests::self_stop_disarm_only', 'task_scheduler::tests::stop_with_mismatched', 'task_scheduler::tests::single_activation_max_executions_one')) {
             & $testExecutable $suite --format pretty --color never | Tee-Object -Variable suiteResults
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (-not ($suiteResults -match '^test result: ok\. [1-9][0-9]* passed; 0 failed;')) {

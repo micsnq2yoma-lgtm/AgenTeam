@@ -32,12 +32,115 @@ import {
   readInboxRequestRecord,
   type InboxRequestState,
 } from './delivery-guard';
+import {
+  evaluateAndPlanRecoveryNudge,
+  inspectRegisteredTargetSafety,
+  type TargetInFlightSafetySnapshot,
+} from './recovery-nudge';
 
 export { buildReplyBody };
 export type { ReplyPayload };
 
+export interface DeliverInboxReplyOptions {
+  /** Override recovery-nudge data dir (tests isolate from real ~/.agenteam). */
+  recoveryDataDir?: string;
+  /** Override live target safety inspection (defaults to registered SessionEngine inspector). */
+  inspectTargetSafety?: () => TargetInFlightSafetySnapshot | Promise<TargetInFlightSafetySnapshot>;
+}
+
+const RECOVERY_CANDIDATE_ERROR_CODES: ReadonlySet<string> = new Set([
+  'watchdog_timeout',
+  'process_crashed',
+  'abnormal_termination',
+  'runtime_interrupted',
+]);
+
+async function inspectLiveTargetSafety(
+  currentSessionId: string,
+): Promise<TargetInFlightSafetySnapshot> {
+  // Yield one macrotask so the settling turn's finally block can transition
+  // the session engine back to idle before we evaluate in-flight work.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return await inspectRegisteredTargetSafety(currentSessionId);
+}
+
+async function dispatchRecoveryNudgeToSelf(params: {
+  currentSessionId: string;
+  inboxMeta: InboxTurnMeta;
+  recoveryCount: number;
+  prompt: string;
+  resumeWorkspacePath?: string;
+}): Promise<boolean> {
+  const managementPort = process.env.AGENTEAM_MANAGEMENT_PORT;
+  if (!managementPort) {
+    console.warn('[inbox/reply] AGENTEAM_MANAGEMENT_PORT not set — recovery nudge unavailable');
+    return false;
+  }
+  const recoveryMessageId = `${params.inboxMeta.originalMessageId}:recovery:${params.recoveryCount}`;
+  const recoveryMessage: PendingInboxMessage = {
+    messageId: recoveryMessageId,
+    replyToRequestMessageId: params.inboxMeta.originalMessageId,
+    sourceKind: 'internal-session',
+    fromSessionId: params.inboxMeta.fromSessionId,
+    fromLabel: params.inboxMeta.fromLabel,
+    toSessionId: params.currentSessionId,
+    text: params.prompt,
+    replyBack: true,
+    timestampMs: Date.now(),
+    kind: 'request',
+    sessionEvent: {
+      version: 1,
+      type: 'send.request',
+      eventId: recoveryMessageId,
+      replyToRequestMessageId: params.inboxMeta.originalMessageId,
+      sourceSessionId: params.inboxMeta.fromSessionId,
+      sourceKind: 'internal-session',
+      sourceLabel: params.inboxMeta.fromLabel,
+      targetSessionId: params.currentSessionId,
+      sourceNotification: 'auto',
+      createdAt: new Date().toISOString(),
+      payload: params.prompt,
+      ...(params.inboxMeta.resultMode ? { resultMode: params.inboxMeta.resultMode } : {}),
+    },
+  };
+  try {
+    const token = currentSessionActivityToken();
+    const resp = await cancellableFetch(
+      `http://127.0.0.1:${managementPort}/api/inbox/deliver`,
+      {
+        method: 'POST',
+        headers: {
+          ...managementRequestHeaders(),
+          ...(token ? { 'X-AgenTeam-Session-Activity-Token': token } : {}),
+        },
+        body: JSON.stringify({
+          callerSidecarId: process.env.AGENTEAM_SIDECAR_ID,
+          message: recoveryMessage,
+          resumeWorkspacePath: params.resumeWorkspacePath,
+        }),
+      },
+      { timeoutMs: 30_000 },
+    );
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      console.warn(
+        `[inbox/reply] recovery nudge HTTP ${resp.status} for ${params.currentSessionId}: ${errText.slice(0, 200)}`,
+      );
+      return false;
+    }
+    const json = (await resp.json().catch(() => null)) as
+      | { ok: boolean; outcome?: DeliverOutcome }
+      | null;
+    return Boolean(json?.ok && json.outcome?.status === 'delivered');
+  } catch (err) {
+    console.warn('[inbox/reply] recovery nudge dispatch failed:', err);
+    return false;
+  }
+}
+
 const TERMINAL_REPLY_STATES: ReadonlySet<InboxRequestState> = new Set([
   'replied',
+  'needs_check',
   'accepted_no_reply',
   'late_dropped',
   'session_gone',
@@ -83,6 +186,7 @@ export async function deliverInboxReply(
   currentSessionId: string,
   inboxMeta: InboxTurnMeta,
   payload: ReplyPayload,
+  options?: DeliverInboxReplyOptions,
 ): Promise<boolean> {
   // ISS-027-03: late receipts must never cross into a rotated round or a new
   // owner. Drop before materializing refs or calling /api/inbox/deliver.
@@ -130,8 +234,63 @@ export async function deliverInboxReply(
   const fromLabel = sanitizeInboxLabel(rawLabel);
 
   const messageId = randomUUID();
-  const fullText = buildReplyBody(payload);
-  const failed = !!payload.error || payload.terminalStatus === 'error' || payload.terminalStatus === 'stopped';
+  const explicitEmptyNeedsCheck = payload.error?.code === 'empty_response_needs_check';
+  const failed = !explicitEmptyNeedsCheck
+    && (!!payload.error || payload.terminalStatus === 'error' || payload.terminalStatus === 'stopped');
+  const isEmptyNeedsCheck =
+    explicitEmptyNeedsCheck
+    || (
+      !failed
+      && payload.text.trim().length === 0
+      && !(payload.attachmentHints && payload.attachmentHints.length > 0)
+    );
+  const recoveryReasonCode =
+    payload.error?.code && RECOVERY_CANDIDATE_ERROR_CODES.has(payload.error.code)
+      ? payload.error.code
+      : (isEmptyNeedsCheck ? 'empty_response_needs_check' : null);
+
+  let stalledCode: string | undefined;
+  if (!inboxMeta.networkReturn && recoveryReasonCode) {
+    const idempotencyKey =
+      (existingRecord as { idempotencyKey?: string } | null)?.idempotencyKey
+      ?? inboxMeta.originalMessageId;
+    const decision = await evaluateAndPlanRecoveryNudge({
+      idempotencyKey,
+      originalMessageId: inboxMeta.originalMessageId,
+      reasonCode: recoveryReasonCode,
+      dataDir: options?.recoveryDataDir,
+      inspectTargetSafety:
+        options?.inspectTargetSafety
+        ?? (() => inspectLiveTargetSafety(currentSessionId)),
+    });
+    if (decision.action === 'nudge_once') {
+      const nudged = await dispatchRecoveryNudgeToSelf({
+        currentSessionId,
+        inboxMeta,
+        recoveryCount: decision.recoveryCount,
+        prompt: decision.prompt,
+        resumeWorkspacePath: myMeta?.agentDir,
+      });
+      if (nudged) {
+        // Keep originalMessageId pending (awaiting_reply) and keep persisted
+        // InboxTurnMeta intact so the recovery turn delivers the final receipt.
+        console.log(
+          `[inbox/reply] dispatched bounded recovery nudge (count=${decision.recoveryCount}) for request ${inboxMeta.originalMessageId} (${recoveryReasonCode})`,
+        );
+        return true;
+      }
+      // Fail-safe: recovery nudge could not be delivered; fall through and
+      // immediately notify caller so the dispatcher never hangs indefinitely.
+      stalledCode = 'recovery_dispatch_failed';
+    } else {
+      stalledCode = decision.stalledCode;
+    }
+  }
+
+  const baseFullText = buildReplyBody(payload);
+  const fullText = stalledCode
+    ? `${baseFullText}\n[recovery_stalled code=${stalledCode} reason=${recoveryReasonCode ?? 'unknown'}]`
+    : baseFullText;
   // A remote network return may be consumed on another device, where a local
   // ref path is unreadable — keep those payloads inline so nothing is lost.
   let materialized: MaterializedReply = { text: fullText };
@@ -173,8 +332,11 @@ export async function deliverInboxReply(
       sourceLabel: fromLabel,
       targetSessionId: inboxMeta.fromSessionId,
       status: failed ? 'error' : 'ok',
-      terminalReason: failed ? payload.terminalStatus === 'stopped' ? 'stopped' : 'error' : 'completed',
-      errorCode: payload.error?.code,
+      terminalReason: isEmptyNeedsCheck
+        ? 'needs_check'
+        : (failed ? (payload.terminalStatus === 'stopped' ? 'stopped' : 'error') : 'completed'),
+      errorCode: payload.error?.code ?? (isEmptyNeedsCheck ? 'empty_response_needs_check' : undefined),
+      ...(stalledCode ? { stalledCode } : {}),
       createdAt,
       payload: text,
       ...(payload.turnId ? { turnId: payload.turnId } : {}),
@@ -192,7 +354,11 @@ export async function deliverInboxReply(
         (await deliverNetworkReturn(inboxMeta.networkReturn, message.sessionEvent!)) === 'delivered';
       if (delivered) {
         shouldSettle = true;
-        markInboxRequestSettled(inboxMeta.originalMessageId, 'replied', { reason: 'network_return' });
+        markInboxRequestSettled(
+          inboxMeta.originalMessageId,
+          isEmptyNeedsCheck ? 'needs_check' : 'replied',
+          { reason: isEmptyNeedsCheck ? 'network_return_needs_check' : 'network_return' },
+        );
       }
       return delivered;
     }
@@ -248,7 +414,15 @@ export async function deliverInboxReply(
       const outcome = json.outcome;
       if (outcome?.status === 'delivered') {
         shouldSettle = true;
-        markInboxRequestSettled(inboxMeta.originalMessageId, 'replied', { reason: 'delivered' });
+        markInboxRequestSettled(
+          inboxMeta.originalMessageId,
+          isEmptyNeedsCheck ? 'needs_check' : 'replied',
+          {
+            reason: isEmptyNeedsCheck
+              ? (stalledCode ? `needs_check:${stalledCode}` : 'needs_check')
+              : 'delivered',
+          },
+        );
         console.log(
           `[inbox/reply] reply delivered to ${inboxMeta.fromSessionId} msg_id=${message.messageId} (in_reply_to msg ${inboxMeta.originalMessageId})`,
         );

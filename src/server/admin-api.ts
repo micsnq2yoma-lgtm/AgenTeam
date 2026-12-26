@@ -5906,18 +5906,51 @@ export async function handleCronCreate(
   return wrapMgmtResponse(resp);
 }
 
-export async function handleCronStop(payload: {
-  taskId: string;
-}): Promise<AdminResponse> {
-  const reject = await verifyCronTaskOwnership(payload.taskId);
-  if (reject) return reject;
-  return handleTaskStop(payload);
+export interface TaskStopCallerAuth {
+  kind?: 'internal' | 'external-cli';
+  sessionId?: string | null;
 }
 
-export async function handleTaskStop(payload: {
-  taskId: string;
-}): Promise<AdminResponse> {
-  const resp = await managementApi('/api/cron/stop', 'POST', payload);
+export async function handleCronStop(
+  payload: {
+    taskId: string;
+    abortCurrentTurn?: boolean;
+  },
+  caller?: TaskStopCallerAuth,
+): Promise<AdminResponse> {
+  const reject = await verifyCronTaskOwnership(payload.taskId);
+  if (reject) return reject;
+  return handleTaskStop(payload, caller);
+}
+
+export async function handleTaskStop(
+  payload: {
+    taskId: string;
+    abortCurrentTurn?: boolean;
+  },
+  caller?: TaskStopCallerAuth,
+): Promise<AdminResponse> {
+  const stopPayload: Record<string, unknown> = { ...payload };
+  // Never trust client-supplied caller identity fields; only attach verified
+  // internal same-session / same-execution credentials below.
+  delete stopPayload.callerSessionId;
+  delete stopPayload.callerExecutionId;
+  const verifiedCallerSessionId =
+    caller?.kind === 'internal' && typeof caller.sessionId === 'string' && caller.sessionId.trim().length > 0
+      ? caller.sessionId.trim()
+      : null;
+  if (verifiedCallerSessionId && !payload.abortCurrentTurn) {
+    const activeCtx = getCronTaskContext();
+    if (
+      activeCtx.taskId === payload.taskId
+      && activeCtx.sessionId === verifiedCallerSessionId
+      && activeCtx.queueId
+    ) {
+      stopPayload.callerSessionId = verifiedCallerSessionId;
+      stopPayload.callerExecutionId = activeCtx.queueId;
+    }
+  }
+  const resp = await managementApi('/api/cron/stop', 'POST', stopPayload);
   return wrapMgmtResponse(resp);
 }
 

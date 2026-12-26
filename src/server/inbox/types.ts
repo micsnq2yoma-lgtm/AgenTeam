@@ -19,6 +19,8 @@ export interface PendingInboxMessage {
   /** Host-only drain batching boundary. Never an authorization credential. */
   matterReceipt?: boolean;
   messageId: string;
+  /** Original dispatched request id correlated by a bounded recovery nudge. */
+  replyToRequestMessageId?: string;
   sourceKind?: InboxSourceKind;
   fromSessionId?: string;
   fromLabel: string;

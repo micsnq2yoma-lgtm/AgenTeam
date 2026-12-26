@@ -167,6 +167,25 @@ impl CronTaskManager {
         actor: crate::task::TransitionActor,
         source: Option<crate::task::TransitionSource>,
     ) -> Result<CronTask, String> {
+        self.stop_task_with_options(
+            id,
+            reason,
+            actor,
+            source,
+            &crate::task_scheduler::TaskStopOptions::default(),
+        )
+        .await
+        .map(|(task, _)| task)
+    }
+
+    pub async fn stop_task_with_options(
+        &self,
+        id: &str,
+        reason: Option<String>,
+        actor: crate::task::TransitionActor,
+        source: Option<crate::task::TransitionSource>,
+        stop_options: &crate::task_scheduler::TaskStopOptions,
+    ) -> Result<(CronTask, crate::task_scheduler::TaskStopOutcome), String> {
         let task_control = crate::task_scheduler::acquire_task_control(id).await;
         let store = task_store()?;
         let task = store
@@ -174,21 +193,26 @@ impl CronTaskManager {
             .await
             .ok_or_else(|| format!("Task not found: {id}"))?;
         if task.status != crate::task::TaskStatus::Running && !task.continuity.tracked() {
-            if crate::task_scheduler::get_task_scheduler()
+            let outcome = if crate::task_scheduler::get_task_scheduler()
                 .is_executing(id)
                 .await
             {
                 crate::task_scheduler::get_task_scheduler()
-                    .stop_with_control_held(id, &task_control)
-                    .await?;
-            }
-            if task.effective_trigger().is_command() {
+                    .stop_with_control_held_and_options(id, &task_control, stop_options)
+                    .await?
+            } else {
+                crate::task_scheduler::TaskStopOutcome {
+                    schedule_stopped: true,
+                    current_turn_preserved: false,
+                }
+            };
+            if !outcome.current_turn_preserved && task.effective_trigger().is_command() {
                 store.cancel_pending_activation(id).await?;
             }
-            return Ok(task_to_cron(&task));
+            return Ok((task_to_cron(&task), outcome));
         }
-        let task = store
-            .update_status_with_task_control_held(
+        let (task, _, outcome) = store
+            .update_status_with_task_control_held_and_stop_options(
                 crate::task::TaskUpdateStatusInput {
                     id: id.to_string(),
                     status: crate::task::TaskStatus::Stopped,
@@ -197,10 +221,10 @@ impl CronTaskManager {
                     source,
                 },
                 &task_control,
+                stop_options,
             )
-            .await?
-            .0;
-        Ok(task_to_cron(&task))
+            .await?;
+        Ok((task_to_cron(&task), outcome))
     }
 
     pub async fn delete_task(&self, id: &str) -> Result<(), String> {
@@ -1039,6 +1063,8 @@ mod tests {
             duration_ms: 321,
             session_id: Some("session-1".to_string()),
             error: Some("provider configuration failed".to_string()),
+            error_code: None,
+            aborted_mid_turn: None,
             notification: None,
         });
 

@@ -385,6 +385,7 @@ pub(crate) async fn deliver_return(
     let unavailable = event["type"] == "network.return_unavailable";
     let message = PendingInboxMessage {
         message_id: event_id.into(),
+        reply_to_request_message_id: None,
         from_session_id: from.map(Into::into),
         source_kind: crate::inbox::InboxSourceKind::InternalSession,
         from_label,

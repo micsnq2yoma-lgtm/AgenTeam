@@ -150,7 +150,27 @@ export async function persistReset(
       throw new Error('Published session does not match the reset target.');
     }
     readResetSession(employee, metadata.agentDir, deps);
-    checkedRoster(next, deps);
+    const verifiedStore = checkedRoster(next, deps);
+    // ISS-045 Wave 1: after session publication and roster verification succeed,
+    // self-heal legacy employees lacking defaultTarget by persisting canonical
+    // ExecutionTarget & permissionMode (without touching pre-publication rollback).
+    if (!employee.defaultTarget) {
+      const healed: EmployeeRecord = {
+        ...next,
+        defaultTarget: {
+          executor: expected.activeTarget.executor,
+          providerId: expected.activeTarget.providerId,
+          modelId: expected.activeTarget.modelId,
+          reasoningEffort: expected.activeTarget.reasoningEffort,
+          ...(expected.activeTarget.runtimeSource !== undefined
+            ? { runtimeSource: expected.activeTarget.runtimeSource }
+            : {}),
+        },
+        permissionMode: employee.permissionMode ?? expected.permissionMode,
+      };
+      replace(verifiedStore, healed, deps);
+      return currentEmployee(readResetRoster(deps), employee.id);
+    }
     return next;
   } catch (error) {
     const activeOnError = getActiveSessionTranscript(next.activeSessionId);
